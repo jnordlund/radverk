@@ -107,7 +107,7 @@ python3 scripts/test-install-archive.py
 python3 scripts/test-install.py
 ```
 
-- **Local package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. It includes the executable, project license, dependency notices and Rust standard library copyright information.
+- **Local package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. The packaging script remaps local Rust build paths, checks the executable and all three license documents for local paths, and runs the unpacked CLI before saving the archive. The same checks run in CI without saving a package.
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
 - **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL, Docker Desktop's local `desktop-linux` context and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. It creates a disposable server on loopback, runs synthetic tests and removes the container. Only if you accept Microsoft's SQL Server Developer license terms, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py`.
 

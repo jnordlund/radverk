@@ -2,11 +2,38 @@
 from dataclasses import dataclass
 import hashlib
 from io import BytesIO
+import os
 from pathlib import Path
 import tarfile
 
 
 DOCUMENTS = ("LICENSE", "THIRD-PARTY-NOTICES.txt", "COPYRIGHT-library.html")
+
+
+def remap_paths(root, target):
+    """Map the checkout and Cargo inputs only for the packaged build."""
+    home = Path.home()
+    cargo = root / (os.environ.get("CARGO_HOME") or home / ".cargo")
+    paths = {}
+    for path, name in ((home, "user"), (cargo, "cargo"), (root, "source"), (target, "target")):
+        for source in (path.absolute(), path.resolve()):
+            if source != source.parent:
+                paths[str(source)] = f"/radverk-build/{name}"
+    return paths
+
+
+def package_environment(paths):
+    env = os.environ.copy()
+    # Cargo's encoded form keeps paths with spaces intact. Preserve caller flags.
+    encoded = env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+    flags = env.pop("RUSTFLAGS", "").split()
+    if encoded is not None:
+        flags = encoded.split("\x1f") if encoded else []
+    # rustc uses the last matching prefix, so nested roots must come last.
+    for source in sorted(paths, key=len):
+        flags.append(f"--remap-path-prefix={source}={paths[source]}")
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
+    return env
 
 
 def sha256(data):
@@ -21,13 +48,16 @@ class Package:
     files: dict
 
     @classmethod
-    def read(cls, path, *, previous=False):
+    def read(cls, path, *, previous=False, build_paths=()):
         data = path.read_bytes()
         digest = sha256(data)
         if previous:
             checksum = path.with_name(path.name + ".sha256")
             if checksum.read_text(encoding="ascii") != f"{digest}  {path.name}\n":
                 raise ValueError("Previous archive does not match its .sha256 file")
+        # A trusted older build may predate path remapping. Only gate new packages.
+        local_paths = (b"/Users/", b"/home/", b"/var/folders/",
+                       *(os.fsencode(p) for p in build_paths))
         files = {}
         with tarfile.open(fileobj=BytesIO(data), mode="r:gz") as archive:
             for entry in archive:
@@ -36,7 +66,10 @@ class Package:
                     raise ValueError(f"Unexpected archive entry: {entry.name}")
                 if entry.name == "radverk" and not entry.mode & 0o111:
                     raise ValueError("The archived binary is not executable")
-                files[entry.name] = sha256(archive.extractfile(entry).read())
+                payload = archive.extractfile(entry).read()
+                if not previous and any(prefix in payload for prefix in local_paths):
+                    raise ValueError(f"Local build path in archived {entry.name}")
+                files[entry.name] = sha256(payload)
         if files.keys() != {"radverk", *DOCUMENTS}:
             raise ValueError("Incomplete Radverk archive")
         return cls(path.name, data, digest, files)

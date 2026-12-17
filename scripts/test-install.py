@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import tarfile
 import tempfile
 from threading import Thread
 
-from install_archive import Package, sha256
+from install_archive import Package, package_environment, remap_paths, sha256
 from notices import write_notices
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,7 @@ def check_cli(binary, version, home):
     print(f"PASS  radverk {version} in {binary.parent}", flush=True)
 
 
-def package_binary(temp, binary, version, host, documents):
+def package_binary(temp, binary, version, host, documents, paths):
     def anonymous(info):
         info.uid = info.gid = 0
         info.uname = info.gname = ""
@@ -48,7 +49,7 @@ def package_binary(temp, binary, version, host, documents):
     with tarfile.open(archive, "w:gz") as package:
         for path in files:
             package.add(path, arcname=path.name, filter=anonymous)
-    result = Package.read(archive)
+    result = Package.read(archive, build_paths=paths)
     for path in files:
         if result.files[path.name] != sha256(path.read_bytes()):
             raise RuntimeError(f"Archive mismatch for {path.name}")
@@ -245,13 +246,23 @@ def main():
         home = temp / "home"
         home.mkdir()
         prefix = temp / "cargo"
+        paths = remap_paths(ROOT, target)
         messages = subprocess.check_output(
             ["cargo", "install", "--locked", "--path", ".", "--root", prefix,
-             "--message-format=json-render-diagnostics"], cwd=ROOT, text=True)
+             "--message-format=json-render-diagnostics"], cwd=ROOT, text=True,
+            env=package_environment(paths))
         binary = prefix / "bin/radverk"
         check_cli(binary, version, home)
         documents = write_notices(metadata, messages, temp)
-        package = package_binary(temp, binary, version, host, documents)
+        package = package_binary(temp, binary, version, host, documents, paths)
+        print("PASS  No local build paths in the packaged binary or license documents", flush=True)
+        # Run the validated archive member from a new directory, as a user would.
+        unpacked = temp / "unpacked" / "radverk"
+        unpacked.parent.mkdir()
+        with tarfile.open(fileobj=BytesIO(package.data), mode="r:gz") as archive:
+            unpacked.write_bytes(archive.extractfile("radverk").read())
+        unpacked.chmod(0o755)
+        check_cli(unpacked, version, home)
         if previous:
             package.check_upgrade_from(previous)
         if args.homebrew:
