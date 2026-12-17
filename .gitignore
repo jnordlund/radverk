@@ -1,0 +1,21 @@
+/target/
+.env
+.DS_Store
+/scripts/__pycache__/
+
+/tools/bacpac/bin/
+/tools/bacpac/obj/
+/tools/bacpac-fixture/bin/
+/tools/bacpac-fixture/obj/
+
+/tools/sql/bin/
+/tools/sql/obj/
+
+# Local configuration and private project notes
+.env.*
+/.local-docs
+AGENTS.md
+/docs/
+/SPEC.md
+/licenses/README.md
+/licenses/macos-sdk.md

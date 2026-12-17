@@ -1,0 +1,559 @@
+mod activity;
+use crate::{
+    app::{Action, App, Dialog},
+    workspace::{Databases, Job, Source, poll, start},
+};
+pub(crate) use activity::Activity;
+use activity::LIMIT;
+use radverk::db::provision::progress::{Kind, Update};
+use radverk::{
+    db::{Database, provision, provision::backup},
+    storage::{Profile, Result},
+};
+use std::{path::PathBuf, sync::mpsc, time::Instant};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    Create,
+    Import,
+    Export,
+    Extract,
+    Compare,
+    Backup,
+    Restore,
+    Rename,
+    Delete,
+}
+
+pub const HISTORY_WARNING: &str =
+    "Database deleted. History cleanup unconfirmed. Check msdb permissions and history.";
+
+pub enum Output {
+    Done,
+    HistoryWarning,
+    Report(crate::document::Document),
+}
+
+pub const DROP_CHOICES: [Action; 3] = [
+    Action::ToggleDisconnect,
+    Action::ToggleHistoryCleanup,
+    Action::AcknowledgeDrop,
+];
+
+pub struct Form {
+    pub acknowledged: bool,
+    pub drop_focus: usize,
+    pub delete: provision::DeleteOptions,
+    pub operation: Operation,
+    pub profile: Profile,
+    pub name: String,
+    pub selected: Option<Database>,
+    pub can_approve: bool,
+    pub file: String,
+    pub script: String,
+    pub editing_file: bool,
+    pub error: &'static str,
+    pub state: State,
+    pub activity: Option<Activity>,
+    pub show_activity: bool,
+}
+
+pub enum State {
+    Edit,
+    Inspecting(Option<Job<backup::Restore>>, Instant),
+    Review {
+        plan: Plan,
+    },
+    Running {
+        job: Option<Job<Output>>,
+        stop: CancellationToken,
+        updates: mpsc::Receiver<Update>,
+    },
+    Report(crate::document::Document),
+    Done(Result<()>),
+}
+
+pub enum Plan {
+    Create(String),
+    Import(String, PathBuf),
+    Export(PathBuf),
+    Extract(PathBuf),
+    Compare(PathBuf, Option<PathBuf>),
+    Change(provision::Change),
+    Backup(backup::Backup),
+    Restore(backup::Restore),
+}
+
+impl Form {
+    fn new(source: &Source, operation: Operation, selected: Option<Database>) -> Self {
+        let name = if matches!(
+            operation,
+            Operation::Extract
+                | Operation::Compare
+                | Operation::Export
+                | Operation::Backup
+                | Operation::Delete
+        ) {
+            selected.as_ref().unwrap().name.clone()
+        } else {
+            String::new()
+        };
+        Self {
+            profile: source.profile.clone(),
+            delete: provision::DeleteOptions {
+                disconnect: operation == Operation::Delete,
+                history: operation == Operation::Delete,
+            },
+            acknowledged: false,
+            drop_focus: 2,
+            operation,
+            name,
+            file: String::new(),
+            script: String::new(),
+            selected,
+            can_approve: false,
+            editing_file: matches!(
+                operation,
+                Operation::Import
+                    | Operation::Extract
+                    | Operation::Compare
+                    | Operation::Export
+                    | Operation::Backup
+                    | Operation::Restore
+            ),
+            error: "",
+            state: State::Edit,
+            activity: None,
+            show_activity: false,
+        }
+    }
+
+    pub fn editing_delete(&self) -> bool {
+        self.operation == Operation::Delete && matches!(self.state, State::Edit)
+    }
+
+    pub fn field(&mut self) -> Option<&mut String> {
+        if self.operation == Operation::Delete || !matches!(self.state, State::Edit) {
+            return None;
+        }
+        self.error = "";
+        if self.editing_file {
+            Some(&mut self.file)
+        } else if self.operation == Operation::Compare {
+            Some(&mut self.script)
+        } else {
+            Some(&mut self.name)
+        }
+    }
+
+    pub fn can_retry_delete(&self) -> bool {
+        self.operation == Operation::Delete
+            && matches!(self.state, State::Done(Err(provision::BUSY)))
+    }
+
+    pub fn running(&self) -> bool {
+        matches!(self.state, State::Running { .. } | State::Inspecting(..))
+    }
+
+    fn review(&self, login: radverk::db::Login) -> Result<State> {
+        let file = || {
+            let path = radverk::expand_home(self.file.as_str().into())?;
+            let dac = matches!(self.operation, Operation::Extract | Operation::Compare);
+            let ext = if dac { "dacpac" } else { "bacpac" };
+            if !path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case(ext))
+            {
+                return Err(if dac {
+                    "Enter a path ending in .dacpac."
+                } else {
+                    "Enter a path ending in .bacpac."
+                });
+            }
+            std::path::absolute(path).map_err(|_| "Cannot resolve package path.")
+        };
+        let plan = match self.operation {
+            Operation::Backup => Plan::Backup(backup::Backup::new(
+                self.selected.as_ref().unwrap(),
+                &self.file,
+            )?),
+            Operation::Restore => {
+                let request = backup::RestoreRequest::new(&self.name, &self.file)?;
+                let profile = self.profile.clone();
+                return Ok(State::Inspecting(
+                    Some(start(move || request.inspect(profile, login))),
+                    Instant::now(),
+                ));
+            }
+            Operation::Create => Plan::Create(provision::create_sql(&self.name)?),
+            Operation::Import => Plan::Import(provision::create_sql(&self.name)?, file()?),
+            Operation::Export => Plan::Export(file()?),
+            Operation::Extract => Plan::Extract(file()?),
+            Operation::Compare => {
+                let script = if self.script.is_empty() {
+                    None
+                } else {
+                    let path = radverk::expand_home(self.script.as_str().into())?;
+                    if !path
+                        .extension()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("sql"))
+                    {
+                        return Err("Choose a new .sql file or leave Save SQL empty.");
+                    }
+                    Some(std::path::absolute(path).map_err(|_| "Cannot resolve script path.")?)
+                };
+                Plan::Compare(file()?, script)
+            }
+            Operation::Rename => Plan::Change(provision::Change::rename(
+                self.selected.as_ref().unwrap(),
+                &self.name,
+            )?),
+            Operation::Delete => Plan::Change(provision::Change::delete(
+                self.selected.as_ref().unwrap(),
+                &self.name,
+                self.delete,
+            )?),
+        };
+        Ok(State::Review { plan })
+    }
+
+    fn submit(&mut self, source: &Source, selected: Option<&Database>) {
+        let State::Review { plan } = std::mem::replace(
+            &mut self.state,
+            State::Done(Err("Target changed. Start again.")),
+        ) else {
+            return;
+        };
+        if self.profile != source.profile
+            || self
+                .selected
+                .as_ref()
+                .is_some_and(|db| Some(db) != selected)
+        {
+            return;
+        }
+        let p = self.profile.clone();
+        let name = self.name.clone();
+        let login = source.login;
+        self.activity = Some(Activity::new(match self.operation {
+            Operation::Create => "Creating database…",
+            Operation::Backup => "Connecting for backup…",
+            Operation::Restore => "Checking backup and target…",
+            Operation::Rename => "Renaming database…",
+            Operation::Delete => "Deleting database…",
+            Operation::Import => "Starting import…",
+            Operation::Extract | Operation::Export => "Starting export…",
+            Operation::Compare => "Starting comparison…",
+        }));
+        self.show_activity = true;
+        let (tx, updates) = mpsc::sync_channel(LIMIT);
+        let stop = CancellationToken::new();
+        let cancel = stop.clone();
+        let job = start(move || {
+            match plan {
+                Plan::Compare(path, script) => {
+                    let mut report =
+                        provision::compare(&p, script.as_deref(), &name, &path, cancel, tx)?;
+                    if script.is_some() {
+                        report.insert_str(0, "SQL script saved. Review before use.\n");
+                    }
+                    return Ok(Output::Report(crate::document::Document::plain(
+                        &report,
+                        crate::query::REVIEW_WIDTH,
+                        crate::document::Format::Value,
+                    )));
+                }
+                Plan::Extract(path) => provision::extract(&p, &name, &path, cancel, tx),
+                Plan::Change(change) => {
+                    return change.execute(p, login, &tx).map(|outcome| match outcome {
+                        provision::ChangeOutcome::Complete => Output::Done,
+                        provision::ChangeOutcome::HistoryUnconfirmed => Output::HistoryWarning,
+                    });
+                }
+                Plan::Backup(plan) => plan.run(p, login, cancel, tx),
+                Plan::Restore(plan) => plan.run(p, login, cancel, tx),
+                Plan::Export(path) => provision::export(&p, &name, &path, cancel, tx),
+                Plan::Import(_, path) => provision::import(&p, &name, &path, cancel, tx),
+                Plan::Create(_) => provision::create(p, login, &name),
+            }
+            .map(|()| Output::Done)
+        });
+        self.state = State::Running {
+            job: Some(job),
+            stop,
+            updates,
+        };
+    }
+}
+
+impl App {
+    pub fn begin_database(&mut self, action: Action) {
+        let Some(dbs) = &self.databases else { return };
+        let source = &self.sources[self.target];
+        let (operation, selected) = match action {
+            Action::CreateDatabase => (Operation::Create, None),
+            Action::ImportBacpac => (Operation::Import, None),
+            Action::RestoreDatabase => (Operation::Restore, None),
+            Action::BackupDatabase(row)
+            | Action::ExtractDacpac(row)
+            | Action::CompareSchema(row)
+            | Action::ExportBacpac(row)
+            | Action::RenameDatabase(row)
+            | Action::DeleteDatabase(row) => {
+                let Some(db) = dbs.entries.get(row) else {
+                    self.notice = "Select a database first".into();
+                    return;
+                };
+                if !db.accessible {
+                    self.notice = "No access to this database".into();
+                    return;
+                }
+                self.table = row;
+                let op = match action {
+                    Action::BackupDatabase(_) => Operation::Backup,
+                    Action::ExtractDacpac(_) => Operation::Extract,
+                    Action::CompareSchema(_) => Operation::Compare,
+                    Action::RenameDatabase(_) => Operation::Rename,
+                    Action::DeleteDatabase(_) => Operation::Delete,
+                    _ => Operation::Export,
+                };
+                if !matches!(
+                    op,
+                    Operation::Extract | Operation::Compare | Operation::Export
+                ) && db.change_key.is_none()
+                {
+                    self.notice = "Protected database".into();
+                    return;
+                }
+                (op, Some(db.clone()))
+            }
+            _ => return,
+        };
+        self.dialog = Some(Dialog::Database(Box::new(Form::new(
+            source, operation, selected,
+        ))));
+        self.focus(1);
+        self.last_click = None;
+    }
+
+    pub fn poll_database(&mut self) {
+        let Some(Dialog::Database(form)) = &mut self.dialog else {
+            return;
+        };
+        if let State::Inspecting(job, _) = &mut form.state {
+            if let Some(result) = poll(job) {
+                self.dialog_scroll = 0;
+                form.state = match result {
+                    Ok(restore) => State::Review {
+                        plan: Plan::Restore(restore),
+                    },
+                    Err(message) => {
+                        form.error = message;
+                        State::Edit
+                    }
+                };
+            }
+            return;
+        }
+        let State::Running { job, updates, .. } = &mut form.state else {
+            return;
+        };
+        // Observe completion first. A completed worker has already sent all
+        // updates, including those emitted between the last two frames.
+        let result = poll(job);
+        let activity = form.activity.as_mut().unwrap();
+        for update in updates.try_iter().take(LIMIT) {
+            activity.push(update);
+        }
+        if let Some(result) = result {
+            if matches!(result, Ok(Output::HistoryWarning)) {
+                activity.elapsed = Some(activity.seconds());
+                activity.push(Update::new(Kind::Warning, HISTORY_WARNING));
+            } else {
+                activity.finish(result.as_ref().map(|_| ()).map_err(|e| *e));
+            }
+            form.show_activity = !matches!(result, Ok(Output::Report(_)));
+            if matches!(form.operation, Operation::Rename | Operation::Delete) && result.is_ok() {
+                let old = &form.selected.as_ref().unwrap().name;
+                for (i, source) in self.sources.iter_mut().enumerate() {
+                    let p = &source.profile;
+                    if !p.host.eq_ignore_ascii_case(&form.profile.host)
+                        || p.port != form.profile.port
+                    {
+                        continue;
+                    }
+                    if p.database == *old {
+                        source.job = None;
+                        source.install(Default::default());
+                        source.status = "Database changed. Open DBs.";
+                    }
+                    for tab in self.tabs.iter_mut().filter(|t| t.target == i) {
+                        tab.sync_catalog(source);
+                        if tab
+                            .query
+                            .database
+                            .as_ref()
+                            .unwrap_or(&source.profile.database)
+                            == old
+                            && tab.query.run.is_none()
+                            && (form.delete.disconnect || !tab.query.transaction)
+                        {
+                            if form.delete.disconnect {
+                                tab.query.session = None;
+                                tab.query.transaction = false;
+                            }
+                            tab.query.lost = true;
+                            tab.read = None;
+                            tab.cell.object = None;
+                            tab.cell.table = Some(Err("Database changed. Open a new preview."));
+                            tab.status = "Database changed";
+                        }
+                    }
+                }
+            }
+            form.state = match result {
+                Ok(Output::Report(document)) => State::Report(document),
+                Ok(Output::HistoryWarning) => State::Done(Err(HISTORY_WARNING)),
+                Ok(Output::Done) => State::Done(Ok(())),
+                Err(message) => State::Done(Err(message)),
+            };
+            self.dialog_scroll = 0;
+            // Retain the selection for a new review. The server checks its
+            // identity again even if the roster has since changed.
+            if form.can_retry_delete() {
+                return;
+            }
+            if !matches!(
+                form.operation,
+                Operation::Extract | Operation::Compare | Operation::Export | Operation::Backup
+            ) {
+                self.table = 0;
+                self.databases = Some(Databases::load(&self.sources[self.target]));
+            }
+        }
+    }
+
+    pub fn database_action(&mut self, action: Action) {
+        let Some(Dialog::Database(form)) = &mut self.dialog else {
+            return;
+        };
+        match (&form.state, action) {
+            (_, Action::DeleteOptions) if form.can_retry_delete() => {
+                form.state = State::Edit;
+                form.acknowledged = false;
+                form.drop_focus = 2;
+                form.activity = None;
+                form.show_activity = false;
+                form.can_approve = false;
+                self.dialog_scroll = 0;
+            }
+            (State::Edit, Action::DropFocus(delta)) if form.editing_delete() => {
+                form.drop_focus = (form.drop_focus as isize + delta)
+                    .rem_euclid(DROP_CHOICES.len() as isize)
+                    as usize;
+            }
+            (State::Edit, choice) if form.editing_delete() && DROP_CHOICES.contains(&choice) => {
+                form.can_approve = false;
+                form.drop_focus = DROP_CHOICES.iter().position(|&a| a == choice).unwrap();
+                form.acknowledged = choice == Action::AcknowledgeDrop && !form.acknowledged;
+                match choice {
+                    Action::ToggleDisconnect => form.delete.disconnect = !form.delete.disconnect,
+                    Action::ToggleHistoryCleanup => form.delete.history = !form.delete.history,
+                    _ => {}
+                }
+            }
+            (State::Review { .. }, Action::Dismiss) if form.operation == Operation::Delete => {
+                form.state = State::Edit;
+                form.can_approve = false;
+                self.dialog_scroll = 0;
+            }
+            (State::Review { .. }, Action::Confirm) if form.operation == Operation::Delete => {}
+            (State::Edit, Action::Confirm | Action::PreviewDrop) if form.editing_delete() => {
+                if action == Action::Confirm && !(form.acknowledged && form.can_approve) {
+                    return;
+                }
+                self.dialog_scroll = 0;
+                form.can_approve = false;
+                match form.review(self.sources[self.target].login) {
+                    Ok(review) => form.state = review,
+                    Err(error) => {
+                        form.error = error;
+                        return;
+                    }
+                }
+                if action == Action::Confirm {
+                    let selected = self
+                        .databases
+                        .as_ref()
+                        .and_then(|list| list.entries.get(self.table));
+                    form.submit(&self.sources[self.target], selected);
+                }
+            }
+            (State::Report(_), Action::ToggleActivity) => form.show_activity = !form.show_activity,
+            (_, Action::ScrollActivity(delta)) if form.show_activity => {
+                if let Some(log) = &mut form.activity {
+                    log.scroll(delta);
+                }
+            }
+            (State::Running { stop, .. }, Action::Cancel)
+                if matches!(
+                    form.operation,
+                    Operation::Import
+                        | Operation::Extract
+                        | Operation::Compare
+                        | Operation::Export
+                        | Operation::Backup
+                        | Operation::Restore
+                ) =>
+            {
+                if !stop.is_cancelled() {
+                    form.activity
+                        .as_mut()
+                        .unwrap()
+                        .push(Update::new(Kind::Warning, "Cancellation requested"));
+                    stop.cancel();
+                }
+            }
+            (State::Running { .. }, _) => {}
+            (_, Action::Dismiss) | (State::Done(_) | State::Report(_), Action::Confirm) => {
+                self.dialog = None
+            }
+            (State::Edit, Action::DatabaseField(file))
+                if matches!(
+                    form.operation,
+                    Operation::Import | Operation::Restore | Operation::Compare
+                ) =>
+            {
+                form.editing_file = file
+            }
+            (State::Edit, Action::Confirm) => match form.review(self.sources[self.target].login) {
+                Ok(review) => {
+                    self.dialog_scroll = 0;
+                    form.state = review;
+                }
+                Err(error) => form.error = error,
+            },
+            (State::Review { .. }, Action::Confirm) => {
+                if matches!(
+                    form.operation,
+                    Operation::Compare
+                        | Operation::Extract
+                        | Operation::Rename
+                        | Operation::Backup
+                        | Operation::Restore
+                ) && !form.can_approve
+                {
+                    return;
+                }
+                self.dialog_scroll = 0;
+                let selected = self
+                    .databases
+                    .as_ref()
+                    .and_then(|list| list.entries.get(self.table));
+                form.submit(&self.sources[self.target], selected);
+            }
+            _ => {}
+        }
+    }
+}

@@ -1,0 +1,601 @@
+//! Manage persisted profiles independently of the active editor and its session.
+use crate::{
+    app::{
+        Action::{self, *},
+        App, Dialog,
+    },
+    query::ReviewBody,
+    workspace::{Job, Source, poll, start},
+};
+use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
+use radverk::{
+    db,
+    storage::{Profile, Profiles, Result, Secret},
+};
+use uuid::Uuid;
+use zeroize::Zeroize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Select(usize),
+    Step(isize),
+    Add,
+    Import,
+    Edit,
+    Test,
+    Remove,
+    Save,
+    Field(usize),
+    Cycle,
+}
+
+pub const NAME: usize = 0;
+pub const ENV: usize = 1;
+pub const HOST: usize = 2;
+pub const PORT: usize = 3;
+pub const DATABASE: usize = 4;
+pub const USER: usize = 5;
+pub const PASSWORD: usize = 6;
+pub const GROUP: usize = 7;
+pub const COLOR: usize = 8;
+pub const TRUST: usize = 9;
+pub const LABELS: [&str; 10] = [
+    "Name",
+    "Environment",
+    "Server",
+    "Port",
+    "Database",
+    "SQL user",
+    "Password",
+    "Group",
+    "Color",
+    "Trust certificate",
+];
+pub const PAGE: usize = 9;
+const CHANGED: &str = "Profiles changed elsewhere. Close and reopen Profiles.";
+
+pub struct Form {
+    pub original: Option<Profile>,
+    pub fields: [String; 10],
+    pub secret: Secret,
+    pub field: usize,
+    pub import: bool,
+}
+
+impl Form {
+    fn new(original: Option<Profile>, import: bool) -> Self {
+        let mut fields: [String; 10] = Default::default();
+        if let Some(p) = &original {
+            fields = [
+                p.name.clone(),
+                p.environment.clone(),
+                p.host.clone(),
+                p.port.to_string(),
+                p.database.clone(),
+                p.user.clone(),
+                String::new(),
+                p.group.clone(),
+                p.color.map(String::from).unwrap_or_default(),
+                p.trust_server_certificate.to_string(),
+            ];
+        } else {
+            fields[ENV] = "DEV".into();
+            fields[PORT] = "1433".into();
+            fields[TRUST] = "false".into();
+        }
+        Self {
+            original,
+            fields,
+            secret: Secret::default(),
+            field: NAME,
+            import,
+        }
+    }
+
+    pub fn order(&self) -> &'static [usize] {
+        if self.import {
+            &[NAME, ENV, GROUP, PASSWORD]
+        } else {
+            &[
+                NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, GROUP, COLOR, TRUST,
+            ]
+        }
+    }
+
+    fn step(&mut self, delta: isize) {
+        let order = self.order();
+        let index = order.iter().position(|i| *i == self.field).unwrap();
+        self.field = order[(index as isize + delta).rem_euclid(order.len() as isize) as usize];
+    }
+
+    fn cycle(&mut self) {
+        let field = &mut self.fields[self.field];
+        let choices: &[&str] = match self.field {
+            ENV => &["LOCAL", "DEV", "STAGE", "PROD"],
+            TRUST => &["false", "true"],
+            _ => return,
+        };
+        let i = choices.iter().position(|v| v == field).unwrap();
+        *field = choices[(i + 1) % choices.len()].into();
+    }
+
+    fn input(&mut self) -> Option<&mut String> {
+        match self.field {
+            PASSWORD => Some(&mut self.secret),
+            ENV | TRUST => None,
+            i => Some(&mut self.fields[i]),
+        }
+    }
+
+    fn unpack(&mut self) -> Result<()> {
+        let f = &self.fields;
+        let (profile, password) = Profile::import(
+            f[NAME].clone(),
+            f[ENV].clone(),
+            f[GROUP].clone(),
+            &self.secret,
+        )?;
+        *self = Self::new(Some(profile), false);
+        self.original = None;
+        self.secret = password;
+        Ok(())
+    }
+
+    fn profile(&self) -> Result<Profile> {
+        let f = &self.fields;
+        let mut p = Profile {
+            name: f[NAME].clone(),
+            environment: f[ENV].clone(),
+            group: f[GROUP].clone(),
+            host: f[HOST].clone(),
+            database: f[DATABASE].clone(),
+            port: f[PORT]
+                .parse()
+                .map_err(|_| "Enter a port from 1 to 65535.")?,
+            user: f[USER].clone(),
+            id: Uuid::new_v4().to_string(),
+            color: match f[COLOR].as_str() {
+                "" | "default" => None,
+                _ => Some(f[COLOR].clone().try_into()?),
+            },
+            trust_server_certificate: f[TRUST] == "true",
+        };
+        p.validate()?;
+        if self.secret.is_empty() {
+            let old = self
+                .original
+                .as_ref()
+                .filter(|old| old.same_connection(&p))
+                .ok_or("Enter a password for a new or changed connection.")?;
+            p.id.clone_from(&old.id);
+        }
+        Ok(p)
+    }
+}
+
+pub struct Review {
+    pub body: ReviewBody,
+    old: Option<Profile>,
+    pub next: Option<Profile>,
+}
+impl Review {
+    fn new(old: Option<Profile>, next: Option<Profile>) -> Self {
+        let p = next.as_ref().or(old.as_ref()).unwrap();
+        let target = format!(
+            "{} · {} · {}:{} / {}",
+            p.environment, p.name, p.host, p.port, p.database
+        );
+        let mut text = format!(
+            "SQL user   {}\nGroup      {}\nColor      {}\nTLS        {}\n\n",
+            p.user,
+            p.group,
+            p.color
+                .map(String::from)
+                .unwrap_or_else(|| "default".into()),
+            if p.trust_server_certificate {
+                "Encrypted · Server certificate NOT verified"
+            } else {
+                "Encrypted · Verify server certificate"
+            }
+        );
+        text.push_str(match (&old, &next) {
+            (_, None) => "Remove this profile and its Keychain password.",
+            (Some(a), Some(b)) if a.id == b.id => "Keep the current password and workspace.",
+            (Some(_), Some(_)) => "Replace the password and create a new workspace.",
+            _ => "Store the password in macOS Keychain.",
+        });
+        if old
+            .as_ref()
+            .is_some_and(|o| next.as_ref().is_none_or(|n| n.id != o.id))
+        {
+            text.push_str("\nOld tabs keep their text and results but will disconnect.");
+        }
+        Self {
+            body: ReviewBody::new(&target, &text),
+            old,
+            next,
+        }
+    }
+}
+
+enum Update {
+    Loaded(Vec<Profile>),
+    Connected,
+    Changed(Box<Change>),
+}
+struct Change {
+    old: Option<Profile>,
+    next: Option<Profile>,
+    message: &'static str,
+}
+fn change(old: Option<Profile>, next: Option<Profile>, secret: Option<Secret>) -> Result<Update> {
+    let _lock = Profiles::lock()?;
+    let mut settings = Profiles::load()?;
+    let index = old
+        .as_ref()
+        .map(|p| settings.profiles.iter().position(|v| v == p).ok_or(CHANGED))
+        .transpose()?;
+    let message = if let Some(p) = &next {
+        settings
+            .put(index, p.clone(), secret.as_ref())?
+            .unwrap_or("Profile saved.")
+    } else {
+        settings.remove(index.ok_or(CHANGED)?)?;
+        "Profile removed."
+    };
+    Ok(Update::Changed(Box::new(Change { old, next, message })))
+}
+
+#[derive(Default)]
+pub struct Panel {
+    pub profiles: Vec<Profile>,
+    pub selected: usize,
+    pub form: Option<Form>,
+    pub review: Option<Review>,
+    pub message: &'static str,
+    pub error: bool,
+    pub loaded: bool,
+    job: Option<Job<Update>>,
+}
+impl Panel {
+    pub fn open() -> Self {
+        Self {
+            message: "Loading profiles…",
+            job: Some(start(|| Ok(Update::Loaded(Profiles::load()?.profiles)))),
+            ..Self::default()
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+            || self
+                .review
+                .as_ref()
+                .is_some_and(|r| r.body.pending.is_some())
+    }
+    fn sort(&mut self, id: Option<&str>) {
+        self.profiles
+            .sort_by(|a, b| (&a.group, &a.name).cmp(&(&b.group, &b.name)));
+        self.selected = self
+            .profiles
+            .iter()
+            .position(|p| Some(p.id.as_str()) == id)
+            .unwrap_or_else(|| self.selected.min(self.profiles.len().saturating_sub(1)));
+    }
+    fn fail(&mut self, error: &'static str) {
+        self.message = error;
+        self.error = true;
+    }
+    pub fn paste(&mut self, text: Secret) {
+        if self.busy() || self.review.is_some() {
+            return;
+        }
+        let Some(form) = &mut self.form else { return };
+        if text.chars().any(char::is_control) {
+            self.fail("Paste one line without control characters.");
+            return;
+        }
+        if form.field != PASSWORD && text.contains('=') {
+            self.fail("Use Import for a connection string.");
+            return;
+        }
+        if let Some(field) = form.input() {
+            field.push_str(&text);
+            self.message = "";
+        }
+    }
+    pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
+        use Command as C;
+        if self.job.is_some() {
+            return None;
+        }
+        if k.code == Esc {
+            return Some(Dismiss);
+        }
+        if let Some(review) = &self.review {
+            return match k.code {
+                Enter => Some(Dismiss),
+                Char('y') if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => {
+                    Some(Confirm)
+                }
+                Up => Some(ScrollReview(-1)),
+                Down => Some(ScrollReview(1)),
+                PageUp => Some(ScrollReview(-(review.body.page as isize))),
+                PageDown => Some(ScrollReview(review.body.page as isize)),
+                Home => Some(ScrollReview(isize::MIN)),
+                End => Some(ScrollReview(isize::MAX)),
+                _ => None,
+            };
+        }
+        if !self.loaded {
+            return None;
+        }
+        let cmd = if let Some(form) = &mut self.form {
+            match k.code {
+                Tab | Down => C::Step(1),
+                BackTab | Up => C::Step(-1),
+                Enter => C::Step(1),
+                Char(' ') if matches!(form.field, ENV | TRUST) => C::Cycle,
+                Char('s') if k.modifiers == Mods::CONTROL => C::Save,
+                Char('t') if k.modifiers == Mods::CONTROL => C::Test,
+                _ => {
+                    let input = form.input()?;
+                    match k.code {
+                        Backspace => {
+                            input.pop();
+                        }
+                        Char('u') if k.modifiers == Mods::CONTROL => input.zeroize(),
+                        Char(c) if !c.is_control() && (k.modifiers - Mods::SHIFT).is_empty() => {
+                            input.push(c)
+                        }
+                        _ => return None,
+                    }
+                    self.message = "";
+                    return None;
+                }
+            }
+        } else {
+            match k.code {
+                Up => C::Step(-1),
+                Down => C::Step(1),
+                PageUp => C::Step(-(PAGE as isize)),
+                PageDown => C::Step(PAGE as isize),
+                Home => C::Step(isize::MIN),
+                End => C::Step(isize::MAX),
+                Char('a') => C::Add,
+                Char('i') => C::Import,
+                Char('t') => C::Test,
+                Char('e') | Enter => C::Edit,
+                Delete => C::Remove,
+                _ => return None,
+            }
+        };
+        Some(ProfileCommand(cmd))
+    }
+}
+
+impl Panel {
+    fn command(&mut self, cmd: Command) -> Result<()> {
+        use Command::*;
+        self.message = "";
+        self.error = false;
+        let current = self.profiles.get(self.selected);
+        match cmd {
+            Step(d) => {
+                if let Some(f) = &mut self.form {
+                    f.step(d);
+                } else {
+                    self.selected = self
+                        .selected
+                        .saturating_add_signed(d)
+                        .min(self.profiles.len().saturating_sub(1));
+                }
+            }
+            Select(i) if self.form.is_none() && i < self.profiles.len() => self.selected = i,
+            Field(i)
+                if let Some(f) = &mut self.form
+                    && f.order().contains(&i) =>
+            {
+                f.field = i;
+                f.cycle();
+            }
+            Cycle if let Some(f) = &mut self.form => f.cycle(),
+            Add | Import if self.form.is_none() => self.form = Some(Form::new(None, cmd == Import)),
+            Edit if self.form.is_none()
+                && let Some(p) = current =>
+            {
+                self.form = Some(Form::new(Some(p.clone()), false))
+            }
+            Remove
+                if self.form.is_none()
+                    && let Some(p) = current =>
+            {
+                self.review = Some(Review::new(Some(p.clone()), None))
+            }
+            Save if let Some(f) = &mut self.form => {
+                if f.import {
+                    f.unpack()?;
+                    self.message = "Parsed. Check settings before testing or saving.";
+                } else {
+                    let next = f.profile()?;
+                    if self
+                        .profiles
+                        .iter()
+                        .any(|p| p.name == next.name && Some(p) != f.original.as_ref())
+                    {
+                        return Err("Profile name already in use.");
+                    }
+                    self.review = Some(Review::new(f.original.clone(), Some(next)));
+                }
+            }
+            Test => {
+                let (p, secret) = if let Some(f) = &self.form {
+                    if f.import {
+                        return Err("Parse the connection string first.");
+                    }
+                    (f.profile()?, f.secret.clone())
+                } else if let Some(p) = current {
+                    (p.clone(), Secret::default())
+                } else {
+                    return Ok(());
+                };
+                self.message = "Testing connection…";
+                self.job = Some(start(move || {
+                    let password = if secret.is_empty() {
+                        p.password()?
+                    } else {
+                        secret
+                    };
+                    db::test_profile(&p, &password)?;
+                    Ok(Update::Connected)
+                }));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+impl App {
+    pub fn profile_action(&mut self, action: Action) {
+        let Some(Dialog::Profiles(panel)) = &mut self.dialog else {
+            return;
+        };
+        if panel.job.is_some() {
+            return;
+        }
+        if let Some(review) = &mut panel.review {
+            match action {
+                Dismiss => panel.review = None,
+                ScrollReview(d) => review.body.top = review.body.top.saturating_add_signed(d),
+                Confirm if review.body.can_approve => {
+                    let review = panel.review.take().unwrap();
+                    if let Some(old) = &review.old
+                        && review.next.as_ref().is_none_or(|p| p.id != old.id)
+                        && self.tabs.iter().any(|t| {
+                            self.sources
+                                .get(t.target)
+                                .is_some_and(|s| s.profile.id == old.id)
+                                && (t.query.transaction
+                                    || t.query.run.is_some()
+                                    || t.cell.pending.is_some()
+                                    || t.read.is_some())
+                        })
+                    {
+                        panel.fail("Finish requests and open transactions for this profile first.");
+                        return;
+                    }
+                    let secret = panel
+                        .form
+                        .as_ref()
+                        .filter(|f| !f.secret.is_empty())
+                        .map(|f| f.secret.clone());
+                    panel.message = "Updating profile…";
+                    panel.job = Some(start(move || change(review.old, review.next, secret)));
+                }
+                _ => {}
+            }
+            return;
+        }
+        match action {
+            Dismiss if panel.form.is_some() => {
+                panel.form = None;
+                panel.message = "";
+            }
+            Dismiss => self.dialog = None,
+            ProfileCommand(cmd) if panel.loaded => {
+                if let Err(e) = panel.command(cmd) {
+                    panel.fail(e);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn poll_profiles(&mut self) {
+        let Some(Dialog::Profiles(panel)) = &mut self.dialog else {
+            return;
+        };
+        let Some(result) = poll(&mut panel.job) else {
+            return;
+        };
+        match result {
+            Err(e) => panel.fail(e),
+            Ok(Update::Connected) => {
+                panel.error = false;
+                panel.message = "Connected. Login and database verified.";
+            }
+            Ok(Update::Loaded(profiles)) => {
+                panel.loaded = true;
+                panel.profiles = profiles;
+                panel.sort(self.sources.get(self.target).map(|s| s.profile.id.as_str()));
+                panel.message = "";
+            }
+            Ok(Update::Changed(change)) => {
+                let Change { old, next, message } = *change;
+                panel.message = message;
+                panel.error = false;
+                panel.form = None;
+                if let Some(p) = &old {
+                    panel.profiles.retain(|q| q.id != p.id);
+                }
+                if let Some(p) = &next {
+                    panel.profiles.push(p.clone());
+                }
+                panel.sort(next.as_ref().map(|p| p.id.as_str()));
+                self.update_sources(old.as_ref(), next.as_ref());
+            }
+        }
+    }
+
+    // Preserve source indices used by tabs, history and queued work. An old
+    // credential must never be silently replaced under an open SQL editor.
+    pub fn update_sources(&mut self, old: Option<&Profile>, next: Option<&Profile>) {
+        if !self.live() {
+            return;
+        }
+        if let Some(old) = old {
+            for (i, s) in self
+                .sources
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, s)| s.profile.id == old.id)
+            {
+                if let Some(p) = next
+                    && p.id == old.id
+                {
+                    s.profile.name.clone_from(&p.name);
+                    s.profile.group.clone_from(&p.group);
+                    s.profile.color = p.color;
+                    continue;
+                }
+                s.retired = true;
+                s.job = None;
+                s.install(Default::default());
+                s.login = |_| Err("Profile changed. Open a new tab.");
+                s.status = "Profile changed. Choose another profile.";
+                for t in self.tabs.iter_mut().filter(|t| t.target == i) {
+                    t.query.session = None;
+                    t.query.lost = true;
+                    t.cell = Default::default();
+                    t.preview = false;
+                    t.sync_catalog(s);
+                    t.status = "Profile changed";
+                }
+            }
+        }
+        if let Some(p) = next
+            && old.is_none_or(|o| o.id != p.id)
+        {
+            self.sources.push(Source::new(p.clone()));
+            self.select_target(self.sources.len() - 1);
+        } else if self.sources[self.target].retired {
+            self.databases = None;
+            self.expanded = None;
+            self.table = 0;
+            if let Some(i) = self.sources.iter().position(|s| !s.retired) {
+                self.select_target(i);
+            }
+        }
+    }
+}

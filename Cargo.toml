@@ -1,0 +1,36 @@
+[package]
+name = "radverk"
+version = "0.1.0"
+edition = "2024"
+description = "A mouse-friendly SQL Server workspace for the terminal"
+license = "MIT"
+
+[dependencies]
+crossterm = "0.29"
+ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
+edtui = { version = "0.11.10", default-features = false }
+unicode-width = "0.2"
+unicode-segmentation = "1"
+serde_json = "1"
+
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+chrono = "0.4"
+bigdecimal = "0.4"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+futures-util = "0.3"
+mssql-rs = "0.5.0"
+mssql-tds = "0.5.0"
+tokio-util = { version = "0.7", features = ["compat", "rt"] }
+rpassword = "7"
+rust_xlsxwriter = { version = "0.106.0", features = ["constant_memory"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[dev-dependencies]
+tiberius = { version = "0.13.0", default-features = false, features = ["rustls", "tds80"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }

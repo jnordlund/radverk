@@ -1,0 +1,414 @@
+use std::{cmp::Ordering, sync::Arc};
+use unicode_width::UnicodeWidthStr;
+
+#[derive(PartialEq, Debug)]
+pub enum Value {
+    Null,
+    Number(i64),
+    Decimal { units: i128, scale: u8 },
+    Real(f32),
+    Float(f64),
+    Instant(chrono::DateTime<chrono::FixedOffset>),
+    Text(String),
+}
+pub type Row = Vec<Value>;
+
+impl Value {
+    pub fn is_numeric(&self) -> bool {
+        matches!(
+            self,
+            Self::Number(_) | Self::Decimal { .. } | Self::Real(_) | Self::Float(_)
+        )
+    }
+
+    pub fn compare(&self, other: &Self) -> Ordering {
+        use Value::*;
+        match (self, other) {
+            (Null, Null) => Ordering::Equal,
+            (Null, _) => Ordering::Less,
+            (_, Null) => Ordering::Greater,
+            (Number(a), Number(b)) => a.cmp(b),
+            (
+                Decimal {
+                    units: a,
+                    scale: sa,
+                },
+                Decimal {
+                    units: b,
+                    scale: sb,
+                },
+            ) => {
+                // A result column normally has one fixed scale. Avoid rounding even
+                // if values with different scales are brought together.
+                match sa.cmp(sb) {
+                    Ordering::Equal => a.cmp(b),
+                    Ordering::Greater => other.compare(self).reverse(),
+                    Ordering::Less => 10_i128
+                        .checked_pow((sb - sa).into())
+                        .and_then(|factor| a.checked_mul(factor))
+                        .map_or_else(|| a.cmp(&0), |scaled| scaled.cmp(b)),
+                }
+            }
+            (Real(a), Real(b)) => a.total_cmp(b),
+            (Float(a), Float(b)) => a.total_cmp(b),
+            (Instant(a), Instant(b)) => a.cmp(b),
+            (Text(a), Text(b)) => a.cmp(b),
+            // Keep a consistent order even for mixed-type synthetic rows.
+            (Number(_), _) => Ordering::Less,
+            (_, Number(_)) => Ordering::Greater,
+            (Decimal { .. }, _) => Ordering::Less,
+            (_, Decimal { .. }) => Ordering::Greater,
+            (Real(_), _) => Ordering::Less,
+            (_, Real(_)) => Ordering::Greater,
+            (Float(_), _) => Ordering::Less,
+            (_, Float(_)) => Ordering::Greater,
+            (Instant(_), _) => Ordering::Less,
+            (_, Instant(_)) => Ordering::Greater,
+        }
+    }
+
+    pub fn raw(&self) -> String {
+        match self {
+            Self::Null => "NULL".into(),
+            Self::Number(n) => n.to_string(),
+            Self::Decimal { units, scale } => {
+                let scale = *scale as usize;
+                let mut digits = format!("{:0width$}", units.unsigned_abs(), width = scale + 1);
+                if scale > 0 {
+                    digits.insert(digits.len() - scale, '.');
+                }
+                if *units < 0 {
+                    digits.insert(0, '-');
+                }
+                digits
+            }
+            Self::Real(v) => v.to_string(),
+            Self::Float(v) => v.to_string(),
+            Self::Instant(v) => v.to_rfc3339(),
+            Self::Text(t) => t.clone(),
+        }
+    }
+    pub fn label(&self) -> String {
+        match self {
+            Self::Text(t) if t.is_empty() => "\"\"".into(),
+            Self::Text(t) if t == "NULL" => "\"NULL\"".into(),
+            _ => self.raw(),
+        }
+    }
+    pub fn detail(&self) -> String {
+        match self {
+            Self::Null => "SQL NULL".into(),
+            Self::Text(t) if t.is_empty() => "\"\" (empty string)".into(),
+            Self::Text(t) if t != "NULL" => pretty_json(t).unwrap_or_else(|| t.clone()),
+            _ => self.label(),
+        }
+    }
+}
+
+// Validate without materializing a JSON tree. Change only whitespace so repeated
+// keys, the original key order, escapes and exact number literals survive.
+fn pretty_json(text: &str) -> Option<String> {
+    if !text.trim_start().starts_with(['[', '{']) {
+        return None;
+    }
+    serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escape = false;
+    let mut previous = ' ';
+    for ch in text.chars() {
+        if quoted {
+            out.push(ch);
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                quoted = false;
+            }
+            continue;
+        }
+        if ch.is_ascii_whitespace() {
+            continue;
+        }
+        let closing = matches!(ch, ']' | '}');
+        if closing {
+            depth = depth.checked_sub(1)?;
+        }
+        let opening = matches!(previous, '[' | '{');
+        if previous == ',' || opening != closing {
+            // Avoid unbounded indentation growth on deeply nested input.
+            if depth > 128 || out.len() > text.len() + 8 * 1024 * 1024 {
+                return None;
+            }
+            out.push('\n');
+            out.extend(std::iter::repeat_n(' ', depth * 2));
+        }
+        out.push(ch);
+        match ch {
+            '"' => quoted = true,
+            '[' | '{' => depth += 1,
+            ':' => out.push(' '),
+            _ => {}
+        }
+        previous = ch;
+    }
+    Some(out)
+}
+
+pub struct Column {
+    pub name: String,
+    pub kind: String,
+    pub width: u16,
+    pub pinned: bool,
+    pub hidden: bool,
+}
+impl Column {
+    pub fn new(name: &str, kind: &str, width: u16) -> Self {
+        Self {
+            name: name.into(),
+            kind: kind.into(),
+            width,
+            pinned: false,
+            hidden: false,
+        }
+    }
+}
+#[derive(Default)]
+pub struct Grid {
+    pub cols: Vec<Column>,
+    // Only this permutation changes. Source indices still address the original
+    // row, table metadata, primary key and optimistic write checks.
+    order: Vec<usize>,
+    pub rows: Vec<Arc<Row>>,
+    pub visible: Vec<usize>,
+    pub row: usize,
+    pub col: usize,
+    pub top: usize,
+    pub left: usize,
+    pub anchor: Option<(usize, usize)>,
+    pub sort: Option<(usize, bool)>,
+    pub filter: String,
+    pub detail: bool,
+    pub scroll: Option<usize>,
+    pub messages: bool,
+    pub partial: bool,
+}
+
+impl Grid {
+    pub fn new(cols: Vec<Column>, rows: Vec<Row>) -> Self {
+        Self {
+            visible: (0..rows.len()).collect(),
+            order: (0..cols.len()).collect(),
+            cols,
+            rows: rows.into_iter().map(Arc::new).collect(),
+            ..Self::default()
+        }
+    }
+    pub fn columns(&self) -> Vec<usize> {
+        let mut order = self.order.clone();
+        order.sort_by_key(|&c| !self.cols[c].pinned);
+        order
+    }
+    pub fn order(&self) -> Vec<usize> {
+        let mut order = self.columns();
+        order.retain(|&i| !self.cols[i].hidden);
+        order
+    }
+    pub fn inherit_columns(&mut self, old: &Self) {
+        self.order.clone_from(&old.order);
+        for (prev, new) in old.cols.iter().zip(&mut self.cols) {
+            new.width = prev.width;
+            new.pinned = prev.pinned;
+            new.hidden = prev.hidden;
+        }
+        self.left = old.left;
+        self.col = old.col;
+    }
+    fn layout_changed(&mut self) {
+        self.left = 0;
+        self.anchor = None;
+        self.scroll = None;
+    }
+    pub fn toggle_pin(&mut self, col: usize) {
+        self.cols[col].pinned ^= true;
+        self.layout_changed();
+    }
+    pub fn toggle_column(&mut self, col: usize) -> crate::storage::Result<()> {
+        if !self.cols[col].hidden {
+            let visible = self.order();
+            if visible.len() < 2 {
+                return Err("Keep at least one column visible.");
+            }
+            if self.col == col {
+                let i = visible.iter().position(|&c| c == col).unwrap();
+                self.col = visible
+                    .get(i + 1)
+                    .copied()
+                    .unwrap_or_else(|| visible[i - 1]);
+            }
+        }
+        self.cols[col].hidden ^= true;
+        self.layout_changed();
+        Ok(())
+    }
+    pub fn move_column(&mut self, col: usize, right: bool) -> crate::storage::Result<()> {
+        let i = self.order.iter().position(|&c| c == col).unwrap();
+        let same_group = |&c: &usize| self.cols[c].pinned == self.cols[col].pinned;
+        let other = if right {
+            self.order[i + 1..]
+                .iter()
+                .position(same_group)
+                .map(|j| i + 1 + j)
+        } else {
+            self.order[..i].iter().rposition(same_group)
+        };
+        let Some(j) = other else {
+            return Err("Already at the edge of this pin group.");
+        };
+        self.order.swap(i, j);
+        self.layout_changed();
+        Ok(())
+    }
+    pub fn reset_columns(&mut self) {
+        self.order = (0..self.cols.len()).collect();
+        for c in &mut self.cols {
+            c.hidden = false;
+        }
+        self.layout_changed();
+    }
+    pub fn select(&mut self, row: usize, col: usize, extend: bool) {
+        if extend {
+            self.anchor.get_or_insert((self.row, self.col));
+        } else {
+            self.anchor = None
+        }
+        self.row = row.min(self.visible.len().saturating_sub(1));
+        self.col = col;
+        self.scroll = None;
+    }
+    pub fn step(&mut self, dx: isize, dy: isize, extend: bool) {
+        let order = self.order();
+        let pos = order.iter().position(|&i| i == self.col).unwrap();
+        let next = pos.saturating_add_signed(dx).min(order.len() - 1);
+        self.select(self.row.saturating_add_signed(dy), order[next], extend);
+    }
+    pub fn selection(&self) -> (std::ops::RangeInclusive<usize>, Vec<usize>) {
+        let (r, c) = self.anchor.unwrap_or((self.row, self.col));
+        let order = self.order();
+        let pos = |col| order.iter().position(|&i| i == col).unwrap();
+        let (a, b) = (pos(c), pos(self.col));
+        (
+            r.min(self.row)..=r.max(self.row),
+            order[a.min(b)..=a.max(b)].to_vec(),
+        )
+    }
+    pub fn copy(&self) -> Option<String> {
+        let view = crate::export::View::selection(self)?;
+        let mut bytes = vec![];
+        view.clipboard(&mut bytes).ok()?;
+        String::from_utf8(bytes).ok()
+    }
+    pub fn sort_by(&mut self, col: usize) {
+        self.sort = Some((col, self.sort == Some((col, false))));
+        self.refresh();
+    }
+    pub fn refresh(&mut self) {
+        let id = self.visible.get(self.row).copied();
+        self.visible.clear();
+        self.extend_visible(0, id);
+        self.anchor = None;
+        self.scroll = None;
+    }
+    fn extend_visible(&mut self, start: usize, selected: Option<usize>) {
+        let needle = self.filter.to_lowercase();
+        self.visible.extend((start..self.rows.len()).filter(|&id| {
+            needle.is_empty()
+                || self.rows[id]
+                    .iter()
+                    .any(|v| v.label().to_lowercase().contains(&needle))
+        }));
+        if let Some((col, desc)) = self.sort {
+            self.visible.sort_by(|&a, &b| {
+                let cmp = self.rows[a][col].compare(&self.rows[b][col]);
+                if desc { cmp.reverse() } else { cmp }
+            });
+        }
+        self.row = selected
+            .and_then(|id| self.visible.iter().position(|&i| i == id))
+            .unwrap_or(0);
+    }
+    pub fn append(&mut self, rows: Vec<Row>) {
+        let start = self.rows.len();
+        self.rows.extend(rows.into_iter().map(Arc::new));
+        if self.sort.is_none() && self.filter.is_empty() {
+            self.visible.extend(start..self.rows.len())
+        } else {
+            let anchor = self
+                .anchor
+                .and_then(|(r, c)| self.visible.get(r).map(|&id| (id, c)));
+            self.extend_visible(start, self.visible.get(self.row).copied());
+            self.anchor = anchor
+                .and_then(|(id, c)| self.visible.iter().position(|&i| i == id).map(|r| (r, c)));
+        }
+    }
+    pub fn fit(&mut self, c: usize) {
+        let w = self
+            .rows
+            .iter()
+            .map(|r| r[c].label().width())
+            .max()
+            .unwrap_or(0);
+        self.cols[c].width = (w.max(self.cols[c].name.width() + 2) + 2).clamp(5, 42) as u16;
+    }
+    // Reserve room for the cursor even when the pinned columns exceed the viewport.
+    pub fn layout(&mut self, width: u16) -> (Vec<(usize, u16)>, usize) {
+        let order = self.order();
+        let count = order.iter().take_while(|&&i| self.cols[i].pinned).count();
+        let (pins, free) = order.split_at(count);
+        let mut out = vec![];
+        let mut remaining = width;
+        let size = |c: usize| self.cols[c].width + 1;
+        let reserve = size(self.col).min(width.saturating_sub(6).max(width / 2));
+        for &c in pins {
+            let w = if c == self.col {
+                size(c).min(remaining)
+            } else {
+                size(c)
+            };
+            let keep = if out.iter().any(|&(i, _)| i == self.col) || c == self.col {
+                0
+            } else {
+                reserve
+            };
+            if w <= remaining.saturating_sub(keep) && w >= 4 {
+                out.push((c, w - 1));
+                remaining -= w;
+            }
+        }
+        let hidden = count - out.len();
+        self.left = self.left.min(free.len().saturating_sub(1));
+        if let Some(pos) = free.iter().position(|&i| i == self.col) {
+            self.left = self.left.min(pos);
+            while self.left < pos
+                && free[self.left..=pos]
+                    .iter()
+                    .map(|&c| usize::from(size(c)))
+                    .sum::<usize>()
+                    > usize::from(remaining)
+            {
+                self.left += 1
+            }
+        }
+        for &c in &free[self.left..] {
+            if remaining < 5 {
+                break;
+            }
+            let w = size(c).min(remaining);
+            out.push((c, w - 1));
+            remaining -= w;
+        }
+        (out, hidden)
+    }
+}

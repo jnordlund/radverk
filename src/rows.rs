@@ -1,0 +1,272 @@
+//! Hold the exact destination and preview until the user approves a write.
+use crate::{
+    app::{App, Dialog},
+    cell::Applied,
+    query::ReviewBody,
+    workspace::{Job, poll, start},
+};
+use radverk::{
+    db::edit::{CsvPlan, Input, InputColumn, RowPlan, Table},
+    grid::Row,
+    storage::{Profile, Result},
+};
+use std::{sync::Arc, time::Instant};
+
+#[derive(Clone)]
+pub struct Target {
+    profile: Profile,
+    table: Arc<Table>,
+}
+
+impl Target {
+    fn capture(app: &App) -> Result<Self> {
+        let tab = app.tab();
+        Ok(Self {
+            profile: app.sources[tab.target].profile.clone(),
+            table: tab.write_table()?.clone(),
+        })
+    }
+
+    pub fn environment(&self) -> &str {
+        &self.profile.environment
+    }
+    pub fn label(&self) -> String {
+        let p = &self.profile;
+        format!(
+            "{} · {} · {}:{} / {} · {}",
+            p.environment,
+            p.name,
+            p.host,
+            p.port,
+            p.database,
+            self.table.name()
+        )
+    }
+}
+
+pub struct Form {
+    pub target: Target,
+    pub fields: Vec<InputColumn>,
+    pub index: usize,
+    pub error: &'static str,
+}
+
+impl Form {
+    pub fn select(&mut self, delta: isize) {
+        if !self.fields.is_empty() {
+            self.index =
+                (self.index as isize + delta).rem_euclid(self.fields.len() as isize) as usize;
+            self.error = "";
+        }
+    }
+
+    pub fn set(&mut self, value: Input) {
+        let Some(f) = self.fields.get_mut(self.index) else {
+            return;
+        };
+        if value == Input::Null && !f.nullable {
+            self.error = "This column does not allow NULL.";
+            return;
+        }
+        self.error = "";
+        f.value = value;
+    }
+
+    pub fn text(&mut self) -> Option<&mut String> {
+        let f = self.fields.get_mut(self.index)?;
+        self.error = "";
+        if !matches!(f.value, Input::Text(_)) {
+            f.value = Input::Text(String::new());
+        }
+        match &mut f.value {
+            Input::Text(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+pub struct CsvForm {
+    pub target: Target,
+    pub path: String,
+    pub error: String,
+    pub job: Option<Job<std::result::Result<Review, String>>>,
+}
+
+pub enum Change {
+    Insert(RowPlan),
+    Delete(RowPlan, Arc<Row>),
+    Import(CsvPlan),
+}
+
+pub struct Review {
+    target: Target,
+    pub change: Change,
+    pub body: ReviewBody,
+}
+
+impl Review {
+    fn new(target: Target, change: Change) -> Self {
+        let text = match &change {
+            Change::Insert(p) | Change::Delete(p, _) => p.review(),
+            Change::Import(p) => p.review(),
+        };
+        let body = ReviewBody::new(&target.label(), text);
+        Self {
+            target,
+            change,
+            body,
+        }
+    }
+}
+
+impl App {
+    pub fn import_csv(&mut self) {
+        let target = Target::capture(self).and_then(|target| {
+            target.table.input_columns()?;
+            Ok(target)
+        });
+        match target {
+            Err(e) => self.notice = e.into(),
+            Ok(target) => {
+                self.focus(4);
+                self.dialog = Some(Dialog::Csv(Box::new(CsvForm {
+                    target,
+                    path: String::new(),
+                    error: String::new(),
+                    job: None,
+                })));
+            }
+        }
+    }
+
+    pub fn prepare_csv(&mut self, mut form: Box<CsvForm>) {
+        if form.job.is_some() {
+            return;
+        }
+        let path = form.path.clone();
+        let target = form.target.clone();
+        form.error.clear();
+        form.job = Some(start(move || {
+            let result = target.table.prepare_csv(path.into());
+            Ok(result.map(|plan| Review::new(target, Change::Import(plan))))
+        }));
+        self.dialog = Some(Dialog::Csv(form));
+    }
+
+    pub fn insert_row(&mut self) {
+        let result = Target::capture(self).and_then(|target| {
+            let fields = target.table.input_columns()?;
+            Ok(Form {
+                target,
+                fields,
+                index: 0,
+                error: "",
+            })
+        });
+        match result {
+            Ok(form) => {
+                self.focus(4);
+                self.dialog = Some(Dialog::Insert(Box::new(form)));
+            }
+            Err(e) => self.notice = e.into(),
+        }
+    }
+
+    pub fn review_insert(&mut self, mut form: Box<Form>) {
+        match form.target.table.insert_row(&form.fields) {
+            Ok(plan) => {
+                self.dialog = Some(Dialog::RowWrite(Box::new(Review::new(
+                    form.target,
+                    Change::Insert(plan),
+                ))))
+            }
+            Err((index, e)) => {
+                form.error = e;
+                form.index = index;
+                self.dialog = Some(Dialog::Insert(form));
+            }
+        }
+    }
+
+    fn selected_row(&self) -> Result<&Arc<Row>> {
+        let g = &self.tab().grid;
+        if g.anchor.is_some() {
+            return Err("Select a single cell in the row to delete.");
+        }
+        g.visible
+            .get(g.row)
+            .map(|&i| &g.rows[i])
+            .ok_or("No selected row.")
+    }
+
+    pub fn delete_row(&mut self) {
+        let target = Target::capture(self);
+        let (target, row) = match target.and_then(|t| Ok((t, self.selected_row()?.clone()))) {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.notice = e.into();
+                return;
+            }
+        };
+        self.focus(4);
+        // A single row can be as large as the preview. Keep it off the event loop.
+        self.dialog = Some(Dialog::PreparingDelete(Some(start(move || {
+            let plan = target.table.delete_row(&row)?;
+            Ok(Review::new(target, Change::Delete(plan, row)))
+        }))));
+    }
+
+    pub fn poll_row_review(&mut self) {
+        if let Some(Dialog::Csv(form)) = &mut self.dialog
+            && let Some(result) = poll(&mut form.job)
+        {
+            self.dialog_scroll = 0;
+            match result {
+                Ok(Ok(review)) => self.dialog = Some(Dialog::RowWrite(Box::new(review))),
+                Ok(Err(e)) => form.error = e,
+                Err(e) => form.error = e.into(),
+            }
+        }
+        if let Some(Dialog::PreparingDelete(job)) = &mut self.dialog
+            && let Some(result) = poll(job)
+        {
+            self.dialog = match result {
+                Ok(review) => Some(Dialog::RowWrite(Box::new(review))),
+                Err(e) => {
+                    self.notice = e.into();
+                    None
+                }
+            }
+        }
+    }
+
+    pub fn write_row(&mut self, review: Review) {
+        let Review { target, change, .. } = review;
+        let tab = self.tab();
+        let source = &self.sources[tab.target];
+        if source.profile != target.profile
+            || !tab
+                .write_table()
+                .is_ok_and(|t| Arc::ptr_eq(t, &target.table))
+            || matches!(&change, Change::Delete(_,row) if !self.selected_row().is_ok_and(|now| Arc::ptr_eq(now, row)))
+        {
+            self.notice = "Target or row changed. Nothing sent.".into();
+            return;
+        }
+        let login = source.login;
+        let tab = self.active();
+        tab.start = Instant::now();
+        tab.ms = 0;
+        tab.status = match change {
+            Change::Insert(_) => "Inserting…",
+            Change::Delete(..) => "Deleting…",
+            Change::Import(_) => "Importing CSV…",
+        };
+        tab.cell.last_update = None;
+        tab.cell.pending = Some(start(move || match change {
+            Change::Insert(plan) => plan.save(&target.profile, login).map(|_| Applied::Inserted),
+            Change::Delete(plan, _) => plan.save(&target.profile, login).map(|_| Applied::Deleted),
+            Change::Import(plan) => plan.save(&target.profile, login).map(|_| Applied::Imported),
+        }));
+    }
+}

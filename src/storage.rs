@@ -1,0 +1,555 @@
+//! Only non-secret connection settings may be serialized.
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    net::IpAddr,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+pub type Result<T> = std::result::Result<T, &'static str>;
+pub type Secret = Zeroizing<String>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ProfileColor(pub u8, pub u8, pub u8);
+
+impl TryFrom<String> for ProfileColor {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self> {
+        let hex = value.strip_prefix('#').unwrap_or(&value);
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Use six hexadecimal digits such as A78BFA, or default.");
+        }
+        let [_, r, g, b] = u32::from_str_radix(hex, 16).unwrap().to_be_bytes();
+        Ok(Self(r, g, b))
+    }
+}
+
+impl From<ProfileColor> for String {
+    fn from(ProfileColor(r, g, b): ProfileColor) -> Self {
+        format!("#{r:02X}{g:02X}{b:02X}")
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub environment: String,
+    pub color: Option<ProfileColor>,
+    pub group: String,
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    #[serde(default)]
+    pub trust_server_certificate: bool,
+}
+
+impl Profile {
+    pub fn same_connection(&self, other: &Self) -> bool {
+        self.environment == other.environment
+            && self.host == other.host
+            && self.port == other.port
+            && self.database == other.database
+            && self.user == other.user
+            && self.trust_server_certificate == other.trust_server_certificate
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if Uuid::parse_str(&self.id).is_err()
+            || self.port == 0
+            || !matches!(
+                self.environment.as_str(),
+                "LOCAL" | "DEV" | "STAGE" | "PROD"
+            )
+            || self.name.starts_with('-')
+            || self.name == "profile"
+            || !self
+                .name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            || !self
+                .host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+            || self.group.chars().any(char::is_control)
+            || [&self.name, &self.host, &self.database, &self.user]
+                .iter()
+                .any(|s| s.trim().is_empty() || s.chars().any(char::is_control))
+        {
+            return Err("Invalid profile. Check name, environment, host, port, database and user.");
+        }
+        if self.trust_server_certificate
+            && !(matches!(self.environment.as_str(), "LOCAL" | "DEV")
+                && (self.host.eq_ignore_ascii_case("localhost")
+                    || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())))
+        {
+            return Err(
+                "TrustServerCertificate=True requires LOCAL or DEV and localhost or a loopback IP.",
+            );
+        }
+        Ok(())
+    }
+    // Changing the destination in a config file must never redirect a stored password.
+    pub fn account(&self) -> String {
+        format!("{}|{}|{}|{}", self.id, self.host, self.port, self.user)
+    }
+    pub fn password(&self) -> Result<Secret> {
+        self.validate()?;
+        vault::get(&self.account())
+    }
+    pub fn import(
+        name: String,
+        environment: String,
+        group: String,
+        input: &str,
+    ) -> Result<(Self, Secret)> {
+        let mut profile = Profile {
+            name,
+            environment,
+            color: None,
+            group,
+            id: Uuid::new_v4().to_string(),
+            host: String::new(),
+            port: 1433,
+            database: String::new(),
+            user: String::new(),
+            trust_server_certificate: false,
+        };
+        let mut password = Secret::default();
+        let mut trust = None;
+        for (key, value) in fields(input)? {
+            let dest = match key.as_str() {
+                "data source" | "server" | "address" | "addr" | "network address" => {
+                    let host = value
+                        .get(..4)
+                        .filter(|s| s.eq_ignore_ascii_case("tcp:"))
+                        .map_or(value.as_str(), |_| &value[4..]);
+                    let (host, port) = host.split_once(',').unwrap_or((host, "1433"));
+                    if !profile.host.is_empty() {
+                        return Err(INVALID);
+                    }
+                    profile.host = host.trim().into();
+                    profile.port = port.trim().parse().map_err(|_| INVALID)?;
+                    continue;
+                }
+                "initial catalog" | "database" => &mut profile.database,
+                "user id" | "uid" | "user" => &mut profile.user,
+                "password" | "pwd" => &mut *password,
+                "encrypt"
+                    if matches!(
+                        value.to_ascii_lowercase().as_str(),
+                        "true" | "yes" | "mandatory"
+                    ) =>
+                {
+                    continue;
+                }
+                "trustservercertificate" | "trust server certificate" => {
+                    if trust.is_some() {
+                        return Err(INVALID);
+                    }
+                    trust = Some(match value.to_ascii_lowercase().as_str() {
+                        "true" | "yes" => true,
+                        "false" | "no" => false,
+                        _ => return Err(INVALID),
+                    });
+                    continue;
+                }
+                "integrated security" | "persist security info"
+                    if matches!(value.to_ascii_lowercase().as_str(), "false" | "no") =>
+                {
+                    continue;
+                }
+                _ => {
+                    return Err(
+                        "Unsupported connection option. Use SQL login and keep TLS enabled.",
+                    );
+                }
+            };
+            if !dest.is_empty() || value.is_empty() {
+                return Err(INVALID);
+            }
+            dest.push_str(&value);
+        }
+        profile.trust_server_certificate = trust.unwrap_or(false);
+        profile.validate()?;
+        if password.is_empty() {
+            return Err("Missing SQL password.");
+        }
+        Ok((profile, password))
+    }
+}
+
+const INVALID: &str = "Invalid or ambiguous connection string.";
+
+// ADO.NET quotes escape by doubling. Keep Unicode and quoted whitespace intact.
+fn fields(mut input: &str) -> Result<Vec<(String, Secret)>> {
+    let mut out = vec![];
+    loop {
+        input = input.trim_start_matches(|c: char| c == ';' || c.is_whitespace());
+        if input.is_empty() {
+            return Ok(out);
+        }
+        let (key, rest) = input.split_once('=').ok_or(INVALID)?;
+        if key.contains(';') {
+            return Err(INVALID);
+        }
+        input = rest.trim_start();
+        let mut val = Secret::default();
+        if let Some(q @ ('\'' | '"')) = input.chars().next() {
+            input = &input[1..];
+            loop {
+                let (s, rest) = input.split_once(q).ok_or(INVALID)?;
+                val.push_str(s);
+                if let Some(next) = rest.strip_prefix(q) {
+                    val.push(q);
+                    input = next;
+                } else {
+                    input = rest.trim_start();
+                    if !input.is_empty() && !input.starts_with(';') {
+                        return Err(INVALID);
+                    }
+                    break;
+                }
+            }
+        } else {
+            let (s, rest) = input.split_once(';').unwrap_or((input, ""));
+            val.push_str(s.trim_end());
+            input = rest;
+        }
+        out.push((key.trim().to_ascii_lowercase(), val));
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profiles {
+    #[serde(default)]
+    pub profiles: Vec<Profile>,
+}
+impl Profiles {
+    pub fn path() -> Result<PathBuf> {
+        if let Some(dir) = std::env::var_os("RADVERK_CONFIG_DIR") {
+            let dir = PathBuf::from(dir);
+            if !dir.is_absolute() {
+                return Err("RADVERK_CONFIG_DIR must be an absolute path.");
+            }
+            return Ok(dir.join("config.toml"));
+        }
+        Ok(
+            PathBuf::from(std::env::var_os("HOME").ok_or("Missing home directory.")?)
+                .join(".config/radverk/config.toml"),
+        )
+    }
+    pub fn load() -> Result<Self> {
+        Self::read_from(&Self::path()?)
+    }
+    fn read_from(path: &Path) -> Result<Self> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(_) => return Err("Cannot read Radverk settings."),
+        };
+        let settings: Self = toml::from_str(&text).map_err(|_| "Invalid Radverk config.toml.")?;
+        for (i, p) in settings.profiles.iter().enumerate() {
+            p.validate()?;
+            if settings.profiles[..i]
+                .iter()
+                .any(|q| q.id == p.id || q.name == p.name)
+            {
+                return Err("Duplicate profile.");
+            }
+        }
+        Ok(settings)
+    }
+    pub fn find(&self, name: &str) -> Result<usize> {
+        self.profiles
+            .iter()
+            .position(|p| p.name == name)
+            .ok_or("Unknown profile. Use radverk profile list.")
+    }
+    // The caller holds the settings lock. Never replace a credential in place:
+    // a failed file write must leave the old profile usable.
+    pub fn put(
+        &mut self,
+        existing: Option<usize>,
+        next: Profile,
+        password: Option<&Secret>,
+    ) -> Result<Option<&'static str>> {
+        next.validate()?;
+        let old = existing.map(|i| &self.profiles[i]);
+        if self
+            .profiles
+            .iter()
+            .enumerate()
+            .any(|(i, p)| p.name == next.name && Some(i) != existing)
+        {
+            return Err("Profile name already in use.");
+        }
+        if let Some(secret) = password {
+            if secret.is_empty() || self.profiles.iter().any(|p| p.id == next.id) {
+                return Err("Expected a new credential.");
+            }
+            vault::set(&next.account(), secret)?;
+        } else if !old.is_some_and(|p| p.id == next.id && p.same_connection(&next)) {
+            return Err("Enter a password for a new or changed connection.");
+        }
+        let account = next.account();
+        let old = existing.map(|i| self.profiles.remove(i));
+        self.profiles.push(next);
+        if let Err(error) = self.save() {
+            self.profiles.pop();
+            if let (Some(i), Some(old)) = (existing, old) {
+                self.profiles.insert(i, old);
+            }
+            if password.is_some() {
+                vault::remove(&account)
+                    .map_err(|_| "Save failed. Could not clean up new Keychain item.")?;
+            }
+            return Err(error);
+        }
+        if let Some(old) = old
+            && password.is_some()
+            && vault::remove(&old.account()).is_err()
+        {
+            return Ok(Some(
+                "Profile updated but the previous Keychain item could not be removed.",
+            ));
+        }
+        Ok(None)
+    }
+
+    pub fn remove(&mut self, index: usize) -> Result<()> {
+        let p = self.profiles.remove(index);
+        if let Err(error) = self.save() {
+            self.profiles.insert(index, p);
+            return Err(error);
+        }
+        if let Err(error) = vault::remove(&p.account()) {
+            self.profiles.insert(index, p);
+            self.save()
+                .map_err(|_| "Could not remove the Keychain item or restore settings.")?;
+            return Err(error);
+        }
+        Ok(())
+    }
+    pub fn save(&self) -> Result<()> {
+        self.write_to(&Self::path()?)
+    }
+    fn write_to(&self, path: &Path) -> Result<()> {
+        let dir = path.parent().unwrap();
+        let text = toml::to_string(self).map_err(|_| "Cannot encode settings.")?;
+        let err = "Cannot save Radverk settings.";
+        let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| err)?;
+        file.write_all(text.as_bytes()).map_err(|_| err)?;
+        file.persist(path).map_err(|_| err)?;
+        Ok(())
+    }
+    pub fn lock() -> Result<fs::File> {
+        let path = Self::path()?;
+        let err = "Settings locked or unavailable.";
+        fs::create_dir_all(path.parent().unwrap()).map_err(|_| err)?;
+        let file = fs::File::options()
+            .create(true)
+            .append(true)
+            .open(path.with_extension("lock"))
+            .map_err(|_| err)?;
+        file.try_lock().map_err(|_| err)?;
+        Ok(file)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub mod vault {
+    use super::*;
+    use security_framework::passwords::*;
+    const SERVICE: &str = "radverk.sql-login";
+    const ERROR: &str = "Keychain access denied or password unavailable.";
+    pub fn set(account: &str, secret: &Secret) -> Result<()> {
+        set_generic_password(SERVICE, account, secret.as_bytes()).map_err(|_| ERROR)
+    }
+    pub fn get(account: &str) -> Result<Secret> {
+        let bytes = get_generic_password(SERVICE, account).map_err(|_| ERROR)?;
+        String::from_utf8(bytes).map(Secret::new).map_err(|_| ERROR)
+    }
+    pub fn remove(account: &str) -> Result<()> {
+        match delete_generic_password(SERVICE, account) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == -25300 => Ok(()),
+            Err(_) => Err(ERROR),
+        }
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub mod vault {
+    use super::*;
+    const ERROR: &str = "Radverk requires macOS Keychain.";
+    pub fn get(_: &str) -> Result<Secret> {
+        Err(ERROR)
+    }
+    pub fn set(_: &str, _: &Secret) -> Result<()> {
+        Err(ERROR)
+    }
+    pub fn remove(_: &str) -> Result<()> {
+        Err(ERROR)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn imported(input: &str) -> Result<(Profile, Secret)> {
+        Profile::import("fixture".into(), "DEV".into(), "Test".into(), input)
+    }
+
+    #[test]
+    fn local_trust_is_explicit_and_survives_reload() {
+        let token = Uuid::new_v4().to_string();
+        let base = format!(
+            "Data Source=localhost,1433;Initial Catalog=Sample;User ID=demo;Password={token}"
+        );
+        let (plain, _) = imported(&base).unwrap();
+        assert!(!plain.trust_server_certificate);
+        let old = toml::to_string(&plain)
+            .unwrap()
+            .replace("trust_server_certificate = false", "");
+        assert!(
+            !toml::from_str::<Profile>(&old)
+                .unwrap()
+                .trust_server_certificate
+        );
+        let (p, _) = imported(&format!("{base};TrustServerCertificate=True")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        Profiles { profiles: vec![p] }.write_to(&path).unwrap();
+        assert!(Profiles::read_from(&path).unwrap().profiles[0].trust_server_certificate);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains(&token));
+        fs::write(&path, text.replace("localhost", "server.invalid")).unwrap();
+        assert!(Profiles::read_from(&path).is_err());
+        for opt in [
+            "TrustServerCertificate=False",
+            "Trust Server Certificate=no",
+        ] {
+            assert!(
+                !imported(&format!("{base};{opt}"))
+                    .unwrap()
+                    .0
+                    .trust_server_certificate
+            );
+        }
+        for opt in [
+            "TrustServerCertificate=maybe",
+            "TrustServerCertificate=True;Encrypt=False",
+            "Trust Server Certificate=no;TrustServerCertificate=true",
+        ] {
+            assert!(imported(&format!("{base};{opt}")).is_err());
+        }
+    }
+
+    #[test]
+    fn trust_checks_both_host_and_environment() {
+        let token = Uuid::new_v4().to_string();
+        let local = |host: &str| {
+            imported(&format!(
+                "Trust Server Certificate=yEs;Server=tcp:{host},1433;Database=Sample;UID=demo;Pwd={token}"
+            ))
+        };
+        for host in ["LOCALHOST", "127.0.0.1", "127.0.0.2", "::1"] {
+            let (mut p, _) = local(host).unwrap();
+            assert!(p.trust_server_certificate);
+            p.environment = "LOCAL".into();
+            assert!(p.validate().is_ok());
+            for env in ["PROD", "STAGE"] {
+                p.environment = env.into();
+                assert!(p.validate().is_err());
+            }
+        }
+        for host in [
+            "localhost.invalid",
+            "127.0.0.1.invalid",
+            "192.168.0.1",
+            "0.0.0.0",
+            "host.docker.internal",
+            "::",
+            "2001:db8::1",
+            "::ffff:192.0.2.1",
+        ] {
+            assert!(local(host).is_err());
+        }
+    }
+
+    #[test]
+    fn config_round_trip_without_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let token = Uuid::new_v4().to_string();
+        let (p, _) = imported(&format!(
+            "Server=sample.invalid;Database=Å;UID=demo;Pwd={token}"
+        ))
+        .unwrap();
+        let account = p.account();
+        let mut settings = Profiles::read_from(&path).unwrap();
+        settings.profiles.push(p);
+        settings.write_to(&path).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains(&token));
+        let stored = Profiles::read_from(&path).unwrap();
+        assert_eq!(
+            stored.profiles[stored.find("fixture").unwrap()].account(),
+            account
+        );
+        settings.profiles.clear();
+        settings.write_to(&path).unwrap();
+        assert!(Profiles::read_from(&path).unwrap().profiles.is_empty());
+    }
+
+    #[test]
+    fn unicode_import_separates_credentials() {
+        let token = Uuid::new_v4().to_string();
+        let value = Secret::new(format!("Å;'{token}"));
+        let conn = format!(
+            "Server=tcp:sample.invalid,1500;Initial Catalog=Å;UID=demo;Pwd='Å;''{token}';Encrypt=True;TrustServerCertificate=False"
+        );
+        let (mut p, password) = imported(&conn).unwrap();
+        assert!(*password == *value);
+        assert_eq!(p.port, 1500);
+        assert_eq!(p.database, "Å");
+        let text = toml::to_string(&p).unwrap();
+        assert!(!text.contains(&token));
+        assert!(!text.contains("password"));
+        assert!(toml::from_str::<Profile>(&format!("{text}\npassword='x'")).is_err());
+        let key = p.account();
+        p.host = "another.invalid".into();
+        assert_ne!(p.account(), key);
+        for extra in [
+            ";Encrypt=False",
+            ";TrustServerCertificate=True",
+            ";Uid=other",
+            ";Server=other",
+            ";Pwd='bad",
+        ] {
+            let error = imported(&format!("{conn}{extra}")).err().unwrap();
+            assert!(!error.contains(&token));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "creates and removes one synthetic Keychain item"]
+    fn keychain_round_trip() {
+        let id = Uuid::new_v4().to_string();
+        let account = format!("{id}|fixture.invalid|1433|probe");
+        let value = Secret::new(Uuid::new_v4().to_string());
+        vault::set(&account, &value).unwrap();
+        let read = vault::get(&account);
+        vault::remove(&account).unwrap();
+        assert!(read.is_ok_and(|s| *s == *value));
+        assert!(vault::get(&account).is_err());
+    }
+}

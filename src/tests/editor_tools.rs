@@ -1,0 +1,171 @@
+use super::*;
+use crate::editor::commands::Command as Cmd;
+
+fn with_text(sql: &str) -> App {
+    let mut app = query_fixture("PROD");
+    app.active().editor = crate::editor::Editor::new(sql);
+    app.act(Editor);
+    app
+}
+
+#[test]
+fn editor_find_wraps_preserves_unicode_and_replaces_in_one_undo() {
+    let original = "SELECT N'Åäö1', N'åäö1';\nSELECT N'Åäö1';";
+    let mut app = with_text(original);
+    for (w, h) in [(80, 24), (120, 34), (160, 46)] {
+        paint(&mut app, w, h);
+        click(&mut app, EditorCommand(Cmd::Menu));
+        assert!(paint(&mut app, w, h).contains("Toggle line comments"));
+        click(&mut app, EditorCommand(Cmd::Find));
+        app.input(Event::Paste("Åäö".into()));
+        key(&mut app, Char('1'));
+        key(&mut app, Enter);
+        assert!(paint(&mut app, w, h).contains("Match 1 of 2"));
+        assert_eq!(app.tab().editor.selected().as_deref(), Some("Åäö1"));
+        click(&mut app, EditorCommand(Cmd::Previous));
+        assert_eq!(app.tab().editor.selection_start(), Some((2, 10)));
+        key(&mut app, F(5));
+        assert!(matches!(app.dialog, Some(Dialog::Tools(_))));
+        key(&mut app, Tab);
+        app.input(Event::Paste("東京".into()));
+        click(&mut app, EditorCommand(Cmd::Replace));
+        assert!(app.tab().editor.text().ends_with("N'東京';"));
+        ctrl(&mut app, 't');
+        assert_eq!(app.tab().editor.text(), original.replace("Åäö1", "東京"));
+        key(&mut app, Enter);
+        assert!(paint(&mut app, w, h).contains("No matches"));
+        key(&mut app, Esc);
+        ctrl(&mut app, 'z');
+        ctrl(&mut app, 'z');
+        assert_eq!(app.tab().editor.text(), original);
+        assert!(app.editing && !app.busy());
+    }
+    ctrl(&mut app, 'f');
+    app.input(Event::Paste("Åäö1".into()));
+    ctrl(&mut app, 't');
+    assert_eq!(app.tab().editor.text(), original.replace("Åäö1", ""));
+    key(&mut app, Esc);
+    ctrl(&mut app, 'z');
+    assert_eq!(app.tab().editor.text(), original);
+    ctrl(&mut app, 'y');
+    assert_eq!(app.tab().editor.text(), original.replace("Åäö1", ""));
+}
+
+#[test]
+fn editor_blocks_exclude_next_line_and_follow_move_and_duplicate() {
+    let mut app = with_text("head\n  å\n\tB\nend");
+    let e = &mut app.active().editor;
+    e.click(0, 3, false);
+    e.click(1, 1, true);
+    ctrl(&mut app, 'k');
+    assert_eq!(app.tab().editor.text(), "head\n  -- å\n\t-- B\nend");
+    ctrl(&mut app, 'k');
+    assert_eq!(app.tab().editor.selected().as_deref(), Some("  å\n\tB"));
+    app.input(Event::Key(KeyEvent::new(Up, Mods::ALT)));
+    assert_eq!(app.tab().editor.text(), "  å\n\tB\nhead\nend");
+    app.input(Event::Key(KeyEvent::new(Up, Mods::ALT)));
+    ctrl(&mut app, 'd');
+    assert_eq!(app.tab().editor.selection_start(), Some((3, 1)));
+    app.input(Event::Key(KeyEvent::new(Down, Mods::ALT)));
+    assert_eq!(app.tab().editor.text(), "  å\n\tB\nhead\n  å\n\tB\nend");
+    ctrl(&mut app, 'z');
+    ctrl(&mut app, 'z');
+    ctrl(&mut app, 'z');
+    assert!(!app.tab().editor.dirty());
+}
+
+#[test]
+fn editor_line_navigation_and_indent_do_not_change_paste_or_target() {
+    let mut app = with_text("a\n\t  SELECT å\n");
+    ctrl(&mut app, 'l');
+    key(&mut app, Char('4'));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("Enter a line from 1 to 3"));
+    ctrl(&mut app, 'u');
+    key(&mut app, Char('2'));
+    click(&mut app, EditorCommand(Cmd::Go));
+    key(&mut app, End);
+    key(&mut app, Enter);
+    app.input(Event::Paste("x\r\ny".into()));
+    assert_eq!(app.tab().editor.text(), "a\n\t  SELECT å\n\t  x\ny\n");
+    key(&mut app, F(5));
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    assert!(!app.busy());
+}
+
+#[test]
+fn editor_click_and_f4_follow_wrapped_error_messages_unless_changed() {
+    let mut app = with_text("one\ntwo\nthree");
+    let tab = app.active();
+    tab.query.mode = radverk::db::execution::Mode::Profile;
+    tab.grid.messages = true;
+    tab.query.messages = format!("{}\n", "prefix ".repeat(20));
+    for n in [2, 3] {
+        tab.query.errors.push((tab.query.messages.len(), n));
+        tab.query
+            .messages
+            .push_str(&format!("Batch {n} · line {n} · SQL 51001 · error\n"));
+    }
+    for w in [80, 120] {
+        let screen = paint(&mut app, w, 24);
+        for n in [2, 3] {
+            let r = find(&app, EditorCommand(Cmd::Error(n)));
+            let row = screen
+                .chars()
+                .skip(usize::from(w * r.y))
+                .take(w as usize)
+                .collect::<String>();
+            if n == 3 {
+                assert!(row.contains("Batch 3"), "{row}");
+            }
+        }
+        click(&mut app, EditorCommand(Cmd::Error(3)));
+        assert_eq!(app.tab().editor.range(), 8..8);
+        key(&mut app, F(4));
+        assert_eq!(app.tab().editor.range(), 4..4);
+    }
+    key(&mut app, Char('x'));
+    assert!(paint(&mut app, 80, 24).contains("SQL changed since execution"));
+    key(&mut app, F(4));
+    assert_eq!(app.tab().editor.range(), 5..5);
+}
+
+#[test]
+fn editor_tools_menu_works_without_alt_and_handles_empty_lines() {
+    let mut app = with_text("");
+    key(&mut app, F(2));
+    key(&mut app, Up);
+    key(&mut app, Enter);
+    assert!(app.dialog.is_none());
+    ctrl(&mut app, 'd');
+    assert_eq!(app.tab().editor.text(), "\n");
+    key(&mut app, Char('7'));
+    key(&mut app, F(2));
+    key(&mut app, Up);
+    key(&mut app, Up);
+    key(&mut app, Enter);
+    assert_eq!(app.tab().editor.text(), "7\n");
+    ctrl(&mut app, 'k');
+    assert_eq!(app.tab().editor.text(), "-- 7\n");
+    ctrl(&mut app, 'k');
+    assert_eq!(app.tab().editor.range(), 1..1);
+}
+
+#[test]
+fn editor_go_to_four_digit_line_scrolls_and_shows_matching_parenthesis() {
+    let mut app = with_text(&("\n".repeat(1000) + "(Å)"));
+    ctrl(&mut app, 'l');
+    app.input(Event::Paste("1001".into()));
+    key(&mut app, Enter);
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| ui::draw(f, &mut app)).unwrap();
+    let buffer = term.backend().buffer();
+    let cells = buffer.content();
+    let text: String = cells.iter().map(|c| c.symbol()).collect();
+    assert!(text.contains("1001 │(Å)"), "{text}");
+    assert!(
+        cells
+            .iter()
+            .any(|c| c.symbol() == ")" && c.bg == ratatui::style::Color::Rgb(243, 216, 113))
+    );
+}

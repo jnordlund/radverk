@@ -1,0 +1,394 @@
+//! Searchable shortcut reference. Only the original menu actions are executable.
+use crate::app::{Action, App};
+use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Category {
+    General,
+    Connections,
+    Objects,
+    Databases,
+    Editor,
+    Results,
+    Rows,
+    Files,
+    Activity,
+}
+
+use Category::*;
+
+impl Category {
+    pub fn label(self) -> &'static str {
+        match self {
+            General => "General",
+            Connections => "Connections",
+            Objects => "Objects",
+            Databases => "Databases",
+            Editor => "SQL Editor",
+            Results => "Results",
+            Rows => "Row editing",
+            Files => "Files",
+            Activity => "Activity",
+        }
+    }
+}
+
+pub struct Shortcut {
+    pub category: Category,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub button: Option<(&'static str, Action)>,
+    live: Option<bool>,
+}
+
+const fn entry(category: Category, key: &'static str, label: &'static str) -> Shortcut {
+    Shortcut {
+        category,
+        key,
+        label,
+        button: None,
+        live: None,
+    }
+}
+
+impl Shortcut {
+    const fn sql(mut self) -> Self {
+        self.live = Some(true);
+        self
+    }
+    const fn demo(mut self) -> Self {
+        self.live = Some(false);
+        self
+    }
+    const fn button(mut self, text: &'static str, action: Action) -> Self {
+        self.button = Some((text, action));
+        self
+    }
+}
+
+static SHORTCUTS: &[Shortcut] = &[
+    entry(General, "1–5", "Focus a panel in navigation mode"),
+    entry(General, "Ctrl+P", "Open command palette"),
+    entry(General, "z", "Maximize panel or restore split view"),
+    entry(General, "F1", "Adjust or reset panel layout"),
+    entry(General, "Tab", "Focus next panel"),
+    entry(General, "Shift+Tab", "Focus previous panel"),
+    entry(General, "Esc", "Leave text input or close a dialog"),
+    entry(General, "n", "New query tab"),
+    entry(General, "↑ ↓", "Select a tab in Queries"),
+    entry(General, "Enter", "Switch to selected query"),
+    entry(General, "Ctrl+W", "Close current tab"),
+    entry(General, "h", "Query history").button("History", Action::History),
+    entry(General, "?", "Keyboard shortcuts"),
+    entry(General, "q", "Quit Radverk").button("Quit", Action::Quit),
+    entry(Connections, "1", "Focus Connections in navigation mode"),
+    entry(Connections, "↑ ↓", "Select a connection"),
+    entry(Connections, "p", "Manage connection profiles").button("Profiles", Action::Profiles),
+    entry(Connections, "Enter", "Connect and show objects").sql(),
+    entry(Connections, "Enter", "Focus demo objects").demo(),
+    entry(Connections, "d", "Show databases").sql(),
+    entry(Connections, "r", "Refresh objects").sql(),
+    entry(Connections, "Esc", "Return to results"),
+    entry(Objects, "2", "Focus Objects in navigation mode"),
+    entry(Objects, "↑ ↓", "Select an object"),
+    entry(Objects, "Enter", "Expand or collapse"),
+    entry(Objects, "v", "Preview up to 100 rows in a new tab"),
+    entry(Objects, "/", "Find an object").sql(),
+    entry(Objects, "d", "Show databases").sql(),
+    entry(Objects, "r", "Refresh objects").sql(),
+    entry(Objects, "PgDn", "Show more columns").sql(),
+    entry(Objects, "k", "Show keys").sql(),
+    entry(Objects, "F3", "Open favorites").sql(),
+    entry(Objects, "i", "Show indexes").sql(),
+    entry(Objects, "t", "Show triggers").sql(),
+    entry(Objects, "Type", "Filter open metadata details").sql(),
+    entry(Objects, "s", "Script as…").sql(),
+    entry(
+        Objects,
+        "c / a / d / e",
+        "Script as · Create, alter, drop, exec",
+    )
+    .sql(),
+    entry(Databases, "Enter", "Select database").sql(),
+    entry(Databases, "/", "Find a database").sql(),
+    entry(Databases, "d", "Return to objects").sql(),
+    entry(Databases, "c", "Create database").sql(),
+    entry(Databases, "F2", "Rename database").sql(),
+    entry(Databases, "Del", "Drop database").sql(),
+    entry(Databases, "i", "Import BACPAC").sql(),
+    entry(Databases, "x", "Export BACPAC").sql(),
+    entry(Databases, "b", "Database backup (.bak)").sql(),
+    entry(Databases, "o", "Restore database (.bak)").sql(),
+    entry(Databases, "s", "Export DACPAC").sql(),
+    entry(Databases, "m", "Compare schema").sql(),
+    entry(Databases, "p", "Live Profiler").sql(),
+    entry(Databases, "F3", "Drop dialog · Toggle disconnect").sql(),
+    entry(Databases, "F4", "Drop dialog · Toggle history cleanup").sql(),
+    entry(Databases, "s", "Drop dialog · Preview SQL").sql(),
+    entry(Databases, "Space", "Drop dialog · Toggle checkbox").sql(),
+    entry(Databases, "r", "Database in use · Review options").sql(),
+    entry(Databases, "Tab", "Switch fields or options").sql(),
+    entry(Databases, "y", "Confirm reviewed operation").sql(),
+    entry(Editor, "4", "Focus SQL editor in navigation mode"),
+    entry(Editor, "Enter", "Start editing SQL"),
+    entry(Editor, "Esc", "Dismiss suggestions or navigate"),
+    entry(Editor, "F5", "Run selection or entire script").sql(),
+    entry(Editor, "F5", "Simulate execution").demo(),
+    entry(Editor, "F6", "Cancel query"),
+    entry(Editor, "F7", "Format selection or entire script"),
+    entry(Editor, "F8", "Run current statement"),
+    entry(Editor, "F9", "Show estimated execution plan").sql(),
+    entry(Editor, "F10", "Run with actual plan and statistics").sql(),
+    entry(Editor, "F11", "Run large result for export").sql(),
+    entry(Editor, "F12", "Transactions · Begin, Commit, Rollback").sql(),
+    entry(Editor, "Ctrl+Space", "Suggest SQL, columns and snippets"),
+    entry(Editor, "Tab", "Accept suggestion or indent"),
+    entry(Editor, "Shift+Arrows", "Select text"),
+    entry(Editor, "Ctrl+A", "Select all SQL"),
+    entry(Editor, "Ctrl+C", "Copy selection"),
+    entry(Editor, "Ctrl+Z", "Undo"),
+    entry(Editor, "Ctrl+Y", "Redo"),
+    entry(Editor, "F2", "Editor tools"),
+    entry(Editor, "Ctrl+F", "Find and replace"),
+    entry(Editor, "Ctrl+L", "Go to line"),
+    entry(Editor, "Ctrl+K", "Toggle line comments"),
+    entry(Editor, "Ctrl+D", "Duplicate lines"),
+    entry(Editor, "Alt+↑ / ↓", "Move lines up or down"),
+    entry(Editor, "F4", "Go to first SQL error in Messages").sql(),
+    entry(Editor, "JOIN + Space", "Suggest joins from foreign keys"),
+    entry(Editor, "↑ / ↓", "Browse suggestions or use wheel"),
+    entry(Editor, "Ctrl+Space", "Snippets · sel, top100, cnt, cte"),
+    entry(Editor, "F3", "Open SQL library"),
+    entry(Results, "5", "Focus Results in navigation mode"),
+    entry(Results, "Arrows", "Move between cells"),
+    entry(Results, "Shift+Arrows", "Select a range"),
+    entry(Results, "PgUp / PgDn", "Move one page"),
+    entry(Results, "Home / End", "First or last row"),
+    entry(Results, "y", "Copy cell or selection"),
+    entry(Results, "x", "Export CSV, JSON or Excel").button("Export", Action::Export),
+    entry(Results, "v", "Columns · hide, show or move"),
+    entry(Results, "Space", "Columns · Toggle visibility"),
+    entry(Results, "← / →", "Columns · Move within pin group"),
+    entry(Results, "r", "Columns · Reset order and visibility"),
+    entry(Results, "=", "Sum selected numeric values"),
+    entry(Results, "d", "Compare data across results"),
+    entry(Results, "s", "Sort loaded rows"),
+    entry(Results, "p", "Pin or unpin column"),
+    entry(Results, "/", "Filter loaded rows"),
+    entry(Results, "- / +", "Change column width"),
+    entry(Results, "a", "Fit column to contents"),
+    entry(Results, "Enter", "Toggle row detail"),
+    entry(Results, "Esc", "Close detail or clear filter"),
+    entry(Results, "m", "Toggle messages"),
+    entry(Results, "[ / ]", "Previous or next result set").sql(),
+    entry(Results, "[ / ]", "Preview · Previous or next page").sql(),
+    entry(Results, "l", "Preview · Open related rows").sql(),
+    entry(Results, "b", "Related · Back to source tab").sql(),
+    entry(Results, "f", "Preview · Filter on server").sql(),
+    entry(Results, "o", "Preview · Sort on server").sql(),
+    entry(Results, "Tab", "Server · Operator or direction").sql(),
+    entry(Results, "↑ / ↓", "Server · Select rule").sql(),
+    entry(Results, "Ctrl+N", "Server · Add another filter").sql(),
+    entry(Results, "Ctrl+R", "Server · Remove selected rule").sql(),
+    entry(Results, "Ctrl+X", "Server · Clear filters or sorts").sql(),
+    entry(Results, "r", "Preview · Reload page").sql(),
+    entry(Results, "Alt+↑ / ↓", "Scroll row detail"),
+    entry(Results, "Alt+PgUp/PgDn", "Page through row detail"),
+    entry(Results, "Alt+Home/End", "Start or end of row detail"),
+    entry(Results, "e", "Show demo editing status").demo(),
+    entry(Rows, "e", "Edit cell").sql(),
+    entry(Rows, "i", "Insert row").sql(),
+    entry(Rows, "Del", "Delete row").sql(),
+    entry(Rows, "c", "Import CSV rows").sql(),
+    entry(Rows, "Tab", "Insert · Next field").sql(),
+    entry(Rows, "Shift+Tab", "Insert · Previous field").sql(),
+    entry(Rows, "Ctrl+D", "Insert · Use default").sql(),
+    entry(Rows, "Ctrl+N", "Toggle SQL NULL").sql(),
+    entry(Rows, "Ctrl+U", "Clear value").sql(),
+    entry(Rows, "Enter", "Review changes").sql(),
+    entry(Rows, "y", "Confirm reviewed change").sql(),
+    entry(Files, "Ctrl+O", "Open SQL file").button("Open", Action::Open),
+    entry(Files, "Ctrl+S", "Save SQL file").button("Save", Action::Save),
+    entry(Files, "Ctrl+G", "Save SQL as a new file").button("Save as", Action::SaveAs),
+    entry(Files, "Ctrl+U", "Clear file path"),
+    entry(Files, "F3", "Open SQL library").button("Library", Action::Library),
+    entry(Files, "Tab", "Library · Change section"),
+    entry(Files, "Ctrl+N", "Library · Add favorite or save copy"),
+    entry(Files, "Ctrl+R", "Library · Remove favorite"),
+    entry(Files, "Ctrl+O", "Library · Edit snippet as a file"),
+    entry(Activity, "↑ ↓", "Scroll activity log").sql(),
+    entry(Activity, "PgUp / PgDn", "Scroll one page").sql(),
+    entry(Activity, "Home", "Oldest retained event").sql(),
+    entry(Activity, "End", "Follow latest events").sql(),
+    entry(Activity, "Tab", "Schema Compare · Activity or report").sql(),
+    entry(Activity, "F6", "Request cancellation when available").sql(),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Command {
+    Choose(Category),
+    Move(isize),
+    Scroll(isize),
+    SwitchPane,
+    Search,
+    ClearSearch,
+    Back,
+}
+
+pub struct Panel {
+    pub live: bool,
+    pub category: Category,
+    pub query: Option<String>,
+    pub list_focus: bool,
+    pub top: usize,
+    pub page: usize,
+}
+
+impl Panel {
+    pub fn new(app: &App) -> Self {
+        let category = match app.focus {
+            0 => Connections,
+            1 if app.databases.is_some() => Databases,
+            1 => Objects,
+            3 => Editor,
+            4 => Results,
+            _ => General,
+        };
+        Self {
+            category,
+            live: app.live(),
+            query: None,
+            list_focus: false,
+            top: 0,
+            page: 1,
+        }
+    }
+
+    pub fn categories(&self) -> impl Iterator<Item = Category> + '_ {
+        [
+            General,
+            Connections,
+            Objects,
+            Databases,
+            Editor,
+            Results,
+            Rows,
+            Files,
+            Activity,
+        ]
+        .into_iter()
+        .filter(|c| self.live || !matches!(c, Databases | Rows | Activity))
+    }
+
+    pub fn entries(&self) -> Vec<&'static Shortcut> {
+        let search = self.query.as_ref().map(|q| q.trim().to_ascii_lowercase());
+        let mut entries: Vec<_> = SHORTCUTS
+            .iter()
+            .filter(|s| s.live.is_none_or(|live| live == self.live))
+            .filter(|s| match &search {
+                None => s.category == self.category,
+                Some(q) => {
+                    let text = format!("{} {} {}", s.category.label(), s.key, s.label)
+                        .to_ascii_lowercase();
+                    q.split_whitespace().all(|word| text.contains(word))
+                }
+            })
+            .collect();
+        if let Some(q) = search {
+            // A single key such as "m" should not match every word containing it.
+            if q.len() == 1 && entries.iter().any(|s| s.key.eq_ignore_ascii_case(&q)) {
+                entries.retain(|s| s.key.eq_ignore_ascii_case(&q));
+            } else {
+                entries.sort_by_key(|s| !s.key.eq_ignore_ascii_case(&q));
+            }
+        }
+        entries
+    }
+
+    pub fn apply(&mut self, command: Command) {
+        use Command::*;
+        match command {
+            Choose(category) => {
+                self.category = category;
+                self.query = None;
+                self.list_focus = false;
+            }
+            Move(delta) => {
+                let current = self.categories().position(|c| c == self.category).unwrap();
+                let next = self.categories().nth(current.saturating_add_signed(delta));
+                self.category = next.unwrap_or(self.category);
+                self.list_focus = false;
+            }
+            Scroll(delta) => {
+                self.top = self.top.saturating_add_signed(delta);
+                self.list_focus = true;
+                return;
+            }
+            SwitchPane => {
+                self.list_focus = !self.list_focus;
+                return;
+            }
+            ClearSearch => {
+                self.query = Some(String::new());
+            }
+            Search => {
+                self.query.get_or_insert_default();
+            }
+            Back => {
+                self.query = None;
+                self.list_focus = false;
+            }
+        }
+        self.top = 0;
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if let Some(q) = &mut self.query {
+            q.extend(
+                text.chars()
+                    .filter(|c| !c.is_control())
+                    .take(256usize.saturating_sub(q.chars().count())),
+            );
+            self.top = 0;
+        }
+    }
+
+    pub fn key(&mut self, key: KeyEvent) -> Option<Action> {
+        use Command::*;
+        let ctrl = key.modifiers.contains(Mods::CONTROL);
+        let searching = self.query.is_some();
+        let command = match key.code {
+            Esc | Enter if searching => Back,
+            Char('u') if ctrl && searching => ClearSearch,
+            Esc | Enter => return Some(Action::Dismiss),
+            Up | Down => {
+                let delta = if key.code == Up { -1 } else { 1 };
+                if searching || self.list_focus {
+                    Scroll(delta)
+                } else {
+                    Move(delta)
+                }
+            }
+            PageUp => Scroll(-(self.page as isize)),
+            PageDown => Scroll(self.page as isize),
+            Home => Scroll(isize::MIN),
+            End => Scroll(isize::MAX),
+            _ if let Some(q) = &mut self.query => {
+                match key.code {
+                    Backspace => {
+                        q.pop();
+                    }
+                    Char(c) if !ctrl && !c.is_control() && q.chars().count() < 256 => q.push(c),
+                    _ => return None,
+                }
+                self.top = 0;
+                return None;
+            }
+            Tab | BackTab => SwitchPane,
+            Char('/') => Search,
+            Char('q') if key.modifiers.is_empty() => return Some(Action::Quit),
+            _ => return None,
+        };
+        Some(Action::Shortcuts(command))
+    }
+}

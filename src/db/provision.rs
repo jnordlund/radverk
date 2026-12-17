@@ -1,0 +1,723 @@
+//! Database administration is isolated from editor sessions and their transactions.
+pub mod backup;
+pub mod progress;
+use super::{CHANGE_KEY, Database, Login, quote, server_host, with_connection};
+use crate::storage::{Profile, Result};
+use progress::Progress;
+use serde::Serialize;
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
+
+const EXISTS: &str = "Database already exists. Choose a new name.";
+const DENIED: &str = "CREATE DATABASE permission denied.";
+const UNKNOWN: &str = "Outcome unknown. Check the server before retrying.";
+const CANCELLED: &str = "Import cancelled. Check for a partially created database.";
+const EXPORT_CANCELLED: &str = "Export cancelled. No BACPAC saved.";
+const FILE_EXISTS: &str = "File already exists. Choose a new file name.";
+const HELPER: &str = "Cannot start the BACPAC helper. See README for .NET 10 setup.";
+
+fn validate_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.trim() != name
+        || name.encode_utf16().count() > 128
+        || name.chars().any(char::is_control)
+    {
+        return Err("Use 1–128 characters without surrounding whitespace.");
+    }
+    Ok(())
+}
+
+pub fn create_sql(name: &str) -> Result<String> {
+    validate_name(name)?;
+    Ok(format!("CREATE DATABASE {};", quote(name)))
+}
+
+pub const BUSY: &str = "Database in use. Close its sessions or review options.";
+const CHECK_ACCESS: &str = "Drop failed. Check the database access mode before retrying.";
+
+#[derive(Default, Clone, Copy)]
+pub struct DeleteOptions {
+    pub disconnect: bool,
+    pub history: bool,
+}
+
+pub enum ChangeOutcome {
+    Complete,
+    HistoryUnconfirmed,
+}
+
+pub struct Change {
+    statement: String,
+    guard: String,
+    forced_batch: Option<String>,
+    history: Option<String>,
+}
+
+impl Change {
+    pub fn rename(db: &Database, new_name: &str) -> Result<Self> {
+        validate_name(new_name)?;
+        if new_name == db.name {
+            return Err("Choose a different database name.");
+        }
+        Self::new(
+            db,
+            format!(
+                "ALTER DATABASE {} MODIFY NAME = {};",
+                quote(&db.name),
+                quote(new_name)
+            ),
+        )
+    }
+
+    pub fn delete(db: &Database, confirmation: &str, options: DeleteOptions) -> Result<Self> {
+        if confirmation != db.name {
+            return Err("Database name changed. Start again.");
+        }
+        let quoted = quote(&db.name);
+        let mut change = Self::new(db, format!("DROP DATABASE {quoted};"))?;
+        let name = db.name.replace('\'', "''");
+        if options.disconnect {
+            let alter = format!("ALTER DATABASE {quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;");
+            let drop = &change.statement;
+            // Keep ALTER and DROP together on master. Only undo a mode change
+            // made by this attempt and only on the original database.
+            change.forced_batch = Some(format!(
+                "SET LOCK_TIMEOUT 5000;
+DECLARE @previous tinyint, @changed bit=0, @id int, @created datetime, @broker uniqueidentifier;
+SELECT @previous=user_access, @id=database_id, @created=create_date, @broker=service_broker_guid
+FROM sys.databases WHERE name=N'{name}' AND {CHANGE_KEY}=N'{key}';
+IF @id IS NULL THROW 51031, 'Database changed', 1;
+BEGIN TRY
+    {alter}
+    SET @changed=1;
+    IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE database_id=@id AND create_date=@created
+        AND service_broker_guid=@broker AND name=N'{name}' AND user_access=1)
+        THROW 51031, 'Database changed', 1;
+    {drop}
+END TRY
+BEGIN CATCH
+    IF @changed=1 AND @previous<>1
+    BEGIN
+        BEGIN TRY
+            IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE database_id=@id AND create_date=@created
+                AND service_broker_guid=@broker AND name=N'{name}' AND user_access=1)
+                THROW 51034, 'Check database access', 1;
+            IF @previous=2 ALTER DATABASE {quoted} SET RESTRICTED_USER;
+            ELSE ALTER DATABASE {quoted} SET MULTI_USER;
+        END TRY
+        BEGIN CATCH
+            THROW 51034, 'Check database access', 1;
+        END CATCH
+    END;
+    THROW;
+END CATCH;", key=db.change_key.as_deref().unwrap()));
+            change.statement = format!("{alter}\n{drop}");
+        }
+        if options.history {
+            change.history = Some(format!(
+                "DECLARE @name sysname=N'{name}', @rc int;
+IF DB_ID(@name) IS NOT NULL THROW 51035, 'Name reused', 1;
+EXEC @rc = msdb.dbo.sp_delete_database_backuphistory @database_name=@name;
+IF @rc<>0 THROW 51036, 'History cleanup failed', 1;"
+            ));
+        }
+        Ok(change)
+    }
+
+    fn new(db: &Database, statement: String) -> Result<Self> {
+        Ok(Self {
+            statement,
+            guard: Self::guard(db)?,
+            forced_batch: None,
+            history: None,
+        })
+    }
+
+    fn guard(db: &Database) -> Result<String> {
+        let key = db
+            .change_key
+            .as_deref()
+            .filter(|key| {
+                db.accessible && key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            .ok_or("This database cannot be renamed or deleted.")?;
+        // Both the name and catalog identity must still match on this server.
+        let name = db.name.replace('\'', "''");
+        let guard = format!(
+            "SET LOCK_TIMEOUT 5000;
+IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name=N'{name}' AND {CHANGE_KEY}=N'{key}')
+    THROW 51031, 'Database changed', 1;"
+        );
+        Ok(guard)
+    }
+
+    pub fn statement(&self) -> &str {
+        &self.statement
+    }
+
+    pub fn history_statement(&self) -> Option<&str> {
+        self.history.as_deref()
+    }
+
+    pub fn execute(
+        self,
+        profile: Profile,
+        login: Login,
+        progress: &Progress,
+    ) -> Result<ChangeOutcome> {
+        let sql = if let Some(batch) = self.forced_batch {
+            progress::phase(progress, "Disconnecting sessions and dropping database…");
+            batch
+        } else {
+            format!("{}\n{}", self.guard, self.statement)
+        };
+        execute(profile.clone(), login, sql, false)?;
+        if let Some(history) = self.history {
+            // DROP has been acknowledged. A later error must not suggest the
+            // database still exists, or cause DROP to be retried.
+            progress::phase(progress, "Deleting backup and restore history…");
+            let mut msdb = profile;
+            msdb.database = "msdb".into();
+            let cleaned = super::read_using(&msdb, login, async |db| {
+                db.simple_query(history)
+                    .await
+                    .map_err(|_| "History cleanup failed.")?;
+                Ok(())
+            });
+            if cleaned.is_err() {
+                return Ok(ChangeOutcome::HistoryUnconfirmed);
+            }
+        }
+        Ok(ChangeOutcome::Complete)
+    }
+}
+
+pub fn create(profile: Profile, login: Login, name: &str) -> Result<()> {
+    execute(profile, login, create_sql(name)?, true)
+}
+
+fn execute(mut profile: Profile, login: Login, sql: String, creating: bool) -> Result<()> {
+    profile.database = "master".into();
+    with_connection(
+        &profile,
+        login,
+        Duration::from_secs(90),
+        UNKNOWN,
+        async |db| match db.simple_query(sql).await {
+            Ok(_) => Ok(()),
+            Err(mssql_rs::Error::Tds(mssql_tds::error::Error::SqlServerError { diagnostics })) => {
+                Err(match diagnostics.errors.first().map(|e| e.number) {
+                    Some(1801) => EXISTS,
+                    Some(262) if creating => DENIED,
+                    Some(51031) => "Database changed or access lost. Review the refreshed list.",
+                    Some(51034) => CHECK_ACCESS,
+                    Some(3702 | 5030 | 5061 | 924 | 1222) => BUSY,
+                    Some(3701 | 5011 | 262 | 229) => "Database unavailable or permission denied.",
+                    _ if creating => {
+                        "SQL Server rejected CREATE DATABASE. Check the name and permissions."
+                    }
+                    _ => "SQL Server rejected the change. Check access and active sessions.",
+                })
+            }
+            Err(_) => Err(UNKNOWN),
+        },
+    )
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Request<'a> {
+    path: Option<&'a Path>,
+    export_path: Option<&'a Path>,
+    extract_path: Option<&'a Path>,
+    compare_path: Option<&'a Path>,
+    script_path: Option<&'a Path>,
+    database: &'a str,
+    host: &'a str,
+    port: u16,
+    user: &'a str,
+    password: &'a str,
+    trust: bool,
+}
+
+pub fn import(
+    profile: &Profile,
+    name: &str,
+    path: &Path,
+    stop: CancellationToken,
+    progress: Progress,
+) -> Result<()> {
+    create_sql(name)?;
+    if !path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("bacpac"))
+        || !path.is_file()
+    {
+        return Err("Choose an existing .bacpac file.");
+    }
+    run_helper(profile, name, Package::Import(path), stop, progress).map(|_| ())
+}
+
+pub fn export(
+    profile: &Profile,
+    name: &str,
+    path: &Path,
+    stop: CancellationToken,
+    progress: Progress,
+) -> Result<()> {
+    save_package(path, ".bacpac", &stop, |temp| {
+        run_helper(profile, name, Package::Export(temp), stop.clone(), progress).map(|_| ())
+    })
+}
+
+pub fn extract(
+    profile: &Profile,
+    name: &str,
+    path: &Path,
+    stop: CancellationToken,
+    progress: Progress,
+) -> Result<()> {
+    save_package(path, ".dacpac", &stop, |temp| {
+        run_helper(
+            profile,
+            name,
+            Package::Extract(temp),
+            stop.clone(),
+            progress,
+        )
+        .map(|_| ())
+    })
+}
+
+pub fn compare(
+    profile: &Profile,
+    script: Option<&Path>,
+    name: &str,
+    path: &Path,
+    stop: CancellationToken,
+    progress: Progress,
+) -> Result<String> {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dacpac"))
+        || !path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+    {
+        return Err("Choose an existing .dacpac file.");
+    }
+    let run = |output: Option<&Path>| {
+        run_helper(
+            profile,
+            name,
+            Package::Compare(path, output),
+            stop.clone(),
+            progress,
+        )
+        .and_then(|r| r.ok_or("Missing schema comparison report."))
+    };
+    match script {
+        Some(dest) => save_package(dest, ".sql", &stop, |temp| run(Some(temp))),
+        None => run(None),
+    }
+}
+
+// Only publish a finished package. A destination created while DacFx is
+// running must survive, including a dangling symlink.
+fn save_package<T>(
+    path: &Path,
+    suffix: &str,
+    stop: &CancellationToken,
+    write: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
+    if !path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case(&suffix[1..]))
+    {
+        return Err("Choose the requested package extension.");
+    }
+    match path.symlink_metadata() {
+        Ok(_) => return Err(FILE_EXISTS),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("Cannot check export destination."),
+    }
+    let parent = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".radverk-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let dir = builder
+        .tempdir_in(parent)
+        .map_err(|_| "Choose an existing, writable export folder.")?;
+    let temp = tempfile::Builder::new()
+        .suffix(suffix)
+        .tempfile_in(dir.path())
+        .map_err(|_| "Cannot create temporary package.")?;
+    let cancelled = match suffix {
+        ".dacpac" => "Export cancelled. No DACPAC saved.",
+        ".sql" => "Comparison cancelled. No script saved.",
+        _ => EXPORT_CANCELLED,
+    };
+    let result = write(temp.path());
+    if stop.is_cancelled() {
+        return Err(cancelled);
+    }
+    let result = result?;
+    if !temp.as_file().metadata().is_ok_and(|m| m.len() > 0) {
+        return Err("No output received. Update the DacFx helper.");
+    }
+    temp.as_file()
+        .sync_all()
+        .map_err(|_| "Cannot flush package to disk.")?;
+    if stop.is_cancelled() {
+        return Err(cancelled);
+    }
+    temp.persist_noclobber(path)
+        .map_err(|e| match e.error.kind() {
+            std::io::ErrorKind::AlreadyExists => FILE_EXISTS,
+            _ => "Cannot save package. Check the destination.",
+        })?;
+    Ok(result)
+}
+
+enum Package<'a> {
+    Import(&'a Path),
+    Export(&'a Path),
+    Extract(&'a Path),
+    Compare(&'a Path, Option<&'a Path>),
+}
+
+fn run_helper(
+    profile: &Profile,
+    name: &str,
+    package: Package<'_>,
+    stop: CancellationToken,
+    progress: Progress,
+) -> Result<Option<String>> {
+    let executable = std::env::home_dir()
+        .filter(|p| p.is_absolute())
+        .ok_or(HELPER)?
+        .join(".local/share/radverk/bacpac/radverk-bacpac");
+    if !executable.is_file() {
+        return Err(HELPER);
+    }
+    let password = profile.password()?;
+    let compare = matches!(package, Package::Compare(..));
+    let dacpac = compare || matches!(package, Package::Extract(_));
+    // Both legacy paths are null for schema-only operations. An old helper
+    // must reject the request before it can connect or create a database.
+    let mut request = Request {
+        path: None,
+        export_path: None,
+        extract_path: None,
+        compare_path: None,
+        script_path: None,
+        database: name,
+        host: server_host(profile),
+        port: profile.port,
+        user: &profile.user,
+        password: &password,
+        trust: profile.trust_server_certificate,
+    };
+    match package {
+        Package::Import(file) => request.path = Some(file),
+        Package::Export(file) => request.export_path = Some(file),
+        Package::Extract(file) => request.extract_path = Some(file),
+        Package::Compare(file, script) => {
+            request.compare_path = Some(file);
+            request.script_path = script;
+        }
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    serde_json::to_writer(&mut *bytes, &request).map_err(|_| "Invalid package path.")?;
+    bytes.push(b'\n');
+    drop(password);
+    if stop.is_cancelled() {
+        return Err(if dacpac {
+            "Schema operation cancelled."
+        } else {
+            CANCELLED
+        });
+    }
+    let mut child = Command::new(executable)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| HELPER)?;
+    let mut input = child.stdin.take();
+    let output = child.stdout.take().unwrap();
+    if input.as_mut().unwrap().write_all(&bytes).is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(HELPER);
+    }
+    drop(bytes);
+    // Only relay known messages. Never surface provider diagnostics or raw stdout.
+    let reader = std::thread::spawn(move || {
+        let mut changes = Vec::new();
+        let mut report = None;
+        for line in BufReader::new(output)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            let phase = match line.trim_start_matches('\u{feff}') {
+                "exporting" => "Exporting schema and data…",
+                "checking" => "Checking BACPAC…",
+                "loading" => "Reading BACPAC…",
+                "creating" => "Creating database…",
+                "importing" => "Importing schema and data…",
+                "extracting" => "Extracting schema…",
+                "comparing" => "Comparing schemas…",
+                "checkschema" => "Checking DACPAC…",
+                "report" => "Collecting schema differences…",
+                "script" => "Generating SQL script…",
+                "complete" => return Some(report),
+                line if line.starts_with("activity ") => {
+                    if let Some(event) = progress::parse(&line[9..]) {
+                        let _ = progress.send(event);
+                    }
+                    continue;
+                }
+                line if compare && line.starts_with("difference ") => {
+                    if changes.len() >= 500 || line.len() > 32768 {
+                        return None;
+                    }
+                    let [action, kind, name] =
+                        serde_json::from_str::<[String; 3]>(&line[11..]).ok()?;
+                    changes
+                        .push(format!("{action:8} {kind}  {name}").replace(char::is_control, " "));
+                    continue;
+                }
+                line if compare && line.starts_with("differences ") => {
+                    let count = line[12..].parse::<usize>().ok()?;
+                    if changes.len() != count.min(500) {
+                        return None;
+                    }
+                    report = Some(if count == 0 {
+                        "No schema differences found.".into()
+                    } else {
+                        let limit = if count > changes.len() {
+                            " · First 500 shown"
+                        } else {
+                            ""
+                        };
+                        format!("Differences: {count}{limit}\n{}", changes.join("\n"))
+                    });
+                    continue;
+                }
+                _ => continue,
+            };
+            progress::phase(&progress, phase);
+        }
+        None
+    });
+    let mut cancelled = None;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(_) => break None,
+        }
+        if stop.is_cancelled() {
+            // EOF requests cooperative cancellation. Bound the wait even during package loading.
+            input.take();
+            if cancelled.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(10) {
+                break None;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    };
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let complete = reader.join().ok().flatten();
+    if dacpac && stop.is_cancelled() {
+        return Err("Schema operation cancelled.");
+    }
+    match status.and_then(|s| s.code()) {
+        Some(0) if complete.is_some() => Ok(complete.flatten()),
+        Some(10) if dacpac => Err("Update the DacFx helper for DACPAC support. See README."),
+        Some(19) => Err("Extraction failed. Check access and schema. No DACPAC saved."),
+        Some(21) => Err("Cannot create a single script. Compare without saving SQL."),
+        Some(20) => Err("Comparison failed. Check the package, connection and permissions."),
+        Some(14) => Err(CANCELLED),
+        None if stop.is_cancelled() => Err(UNKNOWN),
+        Some(10) if matches!(package, Package::Export(_)) => {
+            Err("Update the BACPAC helper for export. See README.")
+        }
+        Some(10) => Err("Cannot read BACPAC. Check the file and format."),
+        Some(11) => Err("Connection failed. Check host, TLS and login."),
+        Some(12) => Err("CREATE DATABASE failed. Check the server before retrying."),
+        Some(13) => {
+            Err("Import failed after creation. Check permissions and the partial database.")
+        }
+        Some(15) => Err(EXISTS),
+        Some(16) => Err(DENIED),
+        Some(17) => Err("Export failed. Check login, TLS, permissions, schema and disk space."),
+        Some(18) => Err("Cannot reopen the exported BACPAC. No file saved."),
+        _ => Err("BACPAC helper stopped. Check .NET 10 and the target database."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_publishes_only_complete_files_and_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Malmö sample.BACPAC");
+        let stop = CancellationToken::new();
+        let write = |file: &Path| {
+            std::fs::write(file, b"fixture").unwrap();
+            Ok(())
+        };
+        assert_eq!(
+            save_package(&path, ".bacpac", &stop, |file| {
+                write(file)?;
+                Err::<(), _>("provider failed")
+            }),
+            Err("provider failed")
+        );
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        assert_eq!(
+            save_package(&path, ".bacpac", &stop, |file| {
+                write(file)?;
+                stop.cancel();
+                Ok(())
+            }),
+            Err(EXPORT_CANCELLED)
+        );
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        let stop = CancellationToken::new();
+        assert_eq!(
+            save_package(&path, ".bacpac", &stop, |file| {
+                std::fs::write(&path, b"original").unwrap();
+                write(file)
+            }),
+            Err(FILE_EXISTS)
+        );
+        assert_eq!(
+            save_package(&path, ".bacpac", &stop, |_| -> Result<()> { panic!() }),
+            Err(FILE_EXISTS)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        let new = dir.path().join("new.bacpac");
+        save_package(&new, ".bacpac", &stop, write).unwrap();
+        assert_eq!(std::fs::read(&new).unwrap(), b"fixture");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+    }
+
+    #[test]
+    fn database_names_are_single_quoted_identifiers() {
+        assert_eq!(
+            create_sql("db]; SELECT 1;--").unwrap(),
+            "CREATE DATABASE [db]]; SELECT 1;--];"
+        );
+        for bad in ["", " x", "x ", "x\ny", &"a".repeat(129), &"🦀".repeat(65)] {
+            assert!(create_sql(bad).is_err());
+        }
+        assert!(create_sql(&"å".repeat(128)).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod change_tests {
+    use super::*;
+
+    #[test]
+    fn drop_options_are_independent_and_bound_to_an_exact_target() {
+        let db = Database {
+            name: "O'Brien]".into(),
+            accessible: true,
+            change_key: Some("b".repeat(64)),
+            owner: "test_owner".into(),
+            status: "Normal".into(),
+        };
+        for disconnect in [false, true] {
+            for history in [false, true] {
+                let options = DeleteOptions {
+                    disconnect,
+                    history,
+                };
+                assert!(Change::delete(&db, "wrong", options).is_err());
+                let plan = Change::delete(&db, &db.name, options).unwrap();
+                assert_eq!(plan.statement().contains("SINGLE_USER"), disconnect);
+                assert_eq!(plan.history_statement().is_some(), history);
+                if let Some(batch) = plan.forced_batch {
+                    assert!(batch.contains("WHERE name=N'O''Brien]'"));
+                    assert!(batch.find("THROW 51031") < batch.find("SET SINGLE_USER"));
+                    assert!(batch.contains(
+                        "ALTER DATABASE [O'Brien]]] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;"
+                    ));
+                    assert!(batch.contains("DROP DATABASE [O'Brien]]];"));
+                    assert!(
+                        batch.contains("SET MULTI_USER") && batch.contains("SET RESTRICTED_USER")
+                    );
+                    assert!(!batch.contains("backuphistory"));
+                }
+                if let Some(history) = plan.history {
+                    assert!(history.contains("sysname=N'O''Brien]'"));
+                    assert!(history.contains("sp_delete_database_backuphistory"));
+                    assert!(history.contains("DB_ID(@name) IS NOT NULL"));
+                    assert!(!history.contains("SINGLE_USER"));
+                }
+            }
+        }
+        let protected = Database {
+            change_key: None,
+            ..db
+        };
+        assert!(
+            Change::delete(
+                &protected,
+                &protected.name,
+                DeleteOptions {
+                    disconnect: true,
+                    history: true
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn database_change_checks_names_and_quotes_the_guard_and_ddl_separately() {
+        let mut db = Database {
+            name: "O'Brien]".into(),
+            accessible: true,
+            change_key: Some("A".repeat(64)),
+            owner: "test_owner".into(),
+            status: "Normal".into(),
+        };
+        let change = Change::rename(&db, "new]; DROP DATABASE [other").unwrap();
+        assert!(change.guard.contains("name=N'O''Brien]'"));
+        assert_eq!(
+            change.statement(),
+            "ALTER DATABASE [O'Brien]]] MODIFY NAME = [new]]; DROP DATABASE [other];"
+        );
+        assert!(Change::rename(&db, &db.name).is_err());
+        assert!(Change::delete(&db, "o'brien]", DeleteOptions::default()).is_err());
+        assert_eq!(
+            Change::delete(&db, &db.name, DeleteOptions::default())
+                .unwrap()
+                .statement(),
+            "DROP DATABASE [O'Brien]]];"
+        );
+        db.change_key = None;
+        assert!(Change::delete(&db, &db.name, DeleteOptions::default()).is_err());
+        assert!(Change::rename(&db, "new").is_err());
+    }
+}

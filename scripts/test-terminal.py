@@ -1,0 +1,454 @@
+"""Check the release demo and replay the offline mouse guide in Rex."""
+import argparse
+import json
+from pathlib import Path
+import platform
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from cargo_build import test_binary
+from rex_terminal import F5, Terminal, rex, rex_session
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Hold the same PTY open on both sides of Radverk so the parent can inspect
+# its modes before any interactive shell has a chance to repair them.
+SHELL = """
+set -eu
+before=$(stty -g)
+echo terminal-ready
+read -r start
+status=0
+"$1" || status=$?
+test "$status" = "$2"
+test "$before" = "$(stty -g)"
+echo terminal-restored
+read -r finish
+"""
+
+
+def modes(t):
+    def call(method):
+        return json.loads(rex("block", "call", "-b", t.block, method))
+
+    info = call("modes")
+    flags = {m["name"]: m["set"] for m in info["modes"]
+             if m["name"].startswith("mouse_") or m["name"] in ("cursor_visible", "bracketed_paste")}
+    return info["screen"], flags, call("input_mode")
+
+
+def check_inspector(t, name):
+    # The inspector is wider than the FirstName column. Wait for its value,
+    # then read from the right so wide grid characters do not shift the index.
+    t.expect("Row detail", "FirstName  nvarchar", "│ " + name + " " * 16)
+    _, y = t.position("FirstName  nvarchar")
+    if t.screen.splitlines()[y].rsplit("│", 2)[-2].strip(" ┃") != name:
+        raise RuntimeError(f"Expected the inspector to show {name}")
+
+
+def check_editor(t):
+    t.expect("terminal-ready")
+    before = modes(t)
+    t.resize(80, 24)
+    t.send("\r")
+    t.expect("SIMULATED")
+    t.send("n")
+    t.paste("SELECT N'Åby';\n    SELECT N'Åby';")
+    t.expect("INSERT", "F2 Tools", "Åby")
+    t.click("F2 Tools")
+    t.expect("Editor tools", "Move lines up")
+    t.click("Find and replace")
+    t.expect("Match case", "Enter Next")
+    t.paste("Åby")
+    t.click("Enter Next")
+    t.expect("Match 1 of 2 · line 1")
+    t.send("\t")
+    t.paste("Malmö")
+    t.resize(120, 34)
+    t.expect("Malmö", "Ctrl+T Replace all")
+    t.click("Ctrl+T Replace all")
+    t.expect("Replaced 2", absent=("N'Åby'",))
+    t.click("Esc  Close")
+    t.expect("N'Malmö'", "INSERT", absent=("Match case",))
+    t.send("\x1a")
+    t.expect("N'Åby'", absent=("Malmö",))
+    t.send("\x0c2")
+    t.expect("Go to line", "Enter Go")
+    t.click("Enter Go")
+    t.expect("INSERT", absent=("Enter Go",))
+    t.send("\x0b")
+    t.expect("2 │    -- SELECT")
+    t.send("\x04")
+    t.expect("3 │    -- SELECT")
+    t.click("F2 Tools")
+    t.expect("Editor tools")
+    t.click("Move lines up")
+    t.expect("INSERT", absent=("Editor tools",))
+    t.send("\x0b\x1b[F\r")
+    t.paste("next")
+    t.expect("2 │    SELECT", "3 │    next", "4 │    -- SELECT")
+    t.send("\x1b")
+    t.expect("Enter Edit")
+    t.send("q")
+    t.expect("Discard unsaved SQL?")
+    t.send("y")
+    restored(t, before)
+    print("PASS  Editor tools, replace all, undo, line jump, comment, duplicate, move and indent", flush=True)
+
+
+def check(t):
+    t.expect("terminal-ready")
+    before = modes(t)
+    t.resize(120, 34)
+    t.send("\r")
+    t.expect("SIMULATED", "Connections", "Row detail", "Sara")
+    screen, flags, inputs = modes(t)
+    if (screen != "alternate" or flags["cursor_visible"] or not flags["mouse_format_sgr"]
+            or not flags["mouse_event_normal"] or not flags["bracketed_paste"]
+            or inputs["echo"] or inputs["canonical"]):
+        raise RuntimeError("Expected raw input, mouse capture, bracketed paste and a hidden cursor")
+
+    # This session has a temporary HOME with no optional SQL helper.
+    for button in ("F7 Format", "F8 Run current"):
+        t.click(button)
+        t.expect("Install the SQL helper", "Run F5", "Sara", absent=("active.sql *", "Run selection"))
+        t.send("4")
+        t.expect("Enter Edit", absent=("Install the SQL helper",))
+    print("PASS  Missing SQL helper leaves the script and selection unchanged", flush=True)
+
+    t.select_sql("SELECT TOP (100)")
+    t.expect("Run selection F5", "INSERT")
+    t.resize(79, 24)
+    t.expect("Resize to 80 × 24")
+    t.paste("hidden")
+    t.send("123q" + F5)
+    t.resize(80, 24)
+    t.expect("Panels", "INSERT", "Run selection F5", "SELECT TOP (100)",
+             absent=("Connections", "hidden", "active.sql *"))
+    t.send("\x1b")
+    t.expect("Run selection F5", absent=("INSERT",))
+    t.click("Run selection F5")
+    t.click("Messages")
+    t.expect("Fixture data")
+    result = t.screen.split("Fixture data", 1)[1]
+    if "SELECT TOP (100)" not in result or "FROM dbo.Users" in result:
+        raise RuntimeError("The executed selection changed after resizing")
+    print("PASS  Editor selection, input below minimum size and Run selection", flush=True)
+
+    t.click("Results")
+    t.expect("FirstName", "Sara")
+    t.send("1")
+    t.expect("Connections", "Anna", "Berg")
+    x, y = t.position("Anna")
+    end_x, end_y = t.position("Berg")
+    t.send(f"\x1b[<0;{x};{y}M")
+    t.expect("Connections", "y Copy")
+    if t.position("Berg") != (end_x, end_y):
+        raise RuntimeError("Grid moved during a drag")
+    t.send(f"\x1b[<32;{end_x};{end_y}M\x1b[<0;{end_x};{end_y}m")
+    t.expect("Panels", "Sara", absent=("Connections",))
+    t.click("Sara", double=True)
+    check_inspector(t, "Sara")
+    t.resize(160, 46)
+    t.expect("Connections", "Row detail", "FirstName  nvarchar")
+    check_inspector(t, "Sara")
+    t.send("\x1b[B")
+    check_inspector(t, "Erik")
+    # Shrink below the height threshold while the inspector has focus.
+    t.resize(80, 23)
+    t.expect("Resize to 80 × 24")
+    t.send("1\x1b[B")
+    t.resize(80, 24)
+    t.expect("Panels", "Row detail", "FirstName  nvarchar", absent=("Connections",))
+    check_inspector(t, "Erik")
+    t.send("\x1b")
+    t.expect("FirstName", absent=("Row detail",))
+    print("PASS  Grid focus and row inspector across narrow and wide layouts", flush=True)
+
+    t.click("? Help")
+    t.expect("Keyboard shortcuts", "› Results", "Help · Demo")
+    t.click("Files")
+    t.expect("› Files", "Ctrl+O", "Save as ›")
+    t.click("General")
+    t.expect("› General", "Quit ›")
+    t.click("Quit ›")
+    restored(t, before)
+
+
+def restored(t, before):
+    t.expect("terminal-restored", absent=("SIMULATED",))
+    if modes(t) != before:
+        raise RuntimeError("Rex screen, cursor, mouse, paste or input modes changed on exit")
+    t.send("done\r")
+    if t.child.wait(timeout=10):
+        raise RuntimeError("Terminal check failed")
+    print("PASS  Original screen, cursor, mouse, paste, input modes and stty settings", flush=True)
+
+
+def prepare_guide():
+    folder = ROOT / "target" / "mouse-guide"
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copy(test_binary("bin", "radverk"), folder / "mouse-test")
+    runner = folder / "run.sh"
+    shutil.copy(ROOT / "scripts" / "mouse-guide.sh", runner)
+    runner.chmod(0o755)
+    archive = folder.parent / f"radverk-mouse-guide-{platform.machine()}.zip"
+    with ZipFile(archive, "w", ZIP_DEFLATED) as package:
+        for file in (runner, folder / "mouse-test"):
+            package.write(file, f"radverk-mouse-guide/{file.name}")
+    print(f"Physical mouse check ready in {folder} and {archive}", flush=True)
+    return runner
+
+
+def replay(t, minimum=False):
+    t.expect("terminal-ready")
+    before = modes(t)
+    t.resize(80, 24)
+    t.send("\r")
+    t.expect("OFFLINE | 1/23", "Connections", "Erik", "Dahl")
+    x, y = t.position("Erik")
+    end_x, end_y = t.position("Dahl")
+    t.send(f"\x1b[<0;{x};{y}M")
+    t.expect("Connections", "y Copy")
+    t.send(f"\x1b[<32;{end_x};{end_y}M\x1b[<0;{end_x};{end_y}m")
+    t.expect("2/23 Resize", absent=("Connections",))
+    width, height = (100, 30) if minimum else (120, 34)
+    t.resize(width, height)
+    t.expect("Check selection", "Erik", "Dahl")
+    t.send("\r")
+
+    # Each step accepts only the indicated hit target, including while
+    # dragging through other panels. A click alone must not pass a drag.
+    t.expect("3/23 Drag", "Connections")
+    t.click("Run F5")
+    side = t.position("[4] Query")[0] - 4
+    query = t.position("[5] Results")[1] - 1
+    queries = t.position("[3] Queries")[1]
+    t.send(f"\x1b[<0;{side};12M\x1b[<0;{side};12m")
+    t.expect("3/23 Drag", absent=("Confirm SQL",))
+    drags = [(side, 12, side + 8, 12), (width - 5, query, width - 5, query + 3),
+             (8, 6, 8, 8), (12, queries, 12, queries - 2)]
+    for n, (x, y, u, v) in enumerate(drags, 3):
+        t.expect(f"{n}/23 Drag")
+        t.send(f"\x1b[<0;{x};{y}M\x1b[<32;{u};{v}M\x1b[<0;{u};{v}m")
+    t.expect("7/23 Click", "z Maximize")
+    t.click("z Maximize")
+    t.expect("8/23 Check", "z Restore", "[5] Results", absent=("Connections",))
+    t.click("z Restore")
+    t.expect("9/23 Click", "d Compare", absent=("LIVE SQL",))
+    t.click("d Compare")
+    t.expect("10/23 Click", "Choose result B", "Result 2")
+    t.click("Enter Keys")
+    t.expect("11/23 Check", "[x]  Id")
+    t.click("Enter Compare")
+    t.expect("12/23 Click", "Changed 1", "Id=1")
+    t.click("Id=1")
+    t.expect("13/23 Check", "Row details", "A   7", "B   9")
+    t.click("q Close")
+    t.expect("14/23 Click", "dbo.Report", "s Script as")
+    t.click("s Script as")
+    t.expect("15/23 Click", "d  DROP")
+    t.click("d  DROP")
+    t.expect("16/23 Check", "DROP PROCEDURE [dbo].[Report];", absent=("Confirm SQL",))
+    t.click("DROP PROCEDURE")
+
+    first = "SELECT 907 AS Chosen;"
+    last = "SELECT 908 AS Tail;"
+    target = ("Confirm SQL · PROD", "PROD · fixture · 127.0.0.1:1433 / radverk_test")
+    t.expect("17/23 Click", "Run F5", first, absent=("LIVE SQL",))
+    t.click("Run F5")
+    t.expect("18/23 Check", *target, "Entire script", first)
+    t.click(" End ")
+    t.expect("19/23 Check", *target, last)
+    t.click("Esc  Cancel")
+    t.expect("20/23 Drag", first, "Connections", absent=("Confirm SQL",))
+    t.select_sql(first)
+    t.expect("21/23 Resize", "Run selection F5")
+    t.resize(80, 24)
+    t.expect("Check selection", "Run selection F5", "INSERT")
+    t.send("\r")
+    t.expect("22/23 Click", "Run selection F5")
+    t.click("Run selection F5")
+    t.expect("23/23 Check", *target, "Selection from line 1, column 1", first,
+             absent=(last, "Entire script", "LIVE SQL"))
+    t.click("y  Run SQL")
+    t.expect(f"Windows: 80x24 -> {width}x{height} -> 80x24", "PASS  Offline mouse steps and stty")
+    restored(t, before)
+    print("PASS  Automated replay of the offline mouse guide", flush=True)
+
+
+def cancel_guide(t):
+    t.expect("terminal-ready")
+    before = modes(t)
+    t.resize(80, 24)
+    t.send("\r")
+    t.expect("OFFLINE | 1/23")
+    t.send("\x1b")
+    t.expect("Mouse check incomplete", absent=("PASS  Offline",))
+    restored(t, before)
+    print("PASS  Escape aborts the guide without reporting a pass", flush=True)
+
+
+def run_in_rex(binary, scenario, expected_status=0):
+    with tempfile.TemporaryDirectory(prefix="radverk-terminal-") as home:
+        label = "radverk-terminal-" + secrets.token_hex(4)
+        with rex_session(label, "--cwd", home, "--shell=none", "--env", f"HOME={home}",
+                         "--", "/bin/sh", "-c", SHELL, "terminal-check", binary,
+                         str(expected_status)) as (block, child):
+            t = Terminal(block, child)
+            try:
+                scenario(t)
+            except BaseException:
+                print(t.screen, file=sys.stderr)
+                raise
+
+
+def check_shortcuts(binary):
+    label = "radverk-shortcuts-" + secrets.token_hex(4)
+    with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
+                     "--exact", "tests::shortcuts::interactive") as (block, child):
+        t = Terminal(block, child)
+        try:
+            t.resize(80, 24)
+            t.expect("Keyboard shortcuts", "› Databases", "Compare schema", "Live Profiler")
+            t.click("Search all shortcuts")
+            t.expect("Matches", "Ctrl+U  Clear")
+            t.send("m")
+            t.expect("Compare schema", "Toggle messages", absent=("Import BACPAC",))
+            t.send("\x15")
+            t.paste("IMPORT BACPAC")
+            t.expect("Import BACPAC", "Matches", absent=("Toggle messages",))
+            t.click("Esc  Back")
+            t.expect("› Databases", "Database backup")
+            x, y = t.position("Compare schema")
+            t.send(f"\x1b[<65;{x};{y}M")
+            t.expect("Toggle disconnect", "↑ ↓  Scroll")
+            t.click("SQL Editor")
+            t.expect("› SQL Editor", "PROD requires confirmation")
+            t.resize(120, 34)
+            t.expect("Ctrl+Space", "Undo", "Redo")
+            t.send("/ctrl+g")
+            t.expect("Matches", "Save SQL as a new file")
+            t.send("\x1b")
+            t.expect("› SQL Editor", "Esc  Close")
+            t.click("Esc  Close")
+            t.expect("i Import BACPAC", "d Back", absent=("Keyboard shortcuts",))
+            t.send("q")
+            if child.wait(timeout=10):
+                raise RuntimeError("Shortcut replay failed")
+            print("PASS  Shortcut context, search, clicks, wheel and resize", flush=True)
+        except BaseException:
+            print(t.screen, file=sys.stderr)
+            raise
+
+
+def check_activity(binary):
+    label = "radverk-activity-" + secrets.token_hex(4)
+    with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
+                     "--exact", "tests::activity::interactive") as (block, child):
+        t = Terminal(block, child)
+        try:
+            t.resize(80, 24)
+            t.expect("Importing schema and data", "Activity", "● LIVE", "Sample0", "15m", absent=("Starting import",))
+            x, y = t.position("Sample0")
+            t.send(f"\x1b[<64;{x};{y}M")
+            t.expect("Paused")
+            t.send("\x1b[H")
+            t.expect("Starting import", "00:00:00")
+            t.resize(120, 34)
+            t.expect("Paused", "Starting import", "Sample010")
+            t.click("End  Follow")
+            t.expect("● LIVE", "Process table", absent=("Starting import",))
+            t.click("↑ PgUp")
+            t.expect("Paused")
+            t.send("\x1b[F")
+            t.expect("● LIVE")
+            t.click("F6  Cancel import")
+            t.expect("Finished", "Import cancelled", "Cancellation requested")
+            t.send("\x1b[H")
+            t.expect("Starting import", "Enter  Close")
+            t.click("Enter  Close")
+            t.send("q")
+            if child.wait(timeout=10):
+                raise RuntimeError("Activity replay failed")
+            print("PASS  Activity follow, wheel, resize, keyboard, cancellation and history", flush=True)
+        except BaseException:
+            print(t.screen, file=sys.stderr)
+            raise
+
+
+def check_local_history(binary):
+    with tempfile.TemporaryDirectory(prefix="radverk-history-") as temp:
+        root = Path(temp).resolve()
+        saved = root / "history" / "demo.json"
+        for step in ("default", "save", "private", "clear", "verify"):
+            local = step in ("save", "clear", "verify")
+            options = ["--local-history"] if local else []
+            label = "radverk-history-" + secrets.token_hex(4)
+            with rex_session(label, "--cwd", root, "--shell=none", "--env", f"HOME={root}",
+                             "--env", f"RADVERK_CONFIG_DIR={root}", "--", binary, *options) as (block, child):
+                t = Terminal(block, child)
+                try:
+                    t.resize(80, 24)
+                    t.expect("SIMULATED")
+                    if step in ("default", "save"):
+                        t.send(F5 + F5)
+                    t.send("h")
+                    t.expect("Query history", "Local · Demo only" if local else "This session")
+                    if step in ("private", "verify"):
+                        t.expect("No queries yet")
+                    else:
+                        t.expect("1 / 2", "Local time", "Duration", "DEV / Demo")
+                    if step == "clear":
+                        t.send("\x1b[<65;20;10M")
+                        t.expect("2 / 2")
+                        t.paste("users dev")
+                        t.expect("1 / 2", "users dev▏")
+                        t.click("Ctrl+X Clear all")
+                        t.expect("including hidden entries", "y  Clear all")
+                        t.send("\r")
+                        t.expect("1 / 2", "users dev▏")
+                        t.send("\x18")  # Ctrl+X
+                        t.expect("y  Clear all")
+                        t.click("y  Clear all")
+                        t.expect("Query history cleared")
+                    else:
+                        t.click("Esc  Close")
+                    t.send("q")
+                    if child.wait(timeout=8):
+                        raise RuntimeError("History demo failed to exit")
+                except Exception:
+                    print(t.screen, file=sys.stderr)
+                    raise
+            if step == "default" and saved.parent.exists():
+                raise RuntimeError("Unexpected history directory")
+            if step != "default":
+                expected = 2 if step in ("save", "private") else 0
+                if len(json.loads(saved.read_text())) != expected:
+                    raise RuntimeError("Unexpected local history count")
+    print("PASS  History opt-in, restart, private session, wheel and confirmed clearing", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prepare", action="store_true", help="only build the portable mouse guide")
+    args = parser.parse_args()
+    runner = prepare_guide()
+    if not args.prepare:
+        subprocess.run(["cargo", "build", "--locked", "--release"], cwd=ROOT, check=True)
+        run_in_rex(ROOT / "target" / "release" / "radverk", check)
+        run_in_rex(ROOT / "target" / "release" / "radverk", check_editor)
+        check_local_history(ROOT / "target" / "release" / "radverk")
+        run_in_rex(runner, replay)
+        run_in_rex(runner, lambda t: replay(t, minimum=True))
+        run_in_rex(runner, cancel_guide, expected_status=101)
+        check_activity(runner.parent / "mouse-test")
+        check_shortcuts(runner.parent / "mouse-test")
+
+
+if __name__ == "__main__":
+    main()

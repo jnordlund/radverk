@@ -1,0 +1,359 @@
+//! Immutable views of loaded results. File and clipboard writers never query SQL Server.
+mod excel;
+use crate::{
+    grid::{Grid, Row, Value},
+    storage::Result,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::{self, BufWriter, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
+};
+
+pub struct View {
+    rows: Vec<Arc<Row>>,
+    cols: Vec<usize>,
+    names: Vec<String>,
+}
+
+impl View {
+    pub fn all(grid: &Grid) -> Self {
+        let cols = grid.order();
+        Self {
+            rows: grid.visible.iter().map(|&i| grid.rows[i].clone()).collect(),
+            names: cols.iter().map(|&i| grid.cols[i].name.clone()).collect(),
+            cols,
+        }
+    }
+
+    pub fn selection(grid: &Grid) -> Option<Self> {
+        if grid.visible.is_empty() {
+            return None;
+        }
+        let (range, cols) = grid.selection();
+        Some(Self {
+            rows: range.map(|r| grid.rows[grid.visible[r]].clone()).collect(),
+            names: cols.iter().map(|&i| grid.cols[i].name.clone()).collect(),
+            cols,
+        })
+    }
+
+    /// Sum the original numeric values, never formatted cells or numeric-looking text.
+    pub fn sum(&self) -> Result<String> {
+        use bigdecimal::BigDecimal;
+        let mut total = BigDecimal::default();
+        let mut numeric = 0;
+        let mut nulls = 0;
+        let mut approximate = false;
+        for row in &self.rows {
+            for &col in &self.cols {
+                total += match &row[col] {
+                    Value::Number(n) => BigDecimal::from(*n),
+                    Value::Decimal { units, scale } => {
+                        BigDecimal::new((*units).into(), (*scale).into())
+                    }
+                    v @ (Value::Float(_) | Value::Real(_)) => {
+                        approximate = true;
+                        v.raw()
+                            .parse::<BigDecimal>()
+                            .map_err(|_| "Cannot sum non-finite numbers.")?
+                    }
+                    Value::Null => {
+                        nulls += 1;
+                        continue;
+                    }
+                    _ => continue,
+                };
+                numeric += 1;
+            }
+        }
+        let count = self.rows.len() * self.cols.len();
+        let unit = if count == 1 { "cell" } else { "cells" };
+        let other = count - numeric - nulls;
+        let value = if numeric == 0 {
+            "No numeric values".into()
+        } else if approximate {
+            format!("≈ {} (includes floating point)", total.normalized())
+        } else {
+            total.to_plain_string()
+        };
+        Ok(format!(
+            "Sum   {value}\n\n{count} {unit} selected · {numeric} numeric\nIgnored   {nulls} NULL · {other} non-numeric"
+        ))
+    }
+
+    pub fn clipboard(&self, out: &mut impl Write) -> io::Result<()> {
+        if self.rows.len() == 1 && self.cols.len() == 1 {
+            return out.write_all(self.rows[0][self.cols[0]].raw().as_bytes());
+        }
+        self.delimited(out, false)
+    }
+
+    fn delimited(&self, out: &mut impl Write, csv: bool) -> io::Result<()> {
+        let delimiter = if csv { b"," } else { b"\t" };
+        if csv {
+            for (i, name) in self.names.iter().enumerate() {
+                if i > 0 {
+                    out.write_all(delimiter)?;
+                }
+                quoted(out, name)?;
+            }
+            out.write_all(b"\r\n")?;
+        }
+        for (r, row) in self.rows.iter().enumerate() {
+            if !csv && r > 0 {
+                out.write_all(b"\n")?;
+            }
+            for (i, &col) in self.cols.iter().enumerate() {
+                if i > 0 {
+                    out.write_all(delimiter)?;
+                }
+                match &row[col] {
+                    Value::Null => out.write_all(b"NULL")?,
+                    Value::Number(n) => write!(out, "{n}")?,
+                    Value::Text(s) if csv || s == "NULL" || s.contains(['\t', '\r', '\n', '"']) => {
+                        quoted(out, s)?
+                    }
+                    Value::Text(s) => out.write_all(s.as_bytes())?,
+                    v if csv => quoted(out, &v.raw())?,
+                    v => out.write_all(v.raw().as_bytes())?,
+                }
+            }
+            if csv {
+                out.write_all(b"\r\n")?;
+            }
+        }
+        Ok(())
+    }
+
+    fn json(&self, out: &mut impl Write) -> io::Result<()> {
+        let keys = unique_names(&self.names);
+        out.write_all(b"[")?;
+        for (r, row) in self.rows.iter().enumerate() {
+            if r > 0 {
+                out.write_all(b",")?;
+            }
+            out.write_all(b"\n  {")?;
+            for (i, &col) in self.cols.iter().enumerate() {
+                if i > 0 {
+                    out.write_all(b",")?;
+                }
+                serde_json::to_writer(&mut *out, &keys[i])?;
+                out.write_all(b":")?;
+                match &row[col] {
+                    Value::Null => out.write_all(b"null")?,
+                    Value::Number(n) => write!(out, "{n}")?,
+                    Value::Text(s) => serde_json::to_writer(&mut *out, s)?,
+                    v => serde_json::to_writer(&mut *out, &v.raw())?,
+                }
+            }
+            out.write_all(b"}")?;
+        }
+        out.write_all(b"\n]\n")
+    }
+}
+
+fn quoted(out: &mut impl Write, s: &str) -> io::Result<()> {
+    out.write_all(b"\"")?;
+    for (i, part) in s.split('"').enumerate() {
+        if i > 0 {
+            out.write_all(b"\"\"")?;
+        }
+        out.write_all(part.as_bytes())?;
+    }
+    out.write_all(b"\"")
+}
+
+// Generated keys must not steal an alias that appears later in the result.
+fn unique_names(names: &[String]) -> Vec<String> {
+    let reserved: HashSet<_> = names.iter().map(String::as_str).collect();
+    let mut seen = HashSet::new();
+    let mut suffixes = HashMap::new();
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            if !name.is_empty() && seen.insert(name) {
+                return name.clone();
+            }
+            let base = if name.is_empty() {
+                format!("column_{}", i + 1)
+            } else {
+                name.clone()
+            };
+            if !reserved.contains(base.as_str()) {
+                return base;
+            }
+            let suffix = suffixes.entry(base.clone()).or_insert(1usize);
+            loop {
+                *suffix += 1;
+                let key = format!("{base}_{suffix}");
+                if !reserved.contains(key.as_str()) {
+                    return key;
+                }
+            }
+        })
+        .collect()
+}
+
+#[derive(PartialEq)]
+struct Stamp {
+    modified: SystemTime,
+    size: u64,
+    #[cfg(unix)]
+    inode: (u64, u64),
+}
+
+fn stamp(path: &Path) -> Result<Option<Stamp>> {
+    let err = "Cannot check export path.";
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => m,
+        Ok(_) => return Err("Choose a regular file, not a link or directory."),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(err),
+    };
+    Ok(Some(Stamp {
+        modified: meta.modified().map_err(|_| err)?,
+        size: meta.len(),
+        #[cfg(unix)]
+        inode: {
+            use std::os::unix::fs::MetadataExt;
+            (meta.dev(), meta.ino())
+        },
+    }))
+}
+
+enum Format {
+    Csv,
+    Json,
+    Excel,
+}
+
+pub struct Destination {
+    pub path: PathBuf,
+    format: Format,
+    before: Option<Stamp>,
+}
+
+impl Destination {
+    pub fn check(path: PathBuf) -> Result<Self> {
+        let path = crate::expand_home(path)?;
+        let format = match path.extension().and_then(|s| s.to_str()) {
+            Some(ext) if ext.eq_ignore_ascii_case("csv") => Format::Csv,
+            Some(ext) if ext.eq_ignore_ascii_case("json") => Format::Json,
+            Some(ext) if ext.eq_ignore_ascii_case("xlsx") => Format::Excel,
+            _ => return Err("Use a .csv, .json or .xlsx file name."),
+        };
+        let before = stamp(&path)?;
+        Ok(Self {
+            path,
+            format,
+            before,
+        })
+    }
+
+    pub fn exists(&self) -> bool {
+        self.before.is_some()
+    }
+
+    pub fn save(self, view: View) -> Result<usize> {
+        let dir = self
+            .path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let err = "Cannot write export file.";
+        let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => "Export folder does not exist.",
+            io::ErrorKind::NotADirectory => "Invalid export folder.",
+            io::ErrorKind::PermissionDenied => "No write access to export folder.",
+            _ => err,
+        })?;
+        {
+            let mut out = BufWriter::new(&mut file);
+            match self.format {
+                Format::Csv => view.delimited(&mut out, true).map_err(|_| err)?,
+                Format::Json => view.json(&mut out).map_err(|_| err)?,
+                Format::Excel => view.excel(&mut out)?,
+            }
+            out.flush().map_err(|_| err)?;
+        }
+        if self.exists() {
+            if stamp(&self.path)? != self.before {
+                return Err("File changed. Export again.");
+            }
+            file.persist(self.path).map_err(|_| err)?;
+        } else {
+            file.persist_noclobber(self.path)
+                .map_err(|_| "Cannot create file. Check path and retry.")?;
+        }
+        Ok(view.rows.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grid::Column;
+
+    #[test]
+    fn export_resolves_only_a_leading_home_component() {
+        let home = std::env::home_dir().unwrap();
+        for name in ["hej.csv", "my data.json"] {
+            assert_eq!(
+                crate::expand_home(PathBuf::from("~").join(name)).unwrap(),
+                home.join(name)
+            );
+        }
+        for name in ["~name.csv", "reports/~/hej.json", "./~/hej.csv"] {
+            assert_eq!(crate::expand_home(name.into()).unwrap(), Path::new(name));
+        }
+    }
+
+    #[test]
+    fn json_preserves_later_aliases_and_unnamed_columns() {
+        let names = ["", "column_1", "x", "x", "x_2", "x", ""].map(String::from);
+        assert_eq!(
+            unique_names(&names),
+            [
+                "column_1_2",
+                "column_1",
+                "x",
+                "x_3",
+                "x_2",
+                "x_4",
+                "column_7"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_file_cannot_clobber_a_late_arrival() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report.csv");
+        let dest = Destination::check(path.clone()).unwrap();
+        assert!(!dest.exists());
+        fs::write(&path, "external data").unwrap();
+        let grid = Grid::new(vec![Column::new("Id", "int", 4)], vec![]);
+        assert!(dest.save(View::all(&grid)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "external data");
+        assert!(Destination::check(dir.path().join("test.sql")).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.csv");
+            std::os::unix::fs::symlink(path, &link).unwrap();
+            assert!(Destination::check(link).is_err());
+        }
+        assert_eq!(
+            fs::read_dir(dir.path())
+                .unwrap()
+                .filter_map(|f| f.ok())
+                .filter(|f| f.file_type().unwrap().is_file())
+                .count(),
+            1
+        );
+    }
+}

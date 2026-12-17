@@ -1,0 +1,242 @@
+use super::*;
+use crate::profiles::{COLOR, Command as C, ENV, LABELS, PAGE, PASSWORD, Panel, TRUST};
+
+impl Canvas<'_, '_> {
+    pub(super) fn profiles(&mut self, p: &mut Panel, r: Rect, live: bool) {
+        if let Some(review) = &mut p.review {
+            let (title, submit) = if review.next.is_some() {
+                (" Save connection profile ", " y  Save ")
+            } else {
+                (" Remove connection profile ", " y  Remove ")
+            };
+            self.review_sql(
+                &mut review.body,
+                r,
+                title,
+                "Review settings · Enter or Esc cancels",
+                submit,
+            );
+            return;
+        }
+        let w = (r.width - 4).min(96);
+        let h = 22;
+        let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
+        let x = b.x + 3;
+        let y = b.y + 2;
+        let width = w - 6;
+        let bottom = b.bottom() - 3;
+        let title = match &p.form {
+            Some(f) if f.import => " Import ADO.NET connection ",
+            Some(f) if f.original.is_some() => " Edit connection profile ",
+            Some(_) => " New connection profile ",
+            None => " Connection profiles ",
+        };
+        self.f.render_widget(Clear, b);
+        self.f.render_widget(
+            Block::bordered()
+                .style(ink(FG))
+                .border_style(ink(MINT))
+                .title(title),
+            b,
+        );
+        if let Some(f) = &p.form {
+            self.put(
+                x,
+                y,
+                width,
+                "Tab / ↑ ↓  Field    Ctrl+U  Clear    Space  Change option",
+                ink(DIM),
+            );
+            for (row, &i) in f.order().iter().enumerate() {
+                let active = i == f.field;
+                let label = if i == PASSWORD && f.import {
+                    "ADO.NET string"
+                } else {
+                    LABELS[i]
+                };
+                let line = y + 2 + row as u16;
+                let style = if active { selected() } else { ink(FG) };
+                self.item(
+                    b,
+                    line,
+                    &format!("{} {label}", if active { "›" } else { " " }),
+                    style,
+                    ProfileCommand(C::Field(i)),
+                );
+                let value = match i {
+                    PASSWORD if !f.secret.is_empty() => "••••••••",
+                    PASSWORD if f.import => "Paste here · hidden",
+                    PASSWORD if f.original.is_some() => {
+                        "Blank keeps password for unchanged connection"
+                    }
+                    PASSWORD => "Required · hidden",
+                    COLOR if f.fields[i].is_empty() => "Optional · RRGGBB",
+                    TRUST if f.fields[i] == "true" => {
+                        "[x] Skip verification · LOCAL / DEV loopback only"
+                    }
+                    TRUST => "[ ] Verify server certificate",
+                    _ => &f.fields[i],
+                };
+                let value = if i == ENV {
+                    format!("◀  {value}  ▶")
+                } else if active && i != TRUST && i != PASSWORD {
+                    format!("{value}▏")
+                } else {
+                    value.to_owned()
+                };
+                let color = match i {
+                    ENV => env_color(&f.fields[ENV]),
+                    TRUST if f.fields[TRUST] == "true" => GOLD,
+                    _ if f.fields[i].is_empty() && !active => DIM,
+                    _ => FG,
+                };
+                self.put(
+                    x + 21,
+                    line,
+                    width - 21,
+                    &input_tail(&value, (width - 21).into()),
+                    style.fg(color),
+                );
+            }
+            let hint = if f.import {
+                "Parse first. Review the fields before testing or saving."
+            } else {
+                "TLS required · Passwords are stored in macOS Keychain."
+            };
+            self.put(x, y + 13, width, hint, ink(DIM));
+            if !p.busy() {
+                self.button(x, bottom, " Esc Back ", ink(CYAN), Dismiss);
+                if !f.import {
+                    self.button(
+                        x + 15,
+                        bottom,
+                        " Ctrl+T Test ",
+                        ink(CYAN),
+                        ProfileCommand(C::Test),
+                    );
+                }
+                self.button(
+                    x + width - 19,
+                    bottom,
+                    if f.import {
+                        " Ctrl+S Parse "
+                    } else {
+                        " Ctrl+S Review "
+                    },
+                    selected(),
+                    ProfileCommand(C::Save),
+                );
+            }
+        } else {
+            let count = p.profiles.len();
+            let index = if count == 0 { 0 } else { p.selected + 1 };
+            self.put(
+                x,
+                y,
+                width,
+                &format!("{index} / {count}      Environment   Name · Database · Group"),
+                ink(DIM),
+            );
+            let start = index.saturating_sub(PAGE);
+            if !live {
+                self.put(
+                    x,
+                    y + 1,
+                    width,
+                    "Real profiles · Test connects to SQL Server. Editor stays simulated.",
+                    ink(GOLD),
+                );
+            }
+            if count == 0 && p.loaded {
+                self.put(
+                    x,
+                    y + 3,
+                    width,
+                    "No saved profiles. Choose Add or Import.",
+                    ink(FG),
+                );
+            }
+            for (row, (i, profile)) in p
+                .profiles
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(PAGE)
+                .enumerate()
+            {
+                let active = i == p.selected;
+                let badge = if profile.color.is_some() { "◆" } else { " " };
+                let line = y + 2 + row as u16;
+                let group = if profile.group.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", profile.group)
+                };
+                let label = format!(
+                    "{} {badge}  {:<7} {} · {}{group}",
+                    if active { "›" } else { " " },
+                    profile.environment,
+                    profile.name,
+                    profile.database
+                );
+                let style = if active { selected() } else { ink(FG) };
+                self.item(
+                    b,
+                    line,
+                    &label,
+                    style.fg(env_color(&profile.environment)),
+                    ProfileCommand(C::Select(i)),
+                );
+                self.profile_marker(x + 1, line, profile.color);
+            }
+            if let Some(profile) = p.profiles.get(p.selected) {
+                let text = format!(
+                    "{}:{} / {} · {}",
+                    profile.host, profile.port, profile.database, profile.user
+                );
+                self.put(x, y + 11, width, &clip(&text, width), ink(FG));
+                if profile.trust_server_certificate {
+                    self.put(
+                        x,
+                        y + 12,
+                        width,
+                        "TLS encrypted · Server certificate NOT verified",
+                        ink(GOLD),
+                    );
+                }
+                if !live {
+                    let text = format!("Start with radverk --profile {}", profile.name);
+                    self.put(x, y + 13, width, &clip(&text, width), ink(DIM));
+                }
+            }
+            if !p.busy() && p.loaded {
+                for (offset, label, command) in [
+                    (0, " a Add ", C::Add),
+                    (9, " i Import ", C::Import),
+                    (21, " e Edit ", C::Edit),
+                    (31, " t Test ", C::Test),
+                    (41, " Del Remove ", C::Remove),
+                ] {
+                    if count > 0 || matches!(command, C::Add | C::Import) {
+                        self.button(
+                            x + offset,
+                            bottom,
+                            label,
+                            ink(if command == C::Remove { RED } else { CYAN }),
+                            ProfileCommand(command),
+                        );
+                    }
+                }
+            }
+            if !p.busy() {
+                self.button(b.right() - 14, bottom, " Esc Close ", selected(), Dismiss);
+            }
+        }
+        self.f.render_widget(
+            Paragraph::new(p.message)
+                .style(ink(if p.error { GOLD } else { MINT }))
+                .wrap(Wrap { trim: false }),
+            Rect::new(x, bottom - 3, width, 2),
+        );
+    }
+}

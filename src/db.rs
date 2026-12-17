@@ -1,0 +1,438 @@
+//! SQL Server adapter. A preview is always generated from an object, never from editor text.
+mod batches;
+pub mod browse;
+pub mod edit;
+pub mod execution;
+pub mod metadata;
+pub mod profiler;
+pub mod provision;
+pub mod schema;
+pub mod script;
+use crate::{
+    grid::{Column, Grid, Value},
+    storage::{Profile, Result, Secret},
+};
+use futures_util::TryStreamExt;
+use mssql_rs::{AuthMethod, Client, ColumnValues as Cell, Config, EncryptionLevel, QueryItem};
+use std::time::Duration;
+
+#[derive(Clone, Debug)]
+pub struct Object {
+    pub schema: String,
+    pub name: String,
+    pub columns: Vec<(String, String)>,
+    pub kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Table,
+    View,
+    Procedure,
+    Function,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Database {
+    pub name: String,
+    pub accessible: bool,
+    pub change_key: Option<String>,
+    pub owner: String,
+    pub status: String,
+}
+
+pub fn quote(s: &str) -> String {
+    format!("[{}]", s.replace(']', "]]"))
+}
+impl Object {
+    pub fn label(&self) -> String {
+        format!("{}.{}", self.schema, self.name)
+    }
+    fn qualified_name(&self) -> Result<String> {
+        if !matches!(self.kind, Kind::Table | Kind::View) {
+            return Err("Only tables and views support previews.");
+        }
+        Ok(format!("{}.{}", quote(&self.schema), quote(&self.name)))
+    }
+    pub fn preview_sql(&self) -> Result<String> {
+        Ok(format!(
+            "SELECT TOP ({}) *\nFROM {};",
+            browse::SIZE,
+            self.qualified_name()?
+        ))
+    }
+}
+
+pub type Login = fn(&Profile) -> Result<Config>;
+
+pub fn login(profile: &Profile) -> Result<Config> {
+    config(profile, &profile.password()?)
+}
+
+fn server_host(p: &Profile) -> &str {
+    if p.trust_server_certificate && p.host.eq_ignore_ascii_case("localhost") {
+        "127.0.0.1"
+    } else {
+        &p.host
+    }
+}
+
+pub fn config(p: &Profile, password: &Secret) -> Result<Config> {
+    p.validate()?;
+    let mut cfg = Config::new();
+    // Do not rely on DNS or the hosts file when skipping certificate verification.
+    let host = server_host(p);
+    cfg.host(host)
+        .port(p.port)
+        .database(&p.database)
+        .authentication(AuthMethod::sql_server(p.user.clone(), password.to_string()))
+        .encryption(EncryptionLevel::Required);
+    if p.trust_server_certificate {
+        cfg.trust_cert();
+    }
+    Ok(cfg)
+}
+
+const CATALOG: &str = r#"
+SELECT o.object_id, s.name, o.name, m.name, t.name, RTRIM(o.type),
+       k.pk, k.uq, CAST(CASE WHEN EXISTS (
+           SELECT 1 FROM sys.foreign_key_columns f
+           WHERE f.parent_object_id=o.object_id AND f.parent_column_id=m.col
+       ) THEN 1 ELSE 0 END AS bit), m.output_param, m.is_nullable
+FROM sys.objects o JOIN sys.schemas s ON o.schema_id=s.schema_id
+OUTER APPLY (
+    SELECT c.column_id AS col, c.name, c.user_type_id, CAST(0 AS bit) AS output_param, c.is_nullable
+    FROM sys.columns c WHERE c.object_id=o.object_id AND c.is_hidden=0 AND o.type IN ('U','V')
+    UNION ALL
+    SELECT -p.parameter_id, CASE WHEN p.parameter_id=0 THEN N'RETURNS' ELSE p.name END,
+           p.user_type_id, p.is_output, CAST(NULL AS bit)
+    FROM sys.parameters p WHERE p.object_id=o.object_id AND o.type NOT IN ('U','V')
+) m
+LEFT JOIN sys.types t ON m.user_type_id=t.user_type_id
+LEFT JOIN (
+    SELECT i.object_id, ic.column_id, MAX(CONVERT(int,i.is_primary_key)) pk,
+           MAX(CONVERT(int,i.is_unique_constraint)) uq
+    FROM sys.indexes i JOIN sys.index_columns ic
+      ON ic.object_id=i.object_id AND ic.index_id=i.index_id
+    WHERE (i.is_primary_key=1 OR i.is_unique_constraint=1) AND ic.key_ordinal>0
+    GROUP BY i.object_id, ic.column_id
+) k ON k.object_id=o.object_id AND k.column_id=m.col
+WHERE o.type IN ('U','V','P','PC','FN','IF','TF','FS','FT') AND o.is_ms_shipped=0
+ORDER BY s.name, o.name, o.object_id, ABS(m.col);"#;
+
+// Use the same catalog expression when listing and immediately before DDL.
+// Database IDs can be reused. Include the exact name, creation time and broker ID.
+const CHANGE_KEY: &str = r#"CASE WHEN database_id > 4 AND database_id <> 32767
+    AND source_database_id IS NULL AND state = 0 AND is_distributor = 0
+    AND HAS_DBACCESS(name) = 1
+    THEN CONVERT(nvarchar(64), HASHBYTES('SHA2_256', CONCAT(
+        database_id, N':', CONVERT(nvarchar(23), create_date, 121), N':',
+        CONVERT(nvarchar(36),service_broker_guid), N':', name)), 2) END"#;
+
+pub async fn databases(client: &mut Client) -> Result<Vec<Database>> {
+    let mut stream = client
+        .simple_query_compat(format!(
+            "SELECT name, HAS_DBACCESS(name), {CHANGE_KEY}, SUSER_SNAME(owner_sid), state_desc
+             FROM sys.databases ORDER BY name;"
+        ))
+        .into_row_stream();
+    let mut names = vec![];
+    while let Some(row) = stream
+        .try_next()
+        .await
+        .map_err(|_| "Cannot list databases.")?
+    {
+        if let Some(name) = row
+            .get::<&str, _>(0)
+            .filter(|s| !s.chars().any(char::is_control))
+        {
+            names.push(Database {
+                name: name.into(),
+                accessible: row.get::<i32, _>(1) == Some(1),
+                change_key: row.get::<&str, _>(2).map(str::to_owned),
+                owner: row.get::<&str, _>(3).unwrap_or("Unknown").into(),
+                status: match row.get::<&str, _>(4) {
+                    Some("ONLINE") => "Normal",
+                    state => state.unwrap_or("Unknown"),
+                }
+                .into(),
+            });
+        }
+    }
+    Ok(names)
+}
+
+// Resolve by a quoted, bound identifier. The current database belongs to this
+// source's own metadata connection, never to an editor session.
+const KEYS: &str = r#"
+DECLARE @id int = OBJECT_ID(@P1, N'U');
+IF @id IS NULL THROW 50000, 'Table unavailable', 1;
+SELECT k.type, k.name, ic.key_ordinal AS ordinal, c.name, NULL AS reference
+FROM sys.key_constraints k
+JOIN sys.index_columns ic ON ic.object_id=k.parent_object_id AND ic.index_id=k.unique_index_id
+JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
+WHERE k.parent_object_id=@id AND ic.key_ordinal>0
+UNION ALL
+SELECT f.type, f.name, fc.constraint_column_id, c.name,
+       QUOTENAME(OBJECT_SCHEMA_NAME(fc.referenced_object_id))+N'.'+
+       QUOTENAME(OBJECT_NAME(fc.referenced_object_id))+N'.'+
+       QUOTENAME(COL_NAME(fc.referenced_object_id,fc.referenced_column_id))
+FROM sys.foreign_keys f
+JOIN sys.foreign_key_columns fc ON fc.constraint_object_id=f.object_id
+JOIN sys.columns c ON c.object_id=fc.parent_object_id AND c.column_id=fc.parent_column_id
+WHERE f.parent_object_id=@id
+ORDER BY 1,2,3;"#;
+
+pub async fn keys(client: &mut Client, object: &Object) -> Result<Vec<String>> {
+    if object.kind != Kind::Table {
+        return Err("Select a table.");
+    }
+    let name = format!("{}.{}", quote(&object.schema), quote(&object.name));
+    let rows = client
+        .query(KEYS, &[&name])
+        .await
+        .map_err(|_| METADATA)?
+        .into_first_result();
+    let mut keys = vec![];
+    for row in rows {
+        let kind = row.get::<&str, _>(0).ok_or(METADATA)?.trim();
+        let name = row.get::<&str, _>(1).ok_or(METADATA)?;
+        let column = row.get::<&str, _>(3).ok_or(METADATA)?;
+        let reference = if kind == "F" {
+            format!(" → {}", row.get::<&str, _>(4).unwrap_or("(not visible)"))
+        } else {
+            String::new()
+        };
+        let label = if kind == "F" { "FK" } else { kind };
+        let line = format!("{label}  {}  {}{reference}", quote(name), quote(column));
+        if line.chars().any(char::is_control) {
+            return Err(METADATA);
+        }
+        keys.push(line);
+    }
+    Ok(keys)
+}
+
+const METADATA: &str = "Cannot read schema. Check metadata permissions.";
+const PREVIEW: &str = "Preview failed. Check SELECT access and refresh Objects.";
+const VALUE: &str = "Cannot display a value of this type.";
+const LIMIT: &str = "Preview exceeds 64 MiB. No rows retained.";
+
+pub async fn catalog(client: &mut Client) -> Result<Vec<Object>> {
+    let mut stream = client.simple_query_compat(CATALOG).into_row_stream();
+    let mut objects = Vec::new();
+    let mut last = None;
+    while let Some(row) = stream.try_next().await.map_err(|_| METADATA)? {
+        let text = |i: usize| {
+            row.get::<&str, _>(i)
+                .filter(|s| !s.chars().any(char::is_control))
+                .map(str::to_owned)
+                .ok_or(METADATA)
+        };
+        let id = row.get::<i32, _>(0).ok_or(METADATA)?;
+        if last != Some(id) {
+            objects.push(Object {
+                schema: text(1)?,
+                name: text(2)?,
+                kind: match row.get::<&str, _>(5).ok_or(METADATA)? {
+                    "U" => Kind::Table,
+                    "V" => Kind::View,
+                    "P" | "PC" => Kind::Procedure,
+                    _ => Kind::Function,
+                },
+                columns: vec![],
+            });
+            last = Some(id);
+        }
+        if row.get::<&str, _>(3).is_none() {
+            continue;
+        }
+        let name = text(3)?;
+        let mut ty = text(4).unwrap_or_else(|_| "?".into());
+        if row.get::<i32, _>(6) == Some(1) {
+            ty.push_str(" PK");
+        }
+        if row.get::<i32, _>(7) == Some(1) {
+            ty.push_str(" UQ");
+        }
+        if row.get::<bool, _>(8) == Some(true) {
+            ty.push_str(" FK");
+        }
+        if row.get::<bool, _>(9) == Some(true) && name != "RETURNS" {
+            ty.push_str(" OUT");
+        }
+        if let Some(nullable) = row.get::<bool, _>(10) {
+            ty.push_str(if nullable { " NULL" } else { " NOT NULL" });
+        }
+        objects.last_mut().unwrap().columns.push((name, ty));
+    }
+    Ok(objects)
+}
+
+fn money(v: i64) -> Value {
+    Value::Decimal {
+        units: v.into(),
+        scale: 4,
+    }
+}
+
+fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<Value> {
+    use Value::{Null, Number, Text};
+    Ok(match row.raw_value(i).ok_or(VALUE)? {
+        Cell::Null => Null,
+        Cell::TinyInt(v) => Number((*v).into()),
+        Cell::SmallInt(v) => Number((*v).into()),
+        Cell::Int(v) => Number((*v).into()),
+        Cell::BigInt(v) => Number(*v),
+        Cell::Real(v) => Value::Real(*v),
+        Cell::Float(v) => Value::Float(*v),
+        Cell::Decimal(v) | Cell::Numeric(v) => {
+            if v.scale > 38 || v.magnitude() >= 10_u128.pow(38) {
+                return Err(VALUE);
+            }
+            let units = v.magnitude() as i128;
+            Value::Decimal {
+                units: if v.is_positive { units } else { -units },
+                scale: v.scale,
+            }
+        }
+        Cell::Uuid(v) => Text(v.to_string()),
+        Cell::Bit(v) => Text(v.to_string()),
+        Cell::SmallMoney(v) => money(v.int_val.into()),
+        Cell::Money(v) => money(((v.msb_part as i64) << 32) | v.lsb_part as u32 as i64),
+        Cell::Date(_) => Text(row.get::<chrono::NaiveDate, _>(i).ok_or(VALUE)?.to_string()),
+        Cell::Time(_) => Text(row.get::<chrono::NaiveTime, _>(i).ok_or(VALUE)?.to_string()),
+        Cell::DateTime(_) | Cell::SmallDateTime(_) | Cell::DateTime2(_) => Text(
+            row.get::<chrono::NaiveDateTime, _>(i)
+                .ok_or(VALUE)?
+                .to_string(),
+        ),
+        Cell::DateTimeOffset(_) => Value::Instant(
+            row.get::<chrono::DateTime<chrono::FixedOffset>, _>(i)
+                .ok_or(VALUE)?,
+        ),
+        Cell::String(_) | Cell::Json(_) => Text(row.get::<&str, _>(i).ok_or(VALUE)?.to_owned()),
+        Cell::Xml(v) => Text(v.as_string()),
+        Cell::Bytes(bytes) => {
+            if bytes.len() > remaining / 2 {
+                return Err(LIMIT);
+            }
+            use std::fmt::Write;
+            let mut s = String::from("0x");
+            for b in bytes {
+                write!(s, "{b:02X}").unwrap();
+            }
+            Text(s)
+        }
+        _ => return Err(VALUE),
+    })
+}
+
+pub async fn preview(client: &mut Client, obj: &Object) -> Result<Grid> {
+    read_grid(client.simple_query_compat(obj.preview_sql()?), obj).await
+}
+
+async fn read_grid(mut stream: mssql_rs::compat::QueryStream<'_>, obj: &Object) -> Result<Grid> {
+    let mut cols = vec![];
+    let mut rows = vec![];
+    let mut remaining = 64usize * 1024 * 1024;
+    while let Some(item) = stream.try_next().await.map_err(|_| PREVIEW)? {
+        match item {
+            QueryItem::Metadata(meta) => {
+                if !cols.is_empty() {
+                    return Err(PREVIEW);
+                }
+                for col in meta.columns() {
+                    let ty = obj
+                        .columns
+                        .iter()
+                        .find(|(name, _)| name == col.name())
+                        .map(|c| c.1.clone())
+                        .unwrap_or_else(|| format!("{:?}", col.column_type()));
+                    cols.push(Column::new(col.name(), &ty, 16));
+                }
+            }
+            QueryItem::Row(row) => {
+                if row.len() != cols.len() || rows.len() >= browse::SIZE {
+                    return Err(PREVIEW);
+                }
+                let mut values = vec![];
+                for i in 0..row.len() {
+                    let v = value(&row, i, remaining)?;
+                    let bytes = match &v {
+                        Value::Text(s) => s.len(),
+                        _ => 8,
+                    };
+                    remaining = remaining.checked_sub(bytes).ok_or(LIMIT)?;
+                    values.push(v);
+                }
+                rows.push(values)
+            }
+        }
+    }
+    if cols.is_empty() {
+        return Err(PREVIEW);
+    }
+    Ok(Grid::new(cols, rows))
+}
+
+// A fresh connection per read keeps metadata and preview requests independent.
+// Dropping an in-flight read discards its connection, which is never pooled.
+pub fn read<T>(profile: &Profile, action: impl AsyncFnOnce(&mut Client) -> Result<T>) -> Result<T> {
+    read_using(profile, login, action)
+}
+
+pub fn read_using<T>(
+    profile: &Profile,
+    login: Login,
+    action: impl AsyncFnOnce(&mut Client) -> Result<T>,
+) -> Result<T> {
+    with_connection(
+        profile,
+        login,
+        Duration::from_secs(20),
+        "SQL read timed out. Connection discarded.",
+        action,
+    )
+}
+
+pub fn test_profile(profile: &Profile, password: &Secret) -> Result<()> {
+    with_connection(
+        profile,
+        |p| config(p, password),
+        Duration::from_secs(20),
+        "Connection test timed out.",
+        async |_| Ok(()),
+    )
+}
+
+fn with_connection<T>(
+    profile: &Profile,
+    login: impl FnOnce(&Profile) -> Result<Config>,
+    limit: Duration,
+    timeout: &'static str,
+    action: impl AsyncFnOnce(&mut Client) -> Result<T>,
+) -> Result<T> {
+    let cfg = login(profile)?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Cannot start SQL worker.")?
+        .block_on(async {
+            tokio::time::timeout(limit, async {
+                let mut db = Client::connect(&cfg)
+                    .await
+                    .map_err(|_| "Connection failed. Check host, TLS, database and login.")?;
+                if !db
+                    .inner_mut()
+                    .database()
+                    .eq_ignore_ascii_case(&profile.database)
+                {
+                    return Err("Unexpected database after login.");
+                }
+                action(&mut db).await
+            })
+            .await
+            .map_err(|_| timeout)?
+        })
+}

@@ -1,0 +1,1323 @@
+//! Live checks for the disposable instance created by scripts/test-mssql.py.
+//! No default server, saved profiles or externally supplied SQL.
+use futures_util::TryStreamExt;
+use std::{
+    env,
+    time::{Duration, Instant},
+};
+use tiberius::{
+    AuthMethod, Client, ColumnData, Config, EncryptionLevel, QueryItem, Row, error::Error,
+    numeric::Numeric,
+};
+use tokio::{net::TcpStream, sync::mpsc, time::timeout};
+use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
+
+type Db = Client<Compat<TcpStream>>;
+type Result<T = ()> = std::result::Result<T, Error>;
+const TYPED: &str = "
+        SELECT CAST(1234567890123456789012345678901234.5600 AS decimal(38,4)) AS amount,
+               CAST('2026-01-02T03:04:05.1234567+05:30' AS datetimeoffset(7)) AS stamp,
+               CAST(NULL AS nvarchar(10)) AS missing, N'' AS blank, N'NULL' AS literal,
+               N'Malmö' AS city, 0x00FF10 AS bytes;
+        SELECT 1 AS empty_column WHERE 1=0;
+        SELECT CAST(REPLICATE(CAST('x' AS varchar(max)), 2097152) AS varbinary(max)) AS payload;
+    ";
+const HOST: &str = "radverk.test";
+const MILLION: &str = "
+WITH digits(n) AS (SELECT * FROM (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) d(n))
+SELECT CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS int) AS id
+FROM digits a CROSS JOIN digits b CROSS JOIN digits c
+CROSS JOIN digits d CROSS JOIN digits e CROSS JOIN digits f
+OPTION (MAXDOP 1);";
+
+async fn connect(host: &str, trust_ca: bool) -> Result<Db> {
+    let port: u16 = env::var("RADVERK_TEST_PORT")
+        .expect("Use scripts/test-mssql.py")
+        .parse()
+        .unwrap();
+    let mut config = Config::new();
+    config.host("127.0.0.1");
+    config.port(port);
+    config.database("radverk_test");
+    config.authentication(AuthMethod::sql_server(
+        "radverk_probe",
+        env::var("RADVERK_TEST_PASSWORD").unwrap(),
+    ));
+    config.encryption(EncryptionLevel::Required);
+    config.hostname_in_certificate(host);
+    if trust_ca {
+        config.trust_cert_ca(env::var("RADVERK_TEST_CA").unwrap())
+    }
+    timeout(Duration::from_secs(10), async {
+        let socket = TcpStream::connect(("127.0.0.1", port)).await?;
+        socket.set_nodelay(true)?;
+        Client::connect(config, socket.compat_write()).await
+    })
+    .await
+    .expect("Connection timed out")
+}
+
+async fn one(db: &mut Db, sql: &str) -> Result<Row> {
+    Ok(db
+        .simple_query(sql)
+        .await?
+        .into_row()
+        .await?
+        .expect("Expected one synthetic row"))
+}
+
+#[tokio::test]
+#[ignore = "requires scripts/test-mssql.py"]
+async fn validated_tls_and_login() -> Result {
+    let mut db = connect(HOST, true).await?;
+    let row = one(
+        &mut db,
+        "SELECT DB_NAME(), SUSER_SNAME(), CONVERT(nvarchar(128),SERVERPROPERTY('ProductVersion'))",
+    )
+    .await?;
+    assert_eq!(row.get::<&str, _>(0), Some("radverk_test"));
+    assert_eq!(row.get::<&str, _>(1), Some("radverk_probe"));
+    println!("SQL Server version {}", row.get::<&str, _>(2).unwrap());
+    for (name, trust) in [("wrong.test", true), (HOST, false)] {
+        match connect(name, trust).await {
+            Err(Error::Tls(s)) if s.contains("certificate") => {}
+            Err(e) => return Err(e),
+            Ok(_) => panic!("Invalid certificate accepted"),
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires scripts/test-mssql.py"]
+async fn typed_rows_and_empty_result() -> Result {
+    let mut db = connect(HOST, true).await?;
+    let mut stream = db.simple_query(TYPED).await?;
+    let mut names = vec![];
+    let mut counts = [0; 3];
+    while let Some(item) = stream.try_next().await? {
+        match item {
+            QueryItem::Metadata(meta) => {
+                assert_eq!(meta.result_index(), names.len());
+                names.push(meta.columns()[0].name().to_owned());
+            }
+            QueryItem::Row(row) => {
+                counts[row.result_index()] += 1;
+                if row.result_index() == 0 {
+                    let n = row.get::<Numeric, _>(0).unwrap();
+                    assert_eq!(
+                        (n.value(), n.scale()),
+                        (12345678901234567890123456789012345600, 4)
+                    );
+                    let stamp = row.cells().nth(1).unwrap().1;
+                    assert!(
+                        matches!(stamp, ColumnData::DateTimeOffset(Some(t)) if t.offset() == 330)
+                    );
+                    assert_eq!(row.get::<&str, _>(2), None);
+                    assert_eq!(row.get::<&str, _>(3), Some(""));
+                    assert_eq!(row.get::<&str, _>(4), Some("NULL"));
+                    assert_eq!(row.get::<&str, _>(5), Some("Malmö"));
+                    assert_eq!(row.get::<&[u8], _>(6), Some([0, 255, 16].as_slice()));
+                } else {
+                    assert_eq!(row.get::<&[u8], _>(0).unwrap().len(), 2_097_152);
+                }
+            }
+        }
+    }
+    assert_eq!(names, ["amount", "empty_column", "payload"]);
+    assert_eq!(counts, [1, 0, 1]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires scripts/test-mssql.py"]
+async fn late_error_after_rows() -> Result {
+    let mut db = connect(HOST, true).await?;
+    let mut stream = db
+        .simple_query("SELECT 1 AS ok; THROW 51001, 'Synthetic error', 1;")
+        .await?;
+    let mut rows = 0;
+    loop {
+        match stream.try_next().await {
+            Ok(Some(QueryItem::Row(_))) => rows += 1,
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("Late error missing"),
+            Err(e) => {
+                assert_eq!(e.code(), Some(51001));
+                break;
+            }
+        }
+    }
+    assert_eq!(rows, 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires scripts/test-mssql.py"]
+async fn bounded_stream() -> Result {
+    let mut db = connect(HOST, true).await?;
+    let start = Instant::now();
+    let stream = db.simple_query(MILLION).await?.into_row_stream();
+    measure(start, stream, |r| r.get::<i32, _>(0)).await
+}
+
+async fn measure<T, E>(
+    start: Instant,
+    mut stream: impl futures_util::Stream<Item = std::result::Result<T, E>> + Unpin,
+    id: fn(&T) -> Option<i32>,
+) -> std::result::Result<(), E> {
+    let (tx, mut rx) = mpsc::channel(8);
+    let producer = async move {
+        let mut batch = Vec::with_capacity(128);
+        let mut full = 0;
+        let mut first = true;
+        while let Some(row) = stream.try_next().await? {
+            if first {
+                println!("First row after {:?}", start.elapsed());
+                first = false;
+            }
+            batch.push(row);
+            if batch.len() == 128 {
+                if tx.capacity() == 0 {
+                    full += 1;
+                }
+                tx.send(batch).await.unwrap();
+                batch = Vec::with_capacity(128);
+            }
+        }
+        if !batch.is_empty() {
+            tx.send(batch).await.unwrap()
+        }
+        Ok::<_, E>(full)
+    };
+    let consumer = async move {
+        let mut cache = Vec::with_capacity(10_000);
+        let mut count = 0;
+        while let Some(batch) = rx.recv().await {
+            if count == 0 {
+                println!("First batch received after {:?}", start.elapsed());
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            for row in batch {
+                count += 1;
+                assert_eq!(id(&row), Some(count));
+                if cache.len() < 10_000 {
+                    cache.push(row)
+                }
+                if matches!(count, 100_000 | 500_000 | 1_000_000) {
+                    let rss = std::process::Command::new("ps")
+                        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+                        .output()
+                        .unwrap();
+                    assert!(rss.status.success());
+                    println!(
+                        "RSS at {count} rows: {} KiB",
+                        String::from_utf8_lossy(&rss.stdout).trim()
+                    );
+                }
+            }
+        }
+        (count, cache.len())
+    };
+    let (sent, (count, retained)) = tokio::join!(producer, consumer);
+    let full = sent?;
+    println!(
+        "{count} rows in {:?}, {} cached, queue full {full} times",
+        start.elapsed(),
+        retained
+    );
+    assert_eq!(count, 1_000_000);
+    assert_eq!(retained, 10_000);
+    assert!(full > 0);
+    Ok(())
+}
+
+async fn acknowledge(mut db: Db) -> Result<Option<Db>> {
+    let start = Instant::now();
+    let result = timeout(Duration::from_secs(8), db.cancel_query())
+        .await
+        .expect("Cancel acknowledgement timed out; discard connection");
+    match result {
+        Ok(()) => {
+            println!("Cancel acknowledged after {:?}", start.elapsed());
+            Ok(Some(db))
+        }
+        Err(Error::Protocol(reason)) if reason.contains("Never got a DONE token acknowledging") => {
+            // Expected fallback for Tiberius 0.13.0. No query may follow on this connection.
+            drop(db);
+            eprintln!("UNCONFIRMED cancellation, discarded session: {reason}");
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+async fn session(db: &mut Db) -> Result<(i32, i32, i32)> {
+    // Sample the transaction state independently of the table read.
+    let row = one(
+        db,
+        "DECLARE @depth int, @state int;
+         SET @depth = @@TRANCOUNT;
+         SET @state = XACT_STATE();
+         SELECT CAST(@@SPID AS int), @depth, @state",
+    )
+    .await?;
+    let marker = one(db, "SELECT id FROM #session_marker").await?;
+    assert_eq!(marker.get::<i32, _>(0), Some(1));
+    Ok((
+        row.get(0).unwrap(),
+        row.get(1).unwrap(),
+        row.get(2).unwrap(),
+    ))
+}
+
+async fn marked_session() -> Result<(Db, i32)> {
+    let mut db = connect(HOST, true).await?;
+    db.simple_query("CREATE TABLE #session_marker (id int); INSERT #session_marker VALUES (1);")
+        .await?
+        .into_results()
+        .await?;
+    let (id, depth, state) = session(&mut db).await?;
+    assert_eq!((depth, state), (0, 0));
+    Ok((db, id))
+}
+
+#[tokio::test]
+#[ignore = "requires scripts/test-mssql.py"]
+async fn tiberius_wait_cancel_or_discard() -> Result {
+    let (mut db, id) = marked_session().await?;
+    let wait = db.simple_query("WAITFOR DELAY '00:00:20'; SELECT 1");
+    assert!(timeout(Duration::from_millis(300), wait).await.is_err());
+    if let Some(mut db) = acknowledge(db).await? {
+        assert_eq!(session(&mut db).await?, (id, 0, 0));
+    } else {
+        let mut replacement = connect(HOST, true).await?;
+        let row = one(
+            &mut replacement,
+            "SELECT OBJECT_ID('tempdb..#session_marker')",
+        )
+        .await?;
+        assert_eq!(row.get::<i32, _>(0), None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires scripts/test-mssql.py"]
+async fn tiberius_stream_cancel_or_discard_releases_lock() -> Result {
+    let (mut db, id) = marked_session().await?;
+    let mut observer = connect(HOST, true).await?;
+    db.simple_query("SET XACT_ABORT OFF; BEGIN TRAN; UPDATE dbo.Probe SET value=1 WHERE id=1;")
+        .await?
+        .into_results()
+        .await?;
+    let read =
+        "SET LOCK_TIMEOUT 500; SELECT value FROM dbo.Probe WITH (READCOMMITTEDLOCK) WHERE id=1";
+    assert!(matches!(one(&mut observer, read).await, Err(e) if e.code() == Some(1222)));
+    {
+        let mut stream = db.simple_query(MILLION).await?.into_row_stream();
+        for _ in 0..256 {
+            assert!(stream.try_next().await?.is_some())
+        }
+    }
+    let Some(mut db) = acknowledge(db).await? else {
+        let row = one(
+            &mut observer,
+            "SET LOCK_TIMEOUT 5000; SELECT value FROM dbo.Probe WITH (READCOMMITTEDLOCK) WHERE id=1",
+        ).await?;
+        assert_eq!(row.get::<i32, _>(0), Some(0));
+        return Ok(());
+    };
+    let (after, depth, state) = session(&mut db).await?;
+    println!(
+        "After cancel: same session={}, open transactions={depth}, state={state}",
+        after == id
+    );
+    assert_eq!(after, id);
+    if depth > 0 {
+        assert!(matches!(state, -1 | 1));
+        assert!(matches!(one(&mut observer, read).await, Err(e) if e.code() == Some(1222)));
+        db.simple_query("ROLLBACK TRAN")
+            .await?
+            .into_results()
+            .await?;
+    }
+    assert_eq!(session(&mut db).await?, (id, 0, 0));
+    assert_eq!(one(&mut observer, read).await?.get::<i32, _>(0), Some(0));
+    Ok(())
+}
+
+mod microsoft {
+    use super::{HOST, MILLION, connect, one};
+    use futures_util::TryStreamExt;
+    use mssql_rs::{Client, Config};
+    use mssql_tds::{connection::tds_client::ExecuteOptions, core::CancelHandle, error::Error};
+    use radverk::{
+        db,
+        storage::{Profile, Secret},
+    };
+    use std::{
+        env,
+        time::{Duration, Instant},
+    };
+    use tokio::time::{sleep, timeout};
+
+    type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn config() -> Check<Config> {
+        let p = Profile {
+            name: "fixture".into(),
+            color: None,
+            group: String::new(),
+            environment: "LOCAL".into(),
+            id: uuid::Uuid::new_v4().to_string(),
+            host: "127.0.0.1".into(),
+            trust_server_certificate: false,
+            port: env::var("RADVERK_TEST_PORT")?.parse()?,
+            database: "radverk_test".into(),
+            user: "radverk_probe".into(),
+        };
+        Ok(db::config(
+            &p,
+            &Secret::new(env::var("RADVERK_TEST_PASSWORD")?),
+        )?)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn imported_loopback_profile_requires_encryption() -> Check {
+        use mssql_tds::core::EncryptionSetting;
+        let port = env::var("RADVERK_TEST_PORT")?;
+        let input = Secret::new(format!(
+            "Data Source=localhost,{port};Initial Catalog=radverk_test;User ID=radverk_probe;Password='{}';TrustServerCertificate=True",
+            env::var("RADVERK_TEST_PASSWORD")?
+        ));
+        let (mut profile, password) =
+            Profile::import("fixture".into(), "LOCAL".into(), String::new(), &input)?;
+        let cfg = db::config(&profile, &password)?;
+        assert_eq!(cfg.datasource_string(), format!("tcp:127.0.0.1,{port}"));
+        let tls = cfg.to_client_context().encryption_options;
+        assert!(matches!(tls.mode, EncryptionSetting::Required));
+        assert!(tls.trust_server_certificate);
+        let mut client = Client::connect(&cfg).await?;
+        assert!(
+            db::catalog(&mut client)
+                .await?
+                .iter()
+                .any(|o| o.name == "Probe")
+        );
+
+        profile.host = "remote.invalid".into();
+        assert!(db::config(&profile, &password).is_err());
+        profile.host = "localhost".into();
+        profile.trust_server_certificate = false;
+        let strict = db::config(&profile, &password)?;
+        assert!(
+            !strict
+                .to_client_context()
+                .encryption_options
+                .trust_server_certificate
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn live_catalog_and_preview() -> Check {
+        let mut conn = client().await?;
+        let snapshot = db::schema::load(&mut conn).await?;
+        let objects = snapshot.objects;
+        assert!(
+            snapshot
+                .relations
+                .iter()
+                .any(|r| objects[r.parent].label() == "reports.Detail"
+                    && objects[r.referenced].label() == "dbo.Probe"
+                    && r.columns == [("parent".into(), "id".into())])
+        );
+        let lookup = |name: &str| {
+            objects
+                .iter()
+                .find(|o| o.name == name && o.schema == "dbo")
+                .unwrap()
+        };
+        let databases = db::databases(&mut conn).await?;
+        assert!(
+            databases
+                .iter()
+                .any(|d| d.name == "radverk_alt" && d.accessible)
+        );
+        assert!(
+            databases
+                .iter()
+                .any(|d| d.name == "radverk_hidden" && !d.accessible)
+        );
+        let report = |name: &str| {
+            objects
+                .iter()
+                .find(|o| o.schema == "reports" && o.name == name)
+                .unwrap()
+        };
+        let procedure = report("Summary");
+        assert_eq!(procedure.kind, db::Kind::Procedure);
+        assert_eq!(procedure.columns[1], ("@total".into(), "int OUT".into()));
+        assert!(db::preview(&mut conn, procedure).await.is_err());
+        let function = report("Tax");
+        assert_eq!(function.kind, db::Kind::Function);
+        assert_eq!(function.columns[0], ("RETURNS".into(), "int".into()));
+        assert!(function.preview_sql().is_err());
+        assert_eq!(report("Detail").columns[0].1, "int UQ NULL");
+        assert_eq!(report("Detail").columns[1].1, "int FK NULL");
+        let keys = db::keys(&mut conn, report("Detail")).await?;
+        assert!(
+            keys.iter()
+                .any(|s| s.contains("[parent] → [dbo].[Probe].[id]"))
+        );
+        use db::metadata::Section::{Indexes, Triggers};
+        let indexes = Indexes.read(&mut conn, report("Detail")).await?;
+        assert!(indexes.iter().any(|s| s.contains("UNIQUE constraint")));
+        let pair = indexes
+            .iter()
+            .find(|s| s.contains("[IX_Detail]]Pair]"))
+            .unwrap();
+        assert!(
+            pair.contains("NONCLUSTERED · UNIQUE · Enabled")
+                && pair.contains("[parent] DESC, [code] ASC")
+                && pair.contains("IS NOT NULL")
+        );
+        let cover = indexes
+            .iter()
+            .find(|s| s.contains("IX_DetailCover"))
+            .unwrap();
+        assert!(cover.contains("Disabled") && cover.contains("Include  [parent]"));
+        let changes = Triggers.read(&mut conn, report("Detail")).await?;
+        assert_eq!(
+            changes,
+            ["[DetailChanges]\n  AFTER INSERT, UPDATE · Disabled"]
+        );
+        assert_eq!(
+            Triggers.read(&mut conn, lookup("Triggered")).await?,
+            ["[BlockEdit]\n  AFTER UPDATE · Enabled"]
+        );
+        assert_eq!(
+            Triggers.read(&mut conn, lookup("EmptyView")).await?,
+            ["[ViewInsert]\n  INSTEAD OF INSERT · Enabled"]
+        );
+        assert!(
+            Indexes
+                .read(&mut conn, lookup("EmptyView"))
+                .await?
+                .is_empty()
+        );
+        assert!(
+            Triggers
+                .read(&mut conn, lookup("Odd]Name"))
+                .await?
+                .is_empty()
+        );
+        assert!(Indexes.read(&mut conn, lookup("NoKey")).await?.is_empty());
+        assert!(Indexes.read(&mut conn, procedure).await.is_err());
+        let mut missing = lookup("Probe").clone();
+        missing.name = "Absent]Object".into();
+        assert!(Triggers.read(&mut conn, &missing).await.is_err());
+        let composite = db::keys(&mut conn, lookup("Edit]Test")).await?;
+        assert!(composite[0].ends_with("[tenant]") && composite[1].ends_with("[id]"));
+        let obj = lookup("Odd]Name");
+        assert_eq!(
+            obj.preview_sql()?,
+            "SELECT TOP (100) *\nFROM [dbo].[Odd]]Name];"
+        );
+        assert_eq!(obj.columns[0].1, "int PK NOT NULL");
+        let grid = db::preview(&mut conn, obj).await?;
+        assert_eq!(grid.rows.len(), 100);
+        for row in grid.rows {
+            assert_eq!(row[1].raw(), "Malmö");
+            assert_eq!(row[2], radverk::grid::Value::Null);
+            assert_eq!(row[3].raw(), "1234567890123456789012345678901234.5600");
+            assert!(row[3].is_numeric());
+            assert_eq!(row[4].raw(), "2026-01-02T03:04:05.123456700+05:30");
+            assert_eq!(row[5].raw(), "0x00FF10");
+        }
+        let view = lookup("EmptyView");
+        assert_eq!(view.kind, db::Kind::View);
+        let empty = db::preview(&mut conn, view).await?;
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.cols[0].name, "id");
+        assert!(
+            matches!(db::preview(&mut conn,lookup("Restricted")).await, Err(e) if e.contains("SELECT access"))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn csv_import_is_atomic() -> Check {
+        use std::fs;
+        let mut conn = client().await?;
+        let objects = db::catalog(&mut conn).await?;
+        let object = objects.iter().find(|o| o.name == "Transfer").unwrap();
+        let (_, table) = db::edit::load(&mut conn, object).await?;
+        let table = table?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("sample.csv");
+        let prepare = |text: &str| {
+            fs::write(&path, text).unwrap();
+            table.prepare_csv(path.clone()).unwrap()
+        };
+        let long = "å".repeat(5000);
+        let csv = format!(
+            "\u{feff}n]ote;id;active\r\n\"O'Neil; \"\"Malmö\"\"\r\nline 2\";1;true\r\nNULL;2;0\r\n\"NULL\";3;1\r\n;4;1\r\n{long};5;1\r\n"
+        );
+        let plan = prepare(&csv);
+        assert_eq!(plan.count, 5);
+        assert!(plan.review().contains("[n]]ote]"));
+        assert!(
+            !plan
+                .review()
+                .split_once("INSERT INTO")
+                .unwrap()
+                .1
+                .contains("O'Neil")
+        );
+        plan.apply(&mut conn).await?;
+        let conflict = prepare("id,n]ote\n6,New\n1,Duplicate\n");
+        assert!(conflict.apply(&mut conn).await.is_err());
+        let (grid, _) = db::edit::load(&mut conn, object).await?;
+        assert_eq!(grid.rows.len(), 5);
+        assert_eq!(grid.rows[0][1].raw(), "O'Neil; \"Malmö\"\r\nline 2");
+        assert_eq!(grid.rows[0][2].raw(), "7");
+        assert_eq!(grid.rows[1][1], radverk::grid::Value::Null);
+        assert_eq!(grid.rows[2][1].raw(), "NULL");
+        assert_eq!(grid.rows[3][1].raw(), "");
+        assert_eq!(grid.rows[4][1].raw(), long);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn guarded_rows() -> Check {
+        use db::edit::{Input, load};
+        let mut conn = client().await?;
+        let objects = db::catalog(&mut conn).await?;
+        let obj = |name: &str| objects.iter().find(|o| o.name == name).unwrap();
+        for (name, reason) in [("GuardRows", "trigger"), ("ReadOnlyTest", "permission")] {
+            let (_, table) = load(&mut conn, obj(name)).await?;
+            let table = table?;
+            assert!(table.input_columns().err().unwrap().contains(reason));
+            assert!(table.delete_row(&vec![]).err().unwrap().contains(reason));
+        }
+        let (probe, table) = load(&mut conn, obj("Probe")).await?;
+        assert!(
+            table?
+                .delete_row(&probe.rows[0])
+                .err()
+                .unwrap()
+                .contains("foreign key")
+        );
+        let (_, table) = load(&mut conn, obj("AutoRow")).await?;
+        let table = table?;
+        let insert = table.insert_row(&table.input_columns()?).unwrap();
+        assert!(insert.review().contains("DEFAULT VALUES"));
+        insert.apply(&mut conn).await?;
+        let auto = db::preview(&mut conn, obj("AutoRow")).await?;
+        assert_eq!(auto.rows[0][1].raw(), "9");
+        table.delete_row(&auto.rows[0])?.apply(&mut conn).await?;
+
+        let item = obj("RowItems");
+        let (_, table) = load(&mut conn, item).await?;
+        let table = table?;
+        let mut fields = table.input_columns()?;
+        assert_eq!(fields.len(), 3);
+        assert!(table.insert_row(&fields).is_err());
+        let label = "O'Neil – Malmö";
+        fields[0].value = Input::Text(label.into());
+        fields[1].value = Input::Null;
+        assert!(table.insert_row(&fields).is_err());
+        fields[1].value = Input::Default;
+        fields[2].value = Input::Null;
+        let insert = table.insert_row(&fields).unwrap();
+        assert!(insert.review().contains("([label], [note])"));
+        insert.apply(&mut conn).await?;
+        let grid = db::preview(&mut conn, item).await?;
+        assert_eq!(grid.rows.len(), 1);
+        let row = &grid.rows[0];
+        assert_eq!(row[1].raw(), label);
+        assert_eq!(row[2].raw(), "7");
+        assert_eq!(row[3], radverk::grid::Value::Null);
+        assert_eq!(row[4].raw(), "8");
+        let stale = table.delete_row(row)?;
+        let fresh = table.plan(row, 2, Some("8"))?.apply(&mut conn).await?;
+        assert!(
+            stale
+                .apply(&mut conn)
+                .await
+                .unwrap_err()
+                .contains("changed")
+        );
+        table.delete_row(&fresh)?.apply(&mut conn).await?;
+        assert!(db::preview(&mut conn, item).await?.rows.is_empty());
+
+        let composite = obj("Edit]Test");
+        let (_, table) = load(&mut conn, composite).await?;
+        let table = table?;
+        let mut fields = table.input_columns()?;
+        for (field, val) in fields.iter_mut().zip(["3", "1", "", "8"]) {
+            field.value = Input::Text(val.into());
+        }
+        table.insert_row(&fields).unwrap().apply(&mut conn).await?;
+        assert!(
+            table
+                .insert_row(&fields)
+                .unwrap()
+                .apply(&mut conn)
+                .await
+                .is_err()
+        );
+        let grid = db::preview(&mut conn, composite).await?;
+        let row = grid.rows.iter().find(|r| r[0].raw() == "3").unwrap();
+        assert_eq!(row[2].raw(), "");
+        let delete = table.delete_row(row)?;
+        assert!(
+            delete
+                .review()
+                .contains("[tenant]=@P1 AND [id]=@P2 AND [rv]=@P3")
+        );
+        delete.apply(&mut conn).await?;
+        assert_eq!(db::preview(&mut conn, composite).await?.rows.len(), 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn guarded_edits() -> Check {
+        use radverk::db::edit::load;
+        let mut conn = client().await?;
+        let objects = db::catalog(&mut conn).await?;
+        let obj = |name: &str| objects.iter().find(|o| o.name == name).unwrap();
+        for (name, reason) in [
+            ("NoKey", "primary key"),
+            ("Triggered", "trigger"),
+            ("EmptyView", "Views"),
+        ] {
+            let (_, table) = load(&mut conn, obj(name)).await?;
+            let reason_found = table.unwrap_err();
+            assert!(reason_found.contains(reason), "{name}: {reason_found}");
+        }
+        let (_, table) = load(&mut conn, obj("ReadOnlyTest")).await?;
+        assert!(table?.column(1).unwrap_err().contains("permission"));
+        assert!(
+            conn.simple_query("UPDATE dbo.ReadOnlyTest SET qty=2 WHERE id=1")
+                .await
+                .is_err()
+        );
+
+        let (grid, table) = load(&mut conn, obj("Edit]Test")).await?;
+        let table = table?;
+        for i in [0, 1, 4, 5] {
+            assert!(table.column(i).is_err());
+        }
+        let row = grid.rows.iter().find(|r| r[0].raw() == "2").unwrap();
+        let text = "Malmö ']; SELECT 123; --";
+        assert!(table.column(2).is_ok(), "{table:?}");
+        let change = table.plan(row, 2, Some(text))?;
+        assert!(change.review.contains("[tenant]=@P1 AND [id]=@P2"));
+        assert!(change.review.contains("[rv]=@P4"));
+        assert!(table.plan(row, 3, Some("2147483648")).is_err());
+        assert!(table.plan(row, 3, None).is_err());
+        assert!(table.plan(row, 2, Some(&"x".repeat(51))).is_err());
+        let updated = change.apply(&mut conn).await?;
+        assert_eq!(updated[2].raw(), text);
+        assert_ne!(row[5], updated[5]);
+        let mut other = client().await?;
+        other
+            .simple_query("UPDATE dbo.[Edit]]Test] SET qty=80 WHERE tenant=2")
+            .await?;
+        let stale = table.plan(&updated, 2, Some("must fail"))?;
+        assert!(
+            stale
+                .apply(&mut conn)
+                .await
+                .unwrap_err()
+                .contains("changed")
+        );
+        let rows = db::preview(&mut other, obj("Edit]Test")).await?.rows;
+        assert!(
+            rows.iter()
+                .any(|r| r[0].raw() == "1" && r[2].raw() == "First")
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r[0].raw() == "2" && r[2].raw() == text && r[3].raw() == "80")
+        );
+
+        let (grid, table) = load(&mut conn, obj("Plain")).await?;
+        let table = table?;
+        let row = &grid.rows[0];
+        let plan = table.plan(row, 2, Some("15"))?;
+        assert!(plan.review.contains("[qty] IS NULL"));
+        other
+            .simple_query("UPDATE dbo.Plain SET note=N'text ' WHERE id=1")
+            .await?;
+        assert!(plan.apply(&mut conn).await.unwrap_err().contains("changed"));
+        let grid = db::preview(&mut conn, obj("Plain")).await?;
+        let saved = table.plan(&grid.rows[0], 1, None)?.apply(&mut conn).await?;
+        assert_eq!(saved[1], radverk::grid::Value::Null);
+        assert_eq!(saved[2], radverk::grid::Value::Null);
+        let saved = table.plan(&saved, 1, Some(""))?.apply(&mut conn).await?;
+        assert_eq!(saved[1].raw(), "");
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn lost_update_reply_never_reports_success() -> Check {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::{TcpListener, TcpStream},
+        };
+
+        // Relay the isolated TLS connection until the update response starts.
+        // The client cannot tell whether the server committed the update.
+        let mut observer = client().await?;
+        let objects = db::catalog(&mut observer).await?;
+        let obj = objects.iter().find(|o| o.name == "DropReply").unwrap();
+        let (grid, table) = db::edit::load(&mut observer, obj).await?;
+        let plan = table?.plan(&grid.rows[0], 1, Some("23"))?;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let port = listener.local_addr()?.port();
+        let upstream = env::var("RADVERK_TEST_PORT")?.parse::<u16>()?;
+        let armed = Arc::new(AtomicBool::new(false));
+        let disconnect = armed.clone();
+        let relay = tokio::spawn(async move {
+            let (down, _) = listener.accept().await.unwrap();
+            drop(listener);
+            let up = TcpStream::connect(("127.0.0.1", upstream)).await.unwrap();
+            let (mut from_client, mut to_client) = down.into_split();
+            let (mut from_db, mut to_db) = up.into_split();
+            let replies = async {
+                let mut buf = [0u8; 8192];
+                loop {
+                    let n = from_db.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        return false;
+                    }
+                    if disconnect.load(Ordering::SeqCst) {
+                        return true;
+                    }
+                    to_client.write_all(&buf[..n]).await.unwrap();
+                }
+            };
+            tokio::select! {
+                _ = tokio::io::copy(&mut from_client, &mut to_db) => false,
+                dropped = replies => dropped,
+            }
+        });
+        let mut cfg = config()?;
+        cfg.port(port).trust_cert_ca(env::var("RADVERK_TEST_CERT")?);
+        let mut db = Client::connect(&cfg).await?;
+        armed.store(true, Ordering::SeqCst);
+        assert!(plan.apply(&mut db).await.unwrap_err().contains("unknown"));
+        assert!(relay.await?);
+        let actual = db::preview(&mut observer, obj).await?;
+        assert_eq!(actual.rows[0][1].raw(), "23");
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn reject_unknown_issuer_and_wrong_pin() -> Check {
+        let mut cfg = config()?;
+        cfg.host_name_in_certificate(HOST);
+        match Client::connect(&cfg).await {
+            Err(mssql_rs::Error::Tds(Error::TlsError(_) | Error::TlsHandshakeError { .. })) => {}
+            Err(e) => return Err(e.into()),
+            Ok(_) => panic!("Untrusted issuer accepted"),
+        }
+        // This driver compares the exact server certificate, not the issuing CA.
+        let mut cfg = config()?;
+        cfg.trust_cert_ca(env::var("RADVERK_TEST_CA")?);
+        match Client::connect(&cfg).await {
+            Err(mssql_rs::Error::Tds(Error::CertificateMismatch)) => Ok(()),
+            Err(e) => Err(e.into()),
+            Ok(_) => panic!("Wrong certificate pin accepted"),
+        }
+    }
+
+    async fn client() -> Check<Client> {
+        let mut cfg = config()?;
+        cfg.trust_cert_ca(env::var("RADVERK_TEST_CERT")?);
+        let mut db = Client::connect(&cfg).await?;
+        db.simple_query("CREATE TABLE #session_marker (id int); INSERT #session_marker VALUES (1)")
+            .await?;
+        Ok(db)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn bounded_stream() -> Check {
+        let mut db = client().await?;
+        let start = Instant::now();
+        super::measure(
+            start,
+            db.simple_query_compat(MILLION).into_row_stream(),
+            |r| r.get::<i32, _>(0),
+        )
+        .await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn typed_rows_and_empty_result() -> Check {
+        use mssql_rs::{ColumnValues, QueryItem};
+        let mut db = client().await?;
+        let mut stream = db.simple_query_compat(super::TYPED);
+        let mut names = vec![];
+        let mut counts = [0; 3];
+        while let Some(item) = stream.try_next().await? {
+            match item {
+                QueryItem::Metadata(m) => {
+                    assert_eq!(m.result_index(), names.len());
+                    names.push(m.columns()[0].name().to_owned());
+                }
+                QueryItem::Row(row) => {
+                    let i = row.result_index();
+                    counts[i] += 1;
+                    if i == 0 {
+                        let Some(ColumnValues::Decimal(n) | ColumnValues::Numeric(n)) =
+                            row.raw_value(0)
+                        else {
+                            panic!("Expected decimal")
+                        };
+                        assert_eq!(n.to_string(), "1234567890123456789012345678901234.5600");
+                        assert!(
+                            matches!(row.raw_value(1), Some(ColumnValues::DateTimeOffset(t)) if t.offset == 330)
+                        );
+                        assert_eq!(row.try_get::<&str, _>(2)?, None);
+                        assert_eq!(row.try_get::<&str, _>(3)?, Some(""));
+                        assert_eq!(row.try_get::<&str, _>(4)?, Some("NULL"));
+                        assert_eq!(row.try_get::<&str, _>(5)?, Some("Malmö"));
+                        assert_eq!(row.try_get::<&[u8], _>(6)?, Some([0, 255, 16].as_slice()));
+                    } else {
+                        assert_eq!(row.try_get::<&[u8], _>(0)?.unwrap().len(), 2_097_152)
+                    }
+                }
+            }
+        }
+        assert_eq!(names, ["amount", "empty_column", "payload"]);
+        assert_eq!(counts, [1, 0, 1]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn late_error_after_rows() -> Check {
+        let mut db = client().await?;
+        let mut rows = db
+            .simple_query_compat("SELECT 1 AS ok; THROW 51001, 'Synthetic error', 1;")
+            .into_row_stream();
+        assert_eq!(rows.try_next().await?.unwrap().get::<i32, _>(0), Some(1));
+        let error = rows.try_next().await.expect_err("Late error missing");
+        assert!(error.to_string().contains("Synthetic error"));
+        Ok(())
+    }
+
+    async fn session(db: &mut Client) -> Check<(i32, i32, i32)> {
+        assert!(!db.is_connection_dead());
+        let rows = db
+            .simple_query(
+                "DECLARE @d int, @s int; SET @d=@@TRANCOUNT; SET @s=XACT_STATE();
+            SELECT CAST(@@SPID AS int), @d, @s, id FROM #session_marker",
+            )
+            .await?
+            .into_first_result();
+        let row = &rows[0];
+        assert_eq!(row.get::<i32, _>(3), Some(1));
+        Ok((
+            row.get(0).unwrap(),
+            row.get(1).unwrap(),
+            row.get(2).unwrap(),
+        ))
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn cancel_before_first_row() -> Check {
+        let mut db = client().await?;
+        let initial = session(&mut db).await?;
+        assert_eq!((initial.1, initial.2), (0, 0));
+        let mut handle = CancelHandle::new();
+        handle.set_cancel_timeout_secs(8);
+        let signal = async {
+            sleep(Duration::from_millis(300)).await;
+            handle.cancel();
+            Instant::now()
+        };
+        // Keep polling the native request through ATTENTION settlement.
+        let query = db.inner_mut().execute(
+            "WAITFOR DELAY '00:00:20'; SELECT 1".into(),
+            ExecuteOptions::new().cancel(&handle),
+        );
+        let (result, sent) = timeout(Duration::from_secs(10), async {
+            tokio::join!(query, signal)
+        })
+        .await?;
+        println!(
+            "Microsoft wait cancellation settled after {:?}",
+            sent.elapsed()
+        );
+        match result {
+            Err(Error::OperationCancelledError(_)) => {}
+            Err(e) => return Err(e.into()),
+            Ok(_) => panic!("WAITFOR completed without cancellation"),
+        }
+        assert_eq!(session(&mut db).await?, initial);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn cancel_mid_stream() -> Check {
+        let mut db = client().await?;
+        let initial = session(&mut db).await?;
+        let mut observer = connect(HOST, true).await?;
+        db.simple_query("SET XACT_ABORT OFF; BEGIN TRAN; UPDATE dbo.Probe SET value=1 WHERE id=1;")
+            .await?;
+        let read =
+            "SET LOCK_TIMEOUT 500; SELECT value FROM dbo.Probe WITH (READCOMMITTEDLOCK) WHERE id=1";
+        assert!(matches!(one(&mut observer, read).await, Err(e) if e.code() == Some(1222)));
+        {
+            let mut rows = db.simple_query_compat(MILLION).into_row_stream();
+            for _ in 0..256 {
+                assert!(rows.try_next().await?.is_some())
+            }
+        }
+        assert!(db.inner_mut().has_open_batch());
+        let start = Instant::now();
+        timeout(Duration::from_secs(10), db.inner_mut().cancel_query(8)).await??;
+        println!(
+            "Microsoft stream cancellation settled after {:?}",
+            start.elapsed()
+        );
+        let (id, depth, state) = session(&mut db).await?;
+        println!(
+            "Same session={}, open transactions={depth}, state={state}",
+            id == initial.0
+        );
+        assert_eq!(id, initial.0);
+        if depth > 0 {
+            assert!(matches!(state, -1 | 1));
+            assert!(matches!(one(&mut observer, read).await, Err(e) if e.code() == Some(1222)));
+            db.simple_query("ROLLBACK TRAN").await?;
+        }
+        assert_eq!(session(&mut db).await?, initial);
+        assert_eq!(one(&mut observer, read).await?.get::<i32, _>(0), Some(0));
+        Ok(())
+    }
+}
+
+mod execution {
+    use radverk::db::execution::{Event, Outcome, Report, Run, Session};
+    use radverk::storage::{Profile, Secret};
+    use std::{env, time::Duration};
+    use tokio::time::{sleep, timeout};
+    const WAIT: &str = "WAITFOR DELAY '00:00:20'; SELECT 1";
+    const SECONDS: Duration = Duration::from_secs(15);
+
+    fn session() -> Session {
+        let p = Profile {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: "isolated".into(),
+            environment: "LOCAL".into(),
+            color: None,
+            group: String::new(),
+            host: "localhost".into(),
+            port: env::var("RADVERK_TEST_PORT").unwrap().parse().unwrap(),
+            database: "radverk_test".into(),
+            user: "radverk_probe".into(),
+            trust_server_certificate: true,
+        };
+        Session::with_login(p, |_| {
+            Ok(Secret::new(env::var("RADVERK_TEST_PASSWORD").unwrap()))
+        })
+    }
+
+    async fn collect(mut run: Run) -> (Vec<Vec<String>>, Report) {
+        let mut sets: Vec<Vec<String>> = vec![];
+        loop {
+            match timeout(SECONDS, run.events.recv()).await.unwrap().unwrap() {
+                Event::Columns(_) => sets.push(vec![]),
+                Event::Rows(rows) => sets
+                    .last_mut()
+                    .unwrap()
+                    .extend(rows.into_iter().map(|r| r[0].raw())),
+                Event::Partial => {}
+                Event::Finished(report) => return (sets, report),
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn local_sort_uses_typed_values_and_preserves_display_precision() {
+        use radverk::grid::Grid;
+        let sql = r#"
+SELECT id, CAST(amount AS decimal(38,4)), CAST(n AS numeric(9,2)),
+       CAST(n AS money), CAST(n AS smallmoney), CAST(n AS float), CAST(n AS real),
+       CAST(stamp AS datetimeoffset(7)), CAST(n AS varchar(10))
+FROM (VALUES
+ (1, '9999999999999999999999999999999999.0002', 10, '2026-01-01T09:00:00+00:00'),
+ (2, '9999999999999999999999999999999999.0001', 2, '2026-01-01T10:00:00+02:00'),
+ (3, '-2.5000', -2, '2026-01-01T08:00:00+00:00'),
+ (4, '-10.5000', -10, '2026-01-01T07:00:00+00:00'),
+ (5, NULL, NULL, NULL)
+) AS data(id, amount, n, stamp) ORDER BY id;"#;
+        let mut run = session().submit(sql.into(), 1, SECONDS).unwrap();
+        let mut grid = Grid::default();
+        loop {
+            match timeout(SECONDS, run.events.recv()).await.unwrap().unwrap() {
+                Event::Columns(cols) => grid = Grid::new(cols, vec![]),
+                Event::Rows(rows) => grid.append(rows),
+                Event::Partial => panic!("unexpected truncation"),
+                Event::Finished(report) => {
+                    assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+                    break;
+                }
+            }
+        }
+        assert_eq!(grid.rows.len(), 5);
+        for col in 1..=6 {
+            grid.sort_by(col);
+            assert_eq!(grid.visible, [4, 3, 2, 1, 0], "column {col}");
+            grid.sort_by(col);
+            assert_eq!(grid.visible, [0, 1, 2, 3, 4], "column {col}");
+        }
+        assert_eq!(grid.rows[3][3].raw(), "-10.0000");
+        assert_eq!(grid.rows[2][4].raw(), "-2.0000");
+        grid.sort_by(7);
+        assert_eq!(grid.visible, [4, 3, 1, 2, 0]);
+        grid.sort_by(8);
+        assert_eq!(grid.visible, [4, 3, 2, 0, 1]);
+        grid.select(3, 1, false);
+        assert_eq!(
+            grid.copy().unwrap(),
+            "9999999999999999999999999999999999.0002"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn batches_messages_and_persistent_session() {
+        let db = session();
+        let sql = "CREATE TABLE #t(id int); INSERT #t VALUES(42);\nGO\nPRINT N'hello'; SELECT N'a\nGO\nb'; /*\nGO\n*/ SELECT 1 WHERE 1=0; SELECT id FROM #t;";
+        let (sets, r) = collect(db.submit(sql.into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+        assert_eq!(sets, vec![vec!["a\nGO\nb"], vec![], vec!["42"]]);
+        assert!(
+            r.messages.contains("hello") && r.messages.contains("1 row affected"),
+            "{r:?}"
+        );
+        let (sets, r) = collect(
+            db.submit(
+                "SELECT id FROM #t;\nGO\nTHROW 51011, 'Batch failure', 1;\nGO\nSELECT 99;".into(),
+                5,
+                SECONDS,
+            )
+            .unwrap(),
+        )
+        .await;
+        assert_eq!(sets, vec![vec!["42"]]);
+        assert_eq!(r.outcome, Outcome::Failed, "{r:?}");
+        assert!(r.messages.contains("Batch 2 · line 7 · SQL 51011"), "{r:?}");
+        let (sets, r) = collect(
+            db.submit("USE tempdb; SELECT id FROM #t".into(), 1, SECONDS)
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(r.database, "tempdb");
+        assert_eq!(sets, vec![vec!["42"]]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn partial_results_drain_before_next_set_and_error() {
+        let db = session();
+        let sql = format!("{} SELECT 88; THROW 51012, 'Late', 1;", super::MILLION);
+        let (sets, r) = collect(db.submit(sql, 1, SECONDS).unwrap()).await;
+        assert_eq!(r.outcome, Outcome::Failed, "{r:?}");
+        assert!(r.partial && r.messages.contains("51012"), "{r:?}");
+        assert_eq!(sets[0].len(), 10000);
+        assert_eq!(sets[1], ["88"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn large_run_drains_the_rest_and_keeps_the_next_set() {
+        use radverk::db::execution::RowLimit;
+        let db = session();
+        let sql = format!("{} SELECT 78;", super::MILLION);
+        let (sets, r) = collect(
+            db.submit_with_limit(sql, 1, SECONDS, RowLimit::Large)
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+        assert!(
+            r.partial && r.messages.contains("100,000 row limit"),
+            "{r:?}"
+        );
+        assert_eq!(sets[0].len(), 100_000);
+        assert_eq!(sets[1], ["78"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn transfer_loaded_values() {
+        use radverk::{
+            export::{Destination, View},
+            grid::Grid,
+        };
+        let db = session();
+        let sql = r#"SELECT N'Malmö,"x"' + NCHAR(9) + NCHAR(13) + NCHAR(10) + N'end' AS [a],
+                  NULL AS [a], N'NULL' AS [a_2], N'' AS [empty],
+                  CAST(1234567890123456789012345678901234.5600 AS decimal(38,4)) AS [amount]"#;
+        let mut run = db.submit(sql.into(), 1, SECONDS).unwrap();
+        let mut grid = Grid::default();
+        loop {
+            match timeout(SECONDS, run.events.recv()).await.unwrap().unwrap() {
+                Event::Columns(cols) => grid = Grid::new(cols, vec![]),
+                Event::Rows(rows) => grid.append(rows),
+                Event::Partial => panic!("unexpected partial result"),
+                Event::Finished(report) => {
+                    assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+                    break;
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("sample.csv");
+        let json = dir.path().join("sample.json");
+        for path in [&csv, &json] {
+            assert_eq!(
+                Destination::check(path.clone())
+                    .unwrap()
+                    .save(View::all(&grid))
+                    .unwrap(),
+                1
+            );
+        }
+        let amount = "1234567890123456789012345678901234.5600";
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!([{"a":"Malmö,\"x\"\t\r\nend","a_3":null,"a_2":"NULL","empty":"","amount":amount}])
+        );
+        let quoted = "\"Malmö,\"\"x\"\"\t\r\nend\"";
+        assert_eq!(
+            std::fs::read_to_string(csv).unwrap(),
+            format!(
+                "\"a\",\"a\",\"a_2\",\"empty\",\"amount\"\r\n{quoted},NULL,\"NULL\",\"\",\"{amount}\"\r\n"
+            )
+        );
+        assert_eq!(grid.copy().unwrap(), "Malmö,\"x\"\t\r\nend");
+        grid.select(0, 4, true);
+        assert_eq!(
+            grid.copy().unwrap(),
+            format!("{quoted}\tNULL\t\"NULL\"\t\t{amount}")
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn explicit_transactions_preserve_the_session_and_guard_nested_commits() {
+        use radverk::db::execution::Transaction::*;
+        let db = session();
+        let run = |sql: &str| collect(db.submit(sql.into(), 1, SECONDS).unwrap());
+        let (start, r) = run("CREATE TABLE #tx79 (n int); SELECT @@SPID;").await;
+        assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+        for action in [Rollback, Commit] {
+            let (_, r) = run(Begin.sql()).await;
+            assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+            assert!(r.transaction);
+            let (inside, r) = run("INSERT #tx79 VALUES(79); SELECT @@SPID;").await;
+            assert!(r.transaction && inside == start, "{r:?}");
+            let (_, r) = run(action.sql()).await;
+            assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+            assert!(!r.transaction);
+            let (sets, _) = run("SELECT COUNT(*) FROM #tx79;").await;
+            assert_eq!(sets[0], [if action == Commit { "1" } else { "0" }]);
+        }
+        let (_, r) =
+            run("SET XACT_ABORT ON; BEGIN TRAN; BEGIN TRAN; INSERT #tx79 VALUES(80);").await;
+        assert!(r.transaction);
+        for action in [Begin, Commit] {
+            let (_, r) = run(action.sql()).await;
+            assert_eq!(r.outcome, Outcome::Failed, "{r:?}");
+            assert!(r.transaction);
+            let (depth, _) = run("SELECT @@TRANCOUNT;").await;
+            assert_eq!(depth[0], ["2"]);
+        }
+        let (_, r) = run(Rollback.sql()).await;
+        assert!(!r.transaction);
+        let (sets, _) = run("SELECT n FROM #tx79;").await;
+        assert_eq!(sets[0], ["79"]);
+        run("SET IMPLICIT_TRANSACTIONS ON;").await;
+        let (_, r) = run(Begin.sql()).await;
+        assert_eq!(r.outcome, Outcome::Failed, "{r:?}");
+        assert!(!r.transaction);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn timeout_cancel_full_queue_and_transaction() {
+        let db = session();
+        let (_, r) = collect(
+            db.submit(
+                "SET XACT_ABORT OFF; CREATE TABLE #t(id int); BEGIN TRAN; INSERT #t VALUES(1);"
+                    .into(),
+                1,
+                SECONDS,
+            )
+            .unwrap(),
+        )
+        .await;
+        assert!(r.transaction, "{r:?}");
+        let (_, r) = collect(
+            db.submit(WAIT.into(), 1, Duration::from_millis(300))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(r.outcome, Outcome::TimedOut, "{r:?}");
+        assert!(r.transaction);
+        let run = db.submit(WAIT.into(), 1, SECONDS).unwrap();
+        sleep(Duration::from_millis(300)).await;
+        run.cancel();
+        let (_, r) = collect(run).await;
+        assert_eq!(r.outcome, Outcome::Cancelled, "{r:?}");
+        let run = db.submit(super::MILLION.into(), 1, SECONDS).unwrap();
+        timeout(Duration::from_secs(4), async {
+            while run.events.capacity() != 0 {
+                sleep(Duration::from_millis(10)).await
+            }
+        })
+        .await
+        .unwrap();
+        run.cancel();
+        sleep(Duration::from_millis(100)).await;
+        let (sets, r) = collect(run).await;
+        assert_eq!(r.outcome, Outcome::Cancelled, "{r:?}");
+        assert!(r.transaction && !sets[0].is_empty());
+        let (sets, r) = collect(
+            db.submit("ROLLBACK; SELECT COUNT(*) FROM #t".into(), 1, SECONDS)
+                .unwrap(),
+        )
+        .await;
+        assert!(!r.transaction);
+        assert_eq!(sets, vec![vec!["0"]]);
+    }
+}

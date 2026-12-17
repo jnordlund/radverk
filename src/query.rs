@@ -1,0 +1,477 @@
+//! Live editor execution. Preview jobs and demo jobs never use this path.
+use crate::{
+    app::{App, Dialog, Tab},
+    document::{Document, Format},
+    grid::{Column, Grid},
+    workspace::{Job, Source, poll, start},
+};
+use radverk::db::execution::{Event, Mode, Outcome, RowLimit, Run, Session, Transaction};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::error::TryRecvError;
+
+#[derive(PartialEq)]
+pub struct Approval {
+    pub control: Option<Transaction>,
+    pub limit: RowLimit,
+    pub mode: Mode,
+    pub sql: String,
+    pub target: String,
+    pub selection: Option<(usize, usize)>,
+    tab: uuid::Uuid,
+    session: Option<uuid::Uuid>,
+    profile_id: String,
+}
+
+// Fit the smallest supported terminal. Resizing changes only the page height.
+pub const REVIEW_WIDTH: u16 = 68;
+
+pub struct Review {
+    pub snapshot: Approval,
+    pub body: ReviewBody,
+}
+
+pub struct ReviewBody {
+    pub target: Document,
+    pub sql: Option<Document>,
+    pub pending: Option<Job<Document>>,
+    pub top: usize,
+    pub page: usize,
+    pub can_approve: bool,
+}
+
+impl Review {
+    fn new(snapshot: Approval) -> Self {
+        let body = ReviewBody::new(&snapshot.target, &snapshot.sql);
+        Self { snapshot, body }
+    }
+}
+
+impl ReviewBody {
+    pub fn new(destination: &str, text: &str) -> Self {
+        let target = Document::plain(destination, REVIEW_WIDTH, Format::Heading);
+        let (sql, pending) = if text.len() > 8192 {
+            let text = text.to_owned();
+            (
+                None,
+                Some(start(move || {
+                    Ok(Document::plain(&text, REVIEW_WIDTH, Format::Sql))
+                })),
+            )
+        } else {
+            (Some(Document::plain(text, REVIEW_WIDTH, Format::Sql)), None)
+        };
+        Self {
+            target,
+            sql,
+            pending,
+            top: 0,
+            page: 0,
+            can_approve: false,
+        }
+    }
+
+    pub fn tick(&mut self) {
+        if let Some(result) = poll(&mut self.pending) {
+            self.sql = result.ok();
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Query {
+    pub mode: Mode,
+    pub session: Option<Session>,
+    pub lost: bool,
+    pub run: Option<Run>,
+    pub transaction: bool,
+    control: Option<Transaction>,
+    pub database: Option<String>,
+    pub messages: String,
+    pub errors: Vec<(usize, usize)>,
+    pub revision: u64,
+    // Plan tabs contain only the selected source.
+    source_offset: usize,
+    pub scroll: u16,
+    pub current: usize,
+    // The displayed grid lives in Tab.grid. Its slot here is empty.
+    pub sets: Vec<Grid>,
+}
+
+impl Query {
+    pub fn has_output(&self) -> bool {
+        self.session.is_some() || self.mode != Mode::Run
+    }
+}
+
+impl App {
+    pub fn query_target(&self) -> String {
+        let t = self.tab();
+        let p = &self.sources[t.target].profile;
+        let db = t.query.database.as_ref().unwrap_or(&p.database);
+        format!(
+            "{} · {} · {}:{} / {}",
+            p.environment, p.name, p.host, p.port, db
+        )
+    }
+    fn snapshot(&self, mode: Mode, limit: RowLimit, control: Option<Transaction>) -> Approval {
+        let t = self.tab();
+        let mut target = self.query_target();
+        let (sql, selection) = match control {
+            Some(action) => {
+                target.push_str(&format!("\nTab {} · {}", self.current + 1, t.name));
+                (action.sql().to_owned(), None)
+            }
+            None => (
+                t.editor.selected().unwrap_or_else(|| t.editor.text()),
+                t.editor.selection_start(),
+            ),
+        };
+        Approval {
+            control,
+            mode,
+            limit,
+            sql,
+            selection,
+            target,
+            tab: t.id,
+            session: t.query.session.as_ref().map(Session::id),
+            profile_id: self.sources[t.target].profile.id.clone(),
+        }
+    }
+    pub fn review_transaction(&mut self, action: Transaction) {
+        if !self.live() || !self.tab().transaction_state().actions().contains(&action) {
+            self.notice = "Transaction action unavailable in this tab.".into();
+            return;
+        }
+        self.active().editor.choices.clear();
+        let snapshot = self.snapshot(Mode::Run, RowLimit::Standard, Some(action));
+        self.dialog = Some(Dialog::Approve(Box::new(Review::new(snapshot))));
+    }
+    pub fn run_editor(&mut self, mode: Mode) {
+        self.request_sql(mode, RowLimit::Standard);
+    }
+    pub fn run_large(&mut self) {
+        self.request_sql(Mode::Run, RowLimit::Large);
+    }
+    fn request_sql(&mut self, mode: Mode, limit: RowLimit) {
+        if self.tab().query.lost {
+            self.notice = "Session closed. Open a new tab.".into();
+            return;
+        }
+        if self.tab().query.run.is_some()
+            || self.tab().read.is_some()
+            || self.tab().cell.pending.is_some()
+        {
+            self.notice = "A request is still running".into();
+            return;
+        }
+        self.active().editor.choices.clear();
+        let snapshot = self.snapshot(mode, limit, None);
+        if snapshot.sql.trim().is_empty() {
+            self.notice = "No SQL to run".into()
+        } else if limit == RowLimit::Large
+            || mode == Mode::Profile
+            || self.sources[self.tab().target].profile.environment == "PROD"
+        {
+            self.dialog = Some(Dialog::Approve(Box::new(Review::new(snapshot))));
+        } else {
+            self.submit(snapshot)
+        }
+    }
+    pub fn approve(&mut self, approval: Approval) {
+        if let Some(action) = approval.control
+            && !self.tab().transaction_state().actions().contains(&action)
+        {
+            self.notice = "Transaction state changed. Review again.".into();
+            return;
+        }
+        if self.snapshot(approval.mode, approval.limit, approval.control) != approval {
+            self.notice = "Target or SQL changed. Run again to review.".into();
+            return;
+        }
+        self.submit(approval);
+    }
+    fn submit(&mut self, approval: Approval) {
+        let mode = approval.mode;
+        if mode != Mode::Run {
+            let previous = self.tab();
+            let name = if mode == Mode::Estimate {
+                "Estimated plan"
+            } else {
+                "Query Profiler"
+            };
+            let mut next = self.blank(previous.target, name, &approval.sql);
+            next.query.database = previous.query.database.clone();
+            next.sync_catalog(&self.sources[next.target]);
+            self.tabs.push(next);
+            self.current = self.tabs.len() - 1;
+            self.tab_cursor = self.current;
+            self.focus(4);
+        }
+        let source = &self.sources[self.tabs[self.current].target];
+        let profile = &source.profile;
+        let tab = &mut self.tabs[self.current];
+        let login_profile = || {
+            let mut login = profile.clone();
+            if let Some(database) = &tab.query.database {
+                login.database.clone_from(database);
+            }
+            login
+        };
+        let first_line = approval.selection.map_or(1, |(line, _)| line);
+        let run = match mode {
+            Mode::Run => {
+                let session = match approval.control {
+                    Some(Transaction::Commit | Transaction::Rollback) => {
+                        let Some(session) = &tab.query.session else {
+                            self.notice = "No active session.".into();
+                            return;
+                        };
+                        session
+                    }
+                    _ => tab
+                        .query
+                        .session
+                        .get_or_insert_with(|| Session::with_config(login_profile(), source.login)),
+                };
+                session.submit_with_limit(
+                    approval.sql.clone(),
+                    first_line,
+                    Duration::from_secs(60),
+                    approval.limit,
+                )
+            }
+            _ => Session::analyze(
+                login_profile(),
+                source.login,
+                mode,
+                approval.sql.clone(),
+                first_line,
+            ),
+        };
+        match run {
+            Err(message) => self.notice = message.into(),
+            Ok(run) => {
+                self.drag = None;
+                self.last_click = None;
+                tab.last_sql = approval.sql;
+                tab.start = Instant::now();
+                tab.ms = 0;
+                tab.status = "Running";
+                tab.preview = false;
+                tab.cell = Default::default();
+                tab.grid = Grid::new(vec![Column::new("Result", "", 16)], vec![]);
+                tab.query.mode = mode;
+                tab.query.control = approval.control;
+                tab.query.run = Some(run);
+                tab.query.sets.clear();
+                tab.query.current = 0;
+                tab.query.scroll = 0;
+                tab.query.errors.clear();
+                tab.query.revision = tab.editor.revision;
+                tab.query.source_offset = if mode == Mode::Run { 0 } else { first_line - 1 };
+                tab.query.messages = format!(
+                    "{} · {}\n",
+                    approval.target,
+                    if approval.control.is_some() {
+                        "Transaction control"
+                    } else if approval.selection.is_some() {
+                        "Selection"
+                    } else {
+                        "Script"
+                    }
+                );
+                match mode {
+                    Mode::Estimate => tab
+                        .query
+                        .messages
+                        .push_str("Estimated plan · Separate session · No execution\n"),
+                    Mode::Profile => tab.query.messages.push_str(
+                        "Query Profiler · Separate session · IO, time and actual plans\n",
+                    ),
+                    Mode::Run if approval.limit == RowLimit::Large => tab
+                        .query
+                        .messages
+                        .push_str("Large result · Up to 100,000 rows per result · 64 MiB total\n"),
+                    Mode::Run => {}
+                }
+                if mode != Mode::Estimate && approval.control.is_none() {
+                    self.remember();
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TransactionState {
+    Ready,
+    Open,
+    Busy,
+    Unavailable,
+    Closed,
+    Unknown,
+}
+
+impl TransactionState {
+    pub fn actions(self) -> &'static [Transaction] {
+        match self {
+            Self::Ready => &[Transaction::Begin],
+            Self::Open => &[Transaction::Commit, Transaction::Rollback],
+            _ => &[],
+        }
+    }
+}
+
+impl Tab {
+    pub fn transaction_state(&self) -> TransactionState {
+        use TransactionState::*;
+        if self.query.lost && self.status != "Disconnected" {
+            Closed
+        } else if self.query.lost || (self.query.transaction && self.query.session.is_none()) {
+            Unknown
+        } else if self.query.run.is_some() || self.read.is_some() || self.cell.pending.is_some() {
+            Busy
+        } else if self.preview || self.query.mode != Mode::Run {
+            Unavailable
+        } else if self.query.transaction {
+            Open
+        } else {
+            Ready
+        }
+    }
+    pub fn sync_catalog(&mut self, source: &Source) {
+        let same = self
+            .query
+            .database
+            .as_ref()
+            .is_none_or(|db| db == &source.profile.database);
+        self.editor.catalog = Some(if same {
+            source.catalog.clone()
+        } else {
+            Default::default()
+        });
+        self.editor.choices.clear()
+    }
+    pub fn change_result(&mut self, delta: isize) {
+        let q = &mut self.query;
+        if q.sets.is_empty() {
+            return;
+        }
+        let next = q.current.saturating_add_signed(delta).min(q.sets.len() - 1);
+        self.grid.messages = false;
+        if next != q.current {
+            q.sets[q.current] = std::mem::take(&mut self.grid);
+            self.grid = std::mem::take(&mut q.sets[next]);
+            q.current = next;
+        }
+    }
+    fn receiving_grid(&mut self) -> &mut Grid {
+        if self.query.current + 1 == self.query.sets.len() {
+            &mut self.grid
+        } else {
+            self.query.sets.last_mut().expect("metadata before rows")
+        }
+    }
+    fn session_lost(&mut self, messages: &str) {
+        self.query.run = None;
+        self.query.control = None;
+        self.query.lost = true;
+        self.query.transaction = false;
+        self.query.scroll = 0;
+        self.query.messages.push_str(messages);
+        self.status = "Disconnected";
+        self.grid.messages = true;
+        if !self.query.sets.is_empty() {
+            self.receiving_grid().partial = true;
+        }
+    }
+    pub fn apply_event(&mut self, event: Event) {
+        match event {
+            Event::Columns(cols) => {
+                let mut grid = Grid::new(cols, vec![]);
+                grid.col = grid.cols.iter().position(|c| c.pinned).unwrap_or(0);
+                if self.query.sets.is_empty() {
+                    grid.messages = self.grid.messages;
+                    self.grid = std::mem::take(&mut grid);
+                }
+                self.query.sets.push(grid);
+            }
+            Event::Rows(rows) => self.receiving_grid().append(rows),
+            Event::Partial => self.receiving_grid().partial = true,
+            Event::Finished(mut r) => {
+                let control = self.query.control.take();
+                if let Some(action) = control {
+                    // Transaction SQL has no corresponding editor lines.
+                    r.errors.clear();
+                    if r.outcome == Outcome::Complete
+                        && (r.transaction != (action == Transaction::Begin)
+                            || !self.query.sets.is_empty())
+                    {
+                        r.outcome = Outcome::Failed;
+                        r.messages.push_str(
+                            "Transaction change not confirmed. Check session settings.\n",
+                        );
+                    }
+                }
+                let complete = r.outcome == Outcome::Complete;
+                self.status = match r.outcome {
+                    Outcome::Complete if let Some(action) = control => match action {
+                        Transaction::Begin => "Transaction started",
+                        Transaction::Commit => "Committed",
+                        Transaction::Rollback => "Rolled back",
+                    },
+                    Outcome::Complete if r.partial => "Partial",
+                    Outcome::Complete => match self.query.mode {
+                        Mode::Run => "Done",
+                        Mode::Estimate => "Estimated plan",
+                        Mode::Profile => "Profiled",
+                    },
+                    Outcome::Failed => "Failed",
+                    Outcome::Cancelled => "Cancelled",
+                    Outcome::TimedOut => "Timed out",
+                    Outcome::Disconnected => return self.session_lost(&r.messages),
+                };
+                self.query.run = None;
+                self.query.lost = r.login_failed;
+                self.query.transaction = r.transaction;
+                self.query.database = Some(r.database);
+                self.query.errors = r
+                    .errors
+                    .into_iter()
+                    .map(|(byte, line)| {
+                        (
+                            self.query.messages.len() + byte,
+                            line - self.query.source_offset,
+                        )
+                    })
+                    .collect();
+                self.query.messages.push_str(&r.messages);
+                if !complete && !self.query.sets.is_empty() {
+                    self.receiving_grid().partial = true;
+                }
+                if !complete || self.query.sets.is_empty() {
+                    self.grid.messages = true
+                }
+            }
+        }
+    }
+    pub fn poll_query(&mut self, source: &Source) {
+        for _ in 0..8 {
+            let Some(run) = &mut self.query.run else {
+                break;
+            };
+            self.ms = self.start.elapsed().as_millis();
+            match run.events.try_recv() {
+                Ok(event) => self.apply_event(event),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.session_lost("Session lost · Outcome unknown. Open a new tab.\n");
+                }
+            }
+            if self.query.run.is_none() {
+                self.sync_catalog(source)
+            }
+        }
+    }
+}

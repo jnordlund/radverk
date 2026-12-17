@@ -1,0 +1,116 @@
+# Radverk
+
+Radverk is a terminal workspace for Microsoft SQL Server on macOS. Browse a schema, preview a table with its SQL visible, and inspect a row without leaving the keyboard. You can also use the mouse to select cells, resize panels and open related rows.
+
+**Development build · 0.1.0** · Tested on Apple Silicon with Rex and SQL Server authentication. Install from source while the first release is in preparation.
+
+## Try it without a database
+
+Use a current stable Rust toolchain, Xcode Command Line Tools and a terminal at least 80 columns wide and 24 rows tall.
+
+```sh
+git clone https://github.com/jnordlund/radverk.git
+cd radverk
+cargo install --locked --path .
+radverk
+```
+
+Make sure Cargo's binary directory (usually `~/.cargo/bin`) is on your `PATH`. To try the demo without installing, run `cargo run --release --locked` from the checkout.
+
+1. Double-click a table in **Objects** to see its SQL and a preview of up to 100 rows.
+2. Drag across cells in **Results**. Press `y` to copy the selection, or press `Enter` on a cell to inspect the full row.
+3. Click in **Query**, select some SQL and press `F5`. Check **Messages** for the text submitted. The demo simulates execution with fixed data, so changing a predicate won't change the rows.
+4. Press `Esc` to return to navigation, then `q` to quit.
+
+## Connect to SQL Server
+
+Start with a read-only SQL login on a test database. In the demo, press `Esc`, then `1` and `p` to manage profiles. **Profile changes and connection tests are real even in the demo.** Alternatively, replace the example host, database and login below.
+
+```sh
+radverk profile add lab DEV sql.example.test,1433 Sample reader
+radverk profile test lab
+radverk lab
+```
+
+Radverk prompts for the password without echoing it. Use `radverk profile import lab DEV` to paste an ADO.NET connection string at a hidden prompt instead. Choose one setup method per profile.
+
+- **Storage** — Settings live in `~/.config/radverk/config.toml`. Passwords go in macOS Keychain. Use `radverk profile list` to see profiles and `radverk profile remove lab` to delete a profile and its Keychain entry.
+- **TLS** — Use a trusted certificate matching the server name. For a local instance you control, `TrustServerCertificate=True` in an imported string or `--trust-server-certificate` on `profile add` skips identity verification while keeping encryption. Only LOCAL and DEV profiles on loopback addresses allow this exception.
+- **Local rebuilds** — If macOS asks for Keychain access again after a rebuild, you can use [the local signing script](scripts/build-local.sh) with an Apple Development identity. Run `./scripts/build-local.sh` and use `./target/local/radverk` consistently for both profile commands and interactive sessions.
+
+### Run a first query
+
+In **Connections**, select the profile and press `Enter` to load its schema. Press `d` to choose a database for new tabs. Check the active tab's target before running SQL. Existing tabs keep their own targets.
+
+```sql
+SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
+```
+
+Press `F5` to run the selection or the whole script. With a live profile, **SQL can change data** within your login's permissions. A PROD profile asks you to review the target and SQL before every custom run, including `SELECT`. The built-in table preview runs directly. Running that same SQL from the editor requires confirmation in PROD.
+
+Results from the editor are read-only in the grid. To edit a cell, reopen the table from **Objects**. Eligible previews let you review the row key, old value, new value and SQL before confirming. Use database permissions to enforce read-only access.
+
+## Keyboard guide
+
+Press `Esc` before using navigation shortcuts. Click **Commands** or press `Ctrl+P` to find actions by name. The available commands follow the focused panel.
+
+| Where | Keys | Action |
+| --- | --- | --- |
+| Navigation | `1`–`5` | Focus Connections, Objects, Queries, Query or Results |
+| Navigation | `?` · `z` · `q` | Open help, maximize or restore a panel, quit |
+| Objects | `/` · `v` · `k` | Search, preview a table or view, inspect keys |
+| Query | `Ctrl+O` · `Ctrl+S` | Open or save a UTF-8 SQL file |
+| Query | `F5` · `F6` · `F12` | Run, request cancellation, review transactions |
+| Results | `[` · `]` · `m` | Previous result, next result, messages |
+| Results | `s` · `/` · `p` | Sort, filter loaded rows, pin a column |
+| Results | `Enter` · `=` · `x` | Inspect a row, sum selected numbers, export |
+| Navigation | `h` | Search history and reopen a query without running it |
+
+**Cancelling a query does not undo earlier writes.** If the session disconnects, check the outcome before retrying. Radverk never resubmits a failed query automatically.
+
+### Export and restore
+
+Press `x` in Results and enter a path such as `~/report.csv`, `~/report.json` or `~/report.xlsx`. Export uses the visible columns and filtered rows in their current order. A table preview exports only the current page.
+
+A normal run retains up to 10,000 rows per result. `F11` **executes SQL again** after review and raises that limit to 100,000 for one run. Both modes share a 64 MiB limit per run. Check for **Partial** before relying on an export.
+
+Save SQL files before quitting. Reopening a profile restores tabs, file paths, targets and layout without running SQL. Unsaved text and result rows are excluded. History stays in memory by default. `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive literals.
+
+## Optional tools
+
+From the checkout, use the .NET 10 SDK to install either helper independently. Basic queries and previews work with the Rust client alone.
+
+**[SQL formatting and statement selection](tools/sql)** use Microsoft ScriptDom locally. `F7` formats SQL. `F8` selects and executes the statement at the cursor.
+
+```sh
+dotnet restore tools/sql --locked-mode
+dotnet publish tools/sql -c Release --no-restore -o "$HOME/.local/share/radverk/sql"
+```
+
+**[BACPAC and DACPAC operations](tools/bacpac)** use Microsoft DacFx. Open **DBs** to import or export a BACPAC, extract a schema or compare a trusted DACPAC with a database. A cancelled import may leave a partially created database. Check it before retrying.
+
+```sh
+dotnet restore tools/bacpac --locked-mode
+dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radverk/bacpac"
+```
+
+## Build and test
+
+Run the same checks as [macOS CI](.github/workflows/ci.yml) from the repository root with Python 3.9 or later.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+python3 scripts/test-notices.py
+python3 scripts/test-install-archive.py
+python3 scripts/test-install.py
+```
+
+- **Local package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. It includes the executable, project license, dependency notices and Rust standard library copyright information.
+- **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
+- **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL, Docker Desktop's local `desktop-linux` context and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. It creates a disposable server on loopback, runs synthetic tests and removes the container. Only if you accept Microsoft's SQL Server Developer license terms, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py`.
+
+## License
+
+Radverk is distributed under the [MIT License](LICENSE). The [bundled license texts](licenses) supplement the dependency notices generated during packaging.

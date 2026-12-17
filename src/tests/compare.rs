@@ -1,0 +1,263 @@
+use super::*;
+use crate::{
+    compare::Command as C,
+    grid::{
+        Column, Grid, Row,
+        Value::{Decimal, Null, Number, Text},
+    },
+};
+
+pub(super) fn grid(names: &[&str], rows: Vec<Row>) -> Grid {
+    Grid::new(
+        names
+            .iter()
+            .map(|n| Column::new(n, "fixture", 12))
+            .collect(),
+        rows,
+    )
+}
+
+pub(super) fn pair(a: Grid, b: Grid) -> App {
+    let mut app = query_fixture("PROD");
+    let tab = app.active();
+    tab.grid = a;
+    tab.status = "Done";
+    tab.query.sets = vec![Grid::default(), b];
+    app.focus(4);
+    app
+}
+
+fn compare(app: &mut App) -> String {
+    for k in [Char('d'), Enter, Enter] {
+        key(app, k);
+    }
+    settle(app);
+    paint(app, 80, 24)
+}
+
+#[test]
+fn align_by_name_and_key_preserving_both_results_and_sql() {
+    let mut a = grid(
+        &["Id", "City", "Hidden"],
+        vec![
+            vec![Number(3), Text("Åre".into()), Null],
+            vec![Number(2), Null, Null],
+            vec![Number(1), Text("Malmö".into()), Null],
+        ],
+    );
+    a.toggle_column(2).unwrap();
+    a.select(1, 1, false);
+    let b = grid(
+        &["City", "Id"],
+        vec![
+            vec![Text("Malmö".into()), Number(1)],
+            vec![Text("NULL".into()), Number(2)],
+            vec![Text("Oslo".into()), Number(4)],
+        ],
+    );
+    let mut app = pair(a, b);
+    app.active().editor.insert("SELECT 'unsaved'");
+    app.active().query.database = Some("other".into());
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("d Compare") && screen.contains("F12 TX"));
+    click(&mut app, CompareData);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Result 2 · PROD · fixture / other") && screen.contains("2/3 columns"));
+    click(&mut app, Confirm);
+    assert!(paint(&mut app, 80, 24).contains("[x]  Id"));
+    click(&mut app, Confirm);
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    for label in [
+        "Changed 1",
+        "Only A 1",
+        "Only B 1",
+        "Same 1",
+        r#"NULL → "NULL""#,
+        "Id=3",
+        "Id=4",
+    ] {
+        assert!(screen.contains(label), "{label}: {screen}");
+    }
+    click(&mut app, CompareCommand(C::Select(0)));
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("A   NULL") && screen.contains("B   \"NULL\""));
+    key(&mut app, Esc);
+    mouse(&mut app, Mouse::ScrollDown, 9, 10);
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("A   \"Åre\""));
+    key(&mut app, Char('q'));
+    assert!(app.dialog.is_none() && !app.quit && app.tab().query.session.is_none());
+    assert_eq!(app.tab().editor.text(), "SELECT 'unsaved'");
+    assert_eq!(app.tab().grid.row, 1);
+    assert_eq!(app.tab().grid.visible, [0, 1, 2]);
+    assert_eq!(app.tab().query.current, 0);
+    key(&mut app, Char(']'));
+    assert_eq!(app.tab().grid.rows[0][1], Number(1));
+}
+
+#[test]
+fn composite_keys_reject_ambiguous_rows_and_keep_decimal_precision() {
+    let result = |extra| {
+        grid(
+            &["Group", "Seq", "Cost"],
+            vec![
+                vec![
+                    Number(5),
+                    Number(1),
+                    Decimal {
+                        units: 100,
+                        scale: 2,
+                    },
+                ],
+                vec![
+                    Number(5),
+                    Number(2),
+                    Decimal {
+                        units: 10_i128.pow(37) + extra,
+                        scale: 2,
+                    },
+                ],
+            ],
+        )
+    };
+    let mut app = pair(result(0), result(1));
+    assert!(compare(&mut app).contains("Duplicate key in A"));
+    click(&mut app, CompareCommand(C::Select(1)));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 120, 34);
+    assert!(
+        screen.contains("Changed 1")
+            && screen.contains("Same 1")
+            && screen.contains("Group=5, Seq=2")
+    );
+    key(&mut app, Esc);
+    key(&mut app, Char(' '));
+    key(&mut app, Up);
+    key(&mut app, Char(' '));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("at least one key"));
+}
+
+#[test]
+fn preview_and_filtered_partial_results_use_only_visible_loaded_rows() {
+    let mut app = query_fixture("DEV");
+    app.sources.push(query_fixture("PROD").sources.remove(0));
+    let t = app.active();
+    t.preview = true;
+    t.status = "Table preview";
+    t.grid = grid(&["n"], vec![vec![Number(1)]]);
+    let mut other = app.blank(1, "query", "SELECT 1");
+    other.grid = grid(&["n"], vec![vec![Number(2)], vec![Number(1)]]);
+    other.grid.filter = "1".into();
+    other.grid.refresh();
+    other.grid.messages = true;
+    other.status = "Partial";
+    other.query.sets.push(Grid::default());
+    app.tabs.push(other);
+    app.focus(4);
+    let screen = compare(&mut app);
+    for label in [
+        "Page 1 · DEV",
+        "Page only",
+        "Result 1 · PROD",
+        "1/2 rows",
+        "Partial",
+        "Filtered",
+        "Same 1",
+        "No differences",
+    ] {
+        assert!(screen.contains(label), "{label}: {screen}");
+    }
+    assert!(app.tabs[1].grid.messages);
+    key(&mut app, Char('q'));
+    app.tabs[1].status = "Failed";
+    key(&mut app, Char('d'));
+    assert!(app.dialog.is_none() && app.notice.contains("second result"));
+    app.active().status = "Reload required";
+    key(&mut app, Char('d'));
+    assert!(app.dialog.is_none() && app.notice.contains("finished result"));
+}
+
+#[test]
+fn invalid_schemas_null_duplicate_and_mixed_key_types_are_explicit() {
+    for (b, message) in [
+        (grid(&["Id", "Id"], vec![]), "unique, non-empty"),
+        (grid(&[""], vec![]), "unique, non-empty"),
+        (grid(&["id"], vec![]), "names must match"),
+        (grid(&["Id"], vec![vec![Null]]), "NULL key in B"),
+        (
+            grid(&["Id"], vec![vec![Text("1".into())]]),
+            "Key types differ",
+        ),
+        (
+            grid(&["Id"], vec![vec![Number(1)], vec![Number(1)]]),
+            "Duplicate key in B",
+        ),
+    ] {
+        let mut app = pair(grid(&["Id"], vec![vec![Number(1)]]), b);
+        assert!(compare(&mut app).contains(message), "{message}");
+    }
+}
+
+#[test]
+fn empty_and_large_sets_and_wrapped_details_can_be_navigated() {
+    let empty = || grid(&["Id", "Text"], vec![]);
+    assert!(compare(&mut pair(empty(), empty())).contains("No differences"));
+    let rows = (1..=100_000)
+        .rev()
+        .map(|i| {
+            vec![
+                Number(i),
+                Text(if i == 100_000 {
+                    format!("{}END", "東京".repeat(1500))
+                } else {
+                    String::new()
+                }),
+            ]
+        })
+        .collect();
+    let mut app = pair(empty(), grid(&["Id", "Text"], rows));
+    assert!(compare(&mut app).contains("Only B 100000"));
+    key(&mut app, End);
+    assert!(paint(&mut app, 80, 24).contains("Id=100000"));
+    key(&mut app, Enter);
+    settle(&mut app);
+    key(&mut app, End);
+    assert!(paint(&mut app, 80, 24).contains("END\""));
+    key(&mut app, Home);
+    assert!(paint(&mut app, 80, 24).contains("Key   \"Id\" = 100000"));
+}
+
+#[test]
+fn grid_rules_match_equal_instants_and_scales_and_explain_numeric_type_changes() {
+    use crate::grid::Value::Instant;
+    let result = |time: &str, units, scale, count| {
+        grid(
+            &["Instant", "Amount", "Count"],
+            vec![vec![
+                Instant(time.parse().unwrap()),
+                Decimal { units, scale },
+                count,
+            ]],
+        )
+    };
+    let mut app = pair(
+        result("2026-12-17T10:00:00+01:00", 10, 1, Number(1)),
+        result(
+            "2026-12-17T09:00:00Z",
+            100,
+            2,
+            Decimal { units: 1, scale: 0 },
+        ),
+    );
+    assert!(compare(&mut app).contains("Changed 1"));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("A   1 (integer)") && screen.contains("B   1 (decimal)"));
+    assert!(!screen.contains("\"Amount\""));
+}

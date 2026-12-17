@@ -1,0 +1,15 @@
+pub mod db;
+pub mod elapsed;
+pub mod export;
+pub mod grid;
+pub mod storage;
+
+pub fn expand_home(path: std::path::PathBuf) -> storage::Result<std::path::PathBuf> {
+    let Ok(relative) = path.strip_prefix("~") else {
+        return Ok(path);
+    };
+    let home = std::env::home_dir()
+        .filter(|dir| dir.is_absolute())
+        .ok_or("Home unavailable. Use an absolute path.")?;
+    Ok(home.join(relative))
+}

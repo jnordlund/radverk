@@ -1,0 +1,110 @@
+mod app;
+mod browse;
+mod cell;
+mod cli;
+mod columns;
+mod compare;
+mod demo;
+mod document;
+mod editor;
+mod files;
+mod help;
+mod history;
+mod layout;
+mod library;
+mod metadata;
+mod palette;
+mod profiler;
+mod profiles;
+mod provision;
+mod query;
+mod relations;
+mod restore;
+mod rows;
+mod scripting;
+mod sql_tools;
+mod transfer;
+mod workspace;
+use radverk::grid;
+mod input;
+mod inspector;
+mod ui;
+use crossterm::{
+    event::{
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, MouseEventKind,
+    },
+    execute,
+};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
+
+struct Capture;
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
+    }
+}
+fn main() -> io::Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let Some(launch) = cli::parse(&args).map_err(io::Error::other)? else {
+        return Ok(());
+    };
+    let local = launch.local_history.then_some(launch.target);
+    let mut app = app::App::launch(launch);
+    if let Some(target) = local {
+        let root = radverk::storage::Profiles::path()
+            .map_err(io::Error::other)?
+            .with_file_name("history");
+        history::Store::open(&root, &mut app, target).map_err(io::Error::other)?;
+    }
+    run_ui(app)
+}
+
+fn run_ui(mut app: app::App) -> io::Result<()> {
+    ratatui::run(|terminal| -> io::Result<()> {
+        let _capture = Capture;
+        execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+        let mut next = Instant::now();
+        terminal.draw(|f| ui::draw(f, &mut app))?;
+        while !app.quit {
+            let timeout = if app.busy() {
+                next.saturating_duration_since(Instant::now())
+            } else {
+                Duration::from_secs(60)
+            };
+            let mut dirty = false;
+            if event::poll(timeout)? {
+                let input = event::read()?;
+                if !matches!(input,Event::Mouse(m) if m.kind==MouseEventKind::Moved) {
+                    app.input(input);
+                    dirty = true;
+                }
+            }
+            if app.busy() && Instant::now() >= next {
+                app.tick();
+                next = Instant::now() + Duration::from_millis(20);
+                dirty = true;
+            }
+            if dirty && !app.quit {
+                terminal.draw(|f| ui::draw(f, &mut app))?;
+            }
+        }
+        Ok(())
+    })?;
+    let history = app
+        .history_store
+        .as_ref()
+        .map(|store| store.save(&app.history))
+        .transpose();
+    if let Some(workspace) = &app.workspace {
+        workspace.save(&app).map_err(io::Error::other)?;
+    }
+    history.map_err(io::Error::other)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,107 @@
+"""Drive one explicitly targeted Rex terminal with synthetic input."""
+from contextlib import contextmanager
+import json
+import shutil
+import subprocess
+import sys
+import time
+
+REX = shutil.which("rex") or "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+F5 = "\x1b[15~"
+
+
+def rex(*args):
+    return subprocess.check_output([REX, *args], text=True, timeout=15)
+
+
+def _close_session(session_id, label, block):
+    # A terminal can exit before Rex removes its block. Close only our block
+    # and leave the session intact if someone added another tab or pane.
+    def exists():
+        return any(s["session_id"] == session_id for s in json.loads(rex("ls", "--json"))["sessions"])
+
+    if not exists():
+        return
+    try:
+        blocks = json.loads(rex("block", "ls", "-s", session_id, "--json"))["blocks"]
+        if any(b["block_id"] == block for b in blocks):
+            try:
+                rex("block", "close", "-s", session_id, block)
+            except subprocess.CalledProcessError:
+                remaining = json.loads(rex("block", "ls", "-s", session_id, "--json"))["blocks"]
+                if any(b["block_id"] == block for b in remaining):
+                    raise
+        session = json.loads(rex("session", "inspect", session_id, "--json"))
+        if session["label"] == label and not session.get("windows"):
+            rex("kill", session_id)
+    except subprocess.CalledProcessError:
+        # Some Rex configurations remove an empty session automatically.
+        if exists():
+            raise
+
+
+@contextmanager
+def rex_session(label, *args, wait_for_cleanup=False):
+    session = json.loads(rex("new", label, "--json", *args))
+    block = session["initial_windows"][0]["block_ids"][0]
+    try:
+        with subprocess.Popen([REX, "wait", block]) as child:
+            try:
+                yield block, child
+            finally:
+                # The SQL fixture owns a container and must finish its own teardown.
+                if not wait_for_cleanup and child.poll() is None:
+                    child.terminate()  # Only the local rex wait process.
+    finally:
+        failed = sys.exc_info()[0] is not None
+        try:
+            _close_session(session["session_id"], label, block)
+        except Exception as error:
+            if not failed:
+                raise
+            print(f"Could not clean up {label}: {error}", file=sys.stderr)
+
+
+class Terminal:
+    def __init__(self, block, child):
+        self.block = block
+        self.child = child
+        self.screen = ""
+
+    def send(self, text):
+        rex("send", "-b", self.block, "--", text)
+
+    def resize(self, width, height):
+        rex("block", "call", "-b", self.block, "resize",
+            json.dumps({"columns": width, "rows": height}))
+
+    def paste(self, text):
+        self.send(f"\x1b[200~{text}\x1b[201~")
+
+    def expect(self, *labels, absent=(), timeout=8, interval=0.08):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.child.poll() is not None:
+                raise RuntimeError(f"Fixture exited early (status {self.child.returncode})")
+            self.screen = rex("capture", "-b", self.block, "--trim")
+            if all(s in self.screen for s in labels) and not any(s in self.screen for s in absent):
+                return
+            time.sleep(interval)
+        raise RuntimeError(f"Expected {labels}, excluding {absent}")
+
+    def position(self, label):
+        # The synthetic labels here occupy one terminal cell per character.
+        for y, line in enumerate(self.screen.splitlines(), 1):
+            if label in line:
+                return line.index(label) + 1, y
+        raise RuntimeError(f"Missing mouse target {label!r}")
+
+    def click(self, label, double=False):
+        x, y = self.position(label)
+        click = f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m"
+        self.send(click * (2 if double else 1))
+
+    def select_sql(self, sql):
+        x, y = self.position(sql)
+        end = x + len(sql)
+        self.send(f"\x1b[<0;{x};{y}M\x1b[<32;{end};{y}M\x1b[<0;{end};{y}m")

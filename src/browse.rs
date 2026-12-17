@@ -1,0 +1,337 @@
+//! Navigation is scoped to one preview tab, independent of the selected connection.
+use crate::{
+    app::{Action, App, Dialog, Tab},
+    editor::Editor,
+    workspace::{Job, Source, poll, start},
+};
+use radverk::db::{
+    self, Object,
+    browse::{Filter, Operator, Page, SIZE, SortKey},
+    edit::Loaded,
+};
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Purpose {
+    Reload,
+    Navigate,
+    AfterWrite(&'static str),
+}
+
+pub struct Pending {
+    job: Option<Job<Loaded>>,
+    purpose: Purpose,
+}
+
+pub enum Rule {
+    Filter(Filter),
+    Sort(SortKey),
+}
+
+pub struct Draft {
+    pub rule: Rule,
+    pub index: Option<usize>,
+    pub error: &'static str,
+}
+
+impl Draft {
+    fn new(page: &Page, column: &str, sorting: bool) -> Self {
+        let index = if sorting {
+            page.sorts.iter().position(|s| s.column == column)
+        } else {
+            page.filters.iter().position(|f| f.column == column)
+        };
+        Self::select(page, column, sorting, index)
+    }
+
+    fn select(page: &Page, column: &str, sorting: bool, index: Option<usize>) -> Self {
+        let rule = match (sorting, index) {
+            (true, Some(i)) => Rule::Sort(page.sorts[i].clone()),
+            (false, Some(i)) => Rule::Filter(page.filters[i].clone()),
+            (true, None) => Rule::Sort(SortKey {
+                column: column.into(),
+                descending: false,
+            }),
+            (false, None) => Rule::Filter(Filter {
+                column: column.into(),
+                op: Operator::Equals,
+                value: String::new(),
+            }),
+        };
+        Self {
+            rule,
+            index,
+            error: "",
+        }
+    }
+
+    pub fn sorting(&self) -> bool {
+        matches!(self.rule, Rule::Sort(_))
+    }
+
+    pub fn count(&self, page: &Page) -> usize {
+        if self.sorting() {
+            page.sorts.len()
+        } else {
+            page.filters.len()
+        }
+    }
+
+    pub fn cycle(&self, backward: bool) -> Action {
+        match &self.rule {
+            Rule::Sort(s) => Action::SortDirection(!s.descending),
+            Rule::Filter(f) => {
+                let ops = Operator::ALL;
+                let current = ops.iter().position(|op| *op == f.op).unwrap();
+                let delta = if backward { ops.len() - 1 } else { 1 };
+                Action::FilterOperator(ops[(current + delta) % ops.len()])
+            }
+        }
+    }
+
+    pub fn field(&mut self) -> Option<&mut String> {
+        if let Rule::Filter(f) = &mut self.rule
+            && f.op.needs_value()
+        {
+            self.error = "";
+            Some(&mut f.value)
+        } else {
+            None
+        }
+    }
+
+    fn apply(&mut self, page: &mut Page, action: Action) -> Result<(), &'static str> {
+        fn update<T: Clone>(rules: &mut Vec<T>, index: Option<usize>, rule: &T, action: Action) {
+            match (action, index) {
+                (Action::ClearRules, _) => rules.clear(),
+                (Action::RemoveRule, Some(i)) => {
+                    rules.remove(i);
+                }
+                (Action::Confirm, Some(i)) => rules[i] = rule.clone(),
+                (Action::Confirm, None) => rules.push(rule.clone()),
+                _ => unreachable!(),
+            }
+        }
+        if action == Action::RemoveRule && self.index.is_none() {
+            return Err("Select a rule to remove.");
+        }
+        if action == Action::ClearRules && self.count(page) == 0 {
+            return Err("No rules to clear.");
+        }
+        match &mut self.rule {
+            Rule::Filter(f) => {
+                if action == Action::Confirm {
+                    f.validate()?;
+                    if !f.op.needs_value() {
+                        f.value.clear();
+                    }
+                }
+                update(&mut page.filters, self.index, f, action);
+            }
+            Rule::Sort(s) => update(&mut page.sorts, self.index, s, action),
+        }
+        page.offset = 0;
+        Ok(())
+    }
+}
+
+impl Tab {
+    pub fn load_preview(&mut self, source: &Source, object: Object) {
+        self.last_sql = self.editor.text();
+        self.cell.object = Some(object);
+        self.read_page(source, Page::default(), Purpose::Reload);
+    }
+
+    pub fn read_page(&mut self, source: &Source, page: Page, purpose: Purpose) {
+        let Some(object) = self.cell.object.clone() else {
+            return;
+        };
+        let profile = source.profile.clone();
+        let login = source.login;
+        self.start = Instant::now();
+        self.status = "Reading…";
+        self.cell.read_error = None;
+        self.read = Some(Pending {
+            purpose,
+            job: Some(start(move || {
+                db::read_using(&profile, login, async |db| {
+                    db::edit::load_page(db, &object, page).await
+                })
+            })),
+        });
+    }
+
+    pub fn poll_page(&mut self) -> Option<&'static str> {
+        let pending = self.read.as_mut()?;
+        let result = poll(&mut pending.job)?;
+        let purpose = pending.purpose;
+        self.read = None;
+        self.ms = self.start.elapsed().as_millis();
+        self.status = "Table preview";
+        let Loaded {
+            preview: (mut grid, table),
+            page,
+            sql,
+        } = match result {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                self.grid.messages = true;
+                self.cell.read_error = Some(error);
+                if purpose != Purpose::Navigate {
+                    self.status = error;
+                    self.cell.table = Some(Err("Reload preview before editing."));
+                    if matches!(purpose, Purpose::AfterWrite(_)) {
+                        self.cell.last_update = Some(Err("Committed. Reload failed."));
+                    }
+                }
+                return Some(error);
+            }
+        };
+        // At an exact multiple of 100 the last page is full. Never replace it
+        // with an empty result just because Next was requested.
+        if page.offset > self.cell.page.offset && grid.rows.is_empty() {
+            self.cell.end = true;
+            return Some("No more rows. Reload to check for changes.");
+        }
+        let same_columns = self
+            .grid
+            .cols
+            .iter()
+            .map(|c| &c.name)
+            .eq(grid.cols.iter().map(|c| &c.name));
+        if same_columns {
+            grid.inherit_columns(&self.grid);
+            if self.cell.page.sorts == page.sorts {
+                grid.sort = self.grid.sort;
+            }
+            grid.filter.clone_from(&self.grid.filter);
+            grid.refresh();
+            grid.row = 0;
+        }
+        // Never replace a file, an edited query or a selection. Messages
+        // always contains the SQL for the displayed page.
+        if self.last_sql != sql
+            && self.file.is_none()
+            && self.saving.is_none()
+            && self.editor.follows_preview(&self.last_sql)
+        {
+            let catalog = self.editor.catalog.clone();
+            self.editor = Editor::new(&sql);
+            self.editor.catalog = catalog;
+        }
+        self.last_sql = sql;
+        self.cell.page = page;
+        self.cell.end = grid.rows.len() < SIZE;
+        self.cell.table = Some(if self.origin.is_some() {
+            Err("Related rows are read only. Open the table from Objects to edit.")
+        } else {
+            table
+        });
+        self.grid = grid;
+        self.query.scroll = 0;
+        let message = match purpose {
+            Purpose::AfterWrite(message) => Some(message),
+            _ => None,
+        };
+        self.cell.last_update = message.map(Ok);
+        message
+    }
+}
+
+impl App {
+    pub fn reload_preview(&mut self) {
+        let tab = &mut self.tabs[self.current];
+        if tab.preview
+            && tab.read.is_none()
+            && tab.cell.pending.is_none()
+            && tab.cell.object.is_some()
+        {
+            tab.read_page(
+                &self.sources[tab.target],
+                tab.cell.page.clone(),
+                Purpose::Reload,
+            );
+            self.focus(4);
+        }
+    }
+
+    pub fn browse(&mut self, action: Action) {
+        let tab = &mut self.tabs[self.current];
+        if !tab.preview
+            || tab.cell.object.is_none()
+            || tab.query.lost
+            || tab.query.session.is_some()
+        {
+            self.notice = "Open a table or view from Objects.".into();
+            return;
+        }
+        if tab.status != "Table preview" || tab.cell.pending.is_some() || tab.read.is_some() {
+            self.notice = "Wait or reload the preview first.".into();
+            return;
+        }
+        let page = match action {
+            Action::ServerFilter | Action::ServerSort => {
+                let column = &tab.grid.cols[tab.grid.col].name;
+                let draft = Draft::new(&tab.cell.page, column, action == Action::ServerSort);
+                self.focus(4);
+                self.dialog = Some(Dialog::Server(Box::new(draft)));
+                return;
+            }
+            Action::Page(forward) => match tab.cell.page.step(forward) {
+                Err(msg) => {
+                    self.notice = msg.into();
+                    return;
+                }
+                Ok(_) if forward && tab.cell.end => {
+                    self.notice = "Already on the last page.".into();
+                    return;
+                }
+                Ok(next) => next,
+            },
+            _ => return,
+        };
+        tab.read_page(&self.sources[tab.target], page, Purpose::Navigate);
+        self.focus(4);
+    }
+
+    pub fn edit_rule(&mut self, action: Action) {
+        let Some(Dialog::Server(d)) = &mut self.dialog else {
+            return;
+        };
+        let tab = &self.tabs[self.current];
+        let page = &tab.cell.page;
+        let count = d.count(page);
+        let index = match action {
+            Action::PickRule(i) if i < count => Some(i),
+            Action::StepRule(forward) if count > 0 => Some(match (d.index, forward) {
+                (None, true) => 0,
+                (None, false) => count - 1,
+                (Some(i), true) => (i + 1) % count,
+                (Some(i), false) => (i + count - 1) % count,
+            }),
+            Action::AddFilter if !d.sorting() => None,
+            Action::FilterOperator(op) if let Rule::Filter(f) = &mut d.rule => {
+                f.op = op;
+                d.error = "";
+                return;
+            }
+            Action::SortDirection(desc) if let Rule::Sort(s) = &mut d.rule => {
+                s.descending = desc;
+                return;
+            }
+            _ => return,
+        };
+        **d = Draft::select(page, &tab.grid.cols[tab.grid.col].name, d.sorting(), index);
+    }
+
+    pub fn apply_rule(&mut self, mut draft: Box<Draft>, action: Action) {
+        let tab = &mut self.tabs[self.current];
+        let mut page = tab.cell.page.clone();
+        if let Err(error) = draft.apply(&mut page, action) {
+            draft.error = error;
+            self.dialog = Some(Dialog::Server(draft));
+            return;
+        }
+        tab.read_page(&self.sources[tab.target], page, Purpose::Navigate);
+    }
+}

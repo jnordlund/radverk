@@ -1,0 +1,653 @@
+//! A tab owns one worker. Each submission has a separate bounded reply channel.
+use super::{batches, config, value};
+use crate::{
+    grid::{Column, Row, Value},
+    storage::{Profile, Result, Secret},
+};
+use mssql_rs::{TdsClient, row::RowSchema};
+use mssql_tds::{
+    connection::tds_client::{ExecuteOptions, ResultSet, StatementResult},
+    connection_provider::tds_connection_provider::TdsConnectionProvider,
+    core::CancelHandle,
+    error::Error,
+};
+use std::{sync::mpsc as std_channel, time::Duration};
+use tokio::{sync::mpsc, time::timeout};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowLimit {
+    #[default]
+    Standard,
+    Large,
+}
+
+impl RowLimit {
+    fn rows(self) -> usize {
+        match self {
+            Self::Standard => 10_000,
+            Self::Large => 100_000,
+        }
+    }
+}
+const BYTE_LIMIT: usize = 64 * 1024 * 1024;
+const MAX_RESULTS: usize = 128;
+const CANCEL_SECS: u32 = 8;
+
+pub enum Event {
+    Columns(Vec<Column>),
+    Rows(Vec<Row>),
+    Partial,
+    Finished(Report),
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Complete,
+    Failed,
+    Cancelled,
+    TimedOut,
+    Disconnected,
+}
+#[derive(Debug)]
+pub struct Report {
+    pub outcome: Outcome,
+    /// Login failed or was cancelled before this worker could send SQL.
+    pub login_failed: bool,
+    pub database: String,
+    pub transaction: bool,
+    pub messages: String,
+    /// Byte offset in messages and one-based source line for each direct batch error.
+    pub errors: Vec<(usize, usize)>,
+    pub partial: bool,
+}
+impl Report {
+    fn new(database: String) -> Self {
+        Self {
+            outcome: Outcome::Complete,
+            login_failed: false,
+            database,
+            transaction: false,
+            messages: String::new(),
+            errors: Vec::new(),
+            partial: false,
+        }
+    }
+    fn log(&mut self, msg: impl AsRef<str>) {
+        if self.messages.len() >= 65536 {
+            return;
+        }
+        self.messages.extend(
+            msg.as_ref()
+                .chars()
+                .take(8192)
+                .map(|c| if c.is_control() && c != '\n' { ' ' } else { c }),
+        );
+        self.messages.push('\n');
+        if self.messages.len() >= 65536 {
+            self.messages.push_str("Further messages omitted.\n")
+        }
+    }
+    fn disconnected(&mut self) {
+        self.outcome = Outcome::Disconnected;
+        self.errors.clear();
+        self.messages.insert_str(0,"Session lost · Outcome unknown. Check changes and transactions before retrying in a new tab.\n");
+    }
+}
+
+pub struct Run {
+    pub events: mpsc::Receiver<Event>,
+    stop: CancellationToken,
+}
+impl Run {
+    pub fn cancel(&self) {
+        self.stop.cancel()
+    }
+}
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.cancel()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Run,
+    Estimate,
+    Profile,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transaction {
+    Begin,
+    Commit,
+    Rollback,
+}
+
+impl Transaction {
+    // A TDS transaction flag cannot tell us the nesting level or whether
+    // the transaction can commit. Check in the very batch being reviewed.
+    pub fn sql(self) -> &'static str {
+        match self {
+            Self::Begin => {
+                "IF @@TRANCOUNT = 0 AND (2 & @@OPTIONS) = 0
+    BEGIN TRANSACTION;
+ELSE
+    RAISERROR('Check open or implicit transactions.', 16, 1);"
+            }
+            Self::Commit => {
+                "IF @@TRANCOUNT = 1 AND XACT_STATE() = 1
+    COMMIT TRANSACTION;
+ELSE
+    RAISERROR('Expected one committable transaction.', 16, 1);"
+            }
+            Self::Rollback => "ROLLBACK TRANSACTION;",
+        }
+    }
+}
+
+struct Request {
+    limit: RowLimit,
+    mode: Mode,
+    sql: String,
+    first_line: usize,
+    deadline: Duration,
+    tx: mpsc::Sender<Event>,
+    stop: CancellationToken,
+}
+
+pub struct Session {
+    tx: std_channel::Sender<Request>,
+    id: uuid::Uuid,
+}
+impl Session {
+    pub fn id(&self) -> uuid::Uuid {
+        self.id
+    }
+    pub fn open(profile: Profile) -> Self {
+        Self::with_login(profile, Profile::password)
+    }
+    pub fn with_login(
+        profile: Profile,
+        login: impl FnOnce(&Profile) -> Result<Secret> + Send + 'static,
+    ) -> Self {
+        Self::with_config(profile, move |p| config(p, &login(p)?))
+    }
+    pub fn with_config(
+        profile: Profile,
+        login: impl FnOnce(&Profile) -> Result<mssql_rs::Config> + Send + 'static,
+    ) -> Self {
+        let (tx, rx) = std_channel::channel::<Request>();
+        std::thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            let mut login = Some(login);
+            let mut client = None;
+            for request in rx {
+                let mut report = Report::new(profile.database.clone());
+                if let Some(get) = login.take() {
+                    let connected = get(&profile).and_then(|cfg| {
+                        let mut context = cfg.to_client_context();
+                        // A new SQL session would silently lose tab state.
+                        context.connect_retry_count = 0;
+                        let provider = TdsConnectionProvider::new();
+                        let target = cfg.datasource_string();
+                        runtime.block_on(async {
+                            let connect = provider.create_client(context, &target, None);
+                            tokio::select! {
+                                biased;
+                                _ = request.stop.cancelled() => Err("Cancelled before sending SQL."),
+                                result = timeout(Duration::from_secs(20), connect) =>
+                                    result.map_err(|_| "Connection timed out.")?
+                                        .map_err(|_| "Cannot connect. Check login, TLS and database."),
+                            }
+                        })
+                    });
+                    match connected {
+                        Ok(db) if !db.database().eq_ignore_ascii_case(&profile.database) => {
+                            report.login_failed = true;
+                            report.outcome = Outcome::Failed;
+                            report.log("Unexpected database after login. No SQL sent. Check the profile and open a new tab.");
+                            let _ = request.tx.blocking_send(Event::Finished(report));
+                            break;
+                        }
+                        Ok(db) => client = Some(db),
+                        Err(e) => {
+                            report.login_failed = true;
+                            report.outcome = if request.stop.is_cancelled() {
+                                Outcome::Cancelled
+                            } else {
+                                Outcome::Failed
+                            };
+                            report.log(e);
+                            report.log("No SQL sent. Open a new tab to reconnect.");
+                            let _ = request.tx.blocking_send(Event::Finished(report));
+                            break;
+                        }
+                    }
+                }
+                let db = client.as_mut().unwrap();
+                runtime.block_on(execute(db, &request, &mut report));
+                let lost = report.outcome == Outcome::Disconnected;
+                if request.tx.blocking_send(Event::Finished(report)).is_err() || lost {
+                    break;
+                }
+            }
+        });
+        Self {
+            tx,
+            id: uuid::Uuid::new_v4(),
+        }
+    }
+
+    pub fn submit(&self, sql: String, first_line: usize, deadline: Duration) -> Result<Run> {
+        self.submit_with_limit(sql, first_line, deadline, RowLimit::Standard)
+    }
+
+    pub fn submit_with_limit(
+        &self,
+        sql: String,
+        first_line: usize,
+        deadline: Duration,
+        limit: RowLimit,
+    ) -> Result<Run> {
+        self.enqueue(Mode::Run, sql, first_line, deadline, limit)
+    }
+
+    // Never share SHOWPLAN or STATISTICS settings with the editor connection.
+    // The sender is dropped after this one request, even on cancellation.
+    pub fn analyze(
+        profile: Profile,
+        login: super::Login,
+        mode: Mode,
+        sql: String,
+        first_line: usize,
+    ) -> Result<Run> {
+        if mode == Mode::Run {
+            return Err("Choose a diagnostic mode.");
+        }
+        Self::with_config(profile, login).enqueue(
+            mode,
+            sql,
+            first_line,
+            Duration::from_secs(60),
+            RowLimit::Standard,
+        )
+    }
+
+    fn enqueue(
+        &self,
+        mode: Mode,
+        sql: String,
+        first_line: usize,
+        deadline: Duration,
+        limit: RowLimit,
+    ) -> Result<Run> {
+        let (tx, events) = mpsc::channel(8);
+        let stop = CancellationToken::new();
+        self.tx
+            .send(Request {
+                limit,
+                mode,
+                sql,
+                first_line,
+                deadline,
+                tx,
+                stop: stop.clone(),
+            })
+            .map_err(|_| "Session closed. Open a new tab.")?;
+        Ok(Run { events, stop })
+    }
+}
+
+impl Request {
+    async fn send(&self, event: Event) -> bool {
+        tokio::select! {
+            biased;
+            _=self.stop.cancelled()=>false,
+            sent=self.tx.send(event)=>sent.is_ok()
+        }
+    }
+}
+
+async fn execute(db: &mut TdsClient, request: &Request, report: &mut Report) {
+    let mut handle = CancelHandle::new();
+    handle.set_cancel_timeout_secs(CANCEL_SECS);
+    let mut timed_out = false;
+    let result = {
+        let run = script(db, request, &handle, report);
+        tokio::pin!(run);
+        tokio::select! {
+            result=&mut run=>Some(result),
+            _=async{
+                tokio::select!{
+                    _=request.stop.cancelled()=>{},
+                    _=tokio::time::sleep(request.deadline)=>{timed_out=true;request.stop.cancel();}
+                }
+            }=>{
+                // Keep polling the original I/O until ATTENTION settles.
+                handle.cancel();
+                timeout(Duration::from_secs(u64::from(CANCEL_SECS)+1),run).await.ok()
+            }
+        }
+    };
+    match result {
+        Some(Ok(true)) => {}
+        Some(Ok(false)) | Some(Err(Error::OperationCancelledError(_))) => {
+            report.outcome = if timed_out {
+                Outcome::TimedOut
+            } else {
+                Outcome::Cancelled
+            };
+            report.log("Earlier changes may have committed.");
+            report.log(if timed_out {
+                "Time limit reached."
+            } else {
+                "Run cancelled."
+            });
+        }
+        Some(Err(Error::SqlServerError { .. })) => report.outcome = Outcome::Failed,
+        _ => report.disconnected(),
+    }
+    if report.outcome != Outcome::Disconnected && (db.is_connection_dead() || db.has_open_batch()) {
+        report.disconnected();
+    }
+    if report.outcome != Outcome::Disconnected {
+        report.database = db.database().to_owned();
+        report.transaction = db.has_active_transaction();
+        if report.database.is_empty() {
+            report.disconnected()
+        }
+        if report.transaction && request.mode != Mode::Run {
+            report.transaction = false;
+            report.log("Diagnostic session closing. Uncommitted work will roll back.");
+        } else if report.transaction {
+            report.log("Open transaction. Review before COMMIT or ROLLBACK.")
+        }
+    }
+}
+
+async fn script(
+    db: &mut TdsClient,
+    req: &Request,
+    handle: &CancelHandle,
+    report: &mut Report,
+) -> std::result::Result<bool, Error> {
+    let mut budget = Budget {
+        remaining: BYTE_LIMIT,
+        results: 0,
+    };
+    let parts = batches::split(&req.sql, req.first_line);
+    if req.mode == Mode::Estimate && parts.len() != 1 {
+        report.outcome = Outcome::Failed;
+        report.log("Select one batch for an estimated plan. No SQL sent.");
+        return Ok(true);
+    }
+    let setup = match req.mode {
+        Mode::Run => None,
+        Mode::Estimate => Some("SET SHOWPLAN_ALL ON"),
+        Mode::Profile => {
+            Some("SET STATISTICS IO ON; SET STATISTICS TIME ON; SET STATISTICS PROFILE ON;")
+        }
+    };
+    if let Some(sql) = setup {
+        if req.stop.is_cancelled() {
+            return Ok(false);
+        }
+        // Send the setting as its own batch and fail closed on any error.
+        match batch(db, req, sql, handle, report, &mut budget).await {
+            Ok(true) if budget.results == 0 => {}
+            Ok(false) => return Ok(false),
+            Ok(_) => {
+                report.outcome = Outcome::Failed;
+                report.log("Unexpected setup result. Editor SQL was not sent.");
+                return Ok(true);
+            }
+            Err(e) => {
+                report.log("Cannot enable diagnostics. Editor SQL was not sent.");
+                return Err(e);
+            }
+        }
+        db.take_info_messages();
+    }
+    if parts.is_empty() {
+        report.log("No SQL batches to run.")
+    }
+    for (n, (line, sql)) in parts.into_iter().enumerate() {
+        tokio::task::yield_now().await;
+        if req.stop.is_cancelled() {
+            return Ok(false);
+        }
+        let started = std::time::Instant::now();
+        let first = budget.results;
+        let result = batch(db, req, sql, handle, report, &mut budget).await;
+        if req.mode == Mode::Profile {
+            let duration = started.elapsed();
+            let time = if duration.as_secs() == 0 {
+                format!("{:.2} ms", duration.as_secs_f64() * 1000.0)
+            } else {
+                crate::elapsed::elapsed(duration.as_secs())
+            };
+            report.log(format!(
+                "Batch {} · line {line} · {time} elapsed · {} result sets (including plans)",
+                n + 1,
+                budget.results - first
+            ));
+        }
+        for info in db.take_info_messages() {
+            report.log(info.message);
+        }
+        if let Err(Error::SqlServerError { diagnostics }) = &result {
+            let batch_lines = sql.lines().count();
+            for error in &diagnostics.errors {
+                if report.messages.len() >= 65536 {
+                    report.messages.clear();
+                    report.errors.clear();
+                    report.log("Previous messages omitted.");
+                }
+                let location = match (&error.proc_name, error.line_number) {
+                    (Some(name), Some(l)) if !name.is_empty() => format!("{name}, line {l}"),
+                    (_, Some(l)) if l > 0 => {
+                        let source_line = line + l as usize - 1;
+                        if (l as usize) <= batch_lines {
+                            report.errors.push((report.messages.len(), source_line));
+                        }
+                        format!("line {source_line}")
+                    }
+                    _ => "line unknown".into(),
+                };
+                report.log(format!(
+                    "Batch {} · {location} · SQL {} · {}",
+                    n + 1,
+                    error.number,
+                    error.message
+                ));
+            }
+        }
+        if !result? {
+            if db.has_open_batch() {
+                db.cancel_query(CANCEL_SECS).await?
+            }
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+struct Budget {
+    remaining: usize,
+    results: usize,
+}
+
+async fn batch(
+    db: &mut TdsClient,
+    req: &Request,
+    sql: &str,
+    handle: &CancelHandle,
+    report: &mut Report,
+    budget: &mut Budget,
+) -> std::result::Result<bool, Error> {
+    let mut result = db
+        .execute(sql.into(), ExecuteOptions::new().cancel(handle))
+        .await?;
+    loop {
+        match result {
+            StatementResult::End => return Ok(true),
+            StatementResult::NoRows { rows_affected } => {
+                if let Some(n) = rows_affected {
+                    let unit = if n == 1 { "row" } else { "rows" };
+                    report.log(format!("{n} {unit} affected"))
+                }
+            }
+            StatementResult::Rows => {
+                if !rows(db, req, budget, report).await? {
+                    return Ok(false);
+                }
+            }
+        }
+        if req.stop.is_cancelled() {
+            return Ok(false);
+        }
+        result = db.advance().await?;
+    }
+}
+
+fn convert(row: &mssql_rs::Row, remaining: &mut usize) -> Result<Row> {
+    let mut values = Vec::with_capacity(row.len());
+    let mut left = *remaining;
+    for i in 0..row.len() {
+        let v = value(row, i, left)?;
+        let size = match &v {
+            Value::Text(s) => s.len(),
+            _ => 8,
+        };
+        left = left
+            .checked_sub(size + std::mem::size_of::<Value>())
+            .ok_or("Size limit reached")?;
+        values.push(v);
+    }
+    *remaining = left;
+    Ok(values)
+}
+
+async fn rows(
+    db: &mut TdsClient,
+    req: &Request,
+    budget: &mut Budget,
+    report: &mut Report,
+) -> std::result::Result<bool, Error> {
+    budget.results += 1;
+    let schema = RowSchema::from_metadata(db.get_metadata());
+    let mut keep = budget.results <= MAX_RESULTS;
+    if keep {
+        let mut cols = db
+            .get_metadata()
+            .iter()
+            .map(|meta| {
+                let c = mssql_rs::Column::from_tds(meta);
+                Column::new(c.name(), &format!("{:?}", c.column_type()), 16)
+            })
+            .collect::<Vec<_>>();
+        // Lead with SQL Server's indented operator tree and row estimates.
+        // Keep the server's original values for inspection and export.
+        if req.mode != Mode::Run
+            && ["StmtText", "PhysicalOp", "EstimateRows", "TotalSubtreeCost"]
+                .iter()
+                .all(|name| cols.iter().any(|c| c.name == *name))
+        {
+            report.log(format!(
+                "Result {} · {} plan · Enter for operator details",
+                budget.results,
+                if req.mode == Mode::Estimate {
+                    "Estimated"
+                } else {
+                    "Actual"
+                }
+            ));
+            for col in &mut cols {
+                col.width = match col.name.as_str() {
+                    "StmtText" => 26,
+                    "PhysicalOp" => 17,
+                    "Rows" => 8,
+                    "EstimateRows" => 14,
+                    "TotalSubtreeCost" => 18,
+                    _ => continue,
+                };
+                col.pinned = col.name != "TotalSubtreeCost";
+            }
+        }
+        if cols.is_empty() || !req.send(Event::Columns(cols)).await {
+            return Ok(false);
+        }
+    } else if budget.results == MAX_RESULTS + 1 {
+        report.partial = true;
+        report.log("Result set limit reached. Additional results omitted.");
+    }
+    let group_size = if req.limit == RowLimit::Large {
+        1024
+    } else {
+        128
+    };
+    let mut group = Vec::new();
+    let mut group_start = budget.remaining;
+    let mut count = 0usize;
+    loop {
+        if req.stop.is_cancelled() {
+            return Ok(false);
+        }
+        let next = db.next_row().await;
+        let values = match next {
+            Ok(Some(v)) => v,
+            other => {
+                if !group.is_empty() && !req.send(Event::Rows(group)).await {
+                    return Ok(false);
+                }
+                other?;
+                break;
+            }
+        };
+        if !keep {
+            tokio::task::consume_budget().await;
+            continue;
+        }
+        count += 1;
+        let row = if count > req.limit.rows() {
+            Err(match req.limit {
+                RowLimit::Standard => "10,000 row limit reached",
+                RowLimit::Large => "100,000 row limit reached",
+            })
+        } else {
+            convert(
+                &mssql_rs::Row::from_schema(schema.clone(), values),
+                &mut budget.remaining,
+            )
+        };
+        match row {
+            Ok(row) => group.push(row),
+            Err(reason) => {
+                report.log(format!("Result {} · {reason} · Partial", budget.results));
+                report.partial = true;
+                keep = false;
+                if !req.send(Event::Partial).await {
+                    return Ok(false);
+                }
+            }
+        }
+        if (count == 1
+            || group.len() >= group_size
+            || group_start - budget.remaining >= 256 * 1024
+            || !keep)
+            && !group.is_empty()
+        {
+            if !req.send(Event::Rows(std::mem::take(&mut group))).await {
+                return Ok(false);
+            }
+            group_start = budget.remaining;
+        }
+    }
+    Ok(true)
+}

@@ -1,0 +1,209 @@
+//! Follow a foreign key from the selected preview row, in either direction.
+use crate::{
+    app::{App, Dialog, Tab},
+    browse::Purpose,
+    workspace::Catalog,
+};
+use radverk::{
+    db::{
+        Kind,
+        browse::{Filter, Page},
+        schema::Relation,
+    },
+    storage::Result,
+};
+use std::sync::Arc;
+
+pub struct Panel {
+    catalog: Catalog,
+    links: Vec<Link>,
+    pub selected: usize,
+    pub error: &'static str,
+}
+
+struct Link {
+    relation: usize,
+    incoming: bool,
+}
+
+impl Link {
+    fn target(&self, rel: &Relation) -> usize {
+        if self.incoming {
+            rel.parent
+        } else {
+            rel.referenced
+        }
+    }
+
+    fn pairs<'a>(&self, rel: &'a Relation) -> impl Iterator<Item = (&'a str, &'a str)> {
+        rel.columns.iter().map(|(child, parent)| {
+            if self.incoming {
+                (parent.as_str(), child.as_str())
+            } else {
+                (child.as_str(), parent.as_str())
+            }
+        })
+    }
+}
+
+const REFRESH: &str = "Schema changed. Refresh Objects and reopen the table.";
+
+pub fn available(tab: &Tab, catalog: &Catalog) -> bool {
+    source_index(tab, catalog).is_ok_and(|source| {
+        catalog.relations.iter().any(|rel| {
+            (rel.parent == source || rel.referenced == source) && !rel.columns.is_empty()
+        })
+    })
+}
+
+fn source_index(tab: &Tab, catalog: &Catalog) -> Result<usize> {
+    let obj = tab
+        .cell
+        .object
+        .as_ref()
+        .filter(|obj| obj.kind == Kind::Table)
+        .ok_or("Open a table from Objects to follow relations.")?;
+    if !tab.preview
+        || tab.status != "Table preview"
+        || tab.read.is_some()
+        || tab.cell.pending.is_some()
+        || tab.query.lost
+        || tab.grid.messages
+        || tab.grid.partial
+        || matches!(tab.cell.last_update, Some(Err(_)))
+    {
+        return Err("Select a loaded table preview or reload with r.");
+    }
+    let g = &tab.grid;
+    if g.anchor.is_some() || g.visible.get(g.row).is_none() {
+        return Err("Select one row to follow its relations.");
+    }
+    catalog
+        .objects
+        .iter()
+        .position(|o| {
+            o.kind == Kind::Table
+                && o.schema == obj.schema
+                && o.name == obj.name
+                && o.columns == obj.columns
+        })
+        .ok_or(REFRESH)
+}
+
+impl Panel {
+    fn new(tab: &Tab, catalog: Catalog) -> Result<Self> {
+        let source = source_index(tab, &catalog)?;
+        let g = &tab.grid;
+        let mut links = vec![];
+        for (relation, rel) in catalog.relations.iter().enumerate() {
+            // A self-reference has two distinct traversal directions.
+            for incoming in [false, true] {
+                let from = if incoming { rel.referenced } else { rel.parent };
+                if source == from && !rel.columns.is_empty() {
+                    links.push(Link { relation, incoming });
+                }
+            }
+        }
+        if links.is_empty() {
+            return Err("No visible active foreign keys for this table.");
+        }
+        links.sort_by_key(|l| {
+            let rel = &catalog.relations[l.relation];
+            (
+                !l.pairs(rel).any(|(from, _)| from == g.cols[g.col].name),
+                l.incoming,
+            )
+        });
+        Ok(Self {
+            catalog,
+            links,
+            selected: 0,
+            error: "",
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.links.len()
+    }
+
+    pub fn label(&self, i: usize) -> String {
+        let link = &self.links[i];
+        let rel = &self.catalog.relations[link.relation];
+        let target = &self.catalog.objects[link.target(rel)];
+        let direction = if link.incoming { "Children" } else { "Parent" };
+        let mapping = link
+            .pairs(rel)
+            .map(|(a, b)| format!("{a} → {b}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{direction:<8}  {}  ·  {mapping}", target.label())
+    }
+
+    fn open(&self, app: &mut App) -> Result<()> {
+        let origin = app.tab();
+        let source = &app.sources[origin.target];
+        if !Arc::ptr_eq(&self.catalog, &source.catalog) {
+            return Err(REFRESH);
+        }
+        let link = &self.links[self.selected];
+        let rel = &self.catalog.relations[link.relation];
+        if rel.protected {
+            return Err("Cannot follow a masked or encrypted key.");
+        }
+        let obj = &self.catalog.objects[link.target(rel)];
+        let g = &origin.grid;
+        let row = &g.rows[g.visible[g.row]];
+        let mut page = Page::default();
+        for (from, to) in link.pairs(rel) {
+            let index = g.cols.iter().position(|c| c.name == from).ok_or(REFRESH)?;
+            let value = &row[index];
+            let filter = Filter::related(to, &g.cols[index].kind, value)?;
+            page.filters.push(filter);
+        }
+        let sql = page.display_sql(obj)?;
+        let mut tab = app.blank(origin.target, &obj.label(), &sql);
+        tab.origin = Some(origin.id);
+        tab.preview = true;
+        tab.cell.object = Some(obj.clone());
+        // Keep the exact scope for retry even if the first read fails.
+        tab.cell.page = page.clone();
+        tab.last_sql = sql;
+        tab.read_page(source, page, Purpose::Reload);
+        app.tabs.push(tab);
+        app.current = app.tabs.len() - 1;
+        app.tab_cursor = app.current;
+        app.focus(4);
+        Ok(())
+    }
+}
+
+impl App {
+    pub fn relations(&mut self) {
+        let tab = self.tab();
+        let Some(source) = self.sources.get(tab.target) else {
+            return;
+        };
+        match Panel::new(tab, source.catalog.clone()) {
+            Ok(panel) => self.dialog = Some(Dialog::Relations(panel)),
+            Err(msg) => self.notice = msg.into(),
+        }
+    }
+
+    pub fn follow(&mut self, mut panel: Panel) {
+        if let Err(error) = panel.open(self) {
+            panel.error = error;
+            self.dialog = Some(Dialog::Relations(panel));
+        }
+    }
+
+    pub fn back_to_source(&mut self) {
+        let Some(id) = self.tab().origin else { return };
+        if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+            self.current = i;
+            self.tab_cursor = i;
+            self.focus(4);
+        } else {
+            self.notice = "The source tab was closed.".into();
+        }
+    }
+}

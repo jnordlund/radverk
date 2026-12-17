@@ -1,0 +1,168 @@
+use super::*;
+use crate::help::{Category, Command, Panel};
+use crate::workspace::Databases;
+
+fn fixture() -> App {
+    let mut app = query_fixture("PROD");
+    app.sources[0].login = |_| Err("Offline shortcut fixture");
+    app.databases = Some(Databases {
+        entries: vec![],
+        status: "",
+        job: None,
+    });
+    app.act(Focus(1));
+    app
+}
+
+fn panel(app: &App) -> &Panel {
+    let Some(Dialog::Help(panel)) = &app.dialog else {
+        panic!("Expected shortcuts")
+    };
+    panel
+}
+
+#[test]
+fn help_opens_for_the_active_panel_and_never_runs_sql() {
+    let mut app = fixture();
+    for (i, category) in [
+        Category::Connections,
+        Category::Databases,
+        Category::General,
+        Category::Editor,
+        Category::Results,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.act(Focus(i));
+        key(&mut app, Char('?'));
+        let page = paint(&mut app, 80, 24);
+        assert_eq!(panel(&app).category, category);
+        assert_eq!(
+            page.contains("PROD requires confirmation"),
+            category == Category::Editor
+        );
+        if category == Category::Databases {
+            assert!(page.contains("Compare schema") && page.contains("Live Profiler"));
+        }
+        key(&mut app, F(5));
+        assert!(!app.busy());
+        click(&mut app, Dismiss);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.focus, i);
+    }
+    app.databases = None;
+    app.act(Focus(1));
+    app.act(Help);
+    assert_eq!(panel(&app).category, Category::Objects);
+}
+
+#[test]
+fn help_preserves_full_keys_and_descriptions_at_minimum_size() {
+    for mut app in [fixture(), App::new()] {
+        app.act(Help);
+        let categories: Vec<_> = panel(&app).categories().collect();
+        for category in categories {
+            app.act(Shortcuts(Command::Choose(category)));
+            let entries = panel(&app).entries();
+            assert!(!entries.is_empty());
+            for (width, height) in [(80, 24), (96, 26), (120, 34), (160, 46)] {
+                key(&mut app, Home);
+                let mut count = 0;
+                loop {
+                    let screen = paint(&mut app, width, height);
+                    let chars: Vec<_> = screen.chars().collect();
+                    let view = panel(&app);
+                    for entry in entries.iter().skip(view.top).take(view.page) {
+                        assert!(
+                            chars.chunks(width as usize).any(|line| {
+                                let line: String = line.iter().collect();
+                                line.contains(entry.key) && line.contains(entry.label)
+                            }),
+                            "Missing {} {} at {width}x{height}",
+                            entry.key,
+                            entry.label
+                        );
+                        count += 1;
+                    }
+                    if view.top + view.page >= entries.len() {
+                        break;
+                    }
+                    key(&mut app, PageDown);
+                }
+                assert!(count >= entries.len());
+            }
+        }
+    }
+}
+
+#[test]
+fn search_groups_matches_by_context_and_consumes_input() {
+    let mut app = fixture();
+    key(&mut app, Char('?'));
+    key(&mut app, Char('/'));
+    key(&mut app, Char('m'));
+    let page = paint(&mut app, 80, 24);
+    assert!(page.contains("Compare schema") && page.contains("Toggle messages"));
+    assert_eq!(panel(&app).entries().len(), 2);
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("IMPORT bacpac".into()));
+    assert_eq!(panel(&app).entries().len(), 1);
+    assert!(paint(&mut app, 80, 24).contains("Import BACPAC"));
+    key(&mut app, Backspace);
+    key(&mut app, Char('q'));
+    app.input(Event::Paste("12345\n?".into()));
+    assert!(paint(&mut app, 80, 24).contains("No matching shortcuts"));
+    click(&mut app, Shortcuts(Command::ClearSearch));
+    app.input(Event::Paste("ctrl+g".into()));
+    assert!(paint(&mut app, 80, 24).contains("Save SQL as a new file"));
+    assert_eq!(app.focus, 1);
+    assert!(!app.quit);
+    click(&mut app, Shortcuts(Command::Choose(Category::Files)));
+    assert_eq!(panel(&app).category, Category::Files);
+    assert!(panel(&app).query.is_none());
+    paint(&mut app, 80, 24);
+    click(&mut app, Shortcuts(Command::Search));
+    key(&mut app, Esc);
+    assert_eq!(panel(&app).category, Category::Files);
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none());
+}
+
+#[test]
+fn mouse_and_keys_scroll_independently_of_the_underlying_grid() {
+    let mut app = App::new();
+    let row = app.tab().grid.row;
+    app.act(Help);
+    paint(&mut app, 80, 24);
+    assert!(!panel(&app).categories().any(|c| c == Category::Databases));
+    let area = find(&app, Shortcuts(Command::Choose(Category::Results)));
+    mouse(&mut app, Mouse::ScrollDown, area.x, area.y);
+    assert_eq!(panel(&app).category, Category::Files);
+    key(&mut app, Up);
+    assert_eq!(panel(&app).category, Category::Results);
+    key(&mut app, Tab);
+    key(&mut app, Down);
+    assert_eq!(panel(&app).top, 1);
+    mouse(&mut app, Mouse::ScrollDown, 48, 10);
+    assert_eq!(panel(&app).top, 3);
+    key(&mut app, End);
+    assert!(paint(&mut app, 80, 24).contains("Scroll row detail"));
+    app.input(Event::Resize(79, 24));
+    paint(&mut app, 79, 24);
+    key(&mut app, Char('q'));
+    app.input(Event::Resize(120, 34));
+    paint(&mut app, 120, 34);
+    let view = panel(&app);
+    assert_eq!(view.top, view.entries().len().saturating_sub(view.page));
+    assert_eq!(app.tab().grid.row, row);
+    assert!(!app.quit);
+}
+
+#[test]
+#[ignore = "Rex replay with a synthetic SQL Server profile and no connection"]
+fn interactive() {
+    let mut app = fixture();
+    app.act(Help);
+    crate::run_ui(app).unwrap();
+}

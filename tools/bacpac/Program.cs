@@ -1,0 +1,148 @@
+// The only input is a private pipe from Radverk. Never relay provider messages,
+// connection strings or package contents to the terminal.
+using System.Text;
+using System.Text.Json;
+using Microsoft.Data.SqlClient;
+using Microsoft.SqlServer.Dac;
+using Microsoft.SqlServer.Dac.Compare;
+
+// Classify resource strings consistently on hosts with different locales.
+System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+Console.InputEncoding = Console.OutputEncoding = Encoding.UTF8;
+using var stop = new CancellationTokenSource();
+var token = stop.Token;
+int failure = 10;
+try
+{
+    var request = JsonSerializer.Deserialize<Request>(Console.ReadLine()!);
+    if (request is null || new[] { request.Path, request.ExportPath, request.ExtractPath, request.ComparePath }
+        .Count(path => path != null) != 1) return failure;
+    // EOF means cancellation or parent exit. Loading a package itself has no token.
+    var cancellation = new Thread(() => { Console.ReadLine(); stop.Cancel(); }) { IsBackground = true };
+    cancellation.Start();
+    failure = 11;
+    var connection = new SqlConnectionStringBuilder
+    {
+        DataSource = $"tcp:{request.Host},{request.Port}",
+        InitialCatalog = request.Path is null ? request.Database : "master",
+        UserID = request.User,
+        Password = request.Password,
+        Encrypt = SqlConnectionEncryptOption.Mandatory,
+        TrustServerCertificate = request.Trust,
+        Pooling = false,
+        ApplicationName = "Radverk BACPAC",
+    };
+    if (request.ExtractPath is string output)
+    {
+        failure = 19;
+        Console.WriteLine("extracting");
+        using (var stream = new FileStream(output, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            if (stream.Length != 0) return failure;
+            var service = Activity.Observe(new DacServices(connection.ConnectionString));
+            service.Extract(stream, request.Database, "Radverk", new Version(1, 0), null, null,
+                new DacExtractOptions { ExtractAllTableData = false }, token);
+        }
+        token.ThrowIfCancellationRequested();
+        Console.WriteLine("checkschema");
+        using var check = DacPackage.Load(output);
+    }
+    else if (request.ComparePath is string source)
+    {
+        failure = 20;
+        Console.WriteLine("comparing");
+        var comparison = new SchemaComparison(new SchemaCompareDacpacEndpoint(source),
+            new SchemaCompareDatabaseEndpoint(connection.ConnectionString));
+        var result = comparison.Compare(token);
+        if (!result.IsValid) return failure;
+        // Only return structured object metadata. Never publish or send scripts.
+        Console.WriteLine("report");
+        int count = 0;
+        void WriteDifference(SchemaDifference diff)
+        {
+            token.ThrowIfCancellationRequested();
+            // Added and removed objects include every default property. List
+            // the whole object once, and expand only changed objects.
+            if (diff.DifferenceType != SchemaDifferenceType.Object) return;
+            var obj = diff.SourceObject ?? diff.TargetObject;
+            var name = obj?.Name?.ToString() ?? diff.Name;
+            if (++count <= 500)
+                Console.WriteLine("difference " + JsonSerializer.Serialize(new[] {
+                    diff.UpdateAction.ToString(), obj?.ObjectType.Name ?? diff.DifferenceType.ToString(), name }));
+            if (diff.UpdateAction == SchemaUpdateAction.Change)
+                foreach (var child in diff.Children) WriteDifference(child);
+        }
+        foreach (var difference in result.Differences) WriteDifference(difference);
+        if (!result.IsEqual && count == 0) return failure;
+        if (request.ScriptPath is string scriptPath)
+        {
+            failure = 21;
+            Console.WriteLine("script");
+            var scripts = result.GenerateScript(request.Database, token);
+            if (!scripts.Success || !string.IsNullOrWhiteSpace(scripts.MasterScript)
+                || string.IsNullOrWhiteSpace(scripts.Script)) return failure;
+            using var stream = new FileStream(scriptPath, FileMode.Open, FileAccess.Write, FileShare.None);
+            if (stream.Length != 0) return failure;
+            using var writer = new StreamWriter(stream, new UTF8Encoding(false));
+            writer.Write(scripts.Script);
+        }
+        Console.WriteLine($"differences {count}");
+    }
+    else if (request.ExportPath is string destination)
+    {
+        // Rust owns the temporary file and only publishes it on success.
+        failure = 17;
+        using (var file = new FileStream(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            if (file.Length != 0) return failure;
+            token.ThrowIfCancellationRequested();
+            Console.WriteLine("exporting");
+            var options = new DacExportOptions
+            {
+                TempDirectoryForTableData = Path.GetDirectoryName(destination),
+            };
+            var service = Activity.Observe(new DacServices(connection.ConnectionString));
+            token.ThrowIfCancellationRequested();
+            service.ExportBacpac(file, request.Database, options, tables: null, cancellationToken: token);
+        }
+        token.ThrowIfCancellationRequested();
+        failure = 18;
+        Console.WriteLine("checking");
+        using var check = BacPackage.Load(destination);
+    }
+    else
+    {
+        failure = 10;
+        Console.WriteLine("loading");
+        using var package = BacPackage.Load(request.Path!);
+        token.ThrowIfCancellationRequested();
+        failure = 11;
+        // CREATE is the gate. Never let ImportBacpac fall back to an existing empty database.
+        Console.WriteLine("creating");
+        using (var db = new SqlConnection(connection.ConnectionString))
+        {
+            await db.OpenAsync(token);
+            using var command = db.CreateCommand();
+            using var builder = new SqlCommandBuilder();
+            command.CommandText = "CREATE DATABASE " + builder.QuoteIdentifier(request.Database);
+            failure = 12;
+            await command.ExecuteNonQueryAsync(token);
+        }
+        failure = 13;
+        token.ThrowIfCancellationRequested();
+        Console.WriteLine("importing");
+        var service = Activity.Observe(new DacServices(connection.ConnectionString));
+        token.ThrowIfCancellationRequested();
+        service.ImportBacpac(package, request.Database, token);
+    }
+    Console.WriteLine("complete");
+    return 0;
+}
+catch (Exception) when (token.IsCancellationRequested) { return 14; }
+catch (SqlException e) when (failure == 12 && e.Number == 1801) { return 15; }
+catch (SqlException e) when (failure == 12 && e.Number == 262) { return 16; }
+catch (Exception) { return failure; }
+
+// An export must never supply an import path, even to an older helper.
+record Request(string? Path, string Database, string Host, int Port, string User, string Password,
+               bool Trust, string? ExportPath, string? ExtractPath, string? ComparePath, string? ScriptPath);

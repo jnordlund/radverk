@@ -1,0 +1,362 @@
+"""Run Radverk's driver checks only against a disposable, loopback-only SQL Server."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from cargo_build import test_binary
+
+ROOT = Path(__file__).resolve().parents[1]
+IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
+DOCKER = ["docker", "--context", "desktop-linux"]
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, cwd=ROOT, **kwargs)
+
+
+def output(*args):
+    return run(*args, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def binary(interactive):
+    kind, name = ("bin", "radverk") if interactive else ("test", "mssql")
+    exe = test_binary(kind, name)
+    checks = output(exe, "--ignored", "--list").splitlines()
+    expected = ({"tests::interactive_sql: test", "tests::isolated_cell_workflow: test",
+                 "tests::isolated_cell_reload: test", "tests::isolated_paging: test",
+                 "tests::isolated_relations: test", "tests::isolated_rows: test",
+                 "tests::isolated_csv: test", "tests::isolated_diagnostics: test", "tests::large_catalog: test"} if interactive else
+                {"bounded_stream: test", "microsoft::bounded_stream: test"})
+    if not expected.issubset(checks):
+        raise RuntimeError("SQL Server test binary missing")
+    return exe
+
+
+def certificates(path, *, mismatch=False):
+    def openssl(*args):
+        run("openssl", *args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    # The CA private key never enters the container.
+    ca = path / "ca.pem"
+    ca_key = path / "ca.key"
+    ca_config = path / "ca.cnf"
+    ca_config.write_text("[req]\ndistinguished_name=dn\n[dn]\n[ca]\n"
+                         "basicConstraints=critical,CA:TRUE\n"
+                         "keyUsage=critical,keyCertSign,cRLSign\n")
+    openssl("req", "-new", "-x509", "-nodes", "-newkey", "rsa:2048",
+            "-days", "1", "-sha256", "-subj", f"/CN=Radverk test CA {secrets.token_hex(12)}",
+            "-config", ca_config, "-extensions", "ca", "-out", ca, "-keyout", ca_key)
+
+    def issue(directory, serial, ip):
+        public = path / directory
+        public.mkdir()
+        request = path / "server.csr"
+        key = public / "server.key"
+        openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", key,
+                "-out", request, "-subj", "/CN=radverk.test")
+        ext = path / "server.ext"
+        ext.write_text(f"subjectAltName=DNS:radverk.test{ip}\nbasicConstraints=CA:FALSE\n"
+                       "extendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n")
+        openssl("x509", "-req", "-in", request, "-CA", ca, "-CAkey", ca_key,
+                "-set_serial", serial, "-days", "1", "-sha256", "-extfile", ext,
+                "-out", public / "server.pem")
+        # Only the server subdirectory inside the private temporary directory is mounted.
+        key.chmod(0o644)
+        (public / "mssql.conf").write_text(
+            "[network]\ntlscert = /var/opt/mssql/server.pem\n"
+            "tlskey = /var/opt/mssql/server.key\nforceencryption = 1\n")
+
+    issue("server", "2", ",IP:127.0.0.1")
+    if mismatch:
+        issue("mismatch", "3", "")
+    ca_key.unlink()
+    return ca
+
+
+def check_certificate(path, ca):
+    # Limit trust to this invocation. Never install the test CA on the Mac.
+    cmd = ["/usr/bin/security", "verify-cert", "-N", "-L", "-p", "ssl", "-q",
+           "-c", path / "server" / "server.pem", "-r", ca, "-n"]
+    run(*cmd, "127.0.0.1", capture_output=True, timeout=10)
+    wrong = subprocess.run([*cmd, "localhost", "-v"], capture_output=True, timeout=10)
+    if wrong.returncode == 0 or b"SSLHostname" not in wrong.stdout + wrong.stderr:
+        raise RuntimeError("Expected the wrong hostname to fail certificate verification")
+    print("PASS  macOS SSL policy with a temporary root and matching and mismatched names", flush=True)
+
+
+def setup(container, password):
+    # sqlcmd runs inside the fresh container on its own loopback interface.
+    command = [*DOCKER, "exec", "-i", container, "bash", "-c",
+               'export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; '
+               'exec /opt/mssql-tools18/bin/sqlcmd -l 3 -S localhost -U sa -C -b']
+    for _ in range(60):
+        if output(*DOCKER, "inspect", "-f", "{{.State.Running}}", container) != "true":
+            raise RuntimeError("SQL Server exited during startup")
+        if subprocess.run(command, input=b"SELECT 1\nGO\n", stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode == 0:
+            break
+        time.sleep(2)
+    else:
+        raise RuntimeError("SQL Server was not ready within the startup window")
+    print("Creating synthetic SQL Server databases", flush=True)
+    sql = f"""
+CREATE DATABASE radverk_test;
+GO
+CREATE DATABASE radverk_alt;
+GO
+CREATE DATABASE radverk_hidden;
+GO
+CREATE LOGIN radverk_probe WITH PASSWORD = N'{password}';
+GO
+USE radverk_alt;
+GO
+CREATE USER radverk_probe FOR LOGIN radverk_probe;
+CREATE TABLE dbo.Probe (id int PRIMARY KEY, other int UNIQUE);
+INSERT dbo.Probe VALUES (1, 91);
+GRANT SELECT ON dbo.Probe TO radverk_probe;
+GO
+USE radverk_test;
+GO
+CREATE USER radverk_probe FOR LOGIN radverk_probe;
+GRANT SHOWPLAN TO radverk_probe;
+CREATE TABLE dbo.Probe (id int PRIMARY KEY, value int NOT NULL);
+INSERT dbo.Probe VALUES (1, 0);
+GRANT SELECT, UPDATE, DELETE ON dbo.Probe TO radverk_probe;
+CREATE TABLE dbo.LinkRoot (
+    tenant int NOT NULL, [co]]de] nvarchar(30) NOT NULL,
+    PRIMARY KEY (tenant, [co]]de]));
+CREATE TABLE dbo.LinkChild (
+    id int PRIMARY KEY, owner int NOT NULL, ref nvarchar(30) NULL,
+    FOREIGN KEY (owner, ref) REFERENCES dbo.LinkRoot(tenant, [co]]de]));
+INSERT dbo.LinkRoot VALUES (1, N'Malmö''s'), (2, N'Malmö''s'), (3, N'Unused');
+INSERT dbo.LinkChild VALUES (10, 1, N'Malmö''s'), (20, 2, N'Malmö''s'),
+    (30, 1, N'Malmö''s'), (40, 1, NULL);
+GRANT SELECT, UPDATE, DELETE, INSERT ON dbo.LinkChild TO radverk_probe;
+GRANT SELECT ON dbo.LinkRoot TO radverk_probe;
+CREATE TABLE dbo.LinkMasked (
+    id int PRIMARY KEY, owner int MASKED WITH (FUNCTION = 'default()') NULL REFERENCES dbo.LinkMasked(id));
+INSERT dbo.LinkMasked VALUES (1, NULL), (2, 1);
+GRANT SELECT ON dbo.LinkMasked TO radverk_probe;
+CREATE TABLE dbo.[Odd]]Name] (id int PRIMARY KEY, city nvarchar(40), missing int,
+    amount decimal(38,4), stamp datetimeoffset(7), payload varbinary(8));
+INSERT dbo.[Odd]]Name] SELECT TOP (105) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)),
+    N'Malmö', NULL, 1234567890123456789012345678901234.5600, '2026-01-02T03:04:05.1234567+05:30',
+    0x00FF10 FROM sys.all_objects;
+GRANT SELECT ON dbo.[Odd]]Name] TO radverk_probe;
+CREATE TABLE dbo.[Edit]]Test] (tenant int, id int, [n]]ote] nvarchar(50) NULL,
+    qty int NOT NULL, [computed] AS qty+1, rv rowversion, PRIMARY KEY (tenant,id));
+INSERT dbo.[Edit]]Test] (tenant,id,[n]]ote],qty) VALUES (1,1,N'First',10),(2,1,N'Second',20);
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.[Edit]]Test] TO radverk_probe;
+CREATE TABLE dbo.[Plain] (id int PRIMARY KEY, note nvarchar(50), qty int NULL);
+INSERT dbo.[Plain] VALUES (1,N'Text',NULL);
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.[Plain] TO radverk_probe;
+CREATE TABLE dbo.RowItems (id int IDENTITY PRIMARY KEY, label nvarchar(40) NOT NULL,
+  qty int NOT NULL DEFAULT 7, note nvarchar(40) NULL, calc AS qty+1, rv rowversion);
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.RowItems TO radverk_probe;
+CREATE TABLE dbo.Transfer (id int PRIMARY KEY, [n]]ote] nvarchar(max) NULL, qty int NOT NULL DEFAULT 7,
+  active bit NOT NULL DEFAULT 1, rv rowversion);
+GRANT SELECT, INSERT ON dbo.Transfer TO radverk_probe;
+CREATE TABLE dbo.AutoRow (id int IDENTITY PRIMARY KEY, qty int DEFAULT 9);
+GRANT SELECT, INSERT, DELETE ON dbo.AutoRow TO radverk_probe;
+CREATE TABLE dbo.GuardRows (id int PRIMARY KEY);
+GRANT SELECT, INSERT, DELETE ON dbo.GuardRows TO radverk_probe;
+GO
+CREATE TRIGGER dbo.BlockRows ON dbo.GuardRows AFTER INSERT, DELETE AS BEGIN SET NOCOUNT ON; END;
+GO
+CREATE TABLE dbo.DropReply (id int PRIMARY KEY, qty int NOT NULL);
+INSERT dbo.DropReply VALUES (1,0);
+GRANT SELECT, UPDATE ON dbo.DropReply TO radverk_probe;
+-- A non-persisted conversion fails only when the updated row is read in full.
+CREATE TABLE dbo.ReloadTest (id int PRIMARY KEY, note nvarchar(20) NOT NULL,
+    skip_check int NOT NULL, parsed AS CONVERT(int, CASE WHEN skip_check=0 THEN note END));
+INSERT dbo.ReloadTest (id, note, skip_check) VALUES (1, N'123', 0);
+GRANT SELECT, UPDATE ON dbo.ReloadTest TO radverk_probe;
+CREATE TABLE dbo.NoKey (id int, note nvarchar(20));
+CREATE TABLE dbo.ReadOnlyTest (id int PRIMARY KEY, qty int);
+INSERT dbo.ReadOnlyTest VALUES (1,1);
+GRANT SELECT ON dbo.ReadOnlyTest TO radverk_probe;
+DENY UPDATE ON dbo.ReadOnlyTest TO radverk_probe;
+CREATE TABLE dbo.[Triggered] (id int PRIMARY KEY, qty int);
+GRANT SELECT, UPDATE ON dbo.NoKey TO radverk_probe;
+GRANT SELECT, UPDATE ON dbo.[Triggered] TO radverk_probe;
+GO
+CREATE TRIGGER dbo.BlockEdit ON dbo.[Triggered] AFTER UPDATE AS BEGIN SET NOCOUNT ON; END;
+GO
+CREATE TABLE dbo.Restricted (id int NOT NULL);
+GRANT VIEW DEFINITION ON dbo.Restricted TO radverk_probe;
+DENY SELECT ON dbo.Restricted TO radverk_probe;
+GO
+CREATE SCHEMA reports;
+GO
+CREATE PROCEDURE reports.Summary @limit int, @total int OUTPUT AS SELECT @total=@limit;
+GO
+CREATE FUNCTION reports.Tax(@price int) RETURNS int AS BEGIN RETURN @price / 4; END;
+GO
+CREATE TABLE reports.Detail (code int UNIQUE, parent int REFERENCES dbo.Probe(id));
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET NUMERIC_ROUNDABORT OFF;
+CREATE UNIQUE INDEX [IX_Detail]]Pair] ON reports.Detail(parent DESC, code ASC) WHERE parent IS NOT NULL;
+CREATE INDEX IX_DetailCover ON reports.Detail(code) INCLUDE(parent);
+ALTER INDEX IX_DetailCover ON reports.Detail DISABLE;
+GO
+CREATE TRIGGER reports.DetailChanges ON reports.Detail AFTER INSERT, UPDATE AS BEGIN SET NOCOUNT ON; END;
+GO
+DISABLE TRIGGER reports.DetailChanges ON reports.Detail;
+GRANT VIEW DEFINITION ON SCHEMA::reports TO radverk_probe;
+GRANT SELECT ON reports.Detail TO radverk_probe;
+GO
+CREATE VIEW dbo.EmptyView AS SELECT id FROM dbo.Probe WHERE 1=0;
+GO
+CREATE TRIGGER dbo.ViewInsert ON dbo.EmptyView INSTEAD OF INSERT AS BEGIN SET NOCOUNT ON; END;
+GO
+GRANT SELECT ON dbo.EmptyView TO radverk_probe;
+GO
+"""
+    # Avoid echoing SQL or credentials even on setup failure.
+    run(*command, input=sql.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return command
+
+
+def populate_catalog(sqlcmd):
+    # This fixture is only ever created inside setup()'s disposable container.
+    sql = ["USE radverk_test;", "GO", "SET NOCOUNT ON;"]
+    for schema in range(20):
+        name = f"scale{schema:02}"
+        sql.extend(["GO", f"CREATE SCHEMA {name};", "GO",
+                    f"GRANT VIEW DEFINITION ON SCHEMA::{name} TO radverk_probe;"])
+        for table in range(100):
+            fields = ", ".join(f"field{schema:02}_{table:02}_{i:02} int" for i in range(19))
+            sql.append(f"CREATE TABLE {name}.item{table:02} (id int PRIMARY KEY, {fields});")
+    sql.append("GO")
+    run(*sqlcmd, input=("\n".join(sql) + "\n").encode(), timeout=180)
+
+
+@contextmanager
+def server(directory, password):
+    name = "radverk-test-" + secrets.token_hex(8)
+    container = run(*DOCKER, "run", "--detach", "--rm", "--pull=never",
+                       "--platform", "linux/amd64", "--name", name,
+                       "--publish", "127.0.0.1::1433", "--env", "ACCEPT_EULA=Y",
+                       "--env", "MSSQL_PID=Developer", "--env", "MSSQL_SA_PASSWORD",
+                       "--volume", f"{directory}:/fixture:ro",
+                       "--entrypoint", "/bin/bash", IMAGE, "-ec",
+                       "umask 077; cp /fixture/* /var/opt/mssql/; "
+                       "exec /opt/mssql/bin/sqlservr",
+                       env=dict(os.environ, MSSQL_SA_PASSWORD="Aa7!" + secrets.token_hex(20)),
+                       stdout=subprocess.PIPE, text=True).stdout.strip()
+    try:
+        print("Preparing temporary SQL Server 2022 Developer", flush=True)
+        sqlcmd = setup(container, password)
+        port = output(*DOCKER, "port", container, "1433/tcp").removeprefix("127.0.0.1:")
+        if not port.isdecimal():
+            raise RuntimeError("Expected a single loopback port")
+        yield port, sqlcmd
+    finally:
+        run(*DOCKER, "rm", "-f", "-v", container, stdout=subprocess.DEVNULL)
+        print("Removed temporary SQL Server", flush=True)
+
+
+def main():
+    if os.environ.get("ACCEPT_EULA") != "Y":
+        sys.exit("Set ACCEPT_EULA=Y only if you accept the SQL Server Developer license.")
+    interactive = sys.argv[1:] == ["--interactive"]
+    profiles = sys.argv[1:] == ["--profiles"]
+    installed = sys.argv[1:] == ["--installed"]
+    databases = sys.argv[1:] in (["--databases"], ["--database-changes"], ["--backup"], ["--scripts"], ["--dacpac"], ["--profiler"])
+    trusted = sys.argv[1:] == ["--trusted-tls"]
+    keychain = sys.argv[1:] == ["--keychain"]
+    catalog = sys.argv[1:] == ["--catalog"]
+    if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles):
+        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases | --dacpac | --profiler | --database-changes | --backup | --scripts | --catalog | --trusted-tls | --keychain | --profiles]")
+    if profiles:
+        run("cargo", "build", "--locked", "--release")
+    elif not (installed or databases or trusted):
+        ui = binary(True)
+        if not (interactive or catalog or keychain):
+            exe = binary(False)
+    endpoint = output(*DOCKER, "context", "inspect", "desktop-linux",
+                      "--format", "{{.Endpoints.docker.Host}}")
+    if not endpoint.startswith("unix://"):
+        sys.exit("A local Docker Desktop context is required.")
+    with tempfile.TemporaryDirectory(prefix="radverk-") as directory:
+        path = Path(directory).resolve()
+        if installed or databases or trusted or keychain:
+            run("cargo", "install", "--locked", "--path", ".", "--root", path / "cargo")
+        ca = certificates(path, mismatch=trusted)
+        if installed:
+            check_certificate(path, ca)
+        password = "Åa7;" + secrets.token_hex(18)
+        with server(path / "server", password) as (port, sqlcmd):
+            if profiles:
+                from profile_sql import check_profiles
+                check_profiles(path, ROOT / "target/release/radverk", port, password)
+                return
+            if databases:
+                from database_sql import check_backup, check_database_changes, check_databases, check_dacpac, check_profiler
+                from object_scripts import check_scripts
+                check = {"--profiler": check_profiler, "--dacpac": check_dacpac, "--database-changes": check_database_changes, "--backup": check_backup,
+                         "--databases": check_databases, "--scripts": check_scripts}[sys.argv[1]]
+                check(path, port, password, sqlcmd)
+                return
+            if keychain:
+                from keychain_sql import check_keychain
+                check_keychain(path, ui, port, password, sqlcmd)
+                return
+            if trusted:
+                from trusted_sql import check_trusted
+                with server(path / "mismatch", password) as (wrong_port, _):
+                    check_trusted(path, ca, port, wrong_port, password)
+                return
+            if installed:
+                from installed_sql import check_installed
+                check_installed(path, port, password, sqlcmd)
+                return
+            env = dict(os.environ, RADVERK_TEST_PORT=port, RADVERK_TEST_CA=str(ca),
+                       RADVERK_TEST_CERT=str(path / "server" / "server.pem"),
+                       RADVERK_TEST_PASSWORD=password)
+            if catalog:
+                print("Creating 2,000 synthetic tables in 20 schemas", flush=True)
+                populate_catalog(sqlcmd)
+                run(ui, "--ignored", "--nocapture", "--exact", "tests::large_catalog",
+                    env=env, timeout=120)
+            elif interactive:
+                print("Starting interactive SQL test", flush=True)
+                if "RADVERK_REX_BOARD" in env:
+                    # Use the isolated helper unless the Rex runner selected system pbcopy.
+                    helper = Path(env["RADVERK_REX_PBCOPY"])
+                    env["PATH"] = str(helper.parent) + os.pathsep + env["PATH"]
+                    if shutil.which("pbcopy", path=env["PATH"]) != str(helper):
+                        raise RuntimeError("Missing isolated clipboard helper")
+                run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", "tests::interactive_sql",
+                    env=env, timeout=600)
+            else:
+                run("/usr/bin/time", "-l", exe, "--ignored", "--nocapture",
+                    "--test-threads=1", env=env, timeout=180)
+                run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact",
+                    "tests::isolated_cell_workflow", "tests::isolated_cell_reload", "tests::isolated_paging",
+                    "tests::isolated_relations",
+                    "tests::isolated_rows", "tests::isolated_csv", "tests::isolated_diagnostics",
+                    env=env, timeout=90)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        if sys.argv[1:] == ["--interactive"] and "RADVERK_REX_BOARD" in os.environ:
+            # Preserve the traceback for the runner before Rex removes the block.
+            import traceback
+            traceback.print_exc()
+            time.sleep(2)
+        raise
