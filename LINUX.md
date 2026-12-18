@@ -18,7 +18,7 @@ Build with `cargo build --locked` using the [dependencies below](#reproduce-the-
 - Press `1`, select the profile and press `u` to correct a password and refresh. This leaves existing SQL sessions and workspace IDs intact. Use **Profiles** to edit the connection itself.
 - Tabs, database switches and package helpers can reuse the password for the same profile ID, server, port, user and certificate verification setting. Quitting discards session passwords.
 
-The session flow has been tested with synthetic credentials and a local listener that rejects connections. Successful authentication against SQL Server is still unverified.
+Both session passwords and Secret Service logins have been [verified against SQL Server on Linux](#verify-sql-server-on-linux).
 
 ## Save a password in Secret Service
 
@@ -59,6 +59,33 @@ Without a display or an installed helper, copying shows a message. You can still
 
 Tested with the demo in isolated Sway and Xvfb sessions. All three helpers copied a cell, a rectangular selection and multiline SQL with Unicode. The SQL remained available after closing the terminal.
 
+## Verify SQL Server on Linux
+
+The [integration runner](scripts/test-mssql.py) uses a local Docker Engine Unix socket, OpenSSL, Python 3 and GNU `/usr/bin/time`. Each command starts a temporary SQL Server 2022 Developer container on loopback with fresh certificates and synthetic data. The runner uses only temporary test profiles.
+
+Use an x86-64 Linux host. The profile test also needs `python3-pexpect`, `dbus-run-session` and `gnome-keyring-daemon`. The package test builds a private copy of the helper with the .NET 10 SDK. Run the following commands only after accepting the SQL Server Developer license.
+
+```sh
+docker pull mcr.microsoft.com/mssql/server:2022-latest
+ACCEPT_EULA=Y python3 scripts/test-mssql.py
+ACCEPT_EULA=Y python3 scripts/test-mssql.py --profiles
+ACCEPT_EULA=Y python3 scripts/test-mssql.py --catalog
+ACCEPT_EULA=Y python3 scripts/test-mssql.py --packages
+```
+
+Verified on Ubuntu 26.04.1 x86-64 with SQL Server 2022 Developer 16.0.4335.5. This host had no Docker daemon. The tests ran the engine and `sqlcmd` from Microsoft's image in a private Linux namespace with only loopback networking. Docker CLI context selection was checked separately. Running the complete suite through Docker Engine remains to be verified.
+
+| Check | Result |
+| --- | --- |
+| Driver and app | 25 driver tests and 7 app tests passed, including TLS rejection, million-row streams, cancellation, transactions, CSV, edits and session isolation. A separate connection verified committed rows and the alternate database. |
+| Login | The CLI rejected an unknown issuer and a wrong password. A process-local test CA enabled strict TLS login with session and Secret Service passwords. A failed session override preserved the saved password. An interactive query returned the expected login, database and computed value. |
+| Catalog | Three refreshes passed with 2,000 tables and 40,000 columns, including search and completion. |
+| Packages | BACPAC export and import preserved Unicode rows. The DACPAC contained no table data and matched the live schema. The helper used encrypted loopback with certificate verification disabled for this fixture. |
+
+Radverk's Microsoft driver confirmed cancellation before the first row and during streaming. In both Tiberius comparison tests, cancellation was unconfirmed and the test discarded the connection as designed. The streaming test verified that the lock was released.
+
+[Linux CI](.github/workflows/ci.yml) runs formatting, Clippy, the default Rust tests and a private Secret Service test. Live SQL tests require explicit license acceptance and run separately.
+
 ## Initial portability checks
 
 Tested revision `de5b980` on Ubuntu 26.04.1 LTS, x86-64, with Rust 1.100.1, GCC 15 and OpenSSL 3.5.5. The source and lockfiles were unchanged.
@@ -71,7 +98,7 @@ Tested revision `de5b980` on Ubuntu 26.04.1 LTS, x86-64, with Rust 1.100.1, GCC 
 | .NET SDK 10.0.405 | Both helpers restored from their lockfiles and published. The ScriptDom integration test passed separately. F7 and F8 worked in the demo. The DacFx self-test initialized the provider offline |
 | Synthetic profile | `profile list` worked. `profile test` returned `Radverk requires macOS Keychain.` before connecting |
 
-These initial checks predate the clipboard tests above. They do not cover a live SQL connection, certificate validation or package transfers. The demo always returns synthetic rows.
+These initial checks predate the live SQL and clipboard tests above. The demo always returns synthetic rows.
 
 ## Reproduce the baseline
 
@@ -95,5 +122,4 @@ cargo test --locked --bin radverk -- --ignored --exact sql_tools::tests::scriptd
 
 ## Remaining Linux work
 
-1. **Verify before packaging.** Add Ubuntu to [CI](.github/workflows/ci.yml). Adapt the [SQL runner](scripts/test-mssql.py) for a local Docker Engine socket and Linux timing tools. It currently assumes the `desktop-linux` context and BSD `time -l`. Verify TLS rejection, queries, cancellation, session isolation and BACPAC/DACPAC operations against a disposable SQL Server.
-2. **Ship a Linux archive first.** Target `x86_64-unknown-linux-gnu` with a documented glibc and OpenSSL baseline. Test on a clean machine, include license notices and a checksum, and keep .NET tools optional. The existing [archive verifier](scripts/install_archive.py) is specific to signed Apple Silicon builds.
+Run the SQL suites through a local Docker Engine and confirm the Ubuntu CI job on GitHub Actions. Then ship an archive for `x86_64-unknown-linux-gnu` with a documented glibc and OpenSSL baseline. Test on a clean machine, include license notices and a checksum, and keep .NET tools optional. The existing [archive verifier](scripts/install_archive.py) is specific to signed Apple Silicon builds.

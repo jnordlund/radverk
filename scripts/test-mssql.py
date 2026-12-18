@@ -13,7 +13,22 @@ from cargo_build import test_binary
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
-DOCKER = ["docker", "--context", "desktop-linux"]
+LINUX = sys.platform.startswith("linux")
+
+
+def local_docker():
+    # Pin all commands to the inspected Unix socket, including with a custom context.
+    if LINUX:
+        endpoint = output("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+        if not endpoint.startswith("unix:///"):
+            sys.exit("A local Docker Engine Unix socket is required.")
+        return ["docker", "--host", endpoint]
+    context = ["docker", "--context", "desktop-linux"]
+    endpoint = output(*context, "context", "inspect", "desktop-linux",
+                      "--format", "{{.Endpoints.docker.Host}}")
+    if not endpoint.startswith("unix://"):
+        sys.exit("A local Docker Desktop context is required.")
+    return context
 
 
 def run(*args, **kwargs):
@@ -66,11 +81,14 @@ def certificates(path, *, mismatch=False):
         openssl("x509", "-req", "-in", request, "-CA", ca, "-CAkey", ca_key,
                 "-set_serial", serial, "-days", "1", "-sha256", "-extfile", ext,
                 "-out", public / "server.pem")
-        # Only the server subdirectory inside the private temporary directory is mounted.
-        key.chmod(0o644)
         (public / "mssql.conf").write_text(
             "[network]\ntlscert = /var/opt/mssql/server.pem\n"
             "tlskey = /var/opt/mssql/server.key\nforceencryption = 1\n")
+        # Docker mounts just this subdirectory. Its parent stays private on the host.
+        # The container's SQL user has a different uid, even with a restrictive umask.
+        public.chmod(0o755)
+        for file in (key, public / "server.pem", public / "mssql.conf"):
+            file.chmod(0o644)
 
     issue("server", "2", ",IP:127.0.0.1")
     if mismatch:
@@ -90,13 +108,13 @@ def check_certificate(path, ca):
     print("PASS  macOS SSL policy with a temporary root and matching and mismatched names", flush=True)
 
 
-def setup(container, password):
+def setup(docker, container, password):
     # sqlcmd runs inside the fresh container on its own loopback interface.
-    command = [*DOCKER, "exec", "-i", container, "bash", "-c",
+    command = [*docker, "exec", "-i", container, "bash", "-c",
                'export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; '
                'exec /opt/mssql-tools18/bin/sqlcmd -l 3 -S localhost -U sa -C -b']
     for _ in range(60):
-        if output(*DOCKER, "inspect", "-f", "{{.State.Running}}", container) != "true":
+        if output(*docker, "inspect", "-f", "{{.State.Running}}", container) != "true":
             raise RuntimeError("SQL Server exited during startup")
         if subprocess.run(command, input=b"SELECT 1\nGO\n", stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL).returncode == 0:
@@ -104,6 +122,11 @@ def setup(container, password):
         time.sleep(2)
     else:
         raise RuntimeError("SQL Server was not ready within the startup window")
+    seed(command, password)
+    return command
+
+
+def seed(command, password):
     print("Creating synthetic SQL Server databases", flush=True)
     sql = f"""
 CREATE DATABASE radverk_test;
@@ -225,7 +248,6 @@ GO
 """
     # Avoid echoing SQL or credentials even on setup failure.
     run(*command, input=sql.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return command
 
 
 def verify_changes(sqlcmd, *, rex):
@@ -266,8 +288,9 @@ def populate_catalog(sqlcmd):
 
 @contextmanager
 def server(directory, password):
+    docker = local_docker()
     name = "radverk-test-" + secrets.token_hex(8)
-    container = run(*DOCKER, "run", "--detach", "--rm", "--pull=never",
+    container = run(*docker, "run", "--detach", "--rm", "--pull=never",
                        "--platform", "linux/amd64", "--name", name,
                        "--publish", "127.0.0.1::1433", "--env", "ACCEPT_EULA=Y",
                        "--env", "MSSQL_PID=Developer", "--env", "MSSQL_SA_PASSWORD",
@@ -279,13 +302,13 @@ def server(directory, password):
                        stdout=subprocess.PIPE, text=True).stdout.strip()
     try:
         print("Preparing temporary SQL Server 2022 Developer", flush=True)
-        sqlcmd = setup(container, password)
-        port = output(*DOCKER, "port", container, "1433/tcp").removeprefix("127.0.0.1:")
+        sqlcmd = setup(docker, container, password)
+        port = output(*docker, "port", container, "1433/tcp").removeprefix("127.0.0.1:")
         if not port.isdecimal():
             raise RuntimeError("Expected a single loopback port")
         yield port, sqlcmd
     finally:
-        run(*DOCKER, "rm", "-f", "-v", container, stdout=subprocess.DEVNULL)
+        run(*docker, "rm", "-f", "-v", container, stdout=subprocess.DEVNULL)
         print("Removed temporary SQL Server", flush=True)
 
 
@@ -311,21 +334,26 @@ def main():
     trusted = sys.argv[1:] == ["--trusted-tls"]
     keychain = sys.argv[1:] == ["--keychain"]
     catalog = sys.argv[1:] == ["--catalog"]
-    if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --catalog | --trusted-tls | --keychain | --profiles]")
+    packages = LINUX and sys.argv[1:] == ["--packages"]
+    if LINUX and (installed or databases or trusted or keychain):
+        sys.exit("This mode requires macOS. Linux supports --profiles, --packages, --catalog and --interactive.")
+    if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or packages):
+        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --catalog | --trusted-tls | --keychain | --profiles | --packages]")
     if profiles:
         run("cargo", "build", "--locked", "--release")
+    elif packages:
+        exe = test_binary("test", "linux_packages")
     elif not (installed or databases or trusted):
         ui = binary(True)
         if not (interactive or catalog or keychain):
             exe = binary(False)
-    endpoint = output(*DOCKER, "context", "inspect", "desktop-linux",
-                      "--format", "{{.Endpoints.docker.Host}}")
-    if not endpoint.startswith("unix://"):
-        sys.exit("A local Docker Desktop context is required.")
     with tempfile.TemporaryDirectory(prefix="radverk-") as directory:
         path = Path(directory).resolve()
-        if installed_binary:
+        if packages:
+            helper = path / ".local/share/radverk/bacpac"
+            run("dotnet", "restore", "tools/bacpac", "--locked-mode")
+            run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore", "-o", helper)
+        elif installed_binary:
             (path / "cargo/bin").mkdir(parents=True)
             (path / "cargo/bin/radverk").symlink_to(installed_binary)
         elif installed or databases or trusted or keychain:
@@ -335,9 +363,18 @@ def main():
             check_certificate(path, ca)
         password = "Åa7;" + secrets.token_hex(18)
         with server(path / "server", password) as (port, sqlcmd):
+            if packages:
+                from linux_sql import check_packages
+                check_packages(path, exe, port, password, sqlcmd)
+                return
             if profiles:
-                from profile_sql import check_profiles
-                check_profiles(path, ROOT / "target/release/radverk", port, password)
+                binary_path = ROOT / "target/release/radverk"
+                if LINUX:
+                    import linux_sql
+                    linux_sql.check_profiles(path, binary_path, port, password, ca)
+                else:
+                    from profile_sql import check_profiles
+                    check_profiles(path, binary_path, port, password)
                 return
             if manual:
                 from manual_tools import check_manual_tools
@@ -384,7 +421,7 @@ def main():
                 if "RADVERK_REX_BOARD" in env:
                     verify_changes(sqlcmd, rex=True)
             else:
-                run("/usr/bin/time", "-l", exe, "--ignored", "--nocapture",
+                run("/usr/bin/time", "-v" if LINUX else "-l", exe, "--ignored", "--nocapture",
                     "--test-threads=1", env=env, timeout=180)
                 run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact",
                     "tests::isolated_cell_workflow", "tests::isolated_cell_reload", "tests::isolated_paging",
