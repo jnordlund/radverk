@@ -217,3 +217,52 @@ fn testing_a_profile_without_a_session_password_focuses_the_hidden_field() {
     assert!(screen.contains("Ctrl+T to test") && !screen.contains("Keychain"));
     assert!(!app.busy());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn secret_service_requires_explicit_selection_and_a_new_password() {
+    use crate::profiles::STORAGE;
+    let mut app = query_fixture("DEV");
+    manager(&mut app);
+    key(&mut app, Char('e'));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Session only"));
+    click(&mut app, ProfileCommand(C::Field(STORAGE)));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Secret Service") && screen.contains("desktop keyring"));
+    ctrl(&mut app, 's');
+    assert!(panel(&app).message.contains("Enter a password"));
+    click(&mut app, ProfileCommand(C::Field(PASSWORD)));
+    app.input(Event::Paste("never-render-this".into()));
+    ctrl(&mut app, 's');
+    let review = panel(&app).review.as_ref().unwrap();
+    let next = review.next.as_ref().unwrap();
+    assert!(next.secret_service);
+    assert_ne!(next.id, app.sources[0].profile.id);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Secret Service") && !screen.contains("never-render-this"));
+    key(&mut app, Esc);
+    assert!(!app.sources[0].profile.secret_service);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stored_profiles_skip_the_session_prompt_but_allow_temporary_overrides() {
+    let mut app = query_fixture("DEV");
+    app.prompt_passwords = true;
+    app.sources[0].profile.secret_service = true;
+    app.sources[0].login = |_| Err("Synthetic connection");
+    app.act(Refresh);
+    settle(&mut app);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.sources[0].status, "Synthetic connection");
+    app.act(SessionPassword);
+    assert!(matches!(app.dialog, Some(Dialog::Password(_))));
+    key(&mut app, Esc);
+    manager(&mut app);
+    key(&mut app, Char('e'));
+    assert!(paint(&mut app, 80, 24).contains("Secret Service"));
+    ctrl(&mut app, 's');
+    let review = panel(&app).review.as_ref().unwrap();
+    assert!(review.next.as_ref().unwrap() == &app.sources[0].profile);
+}

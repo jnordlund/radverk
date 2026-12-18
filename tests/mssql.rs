@@ -372,6 +372,8 @@ mod microsoft {
             environment: "LOCAL".into(),
             id: uuid::Uuid::new_v4().to_string(),
             host: "127.0.0.1".into(),
+            #[cfg(target_os = "linux")]
+            secret_service: false,
             trust_server_certificate: false,
             port: env::var("RADVERK_TEST_PORT")?.parse()?,
             database: "radverk_test".into(),
@@ -1039,6 +1041,8 @@ mod execution {
             port: env::var("RADVERK_TEST_PORT").unwrap().parse().unwrap(),
             database: "radverk_test".into(),
             user: "radverk_probe".into(),
+            #[cfg(target_os = "linux")]
+            secret_service: false,
             trust_server_certificate: true,
         };
         Session::with_login(p, |_| {

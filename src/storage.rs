@@ -9,6 +9,9 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+#[cfg(target_os = "linux")]
+mod secret_service;
+
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub type Secret = Zeroizing<String>;
 
@@ -49,9 +52,19 @@ pub struct Profile {
     pub user: String,
     #[serde(default)]
     pub trust_server_certificate: bool,
+    #[cfg(target_os = "linux")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret_service: bool,
 }
 
 impl Profile {
+    pub fn uses_secret_service(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.secret_service;
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+
     pub fn same_connection(&self, other: &Self) -> bool {
         self.environment == other.environment
             && self.host == other.host
@@ -59,6 +72,7 @@ impl Profile {
             && self.database == other.database
             && self.user == other.user
             && self.trust_server_certificate == other.trust_server_certificate
+            && self.uses_secret_service() == other.uses_secret_service()
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -107,7 +121,28 @@ impl Profile {
     }
     pub fn password(&self) -> Result<Secret> {
         self.validate()?;
-        vault::get(&self.account())
+        let account = self.account();
+        #[cfg(target_os = "linux")]
+        if self.secret_service && !vault::contains(&account) {
+            return secret_service::get(&account);
+        }
+        vault::get(&account)
+    }
+    fn save_password(&self, password: &Secret) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        if self.secret_service {
+            return secret_service::set(&self.account(), password);
+        }
+        vault::set(&self.account(), password)
+    }
+    fn remove_password(&self) -> Result<()> {
+        let account = self.account();
+        #[cfg(target_os = "linux")]
+        if self.secret_service {
+            secret_service::remove(&account)?;
+        }
+        // Also discard any temporary override entered with the u shortcut.
+        vault::remove(&account)
     }
     pub fn import(
         name: String,
@@ -149,6 +184,8 @@ impl Profile {
             port: 1433,
             database: String::new(),
             user: String::new(),
+            #[cfg(target_os = "linux")]
+            secret_service: false,
             trust_server_certificate: false,
         };
         let mut password = Secret::default();
@@ -323,32 +360,44 @@ impl Profiles {
             if secret.is_empty() || !new_id {
                 return Err("Expected a new credential.");
             }
-            vault::set(&next.account(), secret)?;
+            next.save_password(secret)?;
         } else if !old.is_some_and(|p| p.id == next.id && p.same_connection(&next))
-            && !(cfg!(target_os = "linux") && new_id)
+            && !(cfg!(target_os = "linux") && new_id && !next.uses_secret_service())
         {
             // Linux CLI profiles can be saved before the first password prompt.
             // Never reuse an existing ID for a different connection.
             return Err("Enter a password for a new or changed connection.");
         }
-        let account = next.account();
         let old = existing.map(|i| self.profiles.remove(i));
         self.profiles.push(next);
         if let Err(error) = self.save() {
-            self.profiles.pop();
+            let next = self.profiles.pop().unwrap();
             if let (Some(i), Some(old)) = (existing, old) {
                 self.profiles.insert(i, old);
             }
             if password.is_some() {
-                vault::remove(&account)
+                next.remove_password()
                     .map_err(|_| "Save failed. Could not clean up new credential.")?;
             }
             return Err(error);
         }
-        if let Some(old) = old
+        if let (Some(index), Some(old)) = (existing, old)
             && new_id
-            && vault::remove(&old.account()).is_err()
+            && let Err(error) = old.remove_password()
         {
+            // A locked keyring must not leave the user with a session-only
+            // profile and no way to delete the old persistent credential.
+            if old.uses_secret_service() {
+                let next = self.profiles.pop().unwrap();
+                self.profiles.insert(index, old);
+                self.save()
+                    .map_err(|_| "Could not delete the previous password or restore settings.")?;
+                if password.is_some() {
+                    next.remove_password()
+                        .map_err(|_| "Settings restored. Could not clean up new credential.")?;
+                }
+                return Err(error);
+            }
             return Ok(Some(
                 "Profile updated but the previous credential could not be removed.",
             ));
@@ -362,7 +411,7 @@ impl Profiles {
             self.profiles.insert(index, p);
             return Err(error);
         }
-        if let Err(error) = vault::remove(&p.account()) {
+        if let Err(error) = p.remove_password() {
             self.profiles.insert(index, p);
             self.save()
                 .map_err(|_| "Could not remove the credential or restore settings.")?;

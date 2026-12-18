@@ -1,0 +1,139 @@
+#![cfg(target_os = "linux")]
+//! Run the same test binary on private buses to verify persistence across logins.
+use radverk::storage::{Profile, Profiles, Secret, vault};
+use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
+use uuid::Uuid;
+
+#[test]
+#[ignore = "requires dbus-run-session, gnome-keyring-daemon and secret-tool"]
+fn desktop_credentials() {
+    match env::var("RADVERK_PRIVATE_KEYRING_TEST").as_deref() {
+        Ok("save") => return save(),
+        Ok("reload") => return reload(),
+        Ok("remove") => return remove(),
+        _ => {}
+    }
+    let private_dir = || {
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap()
+    };
+    let home = private_dir();
+    let dir = home.path();
+    for phase in ["save", "reload", "remove"] {
+        let runtime = private_dir();
+        let status = Command::new("dbus-run-session")
+            .env_clear()
+            .env("PATH", env::var_os("PATH").unwrap())
+            .env(
+                "LD_LIBRARY_PATH",
+                env::var_os("LD_LIBRARY_PATH").unwrap_or_default(),
+            )
+            .env("HOME", dir)
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .env("GNOME_KEYRING_CONTROL", runtime.path().join("keyring"))
+            .env("RADVERK_CONFIG_DIR", dir.join("config"))
+            .env("RADVERK_PRIVATE_KEYRING_TEST", phase)
+            .args([
+                "--",
+                "sh",
+                "-ec",
+                r#"
+                printf temporary | gnome-keyring-daemon --unlock --components=secrets \
+                    --control-directory="$GNOME_KEYRING_CONTROL" >/dev/null
+                exec "$1" --ignored --exact desktop_credentials
+            "#,
+                "keyring-test",
+            ])
+            .arg(env::current_exe().unwrap())
+            .status()
+            .unwrap();
+        assert!(status.success(), "Secret Service {phase} failed");
+    }
+}
+
+fn save() {
+    let _lock = Profiles::lock().unwrap();
+    let mut settings = Profiles::load().unwrap();
+    assert!(settings.profiles.is_empty());
+    let (mut p, secret) = Profile::import(
+        "lab".into(),
+        "DEV".into(),
+        String::new(),
+        "Server=localhost;Database=One;UID=test;Pwd='Å;original  '",
+    )
+    .unwrap();
+    p.secret_service = true;
+    assert!(settings.put(None, p.clone(), None).is_err());
+    settings.put(None, p.clone(), Some(&secret)).unwrap();
+    assert!(!vault::contains(&p.account()));
+    assert!(p.password().is_ok_and(|s| *s == *secret));
+    assert!(
+        !fs::read_to_string(Profiles::path().unwrap())
+            .unwrap()
+            .contains("original")
+    );
+}
+
+fn reload() {
+    let _lock = Profiles::lock().unwrap();
+    let mut settings = Profiles::load().unwrap();
+    let old = settings.profiles[0].clone();
+    assert!(old.password().is_ok_and(|s| *s == "Å;original  "));
+    let mut redirected = old.clone();
+    redirected.host = "another.invalid".into();
+    assert!(redirected.password().is_err());
+    let mut next = old.clone();
+    next.id = Uuid::new_v4().to_string();
+    let replacement = Secret::new("new password".into());
+
+    // Force the atomic config rename to fail after creating the new item.
+    let path = Profiles::path().unwrap();
+    let backup = path.with_extension("before");
+    fs::rename(&path, &backup).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(
+        settings
+            .put(Some(0), next.clone(), Some(&replacement))
+            .is_err()
+    );
+    fs::remove_dir(&path).unwrap();
+    fs::rename(&backup, &path).unwrap();
+    assert!(next.password().is_err());
+    assert!(settings.profiles[0] == old && old.password().is_ok());
+
+    settings
+        .put(Some(0), next.clone(), Some(&replacement))
+        .unwrap();
+    assert!(old.password().is_err());
+    assert!(next.password().is_ok_and(|s| *s == *replacement));
+    vault::set(&next.account(), &Secret::new("override".into())).unwrap();
+    assert!(next.password().is_ok_and(|s| *s == "override"));
+    vault::remove(&next.account()).unwrap();
+    assert!(next.password().is_ok_and(|s| *s == *replacement));
+
+    assert!(
+        Command::new("secret-tool")
+            .args(["lock", "--collection=login"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(next.password().is_err_and(|e| e.contains("locked")));
+    assert!(settings.remove(0).is_err());
+    assert!(Profiles::load().unwrap().profiles[0] == next);
+}
+
+fn remove() {
+    let settings = Profiles::load().unwrap();
+    let p = &settings.profiles[0];
+    assert!(p.password().is_ok_and(|s| *s == "new password"));
+    let out = Command::new(env!("CARGO_BIN_EXE_radverk"))
+        .args(["profile", "remove", "lab"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(Profiles::load().unwrap().profiles.is_empty());
+    assert!(p.password().is_err_and(|e| e.contains("missing")));
+}

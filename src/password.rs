@@ -79,7 +79,9 @@ impl App {
         }
         let resume = match action {
             Some(SessionPassword) => Some(Refresh),
-            _ if vault::contains(&source.profile.account()) => return false,
+            _ if source.profile.secret_service || vault::contains(&source.profile.account()) => {
+                return false;
+            }
             Some(Refresh | ListDatabases) => action,
             _ => None,
         };

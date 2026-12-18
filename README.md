@@ -19,11 +19,11 @@ The Homebrew installation includes SQL formatting and BACPAC/DACPAC tools. Homeb
 
 The demo uses sample rows even if you change the SQL. Profile changes and connection tests are real.
 
-**Linux source builds** support [session passwords](LINUX.md#use-a-linux-profile) without a desktop keyring. Linux support is experimental.
+**Linux source builds** support [session passwords and optional Secret Service storage](LINUX.md#use-a-linux-profile). Linux support is experimental.
 
 ## Connect to SQL Server
 
-Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. Passwords are stored in Keychain on macOS and kept in memory for the current process on Linux. Windows integrated authentication and Microsoft Entra ID are unsupported.
+Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. Windows integrated authentication and Microsoft Entra ID are unsupported.
 
 **Have a connection string?** Run this command and paste your ADO.NET connection string at the hidden prompt.
 
@@ -31,7 +31,7 @@ Use **SQL Server authentication** with a username and password. Start with a rea
 radverk profile import lab DEV
 ```
 
-**Have a server name and login instead?** Replace the server, database and username below. On macOS, Radverk prompts for the password when saving. On Linux, it prompts when you test or open the profile.
+**Have a server name and login instead?** Replace the server, database and username below. On macOS, Radverk prompts for the password when saving. On Linux, it prompts when you test or open the profile. To save the password in your Linux desktop keyring, append `--secret-service` to `profile add` or `profile import`.
 
 ```sh
 radverk profile add lab DEV sql.example.test,1433 Sample reader
@@ -125,7 +125,7 @@ We tested the interactive interface in Rex. Homebrew and manual installation tes
 
 Press `Esc`, then `1` and `p` to manage profiles in **Connections**, or run `radverk profile list` in your terminal. Use `LOCAL`, `DEV`, `STAGE` or `PROD` to label each environment.
 
-Radverk stores settings in `~/.config/radverk/config.toml`. Passwords stay in macOS Keychain or in memory for the current Linux session. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
+Radverk stores settings in `~/.config/radverk/config.toml`. Passwords stay in macOS Keychain, Linux Secret Service or session memory. See [Linux password storage](LINUX.md#save-a-password-in-secret-service) for setup and SSH overrides. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
 
 </details>
 

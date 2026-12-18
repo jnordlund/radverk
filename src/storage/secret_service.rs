@@ -1,0 +1,88 @@
+//! Linux desktop credentials. Only the CLI and background workers call D-Bus.
+use super::{Result, Secret};
+use secret_service::{
+    EncryptionType, Error,
+    blocking::{Item, SecretService},
+};
+use std::collections::HashMap;
+
+const UNAVAILABLE: &str =
+    "Secret Service unavailable. Check your desktop keyring and D-Bus session.";
+const LOCKED: &str = "Secret Service is locked. Unlock your desktop keyring and retry.";
+const MISSING: &str = "Password missing from Secret Service. Edit the profile to save it again.";
+const AMBIGUOUS: &str = "Multiple Secret Service entries match this profile. Check your keyring.";
+
+fn service() -> Result<SecretService<'static>> {
+    SecretService::connect(EncryptionType::Dh).map_err(|_| UNAVAILABLE)
+}
+
+// Attributes are searchable metadata. Never include a password or a connection string.
+fn attributes(account: &str) -> HashMap<&str, &str> {
+    HashMap::from([("service", "radverk.sql-login"), ("account", account)])
+}
+
+// A change of default keyring must not hide a previous credential during deletion.
+fn find<'a>(service: &'a SecretService<'_>, account: &str) -> Result<Option<Item<'a>>> {
+    let mut items = service
+        .search_items(attributes(account))
+        .map_err(|_| UNAVAILABLE)?;
+    if items.unlocked.len() + items.locked.len() > 1 {
+        return Err(AMBIGUOUS);
+    }
+    if !items.locked.is_empty() {
+        return Err(LOCKED);
+    }
+    Ok(items.unlocked.pop())
+}
+
+pub(super) fn set(account: &str, password: &Secret) -> Result<()> {
+    let service = service()?;
+    if find(&service, account)?.is_some() {
+        return Err("A Secret Service entry already exists for this account.");
+    }
+    let collection = service
+        .get_default_collection()
+        .map_err(|_| "Secret Service needs a default keyring. Configure one and retry.")?;
+    match service.get_collection_by_alias("session") {
+        Ok(session) if session.collection_path == collection.collection_path => {
+            return Err("Choose a persistent default keyring in Secret Service.");
+        }
+        Ok(_) | Err(Error::NoResult) => {}
+        Err(_) => return Err(UNAVAILABLE),
+    }
+    if collection.is_locked().map_err(|_| UNAVAILABLE)? {
+        return Err(LOCKED);
+    }
+    collection
+        .create_item(
+            "Radverk SQL login",
+            attributes(account),
+            password.as_bytes(),
+            false,
+            "text/plain",
+        )
+        .map_err(|_| "Secret Service could not save the password.")?;
+    Ok(())
+}
+
+pub(super) fn get(account: &str) -> Result<Secret> {
+    let service = service()?;
+    let item = find(&service, account)?.ok_or(MISSING)?;
+    let bytes = item
+        .get_secret()
+        .map_err(|_| "Secret Service denied password access.")?;
+    let password = Secret::new(String::from_utf8(bytes).map_err(|_| MISSING)?);
+    if password.is_empty() {
+        return Err(MISSING);
+    }
+    Ok(password)
+}
+
+pub(super) fn remove(account: &str) -> Result<()> {
+    let service = service()?;
+    if let Some(item) = find(&service, account)? {
+        item.delete()
+            .map_err(|_| "Could not delete the Secret Service entry.")?;
+    }
+    Ok(())
+}

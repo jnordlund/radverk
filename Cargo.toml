@@ -31,6 +31,9 @@ rust_xlsxwriter = { version = "0.106.0", features = ["constant_memory"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "6.0.0", features = ["crypto-openssl"] }
+
 [dev-dependencies]
 tiberius = { version = "0.13.0", default-features = false, features = ["rustls", "tds80"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }

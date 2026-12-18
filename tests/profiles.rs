@@ -91,3 +91,51 @@ fn linux_cli_manages_settings_without_a_terminal_or_keyring() {
     cli(&["remove", "lab"]);
     assert!(read().is_empty());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unavailable_secret_service_preserves_the_saved_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("RADVERK_CONFIG_DIR", dir.path())
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}/missing", dir.path().display()),
+            )
+            .arg("profile")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(
+        cli(&["add", "lab", "DEV", "localhost", "db", "tester"])
+            .status
+            .success()
+    );
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("secret_service"));
+    let persistent = format!("{saved}secret_service = true\n");
+    fs::write(&path, &persistent).unwrap();
+    let list = cli(&["list"]);
+    assert!(
+        String::from_utf8(list.stdout)
+            .unwrap()
+            .contains("[Secret Service]")
+    );
+    for args in [
+        &["test", "lab"][..],
+        &["remove", "lab"],
+        &["edit", "lab", "--session-only"],
+    ] {
+        let out = cli(args);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("Secret Service unavailable")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), persistent);
+    }
+}

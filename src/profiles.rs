@@ -39,7 +39,10 @@ pub const PASSWORD: usize = 6;
 pub const GROUP: usize = 7;
 pub const COLOR: usize = 8;
 pub const TRUST: usize = 9;
-pub const LABELS: [&str; 10] = [
+pub const STORAGE: usize = 10;
+const SESSION: &str = "Session only";
+const KEYRING: &str = "Secret Service";
+pub const LABELS: [&str; 11] = [
     "Name",
     "Environment",
     "Server",
@@ -50,13 +53,14 @@ pub const LABELS: [&str; 10] = [
     "Group",
     "Color",
     "Trust certificate",
+    "Password storage",
 ];
 pub const PAGE: usize = 9;
 const CHANGED: &str = "Profiles changed elsewhere. Close and reopen Profiles.";
 
 pub struct Form {
     pub original: Option<Profile>,
-    pub fields: [String; 10],
+    pub fields: [String; 11],
     pub secret: Secret,
     pub field: usize,
     pub import: bool,
@@ -64,7 +68,7 @@ pub struct Form {
 
 impl Form {
     fn new(original: Option<Profile>, import: bool) -> Self {
-        let mut fields: [String; 10] = Default::default();
+        let mut fields: [String; 11] = Default::default();
         if let Some(p) = &original {
             fields = [
                 p.name.clone(),
@@ -77,11 +81,18 @@ impl Form {
                 p.group.clone(),
                 p.color.map(String::from).unwrap_or_default(),
                 p.trust_server_certificate.to_string(),
+                if p.uses_secret_service() {
+                    KEYRING
+                } else {
+                    SESSION
+                }
+                .into(),
             ];
         } else {
             fields[ENV] = "DEV".into();
             fields[PORT] = "1433".into();
             fields[TRUST] = "false".into();
+            fields[STORAGE] = SESSION.into();
         }
         Self {
             original,
@@ -95,6 +106,10 @@ impl Form {
     pub fn order(&self) -> &'static [usize] {
         if self.import {
             &[NAME, ENV, GROUP, PASSWORD]
+        } else if cfg!(target_os = "linux") {
+            &[
+                NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, STORAGE, GROUP, COLOR, TRUST,
+            ]
         } else {
             &[
                 NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, GROUP, COLOR, TRUST,
@@ -113,6 +128,7 @@ impl Form {
         let choices: &[&str] = match self.field {
             ENV => &["LOCAL", "DEV", "STAGE", "PROD"],
             TRUST => &["false", "true"],
+            STORAGE => &[SESSION, KEYRING],
             _ => return,
         };
         let i = choices.iter().position(|v| v == field).unwrap();
@@ -122,7 +138,7 @@ impl Form {
     fn input(&mut self) -> Option<&mut String> {
         match self.field {
             PASSWORD => Some(&mut self.secret),
-            ENV | TRUST => None,
+            ENV | TRUST | STORAGE => None,
             i => Some(&mut self.fields[i]),
         }
     }
@@ -139,6 +155,10 @@ impl Form {
         self.original = None;
         self.secret = password;
         Ok(())
+    }
+
+    pub fn persistent(&self) -> bool {
+        self.fields[STORAGE] == KEYRING
     }
 
     fn profile(&self) -> Result<Profile> {
@@ -158,6 +178,8 @@ impl Form {
                 "" | "default" => None,
                 _ => Some(f[COLOR].clone().try_into()?),
             },
+            #[cfg(target_os = "linux")]
+            secret_service: self.persistent(),
             trust_server_certificate: f[TRUST] == "true",
         };
         p.validate()?;
@@ -199,15 +221,27 @@ impl Review {
             }
         );
         text.push_str(match (&old, &next) {
+            (_, None) if p.uses_secret_service() => {
+                "Remove this profile and its Secret Service password."
+            }
             (_, None) if cfg!(target_os = "linux") => {
                 "Remove this profile and forget its session password."
             }
             (_, None) => "Remove this profile and its Keychain password.",
             (Some(a), Some(b)) if a.id == b.id => "Keep the current password and workspace.",
+            (Some(_), Some(_)) if p.uses_secret_service() => {
+                "Save the password in Secret Service and create a new workspace."
+            }
+            (Some(old), Some(_)) if old.uses_secret_service() => {
+                "Delete the saved password. Use session storage and a new workspace."
+            }
             (Some(_), Some(_)) if cfg!(target_os = "linux") => {
                 "Replace the session password and create a new workspace."
             }
             (Some(_), Some(_)) => "Replace the password and create a new workspace.",
+            _ if p.uses_secret_service() => {
+                "Save the password in Secret Service for future sessions."
+            }
             _ if cfg!(target_os = "linux") => {
                 "Save settings. Keep the password in memory until exit."
             }
@@ -344,7 +378,7 @@ impl Panel {
                 Tab | Down => C::Step(1),
                 BackTab | Up => C::Step(-1),
                 Enter => C::Step(1),
-                Char(' ') if matches!(form.field, ENV | TRUST) => C::Cycle,
+                Char(' ') if matches!(form.field, ENV | TRUST | STORAGE) => C::Cycle,
                 Char('s') if k.modifiers == Mods::CONTROL => C::Save,
                 Char('t') if k.modifiers == Mods::CONTROL => C::Test,
                 _ => {
@@ -449,7 +483,10 @@ impl Panel {
                     return Ok(());
                 };
                 #[cfg(target_os = "linux")]
-                if secret.is_empty() && !radverk::storage::vault::contains(&p.account()) {
+                if secret.is_empty()
+                    && !p.secret_service
+                    && !radverk::storage::vault::contains(&p.account())
+                {
                     let form = self.form.get_or_insert_with(|| Form::new(Some(p), false));
                     form.field = PASSWORD;
                     self.message = "Enter the password and press Ctrl+T to test.";
