@@ -59,3 +59,35 @@ user = "reader"
     assert!(cli(&["color", "fixture", "default"]).status.success());
     assert!(read() == old);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_cli_manages_settings_without_a_terminal_or_keyring() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("RADVERK_CONFIG_DIR", dir.path())
+            .arg("profile")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let read = || {
+        let data = fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(!data.contains("password"));
+        toml::from_str::<Profiles>(&data).unwrap().profiles
+    };
+    assert!(
+        cli(&["add", "lab", "DEV", "localhost", "db", "tester"]).contains("Password not saved")
+    );
+    let original = read().remove(0);
+    cli(&["edit", "lab", "DEV", "other.invalid", "other", "tester"]);
+    let edited = read().remove(0);
+    assert_ne!(original.id, edited.id);
+    assert_eq!(edited.host, "other.invalid");
+    assert!(edited.password().is_err());
+    cli(&["remove", "lab"]);
+    assert!(read().is_empty());
+}

@@ -19,6 +19,8 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    #[cfg(target_os = "linux")]
+    SessionPassword,
     Profiles,
     ProfileCommand(crate::profiles::Command),
     Focus(usize),
@@ -143,6 +145,8 @@ pub enum Action {
 }
 
 pub enum Dialog {
+    #[cfg(target_os = "linux")]
+    Password(crate::password::Prompt),
     Layout(crate::layout::Split),
     Profiles(Box<crate::profiles::Panel>),
     Transactions,
@@ -302,6 +306,8 @@ impl Tab {
 }
 
 pub struct App {
+    #[cfg(target_os = "linux")]
+    pub prompt_passwords: bool,
     pub inspector: crate::inspector::Inspector,
     pub workspace: Option<crate::restore::Workspace>,
     pub sources: Vec<Source>,
@@ -342,6 +348,8 @@ impl App {
         active.grid.select(1, 1, false);
         active.grid.detail = true;
         Self {
+            #[cfg(target_os = "linux")]
+            prompt_passwords: false,
             inspector: Default::default(),
             workspace: None,
             sources: vec![],
@@ -388,6 +396,10 @@ impl App {
                 app.open(path);
             }
             return app;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            app.prompt_passwords = true;
         }
         app.target = launch.target;
         app.focus = 1;
@@ -769,6 +781,8 @@ impl App {
                     }
                 }
                 Confirm => match self.dialog.take().unwrap() {
+                    #[cfg(target_os = "linux")]
+                    Dialog::Password(prompt) => self.accept_password(prompt),
                     Dialog::Layout(_)
                     | Dialog::Columns(_)
                     | Dialog::Compare(_)
@@ -857,7 +871,16 @@ impl App {
             self.act(Profiles);
             return;
         }
+        #[cfg(target_os = "linux")]
+        if self.live()
+            && matches!(a, Refresh | ListDatabases | SessionPassword)
+            && self.prompt_password(self.target, Some(a))
+        {
+            return;
+        }
         match a {
+            #[cfg(target_os = "linux")]
+            SessionPassword => {}
             ScrollTabs(delta) => {
                 self.tab_cursor = self
                     .tab_cursor

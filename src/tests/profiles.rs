@@ -127,3 +127,93 @@ fn metadata_keeps_all_targets_and_replacement_never_retargets_old_tabs() {
     assert!(paint(&mut app, 120, 34).contains("p Profiles"));
     assert!(app.live());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn session_sign_in_masks_input_and_never_approves_a_query() {
+    use radverk::storage::vault;
+    let mut app = query_fixture("PROD");
+    app.prompt_passwords = true;
+    let profile = app.sources[0].profile.clone();
+    app.active().editor.insert("SELECT 710;");
+    app.act(Run);
+    assert!(matches!(app.dialog, Some(Dialog::Password(_))));
+    app.input(Event::Paste("never\nsubmit".into()));
+    assert!(paint(&mut app, 80, 24).contains("single line"));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("Enter a password"));
+    app.input(Event::Paste("cancel-me".into()));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none() && profile.password().is_err());
+
+    app.act(Run);
+    app.input(Event::Paste("clear-me".into()));
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("Å;secret=710".into()));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("••••••••") && !screen.contains("secret"));
+    assert!(screen.contains("radverk_probe") && screen.contains("127.0.0.1"));
+    key(&mut app, Enter);
+    assert!(profile.password().is_ok_and(|s| *s == "Å;secret=710"));
+    assert_eq!(app.tab().editor.text(), "SELECT 710;");
+    assert!(app.history.is_empty() && app.dialog.is_none() && !app.busy());
+    app.act(Run);
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    key(&mut app, Esc);
+    assert!(app.tab().query.session.is_none());
+    vault::remove(&profile.account()).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn session_sign_in_refreshes_only_the_selected_profile() {
+    use radverk::storage::{Secret, vault};
+    let mut app = query_fixture("DEV");
+    app.prompt_passwords = true;
+    let first = app.sources[0].profile.clone();
+    vault::set(&first.account(), &Secret::new("first".into())).unwrap();
+    let mut second = query_fixture("LOCAL").sources.remove(0);
+    second.login = |p| {
+        if p.password().is_ok_and(|s| *s == "second") {
+            Err("Got second password")
+        } else {
+            Err("Wrong password")
+        }
+    };
+    let other = second.profile.clone();
+    app.sources.push(second);
+    app.act(Target(1));
+    assert!(paint(&mut app, 80, 24).contains("NOT verified"));
+    assert!(!app.busy());
+    app.input(Event::Paste("second".into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(app.sources[1].status, "Got second password");
+    assert!(first.password().is_ok_and(|s| *s == "first"));
+    let alt = app.database_target(&other.id, "alternate").unwrap();
+    app.act(Target(alt));
+    assert!(app.dialog.is_none());
+    settle(&mut app);
+    assert_eq!(app.sources[alt].status, "Got second password");
+    app.act(Focus(0));
+    key(&mut app, Char('u'));
+    app.input(Event::Paste("changed".into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(other.password().is_ok_and(|s| *s == "changed"));
+    assert!(first.password().is_ok_and(|s| *s == "first"));
+    vault::remove(&first.account()).unwrap();
+    vault::remove(&other.account()).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn testing_a_profile_without_a_session_password_focuses_the_hidden_field() {
+    let mut app = query_fixture("DEV");
+    manager(&mut app);
+    key(&mut app, Char('t'));
+    assert_eq!(panel(&app).form.as_ref().unwrap().field, PASSWORD);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Ctrl+T to test") && !screen.contains("Keychain"));
+    assert!(!app.busy());
+}

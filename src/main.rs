@@ -14,6 +14,8 @@ mod layout;
 mod library;
 mod metadata;
 mod palette;
+#[cfg(target_os = "linux")]
+mod password;
 mod profiler;
 mod profiles;
 mod provision;
@@ -48,6 +50,8 @@ impl Drop for Capture {
     }
 }
 fn main() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    let _session = radverk::storage::vault::Session;
     let args: Vec<_> = std::env::args().skip(1).collect();
     let Some(launch) = cli::parse(&args).map_err(io::Error::other)? else {
         return Ok(());

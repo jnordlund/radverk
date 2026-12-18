@@ -19,9 +19,11 @@ The Homebrew installation includes SQL formatting and BACPAC/DACPAC tools. Homeb
 
 The demo uses sample rows even if you change the SQL. Profile changes and connection tests are real.
 
+**Linux source builds** support [session passwords](LINUX.md#use-a-linux-profile) without a desktop keyring. Linux support is experimental.
+
 ## Connect to SQL Server
 
-Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS and stores passwords in macOS Keychain. Windows integrated authentication and Microsoft Entra ID are unsupported.
+Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. Passwords are stored in Keychain on macOS and kept in memory for the current process on Linux. Windows integrated authentication and Microsoft Entra ID are unsupported.
 
 **Have a connection string?** Run this command and paste your ADO.NET connection string at the hidden prompt.
 
@@ -29,7 +31,7 @@ Use **SQL Server authentication** with a username and password. Start with a rea
 radverk profile import lab DEV
 ```
 
-**Have a server name and login instead?** Replace the server, database and username below. Radverk prompts for the password.
+**Have a server name and login instead?** Replace the server, database and username below. On macOS, Radverk prompts for the password when saving. On Linux, it prompts when you test or open the profile.
 
 ```sh
 radverk profile add lab DEV sql.example.test,1433 Sample reader
@@ -123,7 +125,7 @@ We tested the interactive interface in Rex. Homebrew and manual installation tes
 
 Press `Esc`, then `1` and `p` to manage profiles in **Connections**, or run `radverk profile list` in your terminal. Use `LOCAL`, `DEV`, `STAGE` or `PROD` to label each environment.
 
-Radverk stores settings in `~/.config/radverk/config.toml` and passwords in macOS Keychain. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
+Radverk stores settings in `~/.config/radverk/config.toml`. Passwords stay in macOS Keychain or in memory for the current Linux session. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
 
 </details>
 
@@ -182,7 +184,7 @@ dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radve
 <details>
 <summary>Build from source and run tests</summary>
 
-To build from source, use a current stable Rust toolchain and Xcode Command Line Tools.
+Use current stable Rust with Xcode Command Line Tools on macOS or the [Linux build dependencies](LINUX.md#reproduce-the-baseline).
 
 ```sh
 git clone https://github.com/jnordlund/radverk.git

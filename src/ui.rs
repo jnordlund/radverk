@@ -1601,6 +1601,8 @@ impl Canvas<'_, '_> {
             }
             0 if app.live() => &[
                 ("Enter", "Connect", Target(app.target)),
+                #[cfg(target_os = "linux")]
+                ("u", "Password", SessionPassword),
                 ("p", "Profiles", Profiles),
                 ("r", "Refresh", Refresh),
                 ("n", "New", New),
@@ -2572,6 +2574,13 @@ impl Canvas<'_, '_> {
         };
         self.hits.clear();
         let (title, body, action, color) = match dialog {
+            #[cfg(target_os = "linux")]
+            Dialog::Password(p) => (
+                " SQL password · This session only ",
+                p.body(&app.sources[p.target].profile),
+                " Enter  Sign in ",
+                CYAN,
+            ),
             Dialog::Profiles(_) => {
                 if let Some(Dialog::Profiles(p)) = &mut app.dialog {
                     self.profiles(p, r, !app.sources.is_empty());

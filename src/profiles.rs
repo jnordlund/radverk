@@ -199,9 +199,18 @@ impl Review {
             }
         );
         text.push_str(match (&old, &next) {
+            (_, None) if cfg!(target_os = "linux") => {
+                "Remove this profile and forget its session password."
+            }
             (_, None) => "Remove this profile and its Keychain password.",
             (Some(a), Some(b)) if a.id == b.id => "Keep the current password and workspace.",
+            (Some(_), Some(_)) if cfg!(target_os = "linux") => {
+                "Replace the session password and create a new workspace."
+            }
             (Some(_), Some(_)) => "Replace the password and create a new workspace.",
+            _ if cfg!(target_os = "linux") => {
+                "Save settings. Keep the password in memory until exit."
+            }
             _ => "Store the password in macOS Keychain.",
         });
         if old
@@ -439,6 +448,13 @@ impl Panel {
                 } else {
                     return Ok(());
                 };
+                #[cfg(target_os = "linux")]
+                if secret.is_empty() && !radverk::storage::vault::contains(&p.account()) {
+                    let form = self.form.get_or_insert_with(|| Form::new(Some(p), false));
+                    form.field = PASSWORD;
+                    self.message = "Enter the password and press Ctrl+T to test.";
+                    return Ok(());
+                }
                 self.message = "Testing connection…";
                 self.job = Some(start(move || {
                     let password = if secret.is_empty() {

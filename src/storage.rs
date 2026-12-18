@@ -98,13 +98,42 @@ impl Profile {
     }
     // Changing the destination in a config file must never redirect a stored password.
     pub fn account(&self) -> String {
-        format!("{}|{}|{}|{}", self.id, self.host, self.port, self.user)
+        let key = format!("{}|{}|{}|{}", self.id, self.host, self.port, self.user);
+        // Keep macOS Keychain identifiers stable. On Linux a change in TLS
+        // verification must also require fresh session credentials.
+        #[cfg(target_os = "linux")]
+        let key = format!("{}|{key}", self.trust_server_certificate);
+        key
     }
     pub fn password(&self) -> Result<Secret> {
         self.validate()?;
         vault::get(&self.account())
     }
     pub fn import(
+        name: String,
+        environment: String,
+        group: String,
+        input: &str,
+    ) -> Result<(Self, Secret)> {
+        let (profile, password) = Self::parse_connection(name, environment, group, input)?;
+        if password.is_empty() {
+            return Err("Missing SQL password.");
+        }
+        Ok((profile, password))
+    }
+
+    // The Linux CLI imports settings only. A supplied password is discarded.
+    #[cfg(target_os = "linux")]
+    pub fn import_settings(
+        name: String,
+        environment: String,
+        group: String,
+        input: &str,
+    ) -> Result<Self> {
+        Self::parse_connection(name, environment, group, input).map(|(profile, _)| profile)
+    }
+
+    fn parse_connection(
         name: String,
         environment: String,
         group: String,
@@ -179,9 +208,6 @@ impl Profile {
         }
         profile.trust_server_certificate = trust.unwrap_or(false);
         profile.validate()?;
-        if password.is_empty() {
-            return Err("Missing SQL password.");
-        }
         Ok((profile, password))
     }
 }
@@ -292,12 +318,17 @@ impl Profiles {
         {
             return Err("Profile name already in use.");
         }
+        let new_id = !self.profiles.iter().any(|p| p.id == next.id);
         if let Some(secret) = password {
-            if secret.is_empty() || self.profiles.iter().any(|p| p.id == next.id) {
+            if secret.is_empty() || !new_id {
                 return Err("Expected a new credential.");
             }
             vault::set(&next.account(), secret)?;
-        } else if !old.is_some_and(|p| p.id == next.id && p.same_connection(&next)) {
+        } else if !old.is_some_and(|p| p.id == next.id && p.same_connection(&next))
+            && !(cfg!(target_os = "linux") && new_id)
+        {
+            // Linux CLI profiles can be saved before the first password prompt.
+            // Never reuse an existing ID for a different connection.
             return Err("Enter a password for a new or changed connection.");
         }
         let account = next.account();
@@ -310,16 +341,16 @@ impl Profiles {
             }
             if password.is_some() {
                 vault::remove(&account)
-                    .map_err(|_| "Save failed. Could not clean up new Keychain item.")?;
+                    .map_err(|_| "Save failed. Could not clean up new credential.")?;
             }
             return Err(error);
         }
         if let Some(old) = old
-            && password.is_some()
+            && new_id
             && vault::remove(&old.account()).is_err()
         {
             return Ok(Some(
-                "Profile updated but the previous Keychain item could not be removed.",
+                "Profile updated but the previous credential could not be removed.",
             ));
         }
         Ok(None)
@@ -334,7 +365,7 @@ impl Profiles {
         if let Err(error) = vault::remove(&p.account()) {
             self.profiles.insert(index, p);
             self.save()
-                .map_err(|_| "Could not remove the Keychain item or restore settings.")?;
+                .map_err(|_| "Could not remove the credential or restore settings.")?;
             return Err(error);
         }
         Ok(())
@@ -386,10 +417,59 @@ pub mod vault {
         }
     }
 }
-#[cfg(not(target_os = "macos"))]
+
+#[cfg(target_os = "linux")]
 pub mod vault {
     use super::*;
-    const ERROR: &str = "Radverk requires macOS Keychain.";
+    use std::{collections::BTreeMap, sync::Mutex};
+
+    // One workspace per process. Workers and alternate databases look up the
+    // same account. Never prompt for input on a worker or serialize the cache.
+    static PASSWORDS: Mutex<BTreeMap<String, Secret>> = Mutex::new(BTreeMap::new());
+    const ERROR: &str = "Session passwords unavailable.";
+
+    // Statics aren't dropped at normal exit. Clear the Zeroizing values even
+    // when a CLI operation or terminal initialization returns an error.
+    pub struct Session;
+    impl Drop for Session {
+        fn drop(&mut self) {
+            PASSWORDS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+
+    pub fn set(account: &str, secret: &Secret) -> Result<()> {
+        if secret.is_empty() {
+            return Err("Enter a password.");
+        }
+        PASSWORDS
+            .lock()
+            .map_err(|_| ERROR)?
+            .insert(account.into(), secret.clone());
+        Ok(())
+    }
+    pub fn get(account: &str) -> Result<Secret> {
+        PASSWORDS
+            .lock()
+            .map_err(|_| ERROR)?
+            .get(account)
+            .cloned()
+            .ok_or("Select the profile in Connections and press Enter to sign in.")
+    }
+    pub fn contains(account: &str) -> bool {
+        PASSWORDS
+            .lock()
+            .is_ok_and(|items| items.contains_key(account))
+    }
+    pub fn remove(account: &str) -> Result<()> {
+        PASSWORDS.lock().map_err(|_| ERROR)?.remove(account);
+        Ok(())
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub mod vault {
+    use super::*;
+    const ERROR: &str = "No password storage available on this platform.";
     pub fn get(_: &str) -> Result<Secret> {
         Err(ERROR)
     }
@@ -536,6 +616,48 @@ mod tests {
         ] {
             let error = imported(&format!("{conn}{extra}")).err().unwrap();
             assert!(!error.contains(&token));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_credentials_are_bound_to_the_login_and_tls_policy() {
+        let (p, secret) = imported("Server=localhost;Database=One;UID=test;Pwd='Å;  '").unwrap();
+        assert!(vault::set(&p.account(), &Secret::default()).is_err());
+        vault::set(&p.account(), &secret).unwrap();
+        assert!(p.password().is_ok_and(|s| *s == *secret));
+        assert!(crate::db::login(&p).is_ok());
+        let mut alternate = p.clone();
+        alternate.database = "Two".into();
+        assert!(alternate.password().is_ok_and(|s| *s == *secret));
+        assert!(!toml::to_string(&p).unwrap().contains(secret.as_str()));
+        let changes: [fn(&mut Profile); 5] = [
+            |p| p.id = Uuid::new_v4().to_string(),
+            |p| p.host = "other.invalid".into(),
+            |p| p.port += 1,
+            |p| p.user = "other".into(),
+            |p| p.trust_server_certificate = true,
+        ];
+        for change in changes {
+            let mut other = p.clone();
+            change(&mut other);
+            assert!(other.password().is_err());
+        }
+        vault::remove(&p.account()).unwrap();
+        assert!(alternate.password().is_err());
+        vault::remove(&p.account()).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn settings_import_does_not_require_or_cache_a_password() {
+        let base = "Server=localhost;Database=One;UID=test";
+        assert!(imported(base).is_err());
+        for input in [base.to_string(), format!("{base};Pwd=discard-me")] {
+            let p = Profile::import_settings("lab".into(), "DEV".into(), String::new(), &input)
+                .unwrap();
+            assert!(p.password().is_err());
+            assert!(!toml::to_string(&p).unwrap().contains("discard-me"));
         }
     }
 

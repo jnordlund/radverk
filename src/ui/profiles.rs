@@ -66,6 +66,9 @@ impl Canvas<'_, '_> {
                 let value = match i {
                     PASSWORD if !f.secret.is_empty() => "••••••••",
                     PASSWORD if f.import => "Paste here · hidden",
+                    PASSWORD if f.original.is_some() && cfg!(target_os = "linux") => {
+                        "Blank keeps existing session password"
+                    }
                     PASSWORD if f.original.is_some() => {
                         "Blank keeps password for unchanged connection"
                     }
@@ -100,6 +103,8 @@ impl Canvas<'_, '_> {
             }
             let hint = if f.import {
                 "Parse first. Review the fields before testing or saving."
+            } else if cfg!(target_os = "linux") {
+                "TLS required · Passwords stay in memory until exit."
             } else {
                 "TLS required · Passwords are stored in macOS Keychain."
             };

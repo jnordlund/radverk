@@ -40,6 +40,10 @@ pub fn parse(args: &[String]) -> Result<Option<Launch>> {
             }
             "--help" | "-h" => {
                 println!("{HELP}");
+                #[cfg(target_os = "linux")]
+                println!(
+                    "Linux saves profile settings only. Enter the password when opening or testing a profile."
+                );
                 return Ok(None);
             }
             "profile" => {
@@ -79,6 +83,8 @@ pub fn parse(args: &[String]) -> Result<Option<Launch>> {
             profile.database = db.clone();
             profile.validate()?;
         }
+        #[cfg(target_os = "linux")]
+        sign_in(&settings.profiles[target])?;
     } else if database.is_some() {
         return Err(HELP);
     }
@@ -97,6 +103,20 @@ fn prompt(text: &str) -> Result<Secret> {
         return Err("Empty input.");
     }
     Ok(s)
+}
+
+#[cfg(target_os = "linux")]
+fn sign_in(p: &Profile) -> Result<()> {
+    let tls = if p.trust_server_certificate {
+        " · certificate NOT verified"
+    } else {
+        ""
+    };
+    let password = prompt(&format!(
+        "{} · {} · {}@{}:{}{tls}\nSQL password (this session only): ",
+        p.environment, p.name, p.user, p.host, p.port
+    ))?;
+    radverk::storage::vault::set(&p.account(), &password)
 }
 
 fn profile(args: &[String]) -> Result<()> {
@@ -126,6 +146,8 @@ fn profile(args: &[String]) -> Result<()> {
     if command == "test" && args.len() == 2 {
         let settings = Profiles::load()?;
         let p = &settings.profiles[settings.find(name)?];
+        #[cfg(target_os = "linux")]
+        sign_in(p)?;
         let count = db::read(p, db::catalog)?.len();
         println!(
             "Connected · {} / {} · {count} visible objects",
@@ -186,22 +208,40 @@ fn profile(args: &[String]) -> Result<()> {
                 trust_server_certificate,
             };
             profile.validate()?;
-            (profile, prompt("SQL password: ")?)
+            let password = if cfg!(target_os = "linux") {
+                None
+            } else {
+                Some(prompt("SQL password: ")?)
+            };
+            (profile, password)
         }
-        "import" if args.len() <= 4 => Profile::import(
-            name.clone(),
-            env,
-            args.get(3).cloned().unwrap_or_default(),
-            &prompt("ADO.NET connection string: ")?,
-        )?,
+        "import" if args.len() <= 4 => {
+            let group = args.get(3).cloned().unwrap_or_default();
+            #[cfg(target_os = "linux")]
+            {
+                let input = prompt("ADO.NET connection string (password optional, not saved): ")?;
+                (
+                    Profile::import_settings(name.clone(), env, group, &input)?,
+                    None,
+                )
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let input = prompt("ADO.NET connection string: ")?;
+                let (p, secret) = Profile::import(name.clone(), env, group, &input)?;
+                (p, Some(secret))
+            }
+        }
         _ => return Err(HELP),
     };
     if p.trust_server_certificate {
         eprintln!("Local TLS is encrypted but the server certificate will not be verified.");
     }
-    if let Some(warning) = settings.put(existing, p, Some(&password))? {
+    if let Some(warning) = settings.put(existing, p, password.as_ref())? {
         return Err(warning);
     }
+    #[cfg(target_os = "linux")]
+    println!("Password not saved. Enter it when opening or testing this profile.");
     println!("Saved. Test with radverk profile test {name}");
     Ok(())
 }
