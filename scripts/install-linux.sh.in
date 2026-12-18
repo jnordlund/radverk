@@ -1,0 +1,57 @@
+#!/bin/sh
+# Standalone installer. The checked release archive is embedded below.
+set -eu
+
+fail() {
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+case "$#:${1-}" in
+    0:|1:--replace) ;;
+    *) fail 'Usage: sh radverk-linux.sh [--replace]' ;;
+esac
+[ "$(uname -sm)" = "Linux x86_64" ] || fail 'This build requires x86-64 Linux.'
+case "${HOME-}" in
+    /*) ;;
+    *) fail 'Set HOME to your home directory.' ;;
+esac
+
+bin="$HOME/.local/bin"
+dest="$bin/radverk"
+mkdir -p "$bin"
+tmp=$(mktemp -d "$bin/.radverk.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+
+sed '1,/^RADVERK_ARCHIVE$/d' "$0" | base64 -d > "$tmp/archive.tar.gz"
+(cd "$tmp" && printf '%s  archive.tar.gz\n' '@SHA256@' | sha256sum --check --status) ||
+    fail 'Damaged installer. Get a fresh copy and try again.'
+gzip -d "$tmp/archive.tar.gz"
+dd if="$tmp/archive.tar" bs=64K iflag=skip_bytes,count_bytes skip=@OFFSET@ count=@SIZE@ \
+    status=none > "$tmp/radverk"
+(cd "$tmp" && printf '%s  radverk\n' '@BINARY_SHA256@' | sha256sum --check --status) ||
+    fail 'Could not extract Radverk. The installed version is unchanged.'
+chmod 755 "$tmp/radverk"
+version=$("$tmp/radverk" --version) || fail 'Radverk could not start. Check that you have glibc 2.34 or newer.'
+[ "$version" = 'radverk @VERSION@' ] || fail 'Unexpected Radverk version.'
+
+if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest" ]; }; then
+    fail "Cannot replace $dest. Check the existing path."
+elif [ "${1-}" = --replace ]; then
+    mv -fT "$tmp/radverk" "$dest"
+elif [ -f "$dest" ]; then
+    [ -x "$dest" ] && [ "$(sha256sum < "$dest")" = "$(sha256sum < "$tmp/radverk")" ] ||
+        fail "Found an existing $dest. Run with --replace to update it."
+else
+    ln -T "$tmp/radverk" "$dest"
+fi
+
+printf 'Installed %s in %s\n' "$version" "$bin"
+if [ "$(command -v radverk || true)" = "$dest" ]; then
+    echo 'Run radverk to start the demo.'
+else
+    echo 'Run ~/.local/bin/radverk to start the demo.'
+fi
+exit 0
+RADVERK_ARCHIVE

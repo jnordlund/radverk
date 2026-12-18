@@ -1,16 +1,33 @@
-"""Build the portable Linux archive and a matching local Arch Linux recipe."""
+"""Build the standalone Linux installer, portable archive and local Arch recipe."""
 import argparse
+import base64
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import tarfile
 import tempfile
 
 from install_archive import check_cli, output, package_binary, package_environment, remap_paths
 from notices import ROOT, write_notices
 
 TARGET = "x86_64-unknown-linux-gnu"
+
+
+def write_installer(folder, package, version):
+    template = (ROOT / "scripts/install-linux.sh.in").read_text()
+    header = template.replace("@VERSION@", version).replace("@SHA256@", package.digest)
+    # Minimal Linux images may have gzip but no tar. Locate the executable at build time.
+    with tarfile.open(fileobj=BytesIO(package.data), mode="r:gz") as archive:
+        entry = archive.getmember("radverk")
+        header = header.replace("@OFFSET@", str(entry.offset_data)).replace("@SIZE@", str(entry.size))
+    header = header.replace("@BINARY_SHA256@", package.files["radverk"])
+    installer = folder / "radverk-linux.sh"
+    installer.write_bytes(header.encode() + base64.encodebytes(package.data))
+    installer.chmod(0o755)
+    return installer
 
 
 def check_runtime(binary):
@@ -72,11 +89,15 @@ def main():
         home = temp / "home"
         home.mkdir()
         check_cli(temp / "unpacked/radverk", version, home)
+        installer = write_installer(temp, package, version)
+        subprocess.run(["sh", installer], env=dict(os.environ, HOME=str(home)), check=True)
+        if (home / ".local/bin/radverk").read_bytes() != binary.read_bytes():
+            raise RuntimeError("Installer changed the packaged binary")
         recipe = (ROOT / "scripts/PKGBUILD.in").read_text()
         (temp / "PKGBUILD").write_text(recipe.replace("@VERSION@", version).replace("@SHA256@", package.digest))
         checksum = package.name + ".sha256"
         (temp / checksum).write_text(f"{package.digest}  {package.name}\n")
-        for name in (package.name, checksum, "PKGBUILD"):
+        for name in (installer.name, package.name, checksum, "PKGBUILD"):
             print((temp / name).replace(dest / name))
 
 

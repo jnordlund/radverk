@@ -27,6 +27,7 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo test --locked --test secret_service -- --ignored
+      - run: python3 scripts/test-linux-installer.py
 
   macos:
     runs-on: macos-15

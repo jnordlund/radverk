@@ -6,6 +6,8 @@ Radverk is a terminal workspace for Microsoft SQL Server on macOS, inspired by L
 
 ## Install and try the demo
 
+**Linux** — [Install the Linux test build](LINUX.md) with one command on Omarchy, Arch, Fedora, Rocky Linux, Debian or Ubuntu.
+
 On an **Apple Silicon Mac** with [Homebrew](https://brew.sh/), run these commands in a terminal at least 80 columns wide and 24 rows tall.
 
 ```sh
@@ -18,8 +20,6 @@ The Homebrew installation includes SQL formatting and BACPAC/DACPAC tools. Homeb
 **Try it without a database.** Double-click a table in **Objects** to open a tab with its SQL and up to 100 rows. Click a cell and press `Enter` to inspect the row, or drag across cells and press `y` to copy them. Press `Esc`, then `q` to quit.
 
 The demo uses sample rows even if you change the SQL. Profile changes and connection tests are real.
-
-**Linux** has [local test packages for Arch Linux, Omarchy and other glibc distributions](LINUX.md#install-a-linux-test-build). Linux builds support [session passwords and optional Secret Service storage](LINUX.md#use-a-linux-profile). For [clipboard support](LINUX.md#copy-and-paste), install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Linux support is experimental.
 
 ## Connect to SQL Server
 
@@ -98,6 +98,8 @@ Click **Commands** or press `Ctrl+P` to search actions for the current panel. Pr
 
 ## Update or uninstall
 
+On Linux, follow the [update and uninstall instructions](LINUX.md#update-or-uninstall). On macOS, use Homebrew.
+
 ```sh
 brew update
 brew upgrade jnordlund/radverk/radverk
@@ -125,7 +127,7 @@ We tested the interactive interface in Rex. Homebrew and manual installation tes
 
 Press `Esc`, then `1` and `p` to manage profiles in **Connections**, or run `radverk profile list` in your terminal. Use `LOCAL`, `DEV`, `STAGE` or `PROD` to label each environment.
 
-Radverk stores settings in `~/.config/radverk/config.toml`. Passwords stay in macOS Keychain, Linux Secret Service or session memory. See [Linux password storage](LINUX.md#save-a-password-in-secret-service) for setup and SSH overrides. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
+Radverk stores settings in `~/.config/radverk/config.toml`. Passwords stay in macOS Keychain, Linux Secret Service or session memory. See [Linux password storage](LINUX-DEVELOPMENT.md#save-a-password-in-secret-service) for setup and SSH overrides. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
 
 </details>
 
@@ -184,7 +186,7 @@ dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radve
 <details>
 <summary>Build from source and run tests</summary>
 
-Use current stable Rust with Xcode Command Line Tools on macOS or the [Linux build dependencies](LINUX.md#reproduce-the-baseline).
+Use current stable Rust with Xcode Command Line Tools on macOS or the [Linux build dependencies](LINUX-DEVELOPMENT.md#reproduce-the-baseline).
 
 ```sh
 git clone https://github.com/jnordlund/radverk.git
@@ -207,7 +209,7 @@ python3 scripts/test-install.py
 
 - **Local package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. Use the .NET 10 SDK for `--archive` and `--homebrew`. Both modes compile the two managed Radverk assemblies from locked dependencies. CI's default CLI check validates the executable and license files without building the tools.
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
-- **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. Use Docker Desktop's `desktop-linux` context on macOS or a [local Docker Engine socket on Linux](LINUX.md#verify-sql-server-on-linux). It creates a disposable server on loopback, runs synthetic tests and removes the container.
+- **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. Use Docker Desktop's `desktop-linux` context on macOS or a [local Docker Engine socket on Linux](LINUX-DEVELOPMENT.md#verify-sql-server-on-linux). It creates a disposable server on loopback, runs synthetic tests and removes the container.
 
 For repeatable SQL regression tests on macOS, run the driver and app tests first, then the Rex suite. The second command also needs Rex and Swift. Both suites create their own temporary SQL Server and use synthetic data. Rex uses a separate test clipboard. Run these commands only if you accept Microsoft's SQL Server Developer license terms.
 
