@@ -3,13 +3,16 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import release_macos
-from install_archive import (DOCUMENTS, Package, check_candidate, package_environment,
+from install_archive import (DOCUMENTS, Package, check_candidate, check_candidate_upgrade,
+                             package_environment,
                              read_candidate, remap_paths, sha256)
 
 
@@ -62,6 +65,32 @@ class ArchiveTests(unittest.TestCase):
         signed = dict(record, signing="developer-id", certificate="A1" * 20)
         path.write_text(json.dumps(signed))
         self.assertEqual(read_candidate(path, distribution=True), signed)
+
+    def test_upgrade_requires_distinct_archives_and_executables(self):
+        old = dict(version="0.1.9", sha256="a" * 64, files={"radverk": "b" * 64})
+        new = dict(version="0.1.10", sha256="c" * 64, files={"radverk": "d" * 64})
+        for key in ("sha256", "files"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "distinct"):
+                check_candidate_upgrade(old, {**new, key: old[key]})
+        check_candidate_upgrade(old, dict(new, version=old["version"]))
+        check_candidate_upgrade(old, new)
+        with self.assertRaisesRegex(ValueError, "downgrade"):
+            check_candidate_upgrade(new, old)
+
+    def test_upgrade_requires_a_pinned_previous_distribution_tap_only(self):
+        script = Path(__file__).with_name("test-install.py")
+        previous = ["--previous-candidate", "old.json"]
+        pair = [*previous, "--candidate", "new.json"]
+        tap = ["--tap", "owner/name"]
+        revision = ["--previous-tap-revision", "a" * 40]
+        for args in (previous, [*pair, *tap], [*pair, *revision],
+                     [*pair, *tap, "--previous-tap-revision", "HEAD"],
+                     ["--candidate", "new.json", *tap, *revision]):
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, "-B", script, *args], text=True,
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertRegex(result.stderr, r"error: .*--previous-")
 
     def test_unpack_preserves_content_and_only_marks_the_cli_executable(self):
         self.write_archive()

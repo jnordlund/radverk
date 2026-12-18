@@ -74,6 +74,13 @@ def read_candidate(path, *, distribution=False):
     return record
 
 
+def check_candidate_upgrade(previous, current):
+    if previous["sha256"] == current["sha256"] or previous["files"]["radverk"] == current["files"]["radverk"]:
+        raise ValueError("An upgrade requires distinct archives and binaries")
+    if tuple(map(int, current["version"].split("."))) < tuple(map(int, previous["version"].split("."))):
+        raise ValueError("A candidate upgrade cannot downgrade the version")
+
+
 def check_candidate(path, record):
     package = Package.read(path)
     if package.digest != record["sha256"] or package.files != record["files"]:

@@ -14,7 +14,8 @@ import subprocess
 import tempfile
 from threading import Thread
 
-from install_archive import (Package, check_candidate, check_cli, output, package_binary,
+from install_archive import (Package, check_candidate, check_candidate_upgrade, check_cli,
+                             output, package_binary,
                              package_environment, read_candidate, remap_paths, sha256)
 from notices import write_notices
 from release_macos import verify_signature
@@ -138,47 +139,99 @@ def uninstall(brew, formula, prefix, config):
     print("PASS  Homebrew removed Radverk and kept the synthetic profile", flush=True)
 
 
-def candidate_install(temp, home, record_path, tap):
+def candidate_install(temp, home, record_path, tap, previous_path, previous_revision):
+    records = [read_candidate(record_path, distribution=bool(tap))]
+    if previous_path:
+        previous = read_candidate(previous_path, distribution=bool(tap))
+        check_candidate_upgrade(previous, records[0])
+        records.insert(0, previous)
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise RuntimeError("Run the Homebrew candidate check on Apple Silicon")
-    record = read_candidate(record_path, distribution=bool(tap))
-    version = record["version"]
     brew, prefix, env, recipe = prepare_homebrew(temp)
     print(f"{datetime.now(timezone.utc).isoformat()} macOS {platform.mac_ver()[0]} "
           f"arm64 {brew('--version').splitlines()[0]}", flush=True)
-    print(f"Candidate {record['revision']} ({record['signing']})", flush=True)
-
     if tap:
         print(f"Distribution tap {tap}", flush=True)
         print(brew("tap", tap))
-        repo = Path(brew("--repository", tap))
-        install_from_tap(temp, home, record, brew, prefix, env, tap, repo)
-    else:
-        print("Local rehearsal with a loopback download", flush=True)
-        package = check_candidate(record_path.parent / record["archive"], record)
-        with downloads(package, package) as (base, fetched):
-            route = f"/install/{package.name}"
-            write_formula(recipe, version, base + route, 0, package.digest)
-            repo = recipe.parent.parent
+        repo = Path(brew("--repository", tap)).resolve(strict=True)
+        if not repo.is_relative_to(prefix / "Library/Taps") or not (repo / ".git").is_dir():
+            raise RuntimeError("Expected an isolated tap checkout")
+        if previous_revision and output("git", "rev-parse", "--is-shallow-repository", cwd=repo) == "true":
+            output("git", "fetch", "--unshallow", "origin", cwd=repo,
+                   env=dict(env, GIT_ALLOW_PROTOCOL="https", GIT_TERMINAL_PROMPT="0"))
+        install_from_tap(temp, home, records, brew, prefix, env, tap, repo, previous_revision)
+        return
+
+    print("Local rehearsal with loopback downloads", flush=True)
+    current = check_candidate(record_path.parent / records[-1]["archive"], records[-1])
+    previous = check_candidate(previous_path.parent / records[0]["archive"], records[0]) if previous_path else current
+    repo = recipe.parent.parent
+    with downloads(previous, current) as (base, fetched):
+        routes = set()
+        for index, record in enumerate(records):
+            route = f"/{'upgrade' if index else 'install'}/{record['archive']}"
+            routes.add(route)
+            revision = int(index > 0 and record["version"] == records[0]["version"])
+            write_formula(recipe, record["version"], base + route, revision, record["sha256"])
             subprocess.run(["git", "add", "Formula/radverk.rb"], cwd=repo, env=env, check=True)
             subprocess.run(["git", "-c", "user.name=Radverk Test", "-c", "user.email=test@example.invalid",
                             "commit", "-qm", "Install the local candidate"], cwd=repo, env=env, check=True)
-            install_from_tap(temp, home, record, brew, prefix, env, "radverk/local", repo, local=True)
-            if route not in fetched:
-                raise RuntimeError("Homebrew did not download the local candidate")
+            if previous_path and not index:
+                previous_revision = output("git", "rev-parse", "HEAD", cwd=repo)
+        install_from_tap(temp, home, records, brew, prefix, env, "radverk/local", repo,
+                         previous_revision, local=True)
+        if fetched != routes:
+            raise RuntimeError("Expected one download path per local candidate")
 
 
-def install_from_tap(temp, home, record, brew, prefix, env, tap, repo, *, local=False):
+def install_from_tap(temp, home, records, brew, prefix, env, tap, repo, previous_revision, *, local=False):
     formula = f"{tap}/radverk"
     binary = prefix / "bin/radverk"
     rack = prefix / "Cellar/radverk"
     config = Path(env["HOME"]) / ".config/radverk/config.toml"
     if any(os.path.lexists(p) for p in (binary, rack, prefix / "opt/radverk", config)):
         raise RuntimeError("Expected an empty Radverk installation")
-    revision = output("git", "rev-parse", "HEAD", cwd=repo)
-    # Homebrew stores this one formula's trust in the disposable HOME.
-    if (prefix / "Library/Homebrew/cmd/trust.rb").is_file():
-        print(brew("trust", "--formula", formula))
+    current = output("git", "rev-parse", "HEAD", cwd=repo)
+    revisions = [current]
+    if previous_revision:
+        if previous_revision == current:
+            raise ValueError("The tap must advance between candidates")
+        output("git", "merge-base", "--is-ancestor", previous_revision, current, cwd=repo)
+        revisions.insert(0, previous_revision)
+    old_keg = None
+    if len(records) != len(revisions):
+        raise ValueError("Expected one tap revision per candidate")
+    for record, revision in zip(records, revisions):
+        if previous_revision:
+            output("git", "checkout", "--quiet", "--detach", revision, cwd=repo, env=env)
+        print(f"Candidate {record['revision']} ({record['signing']})", flush=True)
+        # Homebrew stores this one formula's trust in the disposable HOME.
+        if old_keg is None and (prefix / "Library/Homebrew/cmd/trust.rb").is_file():
+            print(brew("trust", "--formula", formula))
+        action = "install" if old_keg is None else "upgrade"
+        keg = check_candidate_step(brew, formula, prefix, env, record, home, revision, action, local)
+        if old_keg is None:
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_bytes(SETTINGS)
+        else:
+            if old_keg == keg:
+                raise RuntimeError("Homebrew did not switch to a new keg")
+            print(brew("cleanup", formula))
+            if old_keg.exists() or binary.resolve(strict=True) != keg / "bin/radverk":
+                raise RuntimeError("Expected only the upgraded binary after cleanup")
+        if config.read_bytes() != SETTINGS or "upgrade-test" not in output(
+                binary, "profile", "list", env=env, cwd=temp):
+            raise RuntimeError(f"The synthetic profile changed or is unreadable after {action}")
+        print(f"PASS  Synthetic profile intact after {action}", flush=True)
+        old_keg = keg
+    subprocess.run([sys.executable, ROOT / "scripts/test-terminal.py",
+                    "--installed-demo", binary], check=True)
+    uninstall(brew, formula, prefix, config)
+
+
+def check_candidate_step(brew, formula, prefix, env, record, home, revision, action, local):
+    binary = prefix / "bin/radverk"
+    rack = prefix / "Cellar/radverk"
     info, = json.loads(brew("info", "--json=v2", "--formula", formula))["formulae"]
     stable = info["urls"]["stable"]
     if (info["versions"]["stable"] != record["version"]
@@ -193,7 +246,7 @@ def install_from_tap(temp, home, record, brew, prefix, env, tap, repo, *, local=
         raise RuntimeError("Download was outside the isolated Homebrew cache")
     package = check_candidate(cached, record)
     print(f"PASS  Download SHA-256 {package.digest}", flush=True)
-    print(brew("install", formula))
+    print(brew(action, formula))
     keg = (prefix / "opt/radverk").resolve(strict=True)
     if keg.parent != rack or binary.resolve(strict=True) != keg / "bin/radverk":
         raise RuntimeError("Unexpected Homebrew links")
@@ -201,15 +254,10 @@ def install_from_tap(temp, home, record, brew, prefix, env, tap, repo, *, local=
     identity = record["certificate"] if record["signing"] == "developer-id" else None
     verify_signature(keg / "bin/radverk", identity)
     check_cli(binary, record["version"], home)
-    print(f"PASS  {binary} -> {keg}, all license files match", flush=True)
+    print(f"PASS  {binary} -> {keg}, all license files match, binary SHA-256 "
+          f"{package.files['radverk']}", flush=True)
     print(brew("test", formula))
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_bytes(SETTINGS)
-    if "upgrade-test" not in output(binary, "profile", "list", env=env, cwd=temp):
-        raise RuntimeError("The synthetic profile is not readable")
-    subprocess.run([sys.executable, ROOT / "scripts/test-terminal.py",
-                    "--installed-demo", binary], check=True)
-    uninstall(brew, formula, prefix, config)
+    return keg
 
 
 def check_homebrew(temp, previous, current, version, home):
@@ -279,7 +327,18 @@ def main():
     parser.add_argument("--candidate", type=Path, metavar="BUILD_JSON",
                         help="test a trusted candidate via isolated Homebrew and Rex without rebuilding")
     parser.add_argument("--tap", metavar="OWNER/NAME", help="use a trusted distribution tap for --candidate")
+    parser.add_argument("--previous-candidate", type=Path, metavar="BUILD_JSON",
+                        help="install this trusted candidate before upgrading to --candidate")
+    parser.add_argument("--previous-tap-revision", metavar="COMMIT",
+                        help="full SHA of the distribution tap for --previous-candidate")
     args = parser.parse_args()
+    if args.previous_candidate and not args.candidate:
+        parser.error("--previous-candidate requires --candidate")
+    if args.tap and args.previous_candidate:
+        if not re.fullmatch("[0-9a-f]{40}", args.previous_tap_revision or ""):
+            parser.error("a distribution upgrade requires a full --previous-tap-revision")
+    elif args.previous_tap_revision is not None:
+        parser.error("--previous-tap-revision requires --tap and --previous-candidate")
     if args.tap is not None and (not args.candidate or not re.fullmatch(
             r"[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9_-]*", args.tap)):
         parser.error("--tap requires --candidate and a GitHub tap name OWNER/NAME")
@@ -292,7 +351,8 @@ def main():
             temp = Path(directory).resolve()
             home = temp / "home"
             home.mkdir()
-            candidate_install(temp, home, args.candidate, args.tap)
+            candidate_install(temp, home, args.candidate, args.tap,
+                              args.previous_candidate, args.previous_tap_revision)
         return
     if args.upgrade_from and not args.homebrew:
         parser.error("--upgrade-from requires --homebrew")
