@@ -1,12 +1,16 @@
 # Radverk
 
-Radverk is a terminal workspace for Microsoft SQL Server on macOS, inspired by Lazygit and SQL Server Management Studio (SSMS). Browse tables, run queries and inspect results side by side using your keyboard or mouse.
+Radverk is a terminal workspace for Microsoft SQL Server on macOS and Linux (preview), inspired by Lazygit and SQL Server Management Studio (SSMS). Browse tables, run queries and inspect results side by side using your keyboard or mouse.
 
 ![Radverk demo showing a SQL query, synthetic user records and details for the selected row](assets/radverk-demo.png)
 
 ## Install and try the demo
 
-**Linux** — [Install the Linux test build](LINUX.md) with one command on Omarchy, Arch, Fedora, Rocky Linux, Debian or Ubuntu.
+On **x86-64 Linux**, install the [unsigned Linux preview](LINUX.md) without `sudo`.
+
+```sh
+curl -fsSL https://github.com/jnordlund/radverk/releases/download/v0.1.1-linux.1/radverk-linux.sh | sh
+```
 
 On an **Apple Silicon Mac** with [Homebrew](https://brew.sh/), run these commands in a terminal at least 80 columns wide and 24 rows tall.
 
@@ -110,7 +114,7 @@ Run `brew uninstall jnordlund/radverk/radverk` to remove Radverk and keep your p
 
 ## Compatibility and requirements
 
-[Radverk 0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) is available for **Apple Silicon (arm64)**. Run `radverk --version` to check your installation. There are no release packages for Intel Macs, Windows or Linux.
+[Radverk 0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) is available for **Apple Silicon (arm64)**. The [Linux preview](LINUX.md) supports x86-64 with glibc 2.34 or newer. Run `radverk --version` to check your installation. There are no release packages for Intel Macs or Windows.
 
 | Test environment | What we verified |
 | --- | --- |

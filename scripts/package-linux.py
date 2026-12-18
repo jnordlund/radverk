@@ -18,14 +18,14 @@ TARGET = "x86_64-unknown-linux-gnu"
 
 def write_installer(folder, package, version):
     template = (ROOT / "scripts/install-linux.sh.in").read_text()
-    header = template.replace("@VERSION@", version).replace("@SHA256@", package.digest)
+    script = template.replace("@VERSION@", version).replace("@SHA256@", package.digest)
     # Minimal Linux images may have gzip but no tar. Locate the executable at build time.
     with tarfile.open(fileobj=BytesIO(package.data), mode="r:gz") as archive:
         entry = archive.getmember("radverk")
-        header = header.replace("@OFFSET@", str(entry.offset_data)).replace("@SIZE@", str(entry.size))
-    header = header.replace("@BINARY_SHA256@", package.files["radverk"])
+        script = script.replace("@OFFSET@", str(entry.offset_data)).replace("@SIZE@", str(entry.size))
+    script = script.replace("@BINARY_SHA256@", package.files["radverk"])
     installer = folder / "radverk-linux.sh"
-    installer.write_bytes(header.encode() + base64.encodebytes(package.data))
+    installer.write_bytes(script.encode().replace(b"@PAYLOAD@\n", base64.encodebytes(package.data)))
     installer.chmod(0o755)
     return installer
 
@@ -90,7 +90,7 @@ def main():
         home.mkdir()
         check_cli(temp / "unpacked/radverk", version, home)
         installer = write_installer(temp, package, version)
-        subprocess.run(["sh", installer], env=dict(os.environ, HOME=str(home)), check=True)
+        subprocess.run(["sh"], input=installer.read_bytes(), env=dict(os.environ, HOME=str(home)), check=True)
         if (home / ".local/bin/radverk").read_bytes() != binary.read_bytes():
             raise RuntimeError("Installer changed the packaged binary")
         recipe = (ROOT / "scripts/PKGBUILD.in").read_text()

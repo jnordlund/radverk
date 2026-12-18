@@ -10,7 +10,13 @@ Use an x86-64 Debian 12 build environment with stable Rust, Python 3, `build-ess
 python3 scripts/package-linux.py
 ```
 
-The [builder](scripts/package-linux.py) writes the standalone installer, a checked archive with license notices, a SHA-256 file and a matching `PKGBUILD` to `target/linux/`. The installer embeds the archive and checks its SHA-256 digest and executable version before installation. The builder tests it in a temporary home and compares the installed binary with the original. It links OpenSSL statically so the host can use a different major version. **Rebuild the packages for OpenSSL security updates.** Normal Cargo builds still use the system OpenSSL libraries.
+The [builder](scripts/package-linux.py) writes the standalone installer, a checked archive with license notices, a SHA-256 file and a matching `PKGBUILD` to `target/linux/`. The installer embeds the archive and checks its SHA-256 digest and executable version before installation. The builder pipes the installer to `sh` in a temporary home and compares the installed binary with the original. It links OpenSSL statically so the host can use a different major version. **Rebuild the packages for OpenSSL security updates.** Normal Cargo builds still use the system OpenSSL libraries.
+
+To try the curl command with your own build, run this from the checkout
+
+```sh
+curl -fsSL "file://$PWD/target/linux/radverk-linux.sh" | sh
+```
 
 To produce the pacman package, copy the archive, its checksum and the `PKGBUILD` into a clean directory on an x86-64 Arch system with `base-devel`. Run as a regular user
 
@@ -46,7 +52,7 @@ tar -xzf radverk-0.1.1-x86_64-unknown-linux-gnu.tar.gz -C "$HOME/.local/bin" rad
 "$HOME/.local/bin/radverk" --version
 ```
 
-The standalone installer passed fresh install and update tests with a saved profile in isolated Arch Linux, Fedora 45, Rocky Linux 9.9 Minimal, Debian 12 and Ubuntu 22.04 environments. It uses gzip and coreutils, so it also works without tar. Run `python3 scripts/test-linux-installer.py` to check failed upgrades, duplicate installs and symlink handling.
+The standalone installer passed fresh install and update tests with a saved profile in isolated Arch Linux, Fedora 45, Rocky Linux 9.9 Minimal, Debian 12 and Ubuntu 22.04 environments. It uses gzip and coreutils, so it also works without tar. Run `python3 scripts/test-linux-installer.py` to check interrupted downloads, failed upgrades, duplicate installs and symlink handling.
 
 The archive passed CLI, profile creation and removal, and interactive demo tests with Unicode input in isolated Arch Linux, Fedora 45, Rocky Linux 9.9, Debian 12 and Ubuntu 22.04 environments. The Arch package also passed installation, removal, reinstallation, Wayland copy under Sway and credential storage with GNOME Keyring. A full Omarchy desktop session with Hyprland remains unverified.
 
@@ -172,4 +178,4 @@ cargo test --locked --bin radverk -- --ignored --exact sql_tools::tests::scriptd
 
 ## Remaining Linux work
 
-Test in a full Omarchy session, run the SQL suites through a local Docker Engine and confirm the Ubuntu CI job on GitHub Actions. Linux release signing and publication are still pending.
+Test in a full Omarchy session, run the SQL suites through a local Docker Engine and confirm the Ubuntu CI job on GitHub Actions. Linux release signing is still pending.
