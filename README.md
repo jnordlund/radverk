@@ -117,6 +117,16 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 
 **Check the active tab before running SQL.** Your login determines what you can change. On a `PROD` profile, Radverk asks you to confirm every custom query, including `SELECT`. The built-in table preview runs immediately.
 
+### Run a Quick Query
+
+1. Press `F3` and choose **Queries**. To save the entire editor as a new library file, press `Ctrl+N`, enter a name and press `Enter`.
+2. Highlight the saved file and press `Ctrl+K` or click **Quick Queries**. Pick a free shortcut with the arrows, a click or `Alt+1` through `Alt+9`. Press `Enter` to save. Choosing another free shortcut moves the binding. `Ctrl+R` removes the highlighted binding and keeps the file.
+3. **Check the profile and database selected in Objects.** In navigation mode, press the assigned shortcut. You can also press `Ctrl+P`, search for the file and check **Run on** before choosing it. This works if your terminal intercepts Alt shortcuts.
+
+A Quick Query runs the saved SQL in a new tab with its own session. It uses the same history settings and `F6` cancellation as `F5`. On PROD, review the SQL and press `y` to run or `Esc` to cancel. Other environments run immediately. Opening the file with `Enter` in the library still leaves execution to you.
+
+Bindings persist across restarts. If a file changes, review its contents and save its shortcut again. If you move or rename the file, remove the missing binding and assign the new file.
+
 ### Check T-SQL syntax while editing
 
 With the matching [SQL helper](tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. The helper from releases 0.1.1 and 0.1.2 predates live checks. For a source build, build the helper from the same checkout.

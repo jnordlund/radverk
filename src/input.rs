@@ -241,7 +241,20 @@ impl App {
                 return self.act(EditorCommand(command));
             }
             if let Dialog::Library(p) = dialog {
-                use crate::library::{Command as C, Section};
+                use crate::library::{Command as C, Section, quick};
+                if p.slot.is_some() {
+                    if k.kind == KeyEventKind::Repeat && !matches!(k.code, Up | Down) {
+                        return;
+                    }
+                    return self.act(match k.code {
+                        Esc => Dismiss,
+                        Enter => Confirm,
+                        Char('r') if ctrl => LibraryCommand(C::Remove),
+                        Up => LibraryCommand(C::Move(-1)),
+                        Down => LibraryCommand(C::Move(1)),
+                        _ => LibraryCommand(quick::slot(k).map_or(C::Reserved, C::Slot)),
+                    });
+                }
                 let cmd = match k.code {
                     Tab | BackTab => {
                         let sections = Section::ALL;
@@ -255,6 +268,7 @@ impl App {
                     End => C::Move(isize::MAX),
                     PageUp => C::Move(-8),
                     PageDown => C::Move(8),
+                    Char('k') if ctrl => C::Shortcuts,
                     Char('n') if ctrl => C::Save,
                     Char('r') if ctrl => C::Remove,
                     Char('o') if ctrl => C::Edit,
@@ -429,6 +443,12 @@ impl App {
                 Up | PageUp => self.dialog_scroll = self.dialog_scroll.saturating_sub(1),
                 Down | PageDown => self.dialog_scroll = self.dialog_scroll.saturating_add(1),
                 _ => {}
+            }
+            return;
+        }
+        if let Some(slot) = crate::library::quick::slot(k) {
+            if !self.editing && k.kind == KeyEventKind::Press {
+                self.act(QuickQuery(slot));
             }
             return;
         }

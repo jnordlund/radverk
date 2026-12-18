@@ -322,6 +322,55 @@ def run_in_rex(binary, scenario, expected_status=0):
                 raise
 
 
+def check_quick_queries(binary):
+    label = "radverk-quick-queries-" + secrets.token_hex(4)
+    with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
+                     "--exact", "tests::library::interactive_quick_queries") as (block, child):
+        t = Terminal(block, child)
+        try:
+            t.resize(100, 26)
+            t.expect("Operations", "F3 Library")
+            t.click("F3 Library")
+            t.expect("Active sessions.sql", "Ctrl+K Quick Queries")
+            t.click("Ctrl+K Quick Queries")
+            t.expect("Run on", "PROD · Northwind / Operations", "Alt+1", "Current", "Alt+9")
+            t.resize(80, 24)
+            t.expect("Blocking queries.sql", "Enter Save", "Ctrl+R Remove")
+            t.send(F5)
+            t.expect("Reserved", absent=("Confirm SQL",))
+            t.click("Alt+2")
+            t.expect("already assigned", absent=("Enter Save",))
+            t.click("Alt+4")
+            t.expect("Alt+4  →  Active sessions.sql")
+            t.click("Enter Save")
+            t.expect("Shortcut saved.", "Alt+4", absent=("Alt+1",))
+            t.send("\x1b")
+            t.expect("F3 Library", absent=("SQL library",))
+            t.send("\x1b4")
+            t.expect("Confirm SQL · PROD", "Operations", "SELECT 26 AS Sessions;")
+            t.send("\x1b")
+            t.expect("Ready", absent=("Confirm SQL",))
+            t.send("\x10quick query")
+            t.expect("Quick Query · Active sessions.sql", "Run on   PROD", "Alt+4")
+            t.send("\x1b")
+            t.expect("Ready", absent=("Command palette",))
+            t.send("\x1bOR")
+            t.expect("Ctrl+K Quick Queries")
+            t.send("\x0b")
+            t.expect("Current", "Ctrl+R Remove")
+            t.click("Ctrl+R Remove")
+            t.expect("Shortcut removed.", "Active sessions.sql", absent=("Alt+4",))
+            t.click("Esc Close")
+            t.expect("Ready", absent=("SQL library",))
+            t.send("q")
+            if child.wait(timeout=10):
+                raise RuntimeError("Quick Query replay failed")
+            print("PASS  Quick Query assignment, conflict, palette, PROD cancellation and removal", flush=True)
+        except BaseException:
+            print(t.screen, file=sys.stderr)
+            raise
+
+
 def check_object_search(binary):
     label = "radverk-object-search-" + secrets.token_hex(4)
     with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
@@ -510,6 +559,7 @@ def main():
         check_activity(runner.parent / "mouse-test")
         check_shortcuts(runner.parent / "mouse-test")
         check_object_search(runner.parent / "mouse-test")
+        check_quick_queries(runner.parent / "mouse-test")
 
 
 if __name__ == "__main__":

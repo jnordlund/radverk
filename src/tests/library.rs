@@ -175,3 +175,238 @@ fn favorites_are_scoped_and_reveal_the_exact_object_without_reading_rows() {
     assert!(paint(&mut app, 80, 24).contains("Cannot read favorites"));
     assert_eq!(fs::read_to_string(&file).unwrap(), "bad index");
 }
+
+fn alt(app: &mut App, n: char) {
+    app.input(Event::Key(KeyEvent::new(Char(n), Mods::ALT)));
+}
+
+fn seed(app: &mut App, name: &str, sql: &str) {
+    let dir = app.library_root.as_ref().unwrap().join("queries");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(name), sql).unwrap();
+}
+
+fn bind(app: &mut App, file: &str, n: char) {
+    app.act(Focus(2));
+    library(app);
+    app.input(Event::Paste(file.into()));
+    ctrl(app, 'k');
+    alt(app, n);
+    key(app, Enter);
+    settle(app);
+    assert!(paint(app, 80, 24).contains("Shortcut saved."));
+    key(app, Esc);
+}
+
+#[test]
+fn quick_query_restart_palette_prod_cancel_and_removal() {
+    let (mut app, dir) = fixture();
+    seed(&mut app, "Sessions.sql", "SELECT 26 AS Sessions;");
+    bind(&mut app, "Sessions", '1');
+    let json = fs::read_to_string(dir.path().join("library/quick-queries.json")).unwrap();
+    assert!(!json.contains("SELECT") && !json.contains("fixture"));
+    let mut app = query_fixture("DEV");
+    app.library_root = Ok(dir.path().join("library"));
+    app.load_shortcuts();
+    let mut prod = query_fixture("PROD").sources.remove(0);
+    prod.profile.database = "Operations".into();
+    prod.login = |_| Err("Unexpected connection");
+    app.sources.push(prod);
+    app.select_target(1);
+    app.active().editor.insert("SELECT 'draft';");
+    let original = app.tab().id;
+    alt(&mut app, '1');
+    assert!(app.dialog.is_none() && app.tab().id == original);
+    key(&mut app, Esc);
+    ctrl(&mut app, 'p');
+    app.input(Event::Paste("sessions".into()));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Quick Query · Sessions.sql") && screen.contains("Alt+1"));
+    assert!(screen.contains("Run on   PROD · fixture / Operations"));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("Confirm SQL · PROD")
+            && screen.contains("Operations")
+            && screen.contains("SELECT 26")
+    );
+    assert_eq!(app.tab().target, 1);
+    assert_eq!(app.tabs[0].editor.text(), "SELECT 'draft';");
+    key(&mut app, Esc);
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
+    app.act(Focus(2));
+    library(&mut app);
+    paint(&mut app, 80, 24);
+    click(&mut app, LibraryCommand(C::Shortcuts));
+    paint(&mut app, 80, 24);
+    click(&mut app, LibraryCommand(C::Remove));
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("Shortcut removed."));
+    key(&mut app, Esc);
+    app.load_shortcuts();
+    alt(&mut app, '1');
+    assert!(app.notice.contains("Unassigned"));
+    assert!(dir.path().join("library/queries/Sessions.sql").exists());
+}
+
+#[test]
+fn quick_query_rejects_conflicts_then_moves_without_replacing_another_file() {
+    let (mut app, _dir) = fixture();
+    seed(&mut app, "A.sql", "SELECT 1;");
+    seed(&mut app, "B.sql", "SELECT 2;");
+    bind(&mut app, "A.sql", '1');
+    bind(&mut app, "B.sql", '2');
+    library(&mut app);
+    ctrl(&mut app, 'k');
+    key(&mut app, F(5));
+    assert!(paint(&mut app, 80, 24).contains("Reserved"));
+    key(&mut app, Enter);
+    assert!(!app.busy() && !paint(&mut app, 80, 24).contains("Enter Save"));
+    alt(&mut app, '2');
+    assert!(paint(&mut app, 80, 24).contains("already assigned"));
+    key(&mut app, Enter);
+    assert!(!app.busy());
+    click(&mut app, LibraryCommand(C::Slot(2)));
+    paint(&mut app, 80, 24);
+    click(&mut app, Confirm);
+    settle(&mut app);
+    let bindings = app.quick.as_ref().unwrap();
+    assert_eq!(bindings.file(0), None);
+    assert_eq!(bindings.file(1), Some("B.sql"));
+    assert_eq!(bindings.file(2), Some("A.sql"));
+    assert!(app.history.is_empty());
+}
+
+#[test]
+fn quick_query_never_substitutes_a_renamed_or_changed_file_or_profile() {
+    let (mut app, dir) = fixture();
+    seed(&mut app, "A.sql", "SELECT 1;");
+    bind(&mut app, "A.sql", '1');
+    let file = dir.path().join("library/queries/A.sql");
+    fs::rename(&file, file.with_file_name("B.sql")).unwrap();
+    alt(&mut app, '1');
+    settle(&mut app);
+    assert!(app.notice.contains("missing or renamed"));
+    seed(&mut app, "A.sql", "SELECT 2;");
+    alt(&mut app, '1');
+    settle(&mut app);
+    assert!(app.notice.contains("Query changed"));
+    seed(&mut app, "A.sql", "SELECT 1;");
+    alt(&mut app, '1');
+    app.sources[0].profile.database = "Other".into();
+    settle(&mut app);
+    assert!(app.notice.contains("live database"));
+    app.sources[0].retired = true;
+    alt(&mut app, '1');
+    assert!(app.notice.contains("live database"));
+    assert_eq!(app.tabs.len(), 1);
+    assert!(app.dialog.is_none() && app.history.is_empty());
+    fs::remove_file(file).unwrap();
+    library(&mut app);
+    ctrl(&mut app, 'k');
+    assert!(paint(&mut app, 80, 24).contains("Missing file"));
+    alt(&mut app, '1');
+    ctrl(&mut app, 'r');
+    settle(&mut app);
+    assert_eq!(app.quick.as_ref().unwrap().file(0), None);
+}
+
+#[test]
+fn quick_query_rechecks_the_binding_after_another_instance_changes_it() {
+    let (mut a, _dir) = fixture();
+    seed(&mut a, "A.sql", "SELECT 1;");
+    bind(&mut a, "A.sql", '1');
+    let mut b = query_fixture("PROD");
+    b.library_root = a.library_root.clone();
+    library(&mut a);
+    ctrl(&mut a, 'k');
+    bind(&mut b, "A.sql", '2');
+    alt(&mut a, '3');
+    key(&mut a, Enter);
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("Shortcuts changed"));
+    key(&mut a, Esc);
+    key(&mut a, Esc);
+    alt(&mut a, '1');
+    settle(&mut a);
+    assert!(a.notice.contains("Shortcuts changed") && a.tabs.len() == 1);
+}
+
+#[test]
+#[ignore = "requires the disposable SQL Server from scripts/test-mssql.py"]
+fn isolated_quick_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let mut setup = query_fixture("DEV");
+    setup.library_root = Ok(root.clone());
+    seed(&mut setup, "Count.sql", "SELECT 26 AS QuickResult;");
+    bind(&mut setup, "Count.sql", '3');
+    seed(
+        &mut setup,
+        "Slow.sql",
+        "WAITFOR DELAY '00:00:10'; SELECT 27;",
+    );
+    bind(&mut setup, "Slow.sql", '4');
+    drop(setup);
+
+    let mut app = isolated_app();
+    app.library_root = Ok(root);
+    app.load_shortcuts();
+    app.focus(2);
+    alt(&mut app, '3');
+    settle(&mut app);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "26");
+    assert_eq!(app.history.len(), 1);
+    assert_eq!(app.history[0].sql, "SELECT 26 AS QuickResult;");
+    assert_eq!(app.history[0].environment, "DEV");
+    assert!(app.history_store.is_none());
+    alt(&mut app, '4');
+    let started = Instant::now();
+    while app.tab().query.run.is_none() {
+        app.tick();
+        assert!(started.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    key(&mut app, F(6));
+    settle_with_timeout(&mut app, Duration::from_secs(8));
+    assert_eq!(app.tab().status, "Cancelled");
+    let history_len = app.history.len();
+    app.select_target(1);
+    alt(&mut app, '3');
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("Confirm SQL · PROD"));
+    key(&mut app, Esc);
+    assert!(app.tab().query.session.is_none());
+    assert_eq!(app.history.len(), history_len);
+    library(&mut app);
+    ctrl(&mut app, 'k');
+    ctrl(&mut app, 'r');
+    settle(&mut app);
+    key(&mut app, Esc);
+    app.load_shortcuts();
+    assert_eq!(app.quick.as_ref().unwrap().file(2), None);
+}
+
+#[test]
+#[ignore = "Rex replay with synthetic saved queries and an offline profile"]
+fn interactive_quick_queries() {
+    let (mut app, _dir) = fixture();
+    let profile = &mut app.sources[0].profile;
+    profile.name = "Northwind".into();
+    profile.database = "Operations".into();
+    for (key, file, sql) in [
+        ('1', "Active sessions.sql", "SELECT 26 AS Sessions;"),
+        ('2', "Blocking queries.sql", "SELECT 0 AS Blocked;"),
+        ('3', "Database sizes.sql", "SELECT 128 AS SizeMB;"),
+        ('5', "Recent orders.sql", "SELECT 42 AS Orders;"),
+    ] {
+        seed(&mut app, file, sql);
+        bind(&mut app, file, key);
+    }
+    app.active().editor = crate::editor::Editor::new(
+        "SELECT TOP (10) OrderId, CreatedAt\nFROM dbo.Orders\nORDER BY CreatedAt DESC;",
+    );
+    app.act(Focus(2));
+    crate::run_ui(app).unwrap();
+}

@@ -2817,6 +2817,15 @@ impl Canvas<'_, '_> {
                 " Enter Close ",
                 GOLD,
             ),
+            Dialog::Quick(p) => (
+                " Quick Query ",
+                display_text(&format!(
+                    "{} · {} / {}\nReading {}…",
+                    p.profile.environment, p.profile.name, p.profile.database, p.file
+                )),
+                " Enter Cancel ",
+                CYAN,
+            ),
             Dialog::Sqlcmd(_) => (
                 " SQLCMD ",
                 "Reading scripts… No SQL sent.".into(),

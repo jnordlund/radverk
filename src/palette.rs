@@ -15,11 +15,11 @@ use radverk::db::metadata::Section;
 
 pub const PAGE: usize = 10;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Entry {
     pub category: Category,
     pub key: &'static str,
-    pub label: &'static str,
+    pub label: std::borrow::Cow<'static, str>,
     pub action: Action,
 }
 
@@ -55,7 +55,7 @@ impl Panel {
             }
         }
         self.matches.sort_by_key(|&i| {
-            let e = self.entries[i];
+            let e = &self.entries[i];
             (
                 search.is_empty() || !e.key.eq_ignore_ascii_case(&search),
                 !e.label.to_lowercase().starts_with(&search),
@@ -117,7 +117,7 @@ impl App {
             }
             // Keep the original entry ID even when a job finishes between paint and click.
             PickCommand(i) if panel.matches.contains(&i) => {
-                let entry = panel.entries[i];
+                let entry = panel.entries[i].clone();
                 let (id, revision) = (panel.tab, panel.revision);
                 self.dialog = None;
                 if self.tab().id == id
@@ -152,6 +152,18 @@ fn available(app: &App) -> Vec<Entry> {
         _ => {}
     }
     commands.global(app, running, idle);
+    if let Ok(bindings) = &app.quick {
+        for (slot, key) in crate::library::quick::KEYS.into_iter().enumerate() {
+            if let Some(file) = bindings.file(slot) {
+                commands.0.push(Entry {
+                    category: Files,
+                    key,
+                    label: format!("Quick Query · {file}").into(),
+                    action: QuickQuery(slot),
+                });
+            }
+        }
+    }
     commands.0
 }
 
@@ -162,7 +174,7 @@ impl Commands {
         self.0.push(Entry {
             category,
             key,
-            label,
+            label: label.into(),
             action,
         });
     }

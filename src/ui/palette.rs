@@ -44,7 +44,28 @@ impl Canvas<'_, '_> {
             ),
             ink(color).bold(),
         );
-        if app.focus <= 1
+        if let Some(&i) = panel.matches.get(panel.selected)
+            && matches!(panel.entries[i].action, QuickQuery(_))
+        {
+            let label = app
+                .sources
+                .get(app.target)
+                .filter(|s| !s.retired && app.databases.is_none())
+                .map_or_else(
+                    || "Select a live database in Objects.".into(),
+                    |s| {
+                        let p = &s.profile;
+                        format!("Run on   {} · {} / {}", p.environment, p.name, p.database)
+                    },
+                );
+            self.put(
+                x,
+                y + 1,
+                width,
+                &clip(&display_text(&label), width),
+                ink(GOLD).bold(),
+            );
+        } else if app.focus <= 1
             && let Some(source) = app.sources.get(app.target)
         {
             let p = &source.profile;
@@ -80,7 +101,7 @@ impl Canvas<'_, '_> {
 
         let first = panel.selected.saturating_sub(PAGE - 1);
         for (i, &id) in panel.matches.iter().enumerate().skip(first).take(PAGE) {
-            let entry = panel.entries[id];
+            let entry = &panel.entries[id];
             let active = i == panel.selected;
             let row = y + 4 + (i - first) as u16;
             let label = format!(

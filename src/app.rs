@@ -89,6 +89,7 @@ pub enum Action {
     Confirm,
     Dismiss,
     Library,
+    QuickQuery(usize),
     LibraryCommand(crate::library::Command),
     Palette,
     PickCommand(usize),
@@ -177,6 +178,7 @@ pub enum Dialog {
     Write(Box<crate::cell::Review>),
     Palette(crate::palette::Panel),
     Library(Box<crate::library::Panel>),
+    Quick(Box<crate::library::quick::Pending>),
     Help(crate::help::Panel),
     Export(String),
     Checking(Option<Job<radverk::export::Destination>>),
@@ -346,6 +348,7 @@ pub struct App {
     pub workspace: Option<crate::restore::Workspace>,
     pub sources: Vec<Source>,
     pub databases: Option<Databases>,
+    pub quick: radverk::storage::Result<crate::library::quick::Bindings>,
     pub library_root: radverk::storage::Result<PathBuf>,
     pub(crate) opening: Option<Job<(usize, Document)>>,
     pub tabs: Vec<Tab>,
@@ -389,6 +392,7 @@ impl App {
             workspace: None,
             sources: vec![],
             databases: None,
+            quick: Ok(Default::default()),
             library_root: radverk::storage::Profiles::path().map(|p| p.with_file_name("library")),
             opening: None,
             tabs: vec![
@@ -558,6 +562,7 @@ impl App {
             || matches!(&self.dialog, Some(Dialog::Compare(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Summary(Some(_), _)))
             || matches!(&self.dialog, Some(Dialog::Objects(p)) if p.job.is_some())
+            || matches!(self.dialog, Some(Dialog::Quick(_)))
             || self.inspector.busy()
             || matches!(&self.dialog, Some(Dialog::Library(p)) if p.busy())
             || matches!(&self.dialog,Some(Dialog::Profiler(panel)) if panel.running())
@@ -598,6 +603,7 @@ impl App {
             panel.tick();
         }
         self.poll_library();
+        self.poll_quick();
         if let Some(Dialog::Profiler(panel)) = &mut self.dialog {
             panel.tick();
         }
@@ -862,6 +868,7 @@ impl App {
                     }
                     Dialog::Transactions
                     | Dialog::Summary(..)
+                    | Dialog::Quick(_)
                     | Dialog::Sqlcmd(_)
                     | Dialog::Syntax(_)
                     | Dialog::SqlcmdError(_)
@@ -950,6 +957,11 @@ impl App {
                 self.dialog = Some(Dialog::Profiles(Box::new(crate::profiles::Panel::open())))
             }
             ProfileCommand(_) => {}
+            QuickQuery(slot) => {
+                if let Err(e) = self.quick_query(slot) {
+                    self.notice = e.into();
+                }
+            }
             Library => self.open_library(self.focus == 1),
             LibraryCommand(crate::library::Command::Section(
                 crate::library::Section::Favorites,

@@ -1,4 +1,5 @@
 //! Browse the selected connection's favorites and the shared local SQL library.
+pub mod quick;
 mod store;
 
 use crate::{
@@ -44,11 +45,15 @@ pub enum Command {
     Save,
     Remove,
     Edit,
+    Shortcuts,
+    Slot(usize),
+    Reserved,
     Clear,
 }
 
 enum Output {
-    List(Vec<Entry>),
+    List(Vec<Entry>, Option<Result<quick::Bindings>>),
+    Shortcuts(quick::Bindings, &'static str),
     Saved(String, &'static str),
     Insert(String),
 }
@@ -61,6 +66,8 @@ pub struct Panel {
     pub search: String,
     pub name: Option<String>,
     pub selected: usize,
+    pub slot: Option<usize>,
+    pub rejected_key: bool,
     entries: Vec<Entry>,
     highlight: Option<String>,
     job: Option<Job<Output>>,
@@ -82,7 +89,7 @@ impl Panel {
     }
 
     pub fn field(&mut self) -> Option<&mut String> {
-        if self.writing {
+        if self.writing || self.slot.is_some() {
             return None;
         }
         self.message = "";
@@ -103,7 +110,11 @@ impl Panel {
         let root = self.root.clone();
         let scope = self.scope.clone();
         self.job = Some(start(move || {
-            store::list(&root, section, scope).map(Output::List)
+            let entries = store::list(&root, section, scope)?;
+            Ok(Output::List(
+                entries,
+                (section == Queries).then(|| quick::Bindings::load(&root)),
+            ))
         }));
     }
 
@@ -168,6 +179,15 @@ impl Panel {
             return Ok(false);
         }
         self.message = "";
+        if self.slot.is_some()
+            || (self.section == Queries
+                && self.name.is_none()
+                && !self.busy()
+                && action == Cmd(Shortcuts))
+        {
+            self.shortcuts(app, action)?;
+            return Ok(false);
+        }
         if action == Dismiss {
             return Ok(self.name.take().is_none());
         }
@@ -274,6 +294,8 @@ impl App {
             search: String::new(),
             name: None,
             selected: 0,
+            slot: None,
+            rejected_key: false,
             entries: vec![],
             highlight: None,
             job: None,
@@ -310,7 +332,18 @@ impl App {
         p.writing = false;
         match result {
             Err(error) => p.message = error,
-            Ok(Output::List(entries)) => {
+            Ok(Output::Shortcuts(bindings, message)) => {
+                self.quick = Ok(bindings);
+                p.slot = None;
+                p.message = message;
+            }
+            Ok(Output::List(entries, bindings)) => {
+                if let Some(bindings) = bindings {
+                    self.quick = bindings;
+                    if let Err(msg) = self.quick {
+                        p.message = msg;
+                    }
+                }
                 if let Some(label) = p.highlight.take()
                     && p.search.is_empty()
                 {

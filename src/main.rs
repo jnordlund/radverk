@@ -70,6 +70,7 @@ fn main() -> io::Result<()> {
 }
 
 fn run_ui(mut app: app::App) -> io::Result<()> {
+    app.load_shortcuts();
     ratatui::run(|terminal| -> io::Result<()> {
         let _capture = Capture;
         execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;

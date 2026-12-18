@@ -13,6 +13,9 @@ impl Canvas<'_, '_> {
         };
         let h = 22;
         let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
+        if let Some(slot) = panel.slot {
+            return self.quick_shortcuts(app, panel, b, slot);
+        }
         self.f.render_widget(Clear, b);
         self.f.render_widget(
             Block::bordered()
@@ -137,7 +140,18 @@ impl Canvas<'_, '_> {
             let first = panel.selected.saturating_sub(7);
             for (i, entry) in entries.iter().enumerate().skip(first).take(8) {
                 let active = i == panel.selected;
-                let label = format!("{} {}", if active { "›" } else { " " }, entry.label);
+                let binding = app
+                    .quick
+                    .as_ref()
+                    .ok()
+                    .filter(|_| panel.section == Queries)
+                    .and_then(|bindings| bindings.assigned(&entry.label));
+                let room = if binding.is_some() { width - 10 } else { width };
+                let label = format!(
+                    "{} {}",
+                    if active { "›" } else { " " },
+                    clip(&entry.label, room)
+                );
                 self.item(
                     b,
                     y + 7 + (i - first) as u16,
@@ -145,6 +159,15 @@ impl Canvas<'_, '_> {
                     if active { selected() } else { ink(FG) },
                     LibraryCommand(C::Pick(i)),
                 );
+                if let Some(slot) = binding {
+                    self.put(
+                        b.right() - 12,
+                        y + 7 + (i - first) as u16,
+                        8,
+                        crate::library::quick::KEYS[slot],
+                        if active { selected() } else { ink(CYAN).bold() },
+                    );
+                }
             }
             if entries.is_empty() && !panel.busy() {
                 self.put(
@@ -171,6 +194,13 @@ impl Canvas<'_, '_> {
                 self.button(x + 18, y + 18, new, ink(CYAN), LibraryCommand(C::Save));
             }
             match panel.section {
+                Queries => self.button(
+                    x + 23,
+                    y + 15,
+                    " Ctrl+K Quick Queries ",
+                    ink(CYAN),
+                    LibraryCommand(C::Shortcuts),
+                ),
                 Favorites if !entries.is_empty() => self.button(
                     x + 23,
                     y + 15,
@@ -226,5 +256,133 @@ impl Canvas<'_, '_> {
             selected(),
             Confirm,
         );
+    }
+}
+
+impl Canvas<'_, '_> {
+    fn quick_shortcuts(&mut self, app: &App, panel: &Panel, b: Rect, slot: usize) {
+        use crate::library::quick::KEYS;
+        let Ok(bindings) = &app.quick else { return };
+        self.f.render_widget(Clear, b);
+        self.f.render_widget(
+            Block::bordered()
+                .style(ink(FG))
+                .border_style(ink(MINT))
+                .title(" Quick Queries "),
+            b,
+        );
+        let x = b.x + 3;
+        let y = b.y + 1;
+        let width = b.width - 6;
+        let name = panel.query_name();
+        let query = name.unwrap_or("No saved query selected");
+        self.put(x, y, 12, "Query", ink(DIM));
+        self.put(
+            x + 12,
+            y,
+            width - 12,
+            &clip(query, width - 12),
+            ink(FG).bold(),
+        );
+        self.put(x, y + 1, 12, "Run on", ink(DIM));
+        if let Some(s) = app
+            .sources
+            .get(app.target)
+            .filter(|s| !s.retired && app.databases.is_none())
+        {
+            let p = &s.profile;
+            let target = format!("{} · {} / {}", p.environment, p.name, p.database);
+            self.put(
+                x + 12,
+                y + 1,
+                width - 12,
+                &clip(&display_text(&target), width - 12),
+                ink(env_color(&p.environment)).bold(),
+            );
+        } else {
+            self.put(
+                x + 12,
+                y + 1,
+                width - 12,
+                "Select a live database in Objects before running.",
+                ink(GOLD),
+            );
+        }
+        self.put(
+            x,
+            y + 3,
+            width,
+            "Choose a shortcut with ↑ ↓ or press Alt+1 to Alt+9.",
+            ink(DIM),
+        );
+        self.put(x + 2, y + 5, 10, "Shortcut", ink(CYAN).bold());
+        self.put(x + 12, y + 5, width - 28, "Saved query", ink(CYAN).bold());
+        self.put(b.right() - 18, y + 5, 14, "Status", ink(CYAN).bold());
+        for (i, key) in KEYS.into_iter().enumerate() {
+            let line = y + 6 + i as u16;
+            let active = i == slot;
+            let file = bindings.file(i);
+            let (status, color) = match file {
+                None => ("Available", DIM),
+                Some(f) if panel.missing(f) => ("Missing file", RED),
+                Some(f) if name == Some(f) => ("Current", MINT),
+                Some(_) => ("Assigned", FG),
+            };
+            let style = if active { selected() } else { ink(FG) };
+            self.item(
+                b,
+                line,
+                if active { " ›" } else { "" },
+                style,
+                LibraryCommand(C::Slot(i)),
+            );
+            self.put(x + 2, line, 9, key, if active { style } else { ink(CYAN) });
+            self.put(
+                x + 12,
+                line,
+                width - 29,
+                &clip(file.unwrap_or("—"), width - 29),
+                if file.is_some() || active {
+                    style
+                } else {
+                    ink(DIM)
+                },
+            );
+            self.put(
+                b.right() - 18,
+                line,
+                14,
+                status,
+                if active { style } else { ink(color) },
+            );
+        }
+        let occupied = bindings.file(slot).is_some();
+        let can_save = !panel.rejected_key && name.is_some() && !panel.conflict(bindings, slot);
+        let (msg, color) = if panel.busy() {
+            ("Saving…".into(), GOLD)
+        } else if !panel.message.is_empty() {
+            (panel.message.to_owned(), GOLD)
+        } else if can_save {
+            (format!("{}  →  {}", KEYS[slot], query), MINT)
+        } else {
+            (
+                "Remove a shortcut without deleting its SQL file.".into(),
+                DIM,
+            )
+        };
+        self.put(x, y + 16, width, &clip(&msg, width), ink(color));
+        self.button(x, y + 18, " Esc Back ", ink(CYAN), Dismiss);
+        if occupied && !panel.rejected_key {
+            self.button(
+                x + 16,
+                y + 18,
+                " Ctrl+R Remove ",
+                ink(CYAN),
+                LibraryCommand(C::Remove),
+            );
+        }
+        if can_save {
+            self.button(b.right() - 20, y + 18, " Enter Save ", selected(), Confirm);
+        }
     }
 }

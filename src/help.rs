@@ -222,6 +222,8 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Files, "Ctrl+N", "Library · Add favorite or save copy"),
     entry(Files, "Ctrl+R", "Library · Remove favorite"),
     entry(Files, "Ctrl+O", "Library · Edit snippet as a file"),
+    entry(Files, "Ctrl+K", "Library · Quick Query shortcuts"),
+    entry(Files, "Alt+1–9", "Run Quick Query in navigation mode").sql(),
     entry(Activity, "↑ ↓", "Scroll activity log").sql(),
     entry(Activity, "PgUp / PgDn", "Scroll one page").sql(),
     entry(Activity, "Home", "Oldest retained event").sql(),
