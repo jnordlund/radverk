@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 
 from homebrew import build_helpers
-from install_archive import check_cli, output, package_binary, package_environment, remap_paths
+from install_archive import check_cli, output, package_binary, package_environment, remap_paths, sha256
 from notices import ROOT, write_notices
 
 TARGET = "x86_64-unknown-linux-gnu"
@@ -58,6 +58,8 @@ def check_runtime(binary):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="Release tag to embed, e.g. v0.1.1-linux.3")
+    parser.add_argument("--test-tools", action="store_true",
+                        help="Also download and test the private runtime and both tools")
     parser.add_argument("--link-dir", type=Path, help="Additional native library directory for final linking")
     args = parser.parse_args()
     if f"host: {TARGET}" not in output("rustc", "-vV", cwd=ROOT).splitlines():
@@ -107,17 +109,26 @@ def main():
         home.mkdir()
         check_cli(temp / "unpacked/radverk", version, home)
         installer = write_installer(temp, package, version)
-        subprocess.run(["sh"], input=installer.read_bytes(), env=dict(os.environ, HOME=str(home)), check=True)
+        env = dict(os.environ, HOME=str(home), RADVERK_INSTALL_TOOLS="0")
+        subprocess.run(["sh"], input=installer.read_bytes(), env=env, check=True)
         if (home / ".local/bin/radverk").read_bytes() != binary.read_bytes():
             raise RuntimeError("Installer changed the packaged binary")
+        if args.test_tools:
+            subprocess.run(["sh", installer, "--with-tools", "--replace"], env=env, check=True)
+            tools = home / ".local/libexec/radverk"
+            if output(tools / "radverk-bacpac", "--self-test", env=env) != "DacFx ready":
+                raise RuntimeError("Installed BACPAC tool failed")
+            formatted = output(tools / "radverk-sql", "format", "0", "0", input="select 1 as x;", env=env)
+            if json.loads(formatted)["formatted"] != "SELECT 1 AS x;":
+                raise RuntimeError("Installed SQL formatter failed")
         recipe = (ROOT / "scripts/PKGBUILD.in").read_text()
         # Arch forbids hyphens in pkgver. Keep the release tag in the source filename.
         pkgver = version.replace("-linux.", "linux")
         (temp / "PKGBUILD").write_text(recipe.replace("@PKGVER@", pkgver).replace("@ARCHIVE@", package.name)
                                       .replace("@SHA256@", package.digest))
-        checksum = package.name + ".sha256"
-        (temp / checksum).write_text(f"{package.digest}  {package.name}\n")
-        for name in (installer.name, package.name, checksum, "PKGBUILD"):
+        for name, digest in [(installer.name, sha256(installer.read_bytes())), (package.name, package.digest)]:
+            (temp / (name + ".sha256")).write_text(f"{digest}  {name}\n")
+        for name in (installer.name, installer.name + ".sha256", package.name, package.name + ".sha256", "PKGBUILD"):
             print((temp / name).replace(dest / name))
 
 

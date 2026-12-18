@@ -28,7 +28,7 @@ prepare_tools() {
         '692542e4bb06776a714e76e048792757348a304f037be7ba55788dbf9f47e5d4'
 
     mkdir -p "$new/runtime"
-    tar -xzf "$tmp/runtime.tar.gz" -C "$new/runtime"
+    tar --no-same-owner -xzf "$tmp/runtime.tar.gz" -C "$new/runtime"
     if command -v unzip >/dev/null; then
         unzip -q "$tmp/sqlpackage.nupkg" 'tools/net10.0/any/*' license.txt -d "$tmp/deps"
     else
