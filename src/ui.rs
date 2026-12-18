@@ -532,6 +532,15 @@ impl Canvas<'_, '_> {
             self.item(c, c.y + 1 + (j - start) as u16, &label, style, Switch(j))
         }
     }
+    // A selection frees the Run current slot below the editor. Use it for the
+    // inactive toggle on narrow panels so the database stays visible above.
+    fn sqlcmd_below(app: &App, r: Rect) -> bool {
+        app.live()
+            && !app.tab().sqlcmd
+            && app.tab().editor.has_selection()
+            && r.width < 65
+            && r.height > 1
+    }
     fn query_header(&mut self, app: &App, r: Rect) -> Action {
         let (target, color, marker) = if let Some(source) = app.sources.get(app.tab().target) {
             let p = &source.profile;
@@ -573,7 +582,7 @@ impl Canvas<'_, '_> {
         );
         let mut name_x = r.x + 14;
         // The compact footer also hosts panel shortcuts. Keep room for the target.
-        if app.live() && (r.height > 1 || t.sqlcmd) {
+        if app.live() && (r.height > 1 || t.sqlcmd) && !Self::sqlcmd_below(app, r) {
             let (label, color) = if t.sqlcmd {
                 (" SQLCMD ON ", GOLD)
             } else {
@@ -623,7 +632,10 @@ impl Canvas<'_, '_> {
         if !t.sqlcmd {
             self.button(tools, y, " F7 Format ", ink(CYAN), FormatSql);
         }
-        if !t.sqlcmd && !t.editor.has_selection() && action != Cancel {
+        let sqlcmd_below = Self::sqlcmd_below(app, r);
+        if sqlcmd_below {
+            self.button(tools + 11, y, " SQLCMD ", ink(DIM).bold(), ToggleSqlcmd);
+        } else if !t.sqlcmd && !t.editor.has_selection() && action != Cancel {
             let label = if r.right() - tools >= 39 {
                 " F8 Run current "
             } else {
@@ -636,6 +648,8 @@ impl Canvas<'_, '_> {
             let left = tools
                 + if t.sqlcmd {
                     0
+                } else if sqlcmd_below {
+                    19
                 } else if t.editor.has_selection() {
                     11
                 } else if r.right() - tools >= 39 {

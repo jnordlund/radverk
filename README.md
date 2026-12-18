@@ -129,7 +129,7 @@ Live checks pause for SQLCMD scripts and documents over 1 MiB. Radverk displays 
 
 ### Run a SQLCMD script
 
-In a live query tab, click **SQLCMD** in the editor header or press `Ctrl+P` and choose **Toggle SQLCMD mode**. Look for **SQLCMD ON**. Each new or restored tab starts with the mode off.
+In a live query tab, click **SQLCMD** or press `Ctrl+P` and choose **Toggle SQLCMD mode**. The button moves below the editor when you select SQL in a narrow panel. Look for **SQLCMD ON** in the header. Each new or restored tab starts with the mode off.
 
 ```sql
 :setvar Region "North West"

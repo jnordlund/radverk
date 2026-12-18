@@ -4,6 +4,19 @@ use radverk::db::execution::Session;
 use std::fs;
 
 #[test]
+fn compact_sidebar_preserves_the_selected_query_target_and_toggle() {
+    let mut app = query_fixture("PROD");
+    app.active().editor.insert("SELECT 1;");
+    ctrl(&mut app, 'a');
+    app.act(Focus(1));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("PROD / radverk_test") && screen.contains("Run selection F5"));
+    assert!(screen.contains("SQLCMD") && screen.contains("F9 Plan"));
+    click(&mut app, ToggleSqlcmd);
+    assert!(paint(&mut app, 80, 24).contains("SQLCMD ON"));
+}
+
+#[test]
 fn tab_mode_is_opt_in_and_off_keeps_original_sql() {
     let mut app = query_fixture("PROD");
     let sql = ":r missing.sql\nSELECT '$(name)'";
