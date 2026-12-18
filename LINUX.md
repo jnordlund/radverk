@@ -44,6 +44,21 @@ To test persistence, rotation, rollback, locking and deletion with synthetic dat
 cargo test --locked --test secret_service -- --ignored
 ```
 
+## Copy and paste
+
+Press `y` in **Results** to copy a cell or a selection. Multiple cells use tabs between columns and newlines between rows. In **Query**, select SQL and press `Ctrl+C`. To paste into Radverk, use your terminal's paste shortcut.
+
+| Desktop | Ubuntu package | Command Radverk uses |
+| --- | --- | --- |
+| Wayland | `wl-clipboard` | `wl-copy` |
+| X11 | `xclip` or `xsel` | `xclip` first, then `xsel` if missing |
+
+Radverk checks `WAYLAND_DISPLAY` first. If it is unset or empty, or `wl-copy` is missing, Radverk checks `DISPLAY` for X11. Once a helper starts, Radverk sends the selection only to that helper. A stalled copy times out after 10 seconds.
+
+Without a display or an installed helper, copying shows a message. You can still press `x` in **Results** to export a file.
+
+Tested with the demo in isolated Sway and Xvfb sessions. All three helpers copied a cell, a rectangular selection and multiline SQL with Unicode. The SQL remained available after closing the terminal.
+
 ## Initial portability checks
 
 Tested revision `de5b980` on Ubuntu 26.04.1 LTS, x86-64, with Rust 1.100.1, GCC 15 and OpenSSL 3.5.5. The source and lockfiles were unchanged.
@@ -56,7 +71,7 @@ Tested revision `de5b980` on Ubuntu 26.04.1 LTS, x86-64, with Rust 1.100.1, GCC 
 | .NET SDK 10.0.405 | Both helpers restored from their lockfiles and published. The ScriptDom integration test passed separately. F7 and F8 worked in the demo. The DacFx self-test initialized the provider offline |
 | Synthetic profile | `profile list` worked. `profile test` returned `Radverk requires macOS Keychain.` before connecting |
 
-These checks do not cover a live SQL connection, certificate validation, package transfers or a desktop clipboard. The demo always returns synthetic rows.
+These initial checks predate the clipboard tests above. They do not cover a live SQL connection, certificate validation or package transfers. The demo always returns synthetic rows.
 
 ## Reproduce the baseline
 
@@ -80,6 +95,5 @@ cargo test --locked --bin radverk -- --ignored --exact sql_tools::tests::scriptd
 
 ## Remaining Linux work
 
-1. **Make copying optional.** Replace the unconditional `pbcopy` in [transfer.rs](src/transfer.rs) with a platform choice. Send the existing stream to [`wl-copy`](https://github.com/bugaevc/wl-clipboard) on Wayland or [`xclip -selection clipboard`](https://github.com/astrand/xclip) on X11. With neither available, show a clear message and keep file export usable.
-2. **Verify before packaging.** Add Ubuntu to [CI](.github/workflows/ci.yml). Adapt the [SQL runner](scripts/test-mssql.py) for a local Docker Engine socket and Linux timing tools. It currently assumes the `desktop-linux` context and BSD `time -l`. Verify TLS rejection, queries, cancellation, session isolation and BACPAC/DACPAC operations against a disposable SQL Server.
-3. **Ship a Linux archive first.** Target `x86_64-unknown-linux-gnu` with a documented glibc and OpenSSL baseline. Test on a clean machine, include license notices and a checksum, and keep .NET tools optional. The existing [archive verifier](scripts/install_archive.py) is specific to signed Apple Silicon builds.
+1. **Verify before packaging.** Add Ubuntu to [CI](.github/workflows/ci.yml). Adapt the [SQL runner](scripts/test-mssql.py) for a local Docker Engine socket and Linux timing tools. It currently assumes the `desktop-linux` context and BSD `time -l`. Verify TLS rejection, queries, cancellation, session isolation and BACPAC/DACPAC operations against a disposable SQL Server.
+2. **Ship a Linux archive first.** Target `x86_64-unknown-linux-gnu` with a documented glibc and OpenSSL baseline. Test on a clean machine, include license notices and a checksum, and keep .NET tools optional. The existing [archive verifier](scripts/install_archive.py) is specific to signed Apple Silicon builds.

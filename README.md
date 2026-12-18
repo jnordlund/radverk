@@ -19,7 +19,7 @@ The Homebrew installation includes SQL formatting and BACPAC/DACPAC tools. Homeb
 
 The demo uses sample rows even if you change the SQL. Profile changes and connection tests are real.
 
-**Linux source builds** support [session passwords and optional Secret Service storage](LINUX.md#use-a-linux-profile). Linux support is experimental.
+**Linux source builds** support [session passwords and optional Secret Service storage](LINUX.md#use-a-linux-profile). For [clipboard support](LINUX.md#copy-and-paste), install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Linux support is experimental.
 
 ## Connect to SQL Server
 
