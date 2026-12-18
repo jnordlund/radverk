@@ -30,6 +30,8 @@ Already have a connection string? [Import it instead](README.md#connect-to-sql-s
 
 ## Update or uninstall
 
+Run `radverk --version` or `radverk -V` to check your build. For example, `radverk 0.1.1-linux.3` means Linux Preview 3. Previews 1 and 2 both report `radverk 0.1.1`.
+
 - **Update** by running the same curl command again. If you installed a different build, check `~/.local/bin/radverk` before using `| sh -s -- --replace` to replace it. Offline, run `sh radverk-linux.sh --replace`.
 - **Uninstall** with `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`. Your profiles and saved passwords stay in place.
 

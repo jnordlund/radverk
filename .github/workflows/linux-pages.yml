@@ -41,7 +41,11 @@ jobs:
         run: |
           export HOME="$(mktemp -d)"
           cat _site/install | sh
-          "$HOME/.local/bin/radverk" --version
+          version=$("$HOME/.local/bin/radverk" --version)
+          echo "$version"
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            test "$version" = "radverk ${GITHUB_REF_NAME#v}"
+          fi
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site

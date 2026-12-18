@@ -35,7 +35,10 @@ pub fn parse(args: &[String]) -> Result<Option<Launch>> {
     if let Some(cmd) = args.first() {
         match cmd.as_str() {
             "--version" | "-V" => {
-                println!("radverk {}", env!("CARGO_PKG_VERSION"));
+                let version = env!("CARGO_PKG_VERSION");
+                #[cfg(target_os = "linux")]
+                let version = option_env!("RADVERK_LINUX_VERSION").unwrap_or(version);
+                println!("radverk {version}");
                 return Ok(None);
             }
             "--help" | "-h" => {

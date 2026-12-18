@@ -16,6 +16,16 @@ from notices import ROOT, write_notices
 TARGET = "x86_64-unknown-linux-gnu"
 
 
+def release_version(base, tag):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", base):
+        raise ValueError("Expected a numeric Cargo version")
+    if tag is None:
+        return base
+    if not re.fullmatch(rf"v{re.escape(base)}(?:-linux\.[1-9][0-9]*)?", tag):
+        raise ValueError(f"Expected v{base} or v{base}-linux.N with a positive preview number")
+    return tag[1:]
+
+
 def write_installer(folder, package, version):
     template = (ROOT / "scripts/install-linux.sh.in").read_text()
     script = template.replace("@VERSION@", version).replace("@SHA256@", package.digest)
@@ -46,6 +56,7 @@ def check_runtime(binary):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tag", help="Release tag to embed, e.g. v0.1.1-linux.3")
     parser.add_argument("--link-dir", type=Path, help="Additional native library directory for final linking")
     args = parser.parse_args()
     if f"host: {TARGET}" not in output("rustc", "-vV", cwd=ROOT).splitlines():
@@ -53,14 +64,16 @@ def main():
     metadata = json.loads(output("cargo", "metadata", "--locked", "--filter-platform", TARGET,
                                  "--format-version", "1", cwd=ROOT))
     root = next(p for p in metadata["packages"] if p["id"] == metadata["resolve"]["root"])
-    version = root["version"]
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        parser.error("Expected a numeric release version for the Arch package")
+    try:
+        version = release_version(root["version"], args.tag)
+    except ValueError as error:
+        parser.error(str(error))
     target = Path(metadata["target_directory"])
     dest = target / "linux"
     dest.mkdir(parents=True, exist_ok=True)
     paths = remap_paths(ROOT, target)
     env = package_environment(paths)
+    env["RADVERK_LINUX_VERSION"] = version
     # Explicit paths keep openssl-sys from selecting shared libraries via pkg-config.
     for key, var in (("OPENSSL_LIB_DIR", "libdir"), ("OPENSSL_INCLUDE_DIR", "includedir")):
         if key not in env:
@@ -94,7 +107,10 @@ def main():
         if (home / ".local/bin/radverk").read_bytes() != binary.read_bytes():
             raise RuntimeError("Installer changed the packaged binary")
         recipe = (ROOT / "scripts/PKGBUILD.in").read_text()
-        (temp / "PKGBUILD").write_text(recipe.replace("@VERSION@", version).replace("@SHA256@", package.digest))
+        # Arch forbids hyphens in pkgver. Keep the release tag in the source filename.
+        pkgver = version.replace("-linux.", "linux")
+        (temp / "PKGBUILD").write_text(recipe.replace("@PKGVER@", pkgver).replace("@ARCHIVE@", package.name)
+                                      .replace("@SHA256@", package.digest))
         checksum = package.name + ".sha256"
         (temp / checksum).write_text(f"{package.digest}  {package.name}\n")
         for name in (installer.name, package.name, checksum, "PKGBUILD"):

@@ -7,8 +7,10 @@ For the one-command installer, see [Radverk on Linux](LINUX.md).
 Use an x86-64 Debian 12 build environment with stable Rust, Python 3, `build-essential`, `binutils`, `pkg-config` and `libssl-dev`. Run from the checkout
 
 ```sh
-python3 scripts/package-linux.py
+python3 scripts/package-linux.py --tag v0.1.1-linux.3
 ```
+
+Use the exact tag you plan to publish. The base version must match Cargo. Both `--version` and `-V` print the tag without the leading `v`. Omit `--tag` for a local build with the plain Cargo version.
 
 The [builder](scripts/package-linux.py) writes the standalone installer, a checked archive with license notices, a SHA-256 file and a matching `PKGBUILD` to `target/linux/`. The installer embeds the archive and checks its SHA-256 digest and executable version before installation. The builder pipes the installer to `sh` in a temporary home and compares the installed binary with the original. It links OpenSSL statically so the host can use a different major version. **Rebuild the packages for OpenSSL security updates.** Normal Cargo builds still use the system OpenSSL libraries.
 
@@ -27,7 +29,7 @@ sha256sum radverk-bin-*.pkg.tar.zst > "$(basename radverk-bin-*.pkg.tar.zst).sha
 
 ## Publish a Linux release
 
-Create a draft GitHub release from a commit containing the [Pages workflow](.github/workflows/linux-pages.yml). Use a version tag such as `v0.1.1-linux.2`, attach `target/linux/radverk-linux.sh` and wait for the upload to finish before publishing. Mark test builds as prereleases. Publish via the GitHub UI or an authenticated maintainer's CLI so the release event triggers GitHub Actions.
+Create a draft GitHub release from the commit you built. Use the same tag you passed to the builder, attach `target/linux/radverk-linux.sh` and wait for the upload to finish before publishing. Mark test builds as prereleases. Publish via the GitHub UI or an authenticated maintainer's CLI so the release event triggers GitHub Actions. The [Pages workflow](.github/workflows/linux-pages.yml) checks the installed version against the release tag before deployment.
 
 The workflow selects the most recently published release containing `radverk-linux.sh`, including prereleases. It pins the tag and GitHub's SHA-256 digest in the [download script](scripts/install-latest.sh.in), checks the installation in a temporary home and deploys [the install URL](https://jnordlund.github.io/radverk/install). A missing digest or failed test blocks deployment. The digest checks the download and does not provide a release signature.
 
@@ -42,8 +44,8 @@ The x86-64 archive and the Arch package contain the same terminal application. I
 Use the local pacman package on x86-64 [Omarchy](https://omarchy.org/manual/) or Arch Linux. In the directory containing the package and its checksum, run
 
 ```sh
-sha256sum -c radverk-bin-0.1.1-1-x86_64.pkg.tar.zst.sha256
-sudo pacman -U ./radverk-bin-0.1.1-1-x86_64.pkg.tar.zst
+sha256sum -c radverk-bin-0.1.1linux3-1-x86_64.pkg.tar.zst.sha256
+sudo pacman -U ./radverk-bin-0.1.1linux3-1-x86_64.pkg.tar.zst
 radverk
 ```
 
@@ -54,9 +56,9 @@ For Wayland copy support, install `wl-clipboard` if it is missing. To uninstall,
 For a per-user installation on Fedora, Rocky Linux, Debian, Ubuntu or another compatible system, run
 
 ```sh
-sha256sum -c radverk-0.1.1-x86_64-unknown-linux-gnu.tar.gz
+sha256sum -c radverk-0.1.1-linux.3-x86_64-unknown-linux-gnu.tar.gz
 mkdir -p "$HOME/.local/bin"
-tar -xzf radverk-0.1.1-x86_64-unknown-linux-gnu.tar.gz -C "$HOME/.local/bin" radverk
+tar -xzf radverk-0.1.1-linux.3-x86_64-unknown-linux-gnu.tar.gz -C "$HOME/.local/bin" radverk
 "$HOME/.local/bin/radverk" --version
 ```
 

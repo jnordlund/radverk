@@ -1,6 +1,6 @@
 # Build next to the matching Radverk archive with makepkg.
 pkgname=radverk-bin
-pkgver=@VERSION@
+pkgver=@PKGVER@
 pkgrel=1
 pkgdesc='Terminal workspace for Microsoft SQL Server'
 arch=('x86_64')
@@ -14,7 +14,7 @@ optdepends=('wl-clipboard: copy on Wayland'
 provides=("radverk=$pkgver")
 conflicts=('radverk')
 options=('!strip' '!debug')
-source=("radverk-$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+source=("@ARCHIVE@")
 sha256sums=('@SHA256@')
 
 package() {
