@@ -1,4 +1,4 @@
-//! Use the tools installed in this Homebrew keg, even when launched via a symlink.
+//! Prefer the tools installed next to this binary on Linux and macOS, even through a symlink.
 use std::path::{Path, PathBuf};
 
 pub enum Helper {

@@ -18,6 +18,10 @@
         exit 1
     }
 
+    # Older standalone installers ignore this setting and remain usable.
+    tools=1
+    if [ "${1-}" = --minimal ]; then tools=0; shift; fi
+
     # Only auto-update an unmodified installation. Preview 1 predates the receipt.
     dest="$HOME/.local/bin/radverk"
     receipt="$HOME/.local/share/radverk/installed.sha256"
@@ -27,7 +31,7 @@
         if [ -f "$receipt" ]; then previous=$(cat "$receipt"); fi
         if [ "${current%% *}" = "$previous" ]; then set -- --replace; fi
     fi
-    sh "$tmp/installer" "$@"
+    RADVERK_INSTALL_TOOLS=$tools sh "$tmp/installer" "$@"
     mkdir -p "${receipt%/*}"
     installed=$(sha256sum < "$dest")
     printf '%s\n' "${installed%% *}" > "$tmp/receipt"

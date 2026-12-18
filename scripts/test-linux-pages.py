@@ -49,9 +49,10 @@ cp "$DOWNLOAD" "$2"
             curl.chmod(0o755)
             env = dict(PATH=f"{root}:/usr/bin:/bin", HOME=str(root / "home dir"), DOWNLOAD=str(download))
 
-            def install(data, success=True):
+            def install(data, success=True, minimal=False):
                 script = render([release("v1", "2026-01-01", data)])
-                result = subprocess.run(["sh"], input=script, text=True, capture_output=True, env=env, timeout=5)
+                command = ["sh", "-s", "--", "--minimal"] if minimal else ["sh"]
+                result = subprocess.run(command, input=script, text=True, capture_output=True, env=env, timeout=5)
                 self.assertEqual(result.returncode == 0, success, result.stderr)
 
             installer = b"""set -eu
@@ -59,15 +60,18 @@ dest="$HOME/.local/bin/radverk"
 mkdir -p "$HOME/.local/bin"
 [ ! -f "$dest" ] || [ "${1-}" = --replace ] || exit 1
 echo first > "$dest"
+echo "$RADVERK_INSTALL_TOOLS" > "$HOME/tools"
 """
             download.write_bytes(installer)
             install(installer)
             self.assertEqual(dest.read_text(), "first\n")
+            self.assertEqual((root / "home dir/tools").read_text(), "1\n")
             updated = installer.replace(b"first", b"second")
             download.write_bytes(updated)
             install(installer, success=False)
             self.assertEqual(dest.read_text(), "first\n")
-            install(updated)
+            install(updated, minimal=True)
+            self.assertEqual((root / "home dir/tools").read_text(), "0\n")
             self.assertEqual(dest.read_text(), "second\n")
             dest.write_text("custom")
             install(updated, success=False)

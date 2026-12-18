@@ -10,6 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 
+from homebrew import build_helpers
 from install_archive import check_cli, output, package_binary, package_environment, remap_paths
 from notices import ROOT, write_notices
 
@@ -97,7 +98,10 @@ def main():
             notices.write(b"\n\nStatically linked OpenSSL\n")
             notices.write(Path(env.get("OPENSSL_COPYRIGHT", "/usr/share/doc/libssl-dev/copyright")).read_bytes())
             notices.write(Path("/usr/share/common-licenses/Apache-2.0").read_bytes())
-        package = package_binary(temp, binary, version, TARGET, docs, paths)
+        # Ship just our two assemblies. The online installer fetches the pinned
+        # Microsoft runtime and SqlPackage directly, as the Homebrew formula does.
+        helpers = build_helpers(temp)
+        package = package_binary(temp, binary, version, TARGET, [*docs, *helpers], paths)
         package.unpack(temp / "unpacked")
         home = temp / "home"
         home.mkdir()
