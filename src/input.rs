@@ -422,6 +422,9 @@ impl App {
             }
             return;
         }
+        if self.focus == 3 && k.modifiers == Mods::ALT && matches!(k.code, Char('n' | 'p')) {
+            return self.act(SyntaxStep(k.code == Char('n')));
+        }
         if self.focus == 3
             && let Some(command) = crate::editor::commands::Command::shortcut(k)
         {

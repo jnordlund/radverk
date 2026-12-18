@@ -69,6 +69,10 @@ pub enum Action {
     Undo,
     Redo,
     Run,
+    ToggleSyntax,
+    SyntaxStep(bool),
+    SyntaxJump(usize),
+    SyntaxDetails,
     ToggleSqlcmd,
     RunStatement,
     RunLarge,
@@ -159,6 +163,7 @@ pub enum Dialog {
     Sql(crate::sql_tools::Pending),
     Sqlcmd(Option<Job<Result<crate::query::Review, String>>>),
     SqlcmdError(String),
+    Syntax(String),
     Scripts(Box<crate::scripting::Menu>),
     Database(Box<crate::provision::Form>),
     Cell(Box<crate::cell::Draft>),
@@ -332,6 +337,7 @@ impl Tab {
 pub struct App {
     #[cfg(target_os = "linux")]
     pub prompt_passwords: bool,
+    pub syntax: crate::syntax::Live,
     pub inspector: crate::inspector::Inspector,
     pub workspace: Option<crate::restore::Workspace>,
     pub sources: Vec<Source>,
@@ -374,6 +380,7 @@ impl App {
         Self {
             #[cfg(target_os = "linux")]
             prompt_passwords: false,
+            syntax: Default::default(),
             inspector: Default::default(),
             workspace: None,
             sources: vec![],
@@ -845,6 +852,7 @@ impl App {
                     Dialog::Transactions
                     | Dialog::Summary(..)
                     | Dialog::Sqlcmd(_)
+                    | Dialog::Syntax(_)
                     | Dialog::SqlcmdError(_)
                     | Dialog::Sql(_)
                     | Dialog::Tools(_)
@@ -1193,6 +1201,7 @@ impl App {
                 crossterm::event::KeyCode::Char(if a == Undo { 'z' } else { 'y' }),
                 crossterm::event::KeyModifiers::CONTROL,
             )),
+            ToggleSyntax | SyntaxStep(_) | SyntaxJump(_) | SyntaxDetails => self.syntax_action(a),
             ToggleSqlcmd => {
                 if self.live() {
                     self.active().sqlcmd = !self.tab().sqlcmd;

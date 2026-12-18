@@ -151,4 +151,51 @@ impl Canvas<'_, '_> {
             }
         }
     }
+
+    pub(super) fn syntax_bar(&mut self, app: &App, r: Rect) {
+        let x = r.x + 2;
+        let y = r.bottom() - 1;
+        let live = &app.syntax;
+        if let Some((index, error)) = live.current() {
+            self.button(x, y, " ‹ ", ink(CYAN), SyntaxStep(false));
+            self.button(x + 3, y, " › ", ink(CYAN), SyntaxStep(true));
+            let label = format!(
+                " Syntax {}/{} · {}:{} ",
+                index + 1,
+                live.errors.len(),
+                error.line,
+                error.column
+            );
+            self.button(
+                x + 6,
+                y,
+                &clip(&label, r.width - 49),
+                ink(RED).bold(),
+                SyntaxDetails,
+            );
+            if !app.maximized {
+                let message = format!(" {} ", display_text(&error.message));
+                self.button(
+                    x + 26,
+                    r.y,
+                    &clip(&message, r.width - 30),
+                    ink(RED),
+                    SyntaxDetails,
+                );
+            }
+        } else if live.disabled {
+            self.button(x, y, " Syntax off ", ink(DIM), ToggleSyntax);
+        } else if app.tab().sqlcmd {
+            self.put(x, y, 32, " Syntax paused · SQLCMD ", ink(DIM));
+        } else if let Some(status) = live.status {
+            match status {
+                crate::syntax::Pause::Unavailable => {
+                    self.button(x, y, " Syntax unavailable ", ink(DIM), SyntaxDetails)
+                }
+                crate::syntax::Pause::TooLarge => {
+                    self.put(x, y, 32, " Syntax paused · >1 MiB ", ink(DIM))
+                }
+            }
+        }
+    }
 }

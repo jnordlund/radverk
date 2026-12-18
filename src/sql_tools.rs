@@ -4,7 +4,7 @@ use crate::{
     workspace::{Job, poll, start},
 };
 use radverk::storage::Result;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     io::Write,
     ops::Range,
@@ -22,9 +22,17 @@ pub enum Output {
 }
 
 fn analyze(sql: &str, range: Range<usize>, format: bool) -> Result<Output> {
+    invoke(sql, if format { "format" } else { "statement" }, range)
+}
+
+pub(super) fn diagnostics(sql: &str) -> Result<Vec<crate::syntax::Diagnostic>> {
+    invoke(sql, "diagnostics", 0..0)
+}
+
+fn invoke<T: DeserializeOwned>(sql: &str, operation: &str, range: Range<usize>) -> Result<T> {
     let program = radverk::helper::Helper::Sql.executable().ok_or(SETUP)?;
     let mut child = Command::new(program)
-        .arg(if format { "format" } else { "statement" })
+        .arg(operation)
         .arg(range.start.to_string())
         .arg(range.end.to_string())
         .stdin(Stdio::piped())

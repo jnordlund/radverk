@@ -3384,4 +3384,5 @@ mod layout;
 mod profiles;
 mod results;
 mod sqlcmd;
+mod syntax;
 mod transactions;

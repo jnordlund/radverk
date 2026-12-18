@@ -25,6 +25,7 @@ mod restore;
 mod rows;
 mod scripting;
 mod sql_tools;
+mod syntax;
 mod transfer;
 mod workspace;
 use radverk::grid;
@@ -72,6 +73,7 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
         let _capture = Capture;
         execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
         let mut next = Instant::now();
+        app.poll_syntax(next);
         terminal.draw(|f| ui::draw(f, &mut app))?;
         while !app.quit {
             let timeout = if app.busy() {
@@ -83,7 +85,7 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
                 Duration::from_secs(60)
             };
             let mut dirty = false;
-            if event::poll(timeout)? {
+            if event::poll(timeout.min(app.syntax.timeout(Instant::now())))? {
                 let input = event::read()?;
                 if !matches!(input,Event::Mouse(m) if m.kind==MouseEventKind::Moved) {
                     app.input(input);
@@ -97,6 +99,9 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
             }
             if app.restoring() {
                 dirty |= app.poll_restores();
+            }
+            if !app.quit {
+                dirty |= app.poll_syntax(Instant::now());
             }
             if dirty && !app.quit {
                 terminal.draw(|f| ui::draw(f, &mut app))?;

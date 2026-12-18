@@ -11,9 +11,30 @@ try
     Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
     using var input = new StreamReader(Console.OpenStandardInput(), Console.InputEncoding, false);
     string sql = input.ReadToEnd();
-    int first = Offset(sql, int.Parse(args[1])), last = Offset(sql, int.Parse(args[2]));
     var parser = new TSql160Parser(initialQuotedIdentifiers: true);
 
+    if (args[0] == "diagnostics")
+    {
+        parser.Parse(new StringReader(sql), out var errors);
+        // Convert UTF-16 offsets in one forward pass, including supplementary
+        // characters and all GO batches. Positions on the wire are one-based.
+        int offset = 0, line = 1, column = 1;
+        var diagnostics = new List<object>();
+        foreach (var error in errors.OrderBy(e => e.Offset).Take(100))
+        {
+            while (offset < error.Offset && offset < sql.Length)
+            {
+                if (sql[offset] == '\n') { line++; column = 1; }
+                else if (!char.IsLowSurrogate(sql[offset])) column++;
+                offset++;
+            }
+            diagnostics.Add(new { line, column, message = error.Message });
+        }
+        Console.Write(JsonSerializer.Serialize(diagnostics));
+        return 0;
+    }
+
+    int first = Offset(sql, int.Parse(args[1])), last = Offset(sql, int.Parse(args[2]));
     if (args[0] == "statement")
     {
         var script = Parse(parser, sql);

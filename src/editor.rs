@@ -97,6 +97,7 @@ pub struct Editor {
     pub catalog: Option<crate::workspace::Catalog>,
     undo: usize,
     redo: usize,
+    pub document_id: uuid::Uuid,
     pub revision: u64,
     pub choices: Vec<completion::Suggestion>,
     replacement: std::ops::Range<usize>,
@@ -128,6 +129,7 @@ impl Editor {
             catalog: None,
             undo: 0,
             redo: 0,
+            document_id: uuid::Uuid::new_v4(),
             revision: 0,
             choices: vec![],
             replacement: 0..0,
@@ -264,6 +266,51 @@ impl Editor {
         self.state.cursor = cursor;
         self.choices.clear();
     }
+    pub fn jump_to_syntax(&mut self, error: &crate::syntax::Diagnostic) {
+        let row = error.line.saturating_sub(1);
+        let col = error.column.saturating_sub(1);
+        if self
+            .state
+            .lines
+            .iter_row()
+            .nth(row)
+            .is_some_and(|line| col <= line.len())
+        {
+            self.set_cursor(Index2::new(row, col), false);
+        }
+    }
+
+    pub fn mark_syntax(
+        &self,
+        f: &mut Frame,
+        area: Rect,
+        error: &crate::syntax::Diagnostic,
+        color: Color,
+    ) -> Option<u16> {
+        let (left, top) = self.state.viewport_offset();
+        let row = error.line.checked_sub(1)?;
+        let y = row.checked_sub(top).filter(|&y| y < area.height as usize)? as u16 + area.y;
+        let col = error.column.checked_sub(1)?;
+        if col >= left {
+            let text: String = self
+                .state
+                .lines
+                .iter_row()
+                .nth(row)?
+                .iter()
+                .skip(left)
+                .take(col - left)
+                .collect();
+            let width = text.replace('\t', INDENT).width();
+            if width < area.width as usize {
+                let cell = &mut f.buffer_mut()[(area.x + width as u16, y)];
+                cell.set_fg(color);
+                cell.modifier.insert(ratatui::style::Modifier::UNDERLINED);
+            }
+        }
+        Some(y)
+    }
+
     pub fn click(&mut self, x: usize, y: usize, extend: bool) {
         let (left, top) = self.state.viewport_offset();
         let row = (top + y).min(self.state.lines.len().saturating_sub(1));

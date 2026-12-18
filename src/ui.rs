@@ -607,6 +607,12 @@ impl Canvas<'_, '_> {
         let area = Rect::new(r.x + 7, r.y + 1, r.width - 9, r.height - 2);
         t.editor.draw(self.f, area, edit, ink(FG), MINT);
         self.hits.push((area, Editor));
+        let t = app.tab();
+        for (i, error) in app.syntax.errors.iter().enumerate().rev() {
+            if let Some(row) = t.editor.mark_syntax(self.f, area, error, RED) {
+                self.button(area.x - 1, row, "!", ink(RED).bold(), SyntaxJump(i));
+            }
+        }
         let tools = r.x
             + if edit && self.f.area().width < 110 {
                 23
@@ -1528,6 +1534,9 @@ impl Canvas<'_, '_> {
                 ink(color).bold(),
                 Transactions,
             );
+        }
+        if app.focus == 3 {
+            self.syntax_bar(app, r);
         }
         if app.focus == 4 && !app.tab().grid.messages {
             let g = &app.tab().grid;
@@ -2785,6 +2794,12 @@ impl Canvas<'_, '_> {
                 }
                 return;
             }
+            Dialog::Syntax(text) => (
+                " ScriptDom · Local syntax ",
+                text.clone(),
+                " Enter Close ",
+                GOLD,
+            ),
             Dialog::Sqlcmd(_) => (
                 " SQLCMD ",
                 "Reading scripts… No SQL sent.".into(),
@@ -3056,7 +3071,7 @@ impl Canvas<'_, '_> {
             self.button(
                 b.x + 3,
                 y,
-                if matches!(dialog, Dialog::Summary(..)) {
+                if matches!(dialog, Dialog::Summary(..) | Dialog::Syntax(_)) {
                     " Esc Close "
                 } else {
                     " Esc  Cancel "

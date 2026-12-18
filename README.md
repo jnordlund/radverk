@@ -117,6 +117,16 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 
 **Check the active tab before running SQL.** Your login determines what you can change. On a `PROD` profile, Radverk asks you to confirm every custom query, including `SELECT`. The built-in table preview runs immediately.
 
+### Check T-SQL syntax while editing
+
+With the matching [SQL helper](tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. The helper from releases 0.1.1 and 0.1.2 predates live checks. For a source build, build the helper from the same checkout.
+
+- Look for a red **!** in the gutter and an underline at the reported column. Focus **Query** to see the error count, line and column. Click **Syntax** for the full ScriptDom message.
+- Click **!** to jump to a line's first error. Use `Alt+N` and `Alt+P` or the **›** and **‹** buttons to move through errors. Server errors remain in **Messages** with their own `F4` shortcut.
+- Choose **Disable live syntax checks** in `Ctrl+P` to turn checks off for this session. Click **Syntax off** to resume. If **Syntax unavailable** appears, editing still works. Install or update the helper and toggle checks off and on to retry.
+
+Live checks pause for SQLCMD scripts and documents over 1 MiB. Radverk displays up to 100 diagnostics for the current document.
+
 ### Run a SQLCMD script
 
 In a live query tab, click **SQLCMD** in the editor header or press `Ctrl+P` and choose **Toggle SQLCMD mode**. Look for **SQLCMD ON**. Each new or restored tab starts with the mode off.
@@ -287,7 +297,7 @@ git clone --branch "$tag" --depth 1 https://github.com/jnordlund/radverk.git rad
 cd radverk-source
 ```
 
-**[SQL formatting and statement selection](tools/sql)** use Microsoft ScriptDom locally. `F7` formats SQL. `F8` selects and executes the statement at the cursor.
+**[SQL tools](tools/sql)** use Microsoft ScriptDom locally. Current source builds also use this helper for live syntax checks. `F7` formats SQL. `F8` selects and executes the statement at the cursor.
 
 ```sh
 dotnet restore tools/sql --locked-mode
@@ -323,6 +333,8 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
+
+With a matching SQL helper installed, run `cargo test --locked --bin radverk scriptdom -- --ignored` to check diagnostics, formatting and statement selection offline.
 
 On Linux, install `dbus-run-session`, `gnome-keyring-daemon` and `secret-tool` for the isolated keyring test.
 

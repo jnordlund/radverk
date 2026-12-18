@@ -235,6 +235,11 @@ impl Commands {
     fn editor(&mut self, app: &App) {
         let t = app.tab();
 
+        if !app.syntax.errors.is_empty() {
+            self.add(Sql, "Alt+N", "Next syntax error", SyntaxStep(true));
+            self.add(Sql, "Alt+P", "Previous syntax error", SyntaxStep(false));
+            self.add(Sql, "", "Show syntax error details", SyntaxDetails);
+        }
         if !app.editing {
             self.add(Sql, "Enter", "Start editing SQL", Editor);
         }
@@ -475,6 +480,16 @@ impl Commands {
                 );
             }
         }
+        self.add(
+            Sql,
+            "",
+            if app.syntax.disabled {
+                "Enable live syntax checks"
+            } else {
+                "Disable live syntax checks"
+            },
+            ToggleSyntax,
+        );
         self.add(General, "h", "Query history", History);
         self.add(General, "?", "Keyboard shortcuts", Help);
         for (i, (key, label)) in [
