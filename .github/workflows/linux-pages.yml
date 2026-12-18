@@ -1,0 +1,61 @@
+name: Publish Linux installer
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [linux-support, main]
+    paths:
+      - .github/workflows/linux-pages.yml
+      - scripts/install-latest.sh.in
+      - scripts/linux_pages.py
+      - scripts/test-linux-pages.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'push' || contains(github.event.release.assets.*.name, 'radverk-linux.sh')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: python3 scripts/test-linux-pages.py
+      - name: Pin the latest Linux installer and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir _site
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -s add | python3 scripts/linux_pages.py > _site/install
+      - name: Verify the installer in a temporary home
+        shell: bash
+        run: |
+          export HOME="$(mktemp -d)"
+          cat _site/install | sh
+          "$HOME/.local/bin/radverk" --version
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}install
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

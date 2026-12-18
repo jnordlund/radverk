@@ -1,0 +1,35 @@
+#!/bin/sh
+# Parse the complete download before running any commands.
+{
+    set -eu
+    [ "$(uname -sm)" = "Linux x86_64" ] || { echo 'This build requires x86-64 Linux.' >&2; exit 1; }
+    case "${HOME-}" in
+        /*) ;;
+        *) echo 'Set HOME to your home directory.' >&2; exit 1 ;;
+    esac
+    tmp=$(mktemp -d)
+    trap 'rm -rf -- "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    echo 'Downloading Radverk @TAG@ ...'
+    curl -fsSL --proto '=https' --retry 2 -o "$tmp/installer" \
+        'https://github.com/jnordlund/radverk/releases/download/@TAG@/radverk-linux.sh'
+    (cd "$tmp" && printf '%s  installer\n' '@SHA256@' | sha256sum -c --status) || {
+        echo 'Installer checksum mismatch. Nothing was installed.' >&2
+        exit 1
+    }
+
+    # Only auto-update an unmodified installation. Preview 1 predates the receipt.
+    dest="$HOME/.local/bin/radverk"
+    receipt="$HOME/.local/share/radverk/installed.sha256"
+    if [ "$#" -eq 0 ] && [ -f "$dest" ] && [ ! -L "$dest" ]; then
+        current=$(sha256sum < "$dest")
+        previous='38f22a265e0ef03de28933661e2f214bd90faf5fc3b130299184af9f7ff5a83a'
+        if [ -f "$receipt" ]; then previous=$(cat "$receipt"); fi
+        if [ "${current%% *}" = "$previous" ]; then set -- --replace; fi
+    fi
+    sh "$tmp/installer" "$@"
+    mkdir -p "${receipt%/*}"
+    installed=$(sha256sum < "$dest")
+    printf '%s\n' "${installed%% *}" > "$tmp/receipt"
+    mv -fT "$tmp/receipt" "$receipt"
+}
