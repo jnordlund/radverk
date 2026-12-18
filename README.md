@@ -26,7 +26,22 @@ On x86-64 Linux with glibc 2.34 or newer, run
 curl -fsSL https://jnordlund.github.io/radverk/install | sh
 ```
 
-This runs the latest unsigned Linux installer from GitHub and installs Radverk in `~/.local/bin` without `sudo`. [Offline installation and optional .NET tools](#manual-installation-and-development) are available separately.
+This runs the latest unsigned Linux installer from GitHub and installs Radverk in `~/.local/bin` without `sudo`. [Preview 3](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.3) requires [manual setup](#manual-installation-and-development) for SQL formatting and BACPAC/DACPAC tools.
+
+<details>
+<summary>Try the extended installer from this branch</summary>
+
+After [building the Linux package](#manual-installation-and-development), run
+
+```sh
+sh target/linux/radverk-linux.sh --with-tools
+```
+
+The installer downloads a private .NET 10 runtime and [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) from Microsoft, checks both downloads and tests both tools before installation. Allow about 116 MiB of extra downloads and 260 MiB of installed tools. You need curl, tar and either unzip or Python 3. No system .NET SDK is needed to run the tools.
+
+The online installer built from this branch includes the tools by default. Use `| sh -s -- --minimal` to skip tool downloads and leave existing tools in place. The standalone script works offline without `--with-tools`.
+
+</details>
 
 ### Start the demo
 
@@ -118,6 +133,13 @@ Click **Commands** or press `Ctrl+P` to search actions for the current panel. Pr
 **Linux** — Run the [same install command](#linux-preview) to update. Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.1-linux.3` means Preview 3. Previews 1 and 2 both report `radverk 0.1.1`.
 
 If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change the end of the command to `| sh -s -- --replace`. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
+
+To also remove the private runtime and tools installed by the extended installer, run
+
+```sh
+tools="$HOME/.local/libexec/radverk"
+if [ -f "$tools/.radverk-managed" ]; then rm -rf -- "$tools"; fi
+```
 
 **macOS** — Update with Homebrew.
 
@@ -270,7 +292,7 @@ python3 scripts/test-install-archive.py
 python3 scripts/test-install.py
 ```
 
-- **Linux package** — On x86-64 Debian 12 with `binutils` and the Linux build dependencies, run `python3 scripts/package-linux.py`. The standalone installer, archive, checksum and Arch `PKGBUILD` are written to `target/linux/`.
+- **Linux package** — On x86-64 Debian 12 with `binutils`, the .NET 10 SDK and the Linux build dependencies, run `python3 scripts/package-linux.py`. The standalone installer, archive, checksum and Arch `PKGBUILD` are written to `target/linux/`. The Arch recipe installs the CLI only.
 - **Local macOS package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. Use the .NET 10 SDK for `--archive` and `--homebrew`. Both modes compile the two managed Radverk assemblies from locked dependencies. CI's default CLI check validates the executable and license files without building the tools.
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
 - **Workspace** — On macOS with Rex, run `python3 -B scripts/test-workspace.py`. The test mounts a temporary read-only WebDAV share on loopback, checks a disconnected volume, then pauses its own server with the volume still mounted. It checks local file access, unsaved edits and recovery, and verifies that no database connection was opened.
