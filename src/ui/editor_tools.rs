@@ -124,13 +124,12 @@ impl Canvas<'_, '_> {
             return;
         }
         let first = t.query.errors[0].1;
-        self.button(
-            r.x + 2,
-            y,
-            &format!(" F4 Go to error · line {first} "),
-            ink(CYAN),
-            EditorCommand(Error(first)),
-        );
+        let hint = match t.query.sources.as_ref().and_then(|s| s.location(first)) {
+            Some((0, line)) => format!(" F4 Go to error · line {line} "),
+            Some((_, line)) => format!(" F4 Open source · line {line} "),
+            None => format!(" F4 Go to error · line {first} "),
+        };
+        self.button(r.x + 2, y, &hint, ink(CYAN), EditorCommand(Error(first)));
         // Count wrapped rows between successive offsets, including the status header.
         let header = text.find('\n').unwrap() + 1;
         let mut start = 0;

@@ -118,3 +118,91 @@ fn selection_has_its_own_variables_and_uses_original_line_numbers() {
         matches!(&app.dialog, Some(Dialog::SqlcmdError(e)) if e.contains("Editor:2") && e.contains("Undefined"))
     );
 }
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py with a disposable SQL Server"]
+fn isolated_sqlcmd() {
+    let mut app = isolated_app();
+    app.select_target(1);
+    app.act(New);
+    let dir = tempfile::tempdir().unwrap();
+    let nested = dir.path().join("Seed Data");
+    fs::create_dir(&nested).unwrap();
+    let root = dir.path().join("deploy.sql");
+    let child = nested.join("nested.sql");
+    fs::write(
+        &root,
+        ":setvar value 9876\nSELECT $(value) AS First;\nGO\n:r \"Seed Data/one.sql\"",
+    )
+    .unwrap();
+    fs::write(
+        nested.join("one.sql"),
+        "SELECT 2 AS Second;\nGO\n:r nested.sql",
+    )
+    .unwrap();
+    let source = "-- first line\nTHROW 51023, 'source check', 1;";
+    fs::write(&child, source).unwrap();
+    *app.active() = app.file_tab(1, crate::files::load(root).unwrap());
+    app.act(ToggleSqlcmd);
+    for cancel in [true, false] {
+        key(&mut app, F(5));
+        settle(&mut app);
+        let page = paint(&mut app, 120, 40);
+        assert!(
+            page.contains("PROD · fixture")
+                && page.contains("Batches: 3")
+                && page.contains("SELECT 9876"),
+            "{page}"
+        );
+        if cancel {
+            key(&mut app, Esc);
+            assert!(app.tab().query.session.is_none());
+        } else {
+            fs::write(&child, "SELECT 42").unwrap();
+            click(&mut app, Confirm);
+        }
+    }
+    settle_with_timeout(&mut app, Duration::from_secs(20));
+    let messages = &app.tab().query.messages;
+    assert!(
+        messages.contains("nested.sql:2")
+            && messages.contains("Batch 3")
+            && messages.contains("51023"),
+        "{messages}"
+    );
+    assert_eq!(app.tab().query.sets.len(), 2);
+    assert!(paint(&mut app, 100, 34).contains("F4 Open source"));
+    key(&mut app, F(4));
+    assert!(app.notice.contains("File on disk may differ"));
+    assert_eq!(app.tab().name, "nested.sql");
+    assert_eq!(app.tab().target, 1);
+    assert_eq!(app.tab().editor.text(), source);
+    assert_eq!(app.tab().editor.range().start, 14);
+}
+
+#[test]
+fn long_include_lists_require_visible_sql_and_escape_discards_pending_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("one.sql");
+    fs::write(&file, "SELECT 1").unwrap();
+    let mut app = query_fixture("PROD");
+    app.active().editor = Editor::new(&format!(":r \"{}\"\n", file.display()).repeat(20));
+    app.act(ToggleSqlcmd);
+    key(&mut app, F(5));
+    key(&mut app, Esc);
+    app.tick();
+    assert!(app.dialog.is_none());
+    key(&mut app, F(5));
+    settle(&mut app);
+    let page = paint(&mut app, 80, 24);
+    assert!(page.contains("Scroll to review SQL") && !page.contains("y  Run SQL"));
+    key(&mut app, Char('y'));
+    assert!(app.tab().query.session.is_none());
+    key(&mut app, End);
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("PROD · fixture") && page.contains("SELECT 1") && page.contains("y  Run SQL")
+    );
+    key(&mut app, Esc);
+    assert!(app.tab().query.session.is_none());
+}

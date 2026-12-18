@@ -556,6 +556,8 @@ impl Canvas<'_, '_> {
         let t = app.tab();
         let (button, action) = if t.job.is_some() || t.query.run.is_some() {
             (" Cancel F6 ", Cancel)
+        } else if t.editor.has_selection() && t.sqlcmd && r.width < 65 {
+            (" Sel F5 ", Run)
         } else if t.editor.has_selection() {
             (" Run selection F5 ", Run)
         } else {

@@ -117,9 +117,43 @@ impl crate::app::App {
                 self.dialog = Some(Dialog::Tools(panel));
             }
             Error(line) => {
-                let tab = self.active();
-                if tab.query.revision == tab.editor.revision && tab.editor.go_to(line) {
+                let tab = self.tab();
+                if tab.query.revision != tab.editor.revision {
+                    self.notice = "SQL changed or error line unavailable.".into();
+                    return;
+                }
+                let mut destination = line;
+                let mut opened_source = false;
+                if let Some(sources) = &tab.query.sources
+                    && let Some((file, number)) = sources.location(line)
+                {
+                    if file != 0 {
+                        // Open the reviewed version. Normal save conflict checks
+                        // protect edits made on disk since execution.
+                        let (path, original) = &sources.includes[file - 1];
+                        let mut next = self.file_tab(
+                            tab.target,
+                            crate::files::Document {
+                                path: path.clone(),
+                                original: original.clone(),
+                            },
+                        );
+                        next.query.database = tab.query.database.clone();
+                        next.sync_catalog(&self.sources[next.target]);
+                        self.tabs.push(next);
+                        self.current = self.tabs.len() - 1;
+                        self.tab_cursor = self.current;
+                        opened_source = true;
+                        destination = number;
+                    } else if tab.query.mode == radverk::db::execution::Mode::Run {
+                        destination = number;
+                    }
+                }
+                if self.active().editor.go_to(destination) {
                     self.act(Action::Editor);
+                    if opened_source {
+                        self.notice = "Source at execution time · File on disk may differ".into();
+                    }
                 } else {
                     self.notice = "SQL changed or error line unavailable.".into();
                 }

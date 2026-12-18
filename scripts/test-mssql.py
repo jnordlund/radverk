@@ -46,7 +46,7 @@ def binary(interactive):
     expected = ({"tests::interactive_sql: test", "tests::isolated_cell_workflow: test",
                  "tests::isolated_cell_reload: test", "tests::isolated_paging: test",
                  "tests::isolated_relations: test", "tests::isolated_rows: test",
-                 "tests::isolated_csv: test", "tests::isolated_diagnostics: test", "tests::large_catalog: test"} if interactive else
+                 "tests::sqlcmd::isolated_sqlcmd: test", "tests::isolated_csv: test", "tests::isolated_diagnostics: test", "tests::large_catalog: test"} if interactive else
                 {"bounded_stream: test", "microsoft::bounded_stream: test"})
     if not expected.issubset(checks):
         raise RuntimeError("SQL Server test binary missing")
@@ -425,7 +425,7 @@ def main():
                     "--test-threads=1", env=env, timeout=180)
                 run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact",
                     "tests::isolated_cell_workflow", "tests::isolated_cell_reload", "tests::isolated_paging",
-                    "tests::isolated_relations",
+                    "tests::isolated_relations", "tests::sqlcmd::isolated_sqlcmd",
                     "tests::isolated_rows", "tests::isolated_csv", "tests::isolated_diagnostics",
                     env=env, timeout=90)
                 verify_changes(sqlcmd, rex=False)

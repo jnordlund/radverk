@@ -69,15 +69,27 @@ impl Review {
             sources.includes.len() + 1,
             script.batches
         );
-        for id in 0..=sources.includes.len() {
-            text.push_str(if id == 0 { "Source   " } else { "Include  " });
-            text.extend(
-                sources
-                    .label(id)
-                    .chars()
-                    .map(|c| if c.is_control() { '�' } else { c }),
-            );
+        let dir = path
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .unwrap_or(&base);
+        let mut show = |kind: &str, label: &str| {
+            text.push_str(kind);
+            text.push_str(&label.replace(char::is_control, "�"));
             text.push('\n');
+        };
+        show("Source   ", &sources.label(0));
+        if !sources.includes.is_empty() {
+            show("Base     ", &dir.to_string_lossy());
+            for (included, _) in &sources.includes {
+                show(
+                    "Include  ",
+                    &included
+                        .strip_prefix(dir)
+                        .unwrap_or(included)
+                        .to_string_lossy(),
+                );
+            }
         }
         text.push_str("── Expanded SQL ──");
         let sql_start = Document::plain(&text, REVIEW_WIDTH, Format::Sql).lines;
@@ -270,7 +282,9 @@ impl App {
             self.notice = "Transaction state changed. Review again.".into();
             return;
         }
-        if self.snapshot(approval.mode, approval.limit, approval.control) != approval {
+        if self.tab().query.lost
+            || self.snapshot(approval.mode, approval.limit, approval.control) != approval
+        {
             self.notice = "Target or SQL changed. Run again to review.".into();
             return;
         }
@@ -534,17 +548,26 @@ impl Tab {
                 self.query.lost = r.login_failed;
                 self.query.transaction = r.transaction;
                 self.query.database = Some(r.database);
-                self.query.errors = r
-                    .errors
-                    .into_iter()
-                    .map(|(byte, line)| {
-                        (
-                            self.query.messages.len() + byte,
-                            line - self.query.source_offset,
-                        )
-                    })
-                    .collect();
-                self.query.messages.push_str(&r.messages);
+                // Driver error offsets refer to the original message buffer. Add
+                // source labels as we copy it, keeping each clickable offset aligned.
+                let mut start = 0;
+                self.query.errors.clear();
+                for (byte, line) in r.errors {
+                    self.query.messages.push_str(&r.messages[start..byte]);
+                    start = byte;
+                    self.query
+                        .errors
+                        .push((self.query.messages.len(), line - self.query.source_offset));
+                    if let Some(sources) = &self.query.sources
+                        && let Some((file, number)) = sources.location(line)
+                    {
+                        let label = sources.label(file).replace(char::is_control, "�");
+                        self.query
+                            .messages
+                            .push_str(&format!("{label}:{number} · Expanded SQL · "));
+                    }
+                }
+                self.query.messages.push_str(&r.messages[start..]);
                 if !complete && !self.query.sets.is_empty() {
                     self.receiving_grid().partial = true;
                 }

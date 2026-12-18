@@ -115,7 +115,7 @@ impl Processor {
                 if name.is_empty() || name.contains(['"', '$', '(', ')']) {
                     return Err("Invalid :setvar name".into());
                 }
-                let key = name.to_ascii_lowercase();
+                let key = name.to_lowercase();
                 if value.is_empty() {
                     self.vars.remove(&key);
                 } else {
@@ -131,6 +131,21 @@ impl Processor {
                 return self.include(&dir.join(file));
             }
             return Err(format!("Unsupported SQLCMD directive {command}"));
+        }
+        // These SQLCMD commands also have forms without the colon. Never let
+        // an unsupported batch repeat or exit reach the server as ordinary SQL.
+        if self.lexer.outside_token() {
+            let (command, args) = words(code.split_once("--").map_or(code, |(sql, _)| sql));
+            if (command.eq_ignore_ascii_case("GO") && !args.is_empty())
+                || ["QUIT", "EXIT", "RESET", "ED"]
+                    .iter()
+                    .any(|s| command.eq_ignore_ascii_case(s))
+                || command
+                    .get(..5)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("EXIT("))
+            {
+                return Err(format!("Unsupported SQLCMD directive {command}"));
+            }
         }
         self.lexer.separator(&text);
         if self.sources.lines.len() >= MAX_LINES {
@@ -148,7 +163,7 @@ impl Processor {
             let (name, tail) = rest.split_once(')').ok_or("Unclosed SQLCMD variable")?;
             let value = self
                 .vars
-                .get(&name.to_ascii_lowercase())
+                .get(&name.to_lowercase())
                 .ok_or_else(|| format!("Undefined variable $({name})"))?;
             self.expanded += prefix.len() + value.len();
             if self.expanded > MAX_BYTES {
@@ -252,6 +267,28 @@ mod tests {
     }
 
     #[test]
+    fn limits_apply_to_the_entire_tree_and_expansion() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("empty.sql"), "").unwrap();
+        let too_many = ":r empty.sql\n".repeat(MAX_FILES + 1);
+        assert!(
+            expand(&too_many, None, dir.path(), 1)
+                .unwrap_err()
+                .contains("limit")
+        );
+        let growth = format!(
+            ":setvar v {}\nSELECT {}",
+            "x".repeat(8192),
+            "$(v)".repeat(1024)
+        );
+        assert!(
+            expand(&growth, None, dir.path(), 1)
+                .unwrap_err()
+                .contains("expansion")
+        );
+    }
+
+    #[test]
     fn rejects_cycles_unreadable_files_commands_and_unresolved_values() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("a.sql"), ":r b.sql").unwrap();
@@ -262,6 +299,8 @@ mod tests {
             (":r bad.sql", "UTF-8"),
             (":r missing", "missing"),
             (":connect elsewhere", "Unsupported"),
+            ("GO 2 -- repeat", "Unsupported"),
+            ("EXIT(SELECT 1)", "Unsupported"),
             ("!! echo", "Unsupported"),
             (":!! echo", "Unsupported"),
             (":setvar foo 1\n:setvar foo\nSELECT $(foo)", "Undefined"),
