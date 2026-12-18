@@ -205,7 +205,16 @@ python3 scripts/test-install.py
 
 - **Local package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. Use the .NET 10 SDK for `--archive` and `--homebrew`. Both modes compile the two managed Radverk assemblies from locked dependencies. CI's default CLI check validates the executable and license files without building the tools.
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
-- **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL, Docker Desktop's local `desktop-linux` context and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. It creates a disposable server on loopback, runs synthetic tests and removes the container. Only if you accept Microsoft's SQL Server Developer license terms, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py`.
+- **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL, Docker Desktop's local `desktop-linux` context and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. It creates a disposable server on loopback, runs synthetic tests and removes the container.
+
+For repeatable SQL regression tests, run the driver and app tests first, then the Rex suite. The second command also needs Rex and Swift. Both suites create their own temporary SQL Server and use synthetic data. Rex uses a separate test clipboard. Run these commands only if you accept Microsoft's SQL Server Developer license terms.
+
+```sh
+ACCEPT_EULA=Y python3 scripts/test-mssql.py &&
+  ACCEPT_EULA=Y python3 scripts/test-rex.py
+```
+
+Wait for both commands to finish before starting another SQL suite. Each suite verifies committed rows and the contents of the alternate database from a separate connection before removing its container. If a run times out, keep the `TIMING` lines and the failing step. Rex times include terminal input and screen updates.
 
 If macOS asks for Keychain access again after a rebuild, use [the local signing script](scripts/build-local.sh) with an Apple Development identity. Run `./scripts/build-local.sh` and use `./target/local/radverk` consistently for profile commands and interactive sessions.
 

@@ -228,6 +228,28 @@ GO
     return command
 
 
+def verify_changes(sqlcmd, *, rex):
+    # Check committed state from a new connection, independent of the grid.
+    # Rex sets Probe to 42. The app paging test replaces the earlier cell edit with 904.
+    remaining = "EXISTS (SELECT 1 FROM dbo.RowItems)" if rex else """
+        (SELECT COUNT(*) FROM dbo.RowItems) <> 1 OR NOT EXISTS
+        (SELECT 1 FROM dbo.RowItems WHERE label=N'First' AND qty=7 AND note IS NULL)"""
+    sql = f"""SET NOCOUNT ON;
+USE radverk_test;
+IF (SELECT COUNT(*) FROM dbo.Probe) <> 1
+   OR NOT EXISTS (SELECT 1 FROM dbo.Probe WHERE id=1 AND value={42 if rex else 904})
+    THROW 51001, 'Wrong committed cell', 1;
+IF (SELECT COUNT(*) FROM radverk_alt.dbo.Probe) <> 1
+   OR NOT EXISTS (SELECT 1 FROM radverk_alt.dbo.Probe WHERE id=1 AND other=91)
+    THROW 51002, 'Alternate database changed', 1;
+IF {remaining}
+    THROW 51003, 'Wrong committed rows', 1;
+GO
+"""
+    run(*sqlcmd, input=sql.encode(), timeout=15)
+    print("PASS  Committed rows and alternate database checked in a separate session", flush=True)
+
+
 def populate_catalog(sqlcmd):
     # This fixture is only ever created inside setup()'s disposable container.
     sql = ["USE radverk_test;", "GO", "SET NOCOUNT ON;"]
@@ -359,6 +381,8 @@ def main():
                         raise RuntimeError("Missing isolated clipboard helper")
                 run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", "tests::interactive_sql",
                     env=env, timeout=600)
+                if "RADVERK_REX_BOARD" in env:
+                    verify_changes(sqlcmd, rex=True)
             else:
                 run("/usr/bin/time", "-l", exe, "--ignored", "--nocapture",
                     "--test-threads=1", env=env, timeout=180)
@@ -367,6 +391,7 @@ def main():
                     "tests::isolated_relations",
                     "tests::isolated_rows", "tests::isolated_csv", "tests::isolated_diagnostics",
                     env=env, timeout=90)
+                verify_changes(sqlcmd, rex=False)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Drive one explicitly targeted Rex terminal with synthetic input."""
 from contextlib import contextmanager
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -10,8 +11,15 @@ REX = shutil.which("rex") or "/Applications/Rex.app/Contents/Helpers/Rex Server.
 F5 = "\x1b[15~"
 
 
+def rex_env():
+    # A run launched inside Rex must reach its own new session by block ID.
+    env = os.environ.copy()
+    env.pop("REX_BLOCK", None)
+    return env
+
+
 def rex(*args):
-    return subprocess.check_output([REX, *args], text=True, timeout=15)
+    return subprocess.check_output([REX, *args], env=rex_env(), text=True, timeout=15)
 
 
 def _close_session(session_id, label, block):
@@ -45,7 +53,7 @@ def rex_session(label, *args, wait_for_cleanup=False):
     session = json.loads(rex("new", label, "--json", *args))
     block = session["initial_windows"][0]["block_ids"][0]
     try:
-        with subprocess.Popen([REX, "wait", block]) as child:
+        with subprocess.Popen([REX, "wait", block], env=rex_env()) as child:
             try:
                 yield block, child
             finally:

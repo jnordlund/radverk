@@ -1133,13 +1133,29 @@ FROM (VALUES
         assert_eq!(sets, vec![vec!["42"]]);
         assert_eq!(r.outcome, Outcome::Failed, "{r:?}");
         assert!(r.messages.contains("Batch 2 · line 7 · SQL 51011"), "{r:?}");
+        let start = std::time::Instant::now();
         let (sets, r) = collect(
-            db.submit("USE tempdb; SELECT id FROM #t".into(), 1, SECONDS)
-                .unwrap(),
+            db.submit(
+                "USE tempdb; SELECT id FROM #t; SELECT @@SPID".into(),
+                1,
+                SECONDS,
+            )
+            .unwrap(),
         )
         .await;
+        eprintln!("TIMING  Driver switch to tempdb {:?}", start.elapsed());
+        assert_eq!(r.outcome, Outcome::Complete);
         assert_eq!(r.database, "tempdb");
-        assert_eq!(sets, vec![vec!["42"]]);
+        assert_eq!(sets[0], ["42"]);
+
+        // The original session stays alive with its own database and temporary table.
+        let other = session();
+        let sql = "SELECT @@SPID; SELECT IIF(OBJECT_ID('tempdb..#t') IS NULL, 1, 0)";
+        let (independent, report) = collect(other.submit(sql.into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(report.outcome, Outcome::Complete);
+        assert_eq!(report.database, "radverk_test");
+        assert_ne!(independent[0], sets[1]);
+        assert_eq!(independent[1], ["1"]);
     }
 
     #[tokio::test]

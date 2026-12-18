@@ -1112,11 +1112,17 @@ fn isolated_csv() {
 #[ignore = "requires scripts/test-mssql.py"]
 fn isolated_rows() {
     let mut app = isolated_app();
+    let wait = |app: &mut App, action: &str| {
+        eprint!("TIMING  App {action} ");
+        let start = Instant::now();
+        settle(app);
+        eprintln!("{:?}", start.elapsed());
+    };
     app.act(Target(1));
-    settle(&mut app);
+    wait(&mut app, "target");
     let (i, _) = app.sources[1].locate("rowitems").unwrap();
     app.act(Preview(i));
-    settle(&mut app);
+    wait(&mut app, "preview");
     assert!(app.tab().grid.rows.is_empty());
     let sql = app.tab().editor.text();
     key(&mut app, Delete);
@@ -1159,7 +1165,7 @@ fn isolated_rows() {
         click(&mut app, Confirm);
         app.act(Quit);
         assert!(!app.quit && app.tab().cell.pending.is_some());
-        settle(&mut app);
+        wait(&mut app, "insert");
         assert!(app.notice.contains("Inserted one row"), "{}", app.notice);
     }
     assert_eq!(app.tab().grid.rows.len(), 2);
@@ -1167,7 +1173,7 @@ fn isolated_rows() {
     app.act(Sort(0));
     app.active().grid.select(0, 1, false);
     key(&mut app, Delete);
-    settle(&mut app);
+    wait(&mut app, "delete review");
     let review = paint(&mut app, 80, 24);
     assert!(
         review.contains("DELETE FROM") && review.contains("Second") && !review.contains("First")
@@ -1183,23 +1189,23 @@ fn isolated_rows() {
     key(&mut app, Char('f'));
     app.input(Event::Paste("Second".into()));
     key(&mut app, Enter);
-    settle(&mut app);
+    wait(&mut app, "filter");
     assert_eq!(app.tab().grid.rows.len(), 1);
     paint(&mut app, 80, 24);
     click(&mut app, DeleteRow);
-    settle(&mut app);
+    wait(&mut app, "filtered delete review");
     paint(&mut app, 79, 24);
     key(&mut app, Char('y'));
     assert!(paint(&mut app, 80, 24).contains("Confirm row deletion"));
     let approval = find(&app, Confirm);
     assert!(approval.right() <= 80 - 12);
     key(&mut app, Char('y'));
-    settle(&mut app);
+    wait(&mut app, "delete");
     assert!(app.tab().grid.rows.is_empty());
     assert!(app.notice.contains("Deleted one row"));
     key(&mut app, Char('f'));
     ctrl(&mut app, 'r');
-    settle(&mut app);
+    wait(&mut app, "reload");
     assert_eq!(app.tab().grid.rows.len(), 1);
     assert_eq!(app.tab().grid.rows[0][1].raw(), "First");
     assert_eq!(app.tab().editor.text(), sql);

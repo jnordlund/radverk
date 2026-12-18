@@ -1,4 +1,5 @@
 """Drive Radverk through Rex against the disposable SQL Server fixture."""
+from contextlib import contextmanager
 import csv
 import json
 import os
@@ -18,6 +19,15 @@ from rex_terminal import F5, REX, Terminal, rex, rex_session
 ROOT = Path(__file__).resolve().parents[1]
 RIGHT = "\x1b[C"
 UP = "\x1b[A"
+
+
+@contextmanager
+def timed(action):
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        print(f"TIMING  Rex {action} {(time.monotonic() - start) * 1000:.0f} ms", flush=True)
 
 
 class FixtureTerminal(Terminal):
@@ -131,8 +141,9 @@ def check_updates(t):
     t.expect("1 hidden", "e  Edit cell")
     t.review("0", "42")
     t.expect("[id]", "[value]=@P2")
-    t.click("y  Update")
-    t.expect("Updated and reloaded one row.", "1 hidden", "42")
+    with timed("update"):
+        t.click("y  Update")
+        t.expect("Updated and reloaded one row.", "1 hidden", "42")
     t.send("vr\r")
     t.expect("│ value", absent=("1 hidden", "Result columns"))
     t.probe(42)
@@ -261,8 +272,9 @@ def check_tree(t):
     t.expect("radverk_alt", "× radverk_hidden")
     t.click("radverk_hidden")
     t.expect("No access", "radverk_alt")
-    t.send("/radverk_alt\r\r")
-    t.expect("▸ dbo.Probe", "PROD / radverk_test", absent=("Find database", "Databases", "Connecting…"))
+    with timed("switch to radverk_alt"):
+        t.send("/radverk_alt\r\r")
+        t.expect("▸ dbo.Probe", "PROD / radverk_test", absent=("Find database", "Databases", "Connecting…"))
     t.send("/probe\ri")
     t.expect("radverk_alt · Table dbo.Probe", "UNIQUE constraint", "PRIMARY KEY", "[other] ASC")
     t.send("\rv")
@@ -307,8 +319,9 @@ def check_editor(t, directory, read_board):
     t.expect("Run selection F5", absent=("INSERT",))
     t.send("2d")
     t.expect("Databases", "radverk_test", "× radverk_hidden")
-    t.send("/radverk_test\r\r")
-    t.expect("dbo.", "PROD / radverk_alt", absent=("Databases",))
+    with timed("switch to radverk_test"):
+        t.send("/radverk_test\r\r")
+        t.expect("dbo.", "PROD / radverk_alt", absent=("Databases",))
     t.send("n")
     t.expect("PROD / radverk_test", "INSERT")
     t.paste(copied)
@@ -724,8 +737,9 @@ def check_rows(t):
     t.click("Enter  Review")
     t.expect("Confirm row insertion", "INSERT INTO [dbo].[RowItems]", "[note] = NULL",
              "[qty] = DEFAULT", "y  Insert")
-    t.click("y  Insert")
-    t.expect("Inserted one row", "Table preview · 1", "Malmö's")
+    with timed("insert"):
+        t.click("y  Insert")
+        t.expect("Inserted one row", "Table preview · 1", "Malmö's")
     t.resize(80, 24)
     t.expect("Del Delete", "Table preview · 1")
     t.click("Del Delete")
@@ -737,8 +751,9 @@ def check_rows(t):
     t.expect("Table preview · 1", absent=("Confirm row deletion",))
     t.send("\x1b[3~")
     t.expect("Confirm row deletion", "DELETE FROM", "rowversion", "y  Delete")
-    t.send("y")
-    t.expect("Deleted one row", "Table preview · 0", "No rows", absent=("Malmö's",))
+    with timed("delete"):
+        t.send("y")
+        t.expect("Deleted one row", "Table preview · 0", "No rows", absent=("Malmö's",))
     t.resize(120, 34)
     print("PASS  Insert, defaults, NULL, delete, cancellation and explicit PROD approvals", flush=True)
 
@@ -1093,7 +1108,8 @@ def main():
 def run_fixture(directory, helper, token, read_board):
     label = "radverk-test-" + secrets.token_hex(4)
     print(f"Starting {label} with a disposable SQL Server", flush=True)
-    with rex_session(label, "--cwd", ROOT, "--env", "ACCEPT_EULA=Y",
+    with rex_session(label, "--cwd", ROOT, "--shell=none", "--env", "PATH",
+                     "--env", "ACCEPT_EULA=Y",
                      "--env", f"RADVERK_CONFIG_DIR={directory / 'config'}",
                      "--env", f"RADVERK_REX_BOARD={token}",
                      "--env", f"RADVERK_REX_PBCOPY={helper}",
@@ -1144,7 +1160,7 @@ def run_fixture(directory, helper, token, read_board):
                             t.send("y")
         if child.wait(timeout=30):
             raise RuntimeError("Rex fixture or SQL Server cleanup failed")
-    print("PASS  Rex fixture exited cleanly", flush=True)
+    print("PASS  Rex committed rows, alternate database and fixture cleanup", flush=True)
 
 
 if __name__ == "__main__":
