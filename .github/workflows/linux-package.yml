@@ -1,0 +1,106 @@
+name: Package Linux
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-linux.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional version tag for a test build (no release is created)
+        type: string
+        required: false
+  pull_request:
+    paths:
+      - .github/workflows/linux-package.yml
+      - scripts/package-linux.py
+      - scripts/draft_linux.py
+      - scripts/test-linux-*.py
+      - scripts/install-linux.sh.in
+      - scripts/PKGBUILD.in
+      - scripts/homebrew.py
+      - scripts/install_archive.py
+      - scripts/notices.py
+      - tools/sql/**
+      - tools/bacpac/**
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Rust 1.100.1, Debian 12 slim, amd64. Keep the glibc 2.34 check in package-linux.py.
+    container: rust@sha256:83fbd0fb2f4e891b0a773115237212785203263a5f5bb7dc8e1c7dfbc85029a1
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential binutils git pkg-config libssl-dev python3 libicu72 unzip curl
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install the pinned .NET SDK
+        run: |
+          curl -fsSL --proto '=https' --retry 3 -o /tmp/sdk.tar.gz \
+            https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz
+          echo '04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5  /tmp/sdk.tar.gz' | sha512sum -c -
+          mkdir -p /opt/dotnet
+          tar --no-same-owner -xzf /tmp/sdk.tar.gz -C /opt/dotnet
+          echo /opt/dotnet >> "$GITHUB_PATH"
+      - name: Test installer and release handling
+        run: |
+          python3 scripts/test-notices.py
+          python3 scripts/test-install-archive.py
+          python3 scripts/test-linux-installer.py
+          python3 scripts/test-linux-pages.py
+          python3 scripts/test-linux-draft.py
+      - name: Build and verify the offline and full installations
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          rustc --version
+          dotnet --version
+          pkg-config --modversion openssl
+          args=()
+          if [[ -n "$TAG" ]]; then args+=("--tag=$TAG"); fi
+          python3 scripts/package-linux.py --test-tools "${args[@]}"
+          cd target/linux
+          sha256sum --check --strict *.sha256
+          bash -n PKGBUILD
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: radverk-linux-x86_64
+          path: target/linux/
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/draft_linux.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: radverk-linux-x86_64
+          path: dist
+      - name: Attach verified files to the matching draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/draft_linux.py dist

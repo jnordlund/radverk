@@ -1,11 +1,16 @@
 """Exercise the standalone installer without compiling Radverk or touching the user's home."""
+from hashlib import sha256
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
+import tarfile
 import tempfile
 import unittest
+import zipfile
 
+from homebrew import HELPERS
 from install_archive import DOCUMENTS, package_binary
 
 builder = runpy.run_path(str(Path(__file__).with_name("package-linux.py")))
@@ -29,11 +34,12 @@ class InstallerTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.home = self.root / "test home"
         self.dest = self.home / ".local/bin/radverk"
+        self.tools = self.home / ".local/libexec/radverk"
         self.binary = self.root / "radverk"
         version = builder["release_version"]("1.2.3", "v1.2.3-linux.3")
         self.binary.write_text(f"#!/bin/sh\necho 'radverk {version}'\n")
         self.binary.chmod(0o755)
-        docs = [self.root / name for name in DOCUMENTS]
+        docs = [self.root / name for name in (*DOCUMENTS, *HELPERS)]
         for doc in docs:
             doc.write_text("test")
         package = package_binary(self.root, self.binary, version, builder["TARGET"], docs, {})
@@ -41,7 +47,7 @@ class InstallerTests(unittest.TestCase):
         (self.root / package.name).unlink()
 
     def install(self, *args, success=True, on_path=False, pipe=False):
-        path = "/usr/bin:/bin"
+        path = f"{self.root}/bin:/usr/bin:/bin"
         if on_path:
             path = str(self.dest.parent) + ":" + path
         command = ["sh", "-s", "--", *args] if pipe else ["sh", self.installer, *args]
@@ -50,7 +56,91 @@ class InstallerTests(unittest.TestCase):
                                 cwd=self.root, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode == 0, success, result.stderr)
         self.assertEqual(list(self.dest.parent.glob(".radverk.*")), [])
+        self.assertEqual(list(self.tools.parent.glob(".radverk.*")), [])
         return result.stdout
+
+    def fake_downloads(self):
+        # Test the real extraction, launchers and checksums with small local fixtures.
+        commands = self.root / "bin"
+        commands.mkdir()
+        curl = commands / "curl"
+        curl.write_text("""#!/bin/sh
+set -eu
+while [ "$1" != -o ]; do shift; done
+cp "${2##*/}" "$2"
+""")
+        curl.chmod(0o755)
+        dotnet = self.root / "dotnet"
+        dotnet.write_text("""#!/bin/sh
+set -eu
+test "$1" = exec && test -f "$3" && test -f "$5" && test -f "$6" || exit 1
+case "${6##*/} $7" in
+    'radverk-sql.dll format') echo 'SELECT 1 AS x;' ;;
+    'radverk-bacpac.dll --self-test') test ! -f fail-test; echo 'DacFx ready' ;;
+    *) exit 1 ;;
+esac
+""")
+        dotnet.chmod(0o755)
+        runtime = self.root / "runtime.tar.gz"
+        with tarfile.open(runtime, "w:gz") as archive:
+            archive.add(dotnet, arcname="dotnet")
+        package = self.root / "sqlpackage.nupkg"
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.writestr("license.txt", "license")
+            for name in ("deps", "runtimeconfig"):
+                archive.writestr(f"tools/net10.0/any/sqlpackage.{name}.json", "{}")
+        hashes = iter(sha256(path.read_bytes()).hexdigest() for path in (runtime, package))
+        script, count = re.subn(r"(?m)^        '[a-f0-9]{64}'$", lambda _: f"        '{next(hashes)}'",
+                                self.installer.read_text())
+        self.assertEqual(count, 2)
+        self.installer.write_text(script)
+
+    def test_tools_and_failed_updates(self):
+        self.fake_downloads()
+        self.install()
+        self.assertFalse(self.tools.exists())
+        self.install("--with-tools", pipe=True)
+        for name in HELPERS:
+            self.assertEqual((self.tools / "sqlpackage" / name).read_text(), "test")
+        self.assertTrue((self.tools / "SQLPACKAGE-LICENSE.txt").is_file())
+        self.dest.write_text("old")
+        previous = self.tools / "old"
+        previous.touch()
+        failure = self.root / "fail-test"
+        failure.touch()
+        self.install("--with-tools", "--replace", success=False)
+        failure.unlink()
+        self.assertTrue(previous.exists())
+        self.assertEqual(self.dest.read_text(), "old")
+        self.install("--with-tools", "--replace")
+        self.assertFalse(previous.exists())
+        self.assertEqual(self.dest.read_bytes(), self.binary.read_bytes())
+        for file in ("sqlpackage.nupkg", "runtime.tar.gz"):
+            (self.root / file).write_bytes(b"corrupt")
+            self.install("--with-tools", "--replace", success=False)
+            self.assertTrue((self.tools / "radverk-sql").is_file())
+
+    def test_binary_install_failure_restores_old_tools(self):
+        self.fake_downloads()
+        self.install("--with-tools")
+        previous = self.tools / "old"
+        previous.touch()
+        move = self.root / "bin/mv"
+        move.write_text("""#!/bin/sh
+if [ "$1" = -fT ]; then exit 1; fi
+exec /bin/mv "$@"
+""")
+        move.chmod(0o755)
+        self.install("--with-tools", "--replace", success=False)
+        self.assertTrue(previous.exists())
+
+    def test_preserve_unmanaged_tools(self):
+        self.tools.mkdir(parents=True)
+        custom = self.tools / "radverk-sql"
+        custom.write_text("custom")
+        self.install("--with-tools", "--replace", success=False)
+        self.assertEqual(custom.read_text(), "custom")
+        self.assertFalse(self.dest.exists())
 
     def test_install_and_repeat(self):
         self.assertIn("~/.local/bin/radverk", self.install())

@@ -7,11 +7,73 @@ fail() {
     exit 1
 }
 
+download() {
+    curl -fsSL --proto '=https' --retry 2 -o "$tmp/$1" "$2" ||
+        fail "Could not download $1. Retry or use the minimal installation."
+    (cd "$tmp" && printf '%s  %s\n' "$3" "$1" | sha256sum --check --status) ||
+        fail "Checksum mismatch for $1. Installation cancelled."
+}
+
+prepare_tools() {
+    command -v tar >/dev/null && command -v curl >/dev/null ||
+        fail 'SQL tools need tar and curl. For Radverk alone use the minimal installation.'
+    command -v unzip >/dev/null || command -v python3 >/dev/null ||
+        fail 'Install unzip or Python 3 for SQL tools, or use the minimal installation.'
+    echo 'Downloading .NET 10 and SqlPackage for SQL formatting and BACPAC support ...'
+    download runtime.tar.gz \
+        'https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz' \
+        '44eba45968ab7c657bb4eed34de8833c0e682703ab86d0748bb837f0e349f123'
+    download sqlpackage.nupkg \
+        'https://api.nuget.org/v3-flatcontainer/microsoft.sqlpackage/170.6.60/microsoft.sqlpackage.170.6.60.nupkg' \
+        '692542e4bb06776a714e76e048792757348a304f037be7ba55788dbf9f47e5d4'
+
+    mkdir -p "$new/runtime"
+    tar --no-same-owner -xzf "$tmp/runtime.tar.gz" -C "$new/runtime"
+    if command -v unzip >/dev/null; then
+        unzip -q "$tmp/sqlpackage.nupkg" 'tools/net10.0/any/*' license.txt -d "$tmp/deps"
+    else
+        python3 -I -m zipfile -e "$tmp/sqlpackage.nupkg" "$tmp/deps"
+    fi
+    mv "$tmp/deps/tools/net10.0/any" "$new/sqlpackage"
+    mv "$tmp/deps/license.txt" "$new/SQLPACKAGE-LICENSE.txt"
+    tar -xf "$tmp/archive.tar" -C "$new/sqlpackage" radverk-sql.dll radverk-bacpac.dll
+    cat > "$new/radverk-sql" <<'LAUNCHER'
+#!/bin/sh
+root=${0%/*}
+exec "$root/runtime/dotnet" exec --depsfile "$root/sqlpackage/sqlpackage.deps.json" \
+    --runtimeconfig "$root/sqlpackage/sqlpackage.runtimeconfig.json" \
+    "$root/sqlpackage/${0##*/}.dll" "$@"
+LAUNCHER
+    chmod 755 "$new/radverk-sql"
+    cp "$new/radverk-sql" "$new/radverk-bacpac"
+    formatted=$(printf 'select  1 as x;' | "$new/radverk-sql" format 0 0) &&
+        printf '%s\n' "$formatted" | grep -qF 'SELECT 1 AS x;' ||
+        fail 'SQL formatter failed. Check the .NET runtime dependencies or use the minimal installation.'
+    ready=$("$new/radverk-bacpac" --self-test) && [ "$ready" = 'DacFx ready' ] ||
+        fail 'BACPAC self-test failed. The installed version is unchanged.'
+    touch "$new/.radverk-managed"
+}
+
+cleanup() {
+    rm -rf -- "$tmp"
+    if [ -n "$stage" ]; then
+        if [ "$swapping" = 1 ]; then
+            if [ ! -e "$new" ]; then
+                mv -T "$tools" "$new"
+            fi
+            if [ -d "$stage/previous" ]; then mv -T "$stage/previous" "$tools"; fi
+        fi
+        rm -rf -- "$stage"
+    fi
+}
+
 # Parse the entire block before touching HOME, even when piped into sh.
 {
+    with_tools=${RADVERK_INSTALL_TOOLS:-0}
+    if [ "${1-}" = --with-tools ]; then with_tools=1; shift; fi
     case "$#:${1-}" in
         0:|1:--replace) ;;
-        *) fail 'Usage: sh radverk-linux.sh [--replace]' ;;
+        *) fail 'Usage: sh radverk-linux.sh [--with-tools] [--replace]' ;;
     esac
     [ "$(uname -sm)" = "Linux x86_64" ] || fail 'This build requires x86-64 Linux.'
     case "${HOME-}" in
@@ -23,7 +85,9 @@ fail() {
     dest="$bin/radverk"
     mkdir -p "$bin"
     tmp=$(mktemp -d "$bin/.radverk.XXXXXXXX")
-    trap 'rm -rf -- "$tmp"' EXIT
+    stage=
+    swapping=0
+    trap cleanup EXIT
     trap 'exit 1' HUP INT TERM
 
     base64 -d > "$tmp/archive.tar.gz" <<'RADVERK_ARCHIVE'
@@ -42,14 +106,33 @@ RADVERK_ARCHIVE
 
     if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest" ]; }; then
         fail "Cannot replace $dest. Check the existing path."
-    elif [ "${1-}" = --replace ]; then
-        mv -fT "$tmp/radverk" "$dest"
-    elif [ -f "$dest" ]; then
+    elif [ "${1-}" != --replace ] && [ -f "$dest" ]; then
         [ -x "$dest" ] && [ "$(sha256sum < "$dest")" = "$(sha256sum < "$tmp/radverk")" ] ||
             fail "Found an existing $dest. Run with --replace to update it."
-    else
+    fi
+
+    if [ "$with_tools" = 1 ]; then
+        tools="$HOME/.local/libexec/radverk"
+        if [ -L "$tools" ] || { [ -e "$tools" ] && [ ! -f "$tools/.radverk-managed" ]; }; then
+            fail "Cannot replace unmanaged tools in $tools."
+        fi
+        mkdir -p "${tools%/*}"
+        stage=$(mktemp -d "${tools%/*}/.radverk.XXXXXXXX")
+        new="$stage/new"
+        mkdir "$new"
+        prepare_tools
+        # Stage on the destination filesystem. Restore the old pair on a failed commit.
+        swapping=1
+        if [ -d "$tools" ]; then mv -T "$tools" "$stage/previous"; fi
+        mv -T "$new" "$tools"
+    fi
+
+    if [ "${1-}" = --replace ]; then
+        mv -fT "$tmp/radverk" "$dest"
+    elif [ ! -f "$dest" ]; then
         ln -T "$tmp/radverk" "$dest"
     fi
+    swapping=0
 
     printf 'Installed %s in %s\n' "$version" "$bin"
     if [ "$(command -v radverk || true)" = "$dest" ]; then

@@ -2712,12 +2712,14 @@ fn database_review_is_modal_and_never_retargets_a_query() {
         key(&mut app, Char('i'));
         app.input(Event::Paste("bad\nname".into()));
         assert!(paint(&mut app, w, h).contains("Paste a single line"));
-        app.input(Event::Paste("~/demo file.BACPAC".into()));
+        // Keep the filename on one line at 80 columns regardless of HOME length.
+        let package = "/tmp/demo file.BACPAC";
+        app.input(Event::Paste(package.into()));
         click(&mut app, DatabaseField(false));
         app.input(Event::Paste("db_2".into()));
         key(&mut app, Enter);
         let page = paint(&mut app, w, h);
-        assert!(page.contains("demo file.BACPAC") && page.contains("y  Import"));
+        assert!(page.contains(package) && page.contains("y  Import"));
         app.sources[0].profile.host = "changed.invalid".into();
         click(&mut app, Confirm);
         assert!(paint(&mut app, w, h).contains("Target changed"));
