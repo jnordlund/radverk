@@ -168,12 +168,13 @@ Both uninstall methods keep your profiles and saved passwords. To delete a profi
 | Test environment | What we verified |
 | --- | --- |
 | Arch Linux, Fedora 45, Rocky Linux 9.9, Debian 12 and Ubuntu 22.04 on x86-64 | Installation, updates, the interactive demo and SQL Server logins in isolated environments |
+| Omarchy 4.6.1 on x86-64, Hyprland and Foot in a VM | Radverk 0.1.2 candidate demo, Wayland clipboard including Super+V, and GNOME Keyring |
 | Ubuntu 26.04.1 on x86-64 | SQL Server 2022 Developer logins, queries, transactions, cancellation, BACPAC transfers and DACPAC comparison |
 | macOS 27.2.1, Apple Silicon, Rex 1.0.1 | Keyboard and mouse controls, SQL logins, queries, formatting, BACPAC import and export, and DACPAC schema comparison against SQL Server 2022 Developer |
 | macOS 27.2.1, Apple Silicon, Homebrew 7.0.21 | Installation from the public tap, upgrade from 0.1.0 and removal with the saved profile intact |
 | macOS 15.8.3, Apple Silicon, [GitHub Actions](https://github.com/jnordlund/radverk/actions/runs/50218542909) | Build, automated tests, command-line installation and package checks |
 
-On Omarchy, use the [Linux command](#linux-preview). We tested Arch with Sway. A full Omarchy session with Hyprland remains unverified.
+On Omarchy, use the [Linux command](#linux-preview). In Foot, press `y` to copy a result cell or selection and `Super+V` to paste into the SQL editor.
 
 We tested the interactive interface in Rex. Homebrew and manual installation tests used isolated directories on an existing Mac. First launch on a fresh macOS installation remains unverified.
 
