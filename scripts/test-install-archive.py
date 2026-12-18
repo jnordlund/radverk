@@ -1,5 +1,6 @@
 """Exercise Homebrew package checks without running any bundled executable."""
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import tarfile
@@ -8,7 +9,8 @@ import unittest
 from unittest.mock import patch
 
 import release_macos
-from install_archive import DOCUMENTS, Package, package_environment, remap_paths, sha256
+from install_archive import (DOCUMENTS, Package, check_candidate, package_environment,
+                             read_candidate, remap_paths, sha256)
 
 
 class ArchiveTests(unittest.TestCase):
@@ -30,6 +32,36 @@ class ArchiveTests(unittest.TestCase):
             if extra:
                 package.addfile(extra, BytesIO(b"x"))
         self.checksum.write_text(f"{sha256(self.archive.read_bytes())}  {self.archive.name}\n")
+
+    def test_candidate_must_match_archive_and_member_checksums(self):
+        self.write_archive()
+        package = Package.read(self.archive)
+        record = {"sha256": package.digest, "files": package.files}
+        self.assertEqual(check_candidate(self.archive, record), package)
+        for modified in (dict(record, sha256="0" * 64),
+                         dict(record, files=dict(package.files, LICENSE="0" * 64))):
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                check_candidate(self.archive, modified)
+
+    def test_candidate_record_cannot_redirect_the_download_or_use_a_local_build_for_release(self):
+        path = self.root / "build.json"
+        record = dict(version="0.1.0", signing="local", revision="a" * 40,
+                      archive="radverk-0.1.0-aarch64-apple-darwin.tar.gz",
+                      target="aarch64-apple-darwin", sha256="b" * 64,
+                      files={name: "c" * 64 for name in self.files})
+        path.write_text(json.dumps(record))
+        self.assertEqual(read_candidate(path), record)
+        with self.assertRaisesRegex(ValueError, "Developer ID"):
+            read_candidate(path, distribution=True)
+        for fields in (dict(archive="../other.tar.gz"), dict(version='1.0"'), dict(files={}),
+                       dict(target="x86_64-apple-darwin"), dict(signing="unverified")):
+            with self.subTest(fields=fields):
+                path.write_text(json.dumps(dict(record, **fields)))
+                with self.assertRaises(ValueError):
+                    read_candidate(path)
+        signed = dict(record, signing="developer-id", certificate="A1" * 20)
+        path.write_text(json.dumps(signed))
+        self.assertEqual(read_candidate(path, distribution=True), signed)
 
     def test_unpack_preserves_content_and_only_marks_the_cli_executable(self):
         self.write_archive()

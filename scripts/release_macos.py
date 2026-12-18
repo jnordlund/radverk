@@ -39,6 +39,10 @@ def verify_binary(binary, sdk, identity):
     if not re.search(r"^\s*platform MACOS$", info, re.MULTILINE) or not re.search(
             r"^\s*sdk " + re.escape(sdk) + r"(?:\.0)?$", info, re.MULTILINE):
         raise ValueError("Binary does not match the selected macOS SDK")
+    verify_signature(binary, identity)
+
+
+def verify_signature(binary, identity):
     requirement = f'identifier "{IDENTIFIER}"'
     if identity:
         # Apple's Developer ID Application issuer and leaf extensions (TN3127).

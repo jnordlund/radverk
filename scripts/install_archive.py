@@ -1,9 +1,11 @@
 """Build and inspect Radverk archives and compare them with an installed keg."""
 from dataclasses import dataclass
 import hashlib
+import json
 from io import BytesIO
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 
@@ -47,6 +49,36 @@ def package_binary(temp, binary, version, host, documents, paths):
         if result.files[path.name] != sha256(path.read_bytes()):
             raise RuntimeError(f"Archive mismatch for {path.name}")
     return result
+
+
+def read_candidate(path, *, distribution=False):
+    """A trusted build record pins the expected download before Homebrew runs it."""
+    record = json.loads(path.read_text(encoding="utf-8"))
+    version = record["version"]
+    target = "aarch64-apple-darwin"
+    if (not re.fullmatch(r"\d+\.\d+\.\d+", version)
+            or record["target"] != target
+            or record["archive"] != f"radverk-{version}-{target}.tar.gz"
+            or not re.fullmatch(r"[0-9a-f]{40}", record["revision"])
+            or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])
+            or set(record["files"]) != {"radverk", *DOCUMENTS}
+            or not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in record["files"].values())):
+        raise ValueError("Invalid Apple Silicon candidate record")
+    if record["signing"] not in ("local", "developer-id"):
+        raise ValueError("Unknown signing mode")
+    if record["signing"] == "developer-id" and not re.fullmatch(
+            r"[A-F0-9]{40}", record.get("certificate") or ""):
+        raise ValueError("Missing Developer ID fingerprint")
+    if distribution and record["signing"] != "developer-id":
+        raise ValueError("A distribution tap requires a Developer ID candidate")
+    return record
+
+
+def check_candidate(path, record):
+    package = Package.read(path)
+    if package.digest != record["sha256"] or package.files != record["files"]:
+        raise ValueError("Archive or member SHA-256 differs from the build record")
+    return package
 
 
 def remap_paths(root, target):

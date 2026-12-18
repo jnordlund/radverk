@@ -2,17 +2,22 @@
 import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import platform
+import re
 import shutil
+import sys
 import subprocess
 import tempfile
 from threading import Thread
 
-from install_archive import (Package, check_cli, output, package_binary, package_environment,
-                             remap_paths, sha256)
+from install_archive import (Package, check_candidate, check_cli, output, package_binary,
+                             package_environment, read_candidate, remap_paths, sha256)
 from notices import write_notices
+from release_macos import verify_signature
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,8 +73,11 @@ def prepare_homebrew(temp):
                HOMEBREW_CACHE=str(temp / "cache"), HOMEBREW_LOGS=str(temp / "logs"))
 
     def brew(*args, **kwargs):
-        return subprocess.check_output([prefix / "bin/brew", *args], env=env, cwd=temp,
-                                       text=True, timeout=180, **kwargs).strip()
+        brew_env = env
+        if args[0] == "tap":
+            brew_env = dict(env, GIT_ALLOW_PROTOCOL="https", GIT_TERMINAL_PROMPT="0")
+        return subprocess.check_output([prefix / "bin/brew", *args], env=brew_env, cwd=temp,
+                                       text=True, timeout=420 if args[0] == "test" else 180, **kwargs).strip()
 
     if Path(brew("--prefix")) != prefix or Path(brew("--cellar")) != prefix / "Cellar":
         raise RuntimeError("Expected an isolated Homebrew prefix and Cellar")
@@ -82,13 +90,7 @@ def prepare_homebrew(temp):
     return brew, prefix, env, tap / "Formula/radverk.rb"
 
 
-def check_homebrew(temp, previous, current, version, home):
-    brew, prefix, env, recipe = prepare_homebrew(temp)
-    formula = "radverk/local/radverk"
-    binary = prefix / "bin/radverk"
-    rack = prefix / "Cellar/radverk"
-    config = Path(env["HOME"]) / ".config/radverk/config.toml"
-    settings = b'''[[profiles]]
+SETTINGS = b'''[[profiles]]
 id = "6c5230a2-66a2-4aa7-b148-e19c83f7fb0a"
 name = "upgrade-test"
 environment = "DEV"
@@ -99,10 +101,11 @@ database = "Sample"
 user = "reader"
 '''
 
-    def write_formula(url, revision, digest):
-        recipe.write_text(f'''class Radverk < Formula
+
+def write_formula(recipe, version, url, revision, digest):
+    recipe.write_text(f'''class Radverk < Formula
   desc "SQL Server workspace for the terminal"
-  homepage "https://radverk.invalid/"
+  homepage "https://github.com/jnordlund/radverk"
   url "{url}"
   version "{version}"
   sha256 "{digest}"
@@ -122,12 +125,106 @@ user = "reader"
 end
 ''', encoding="utf-8")
 
+
+def uninstall(brew, formula, prefix, config):
+    binary = prefix / "bin/radverk"
+    rack = prefix / "Cellar/radverk"
+    print(brew("uninstall", formula))
+    for path in (binary, rack, prefix / "opt/radverk", prefix / "share/doc/radverk"):
+        if os.path.lexists(path):
+            raise RuntimeError(f"Homebrew left {path} after uninstall")
+    if config.read_bytes() != SETTINGS:
+        raise RuntimeError("Uninstall changed the synthetic profile")
+    print("PASS  Homebrew removed Radverk and kept the synthetic profile", flush=True)
+
+
+def candidate_install(temp, home, record_path, tap):
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        raise RuntimeError("Run the Homebrew candidate check on Apple Silicon")
+    record = read_candidate(record_path, distribution=bool(tap))
+    version = record["version"]
+    brew, prefix, env, recipe = prepare_homebrew(temp)
+    print(f"{datetime.now(timezone.utc).isoformat()} macOS {platform.mac_ver()[0]} "
+          f"arm64 {brew('--version').splitlines()[0]}", flush=True)
+    print(f"Candidate {record['revision']} ({record['signing']})", flush=True)
+
+    if tap:
+        print(f"Distribution tap {tap}", flush=True)
+        print(brew("tap", tap))
+        repo = Path(brew("--repository", tap))
+        install_from_tap(temp, home, record, brew, prefix, env, tap, repo)
+    else:
+        print("Local rehearsal with a loopback download", flush=True)
+        package = check_candidate(record_path.parent / record["archive"], record)
+        with downloads(package, package) as (base, fetched):
+            route = f"/install/{package.name}"
+            write_formula(recipe, version, base + route, 0, package.digest)
+            repo = recipe.parent.parent
+            subprocess.run(["git", "add", "Formula/radverk.rb"], cwd=repo, env=env, check=True)
+            subprocess.run(["git", "-c", "user.name=Radverk Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "Install the local candidate"], cwd=repo, env=env, check=True)
+            install_from_tap(temp, home, record, brew, prefix, env, "radverk/local", repo, local=True)
+            if route not in fetched:
+                raise RuntimeError("Homebrew did not download the local candidate")
+
+
+def install_from_tap(temp, home, record, brew, prefix, env, tap, repo, *, local=False):
+    formula = f"{tap}/radverk"
+    binary = prefix / "bin/radverk"
+    rack = prefix / "Cellar/radverk"
+    config = Path(env["HOME"]) / ".config/radverk/config.toml"
+    if any(os.path.lexists(p) for p in (binary, rack, prefix / "opt/radverk", config)):
+        raise RuntimeError("Expected an empty Radverk installation")
+    revision = output("git", "rev-parse", "HEAD", cwd=repo)
+    # Homebrew stores this one formula's trust in the disposable HOME.
+    if (prefix / "Library/Homebrew/cmd/trust.rb").is_file():
+        print(brew("trust", "--formula", formula))
+    info, = json.loads(brew("info", "--json=v2", "--formula", formula))["formulae"]
+    stable = info["urls"]["stable"]
+    if (info["versions"]["stable"] != record["version"]
+            or stable["checksum"] != record["sha256"]):
+        raise RuntimeError("Tap version or SHA-256 differs from the build record")
+    if not local and not stable["url"].startswith("https://"):
+        raise RuntimeError("Expected an HTTPS distribution URL")
+    print(f"Tap revision {revision}, URL {stable['url']}", flush=True)
+    print(brew("fetch", "--formula", formula))
+    cached = Path(brew("--cache", "--formula", formula))
+    if not cached.resolve().is_relative_to(Path(env["HOMEBREW_CACHE"])):
+        raise RuntimeError("Download was outside the isolated Homebrew cache")
+    package = check_candidate(cached, record)
+    print(f"PASS  Download SHA-256 {package.digest}", flush=True)
+    print(brew("install", formula))
+    keg = (prefix / "opt/radverk").resolve(strict=True)
+    if keg.parent != rack or binary.resolve(strict=True) != keg / "bin/radverk":
+        raise RuntimeError("Unexpected Homebrew links")
+    package.check_keg(keg)
+    identity = record["certificate"] if record["signing"] == "developer-id" else None
+    verify_signature(keg / "bin/radverk", identity)
+    check_cli(binary, record["version"], home)
+    print(f"PASS  {binary} -> {keg}, all license files match", flush=True)
+    print(brew("test", formula))
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_bytes(SETTINGS)
+    if "upgrade-test" not in output(binary, "profile", "list", env=env, cwd=temp):
+        raise RuntimeError("The synthetic profile is not readable")
+    subprocess.run([sys.executable, ROOT / "scripts/test-terminal.py",
+                    "--installed-demo", binary], check=True)
+    uninstall(brew, formula, prefix, config)
+
+
+def check_homebrew(temp, previous, current, version, home):
+    brew, prefix, env, recipe = prepare_homebrew(temp)
+    formula = "radverk/local/radverk"
+    binary = prefix / "bin/radverk"
+    rack = prefix / "Cellar/radverk"
+    config = Path(env["HOME"]) / ".config/radverk/config.toml"
+
     def check_install(keg, expected):
         if binary.resolve(strict=True) != rack / keg / "bin/radverk":
             raise RuntimeError(f"Homebrew did not link {keg}")
         expected.check_keg(rack / keg)
         check_cli(binary, version, home)
-        if config.read_bytes() != settings or "upgrade-test" not in output(
+        if config.read_bytes() != SETTINGS or "upgrade-test" not in output(
                 binary, "profile", "list", env=env, cwd=temp):
             raise RuntimeError("Expected the original synthetic profile")
         print(f"PASS  Homebrew {keg} link, documents and profile, binary SHA-256 "
@@ -150,7 +247,7 @@ end
         for stage in ("install", "corrupt", "upgrade"):
             package = previous if stage == "install" else current
             route = f"/{stage}/{package.name}"
-            write_formula(base + route, 0 if stage == "install" else 1, package.digest)
+            write_formula(recipe, version, base + route, 0 if stage == "install" else 1, package.digest)
             if stage == "corrupt":
                 reject_upgrade(sha256(current.data[:-1]))
             else:
@@ -160,7 +257,7 @@ end
                 raise RuntimeError(f"Homebrew did not download {route}")
             if stage == "install":
                 config.parent.mkdir(parents=True, exist_ok=True)
-                config.write_bytes(settings)
+                config.write_bytes(SETTINGS)
             if stage == "upgrade":
                 check_install(f"{version}_1", current)
             else:
@@ -170,13 +267,7 @@ end
     if (rack / version).exists():
         raise RuntimeError("Homebrew cleanup left the old revision installed")
     check_install(f"{version}_1", current)
-    print(brew("uninstall", formula))
-    for path in (binary, rack, prefix / "opt/radverk", prefix / "share/doc/radverk"):
-        if os.path.lexists(path):
-            raise RuntimeError(f"Homebrew left {path} after uninstall")
-    if config.read_bytes() != settings:
-        raise RuntimeError("Uninstall changed the synthetic profile")
-    print("PASS  Homebrew removed Radverk and kept the synthetic profile", flush=True)
+    uninstall(brew, formula, prefix, config)
 
 
 def main():
@@ -185,7 +276,24 @@ def main():
     parser.add_argument("--upgrade-from", type=Path, metavar="ARCHIVE",
                         help="install a trusted earlier local build of the same version first")
     parser.add_argument("--archive", action="store_true", help="keep the archive and SHA-256 under target")
+    parser.add_argument("--candidate", type=Path, metavar="BUILD_JSON",
+                        help="test a trusted candidate via isolated Homebrew and Rex without rebuilding")
+    parser.add_argument("--tap", metavar="OWNER/NAME", help="use a trusted distribution tap for --candidate")
     args = parser.parse_args()
+    if args.tap is not None and (not args.candidate or not re.fullmatch(
+            r"[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9_-]*", args.tap)):
+        parser.error("--tap requires --candidate and a GitHub tap name OWNER/NAME")
+    if args.candidate:
+        if args.homebrew or args.archive or args.upgrade_from:
+            parser.error("--candidate is a standalone installation test")
+        target = ROOT / "target"
+        target.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="radverk-candidate-", dir=target) as directory:
+            temp = Path(directory).resolve()
+            home = temp / "home"
+            home.mkdir()
+            candidate_install(temp, home, args.candidate, args.tap)
+        return
     if args.upgrade_from and not args.homebrew:
         parser.error("--upgrade-from requires --homebrew")
     host = next(line.split()[1] for line in output("rustc", "-vV", cwd=ROOT).splitlines()

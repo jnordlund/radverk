@@ -297,6 +297,7 @@ def run_in_rex(binary, scenario, expected_status=0):
     with tempfile.TemporaryDirectory(prefix="radverk-terminal-") as home:
         label = "radverk-terminal-" + secrets.token_hex(4)
         with rex_session(label, "--cwd", home, "--shell=none", "--env", f"HOME={home}",
+                         "--env", f"RADVERK_CONFIG_DIR={home}/.config/radverk",
                          "--", "/bin/sh", "-c", SHELL, "terminal-check", binary,
                          str(expected_status)) as (block, child):
             t = Terminal(block, child)
@@ -435,8 +436,14 @@ def check_local_history(binary):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prepare", action="store_true", help="only build the portable mouse guide")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--installed-demo", type=Path, metavar="BINARY",
+                       help="only check the demo in a trusted installed executable")
+    group.add_argument("--prepare", action="store_true", help="only build the portable mouse guide")
     args = parser.parse_args()
+    if args.installed_demo:
+        run_in_rex(args.installed_demo.absolute(), check)
+        return
     runner = prepare_guide()
     if not args.prepare:
         subprocess.run(["cargo", "build", "--locked", "--release"], cwd=ROOT, check=True)
