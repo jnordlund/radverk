@@ -6,7 +6,7 @@ Radverk is a terminal workspace for Microsoft SQL Server on macOS, inspired by L
 
 ## Install and try the demo
 
-On an **Apple Silicon Mac** with [Homebrew](https://brew.sh/), run
+On an **Apple Silicon Mac** with [Homebrew](https://brew.sh/), run these commands in a terminal at least 80 columns wide and 24 rows tall.
 
 ```sh
 brew install jnordlund/radverk/radverk
@@ -21,7 +21,7 @@ The demo uses sample rows even if you change the SQL. Profile changes and connec
 
 ## Connect to SQL Server
 
-Create a profile once, then open it by name. Start with a read-only SQL login on a test database.
+Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS and stores passwords in macOS Keychain. Windows integrated authentication and Microsoft Entra ID are unsupported.
 
 **Have a connection string?** Run this command and paste your ADO.NET connection string at the hidden prompt.
 
@@ -104,6 +104,18 @@ radverk --version
 
 Run `brew uninstall jnordlund/radverk/radverk` to remove Radverk and keep your profiles. To delete a profile and its saved password, run `radverk profile remove lab` before uninstalling.
 
+## Compatibility and requirements
+
+[Radverk 0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) is available for **Apple Silicon (arm64)**. Run `radverk --version` to check your installation. There are no release packages for Intel Macs, Windows or Linux.
+
+| Test environment | What we verified |
+| --- | --- |
+| macOS 27.2.1, Apple Silicon, Rex 1.0.1 | Keyboard and mouse controls, SQL logins, queries, formatting, BACPAC import and export, and DACPAC schema comparison against SQL Server 2022 Developer |
+| macOS 27.2.1, Apple Silicon, Homebrew 7.0.21 | Installation from the public tap, upgrade from 0.1.0 and removal with the saved profile intact |
+| macOS 15.8.3, Apple Silicon, [GitHub Actions](https://github.com/jnordlund/radverk/actions/runs/50218542909) | Build, automated tests, command-line installation and package checks |
+
+We tested the interactive interface in Rex. Homebrew and manual installation tests used isolated directories on an existing Mac. First launch on a fresh macOS installation remains unverified.
+
 ## Help
 
 <details>
@@ -132,11 +144,24 @@ Run `radverk --version`. The [Homebrew package](https://github.com/jnordlund/hom
 ## Manual installation and development
 
 <details>
-<summary>Set up SQL and database tools for a manual install</summary>
+<summary>Install from a release archive and add optional tools</summary>
 
-For a manual installation, download the [release archive and checksum](https://github.com/jnordlund/radverk/releases/latest) and verify the archive before extracting it. The Rust client supports basic queries and previews on its own.
+Download `radverk-0.1.1-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) into an empty directory. In that directory, run
 
-To add the tools, use the .NET 10 SDK from a checkout of the matching release. Homebrew uses its own copies of [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) and the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) in preference to these per-user tools.
+```sh
+shasum -a 256 -c radverk-0.1.1-aarch64-apple-darwin.tar.gz.sha256 &&
+  tar -xzf radverk-0.1.1-aarch64-apple-darwin.tar.gz &&
+  ./radverk --version
+```
+
+Expect `radverk 0.1.1`. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
+
+For a manual or source install, build either optional tool with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Run the commands below from the matching source tree. Homebrew users can skip this step. The formula downloads [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) and a private .NET 10 runtime.
+
+```sh
+git clone --branch v0.1.1 --depth 1 https://github.com/jnordlund/radverk.git radverk-source
+cd radverk-source
+```
 
 **[SQL formatting and statement selection](tools/sql)** use Microsoft ScriptDom locally. `F7` formats SQL. `F8` selects and executes the statement at the cursor.
 
@@ -232,7 +257,7 @@ For the distribution test on a clean Apple Silicon Mac, use two Developer ID rec
 <details>
 <summary>Test the manual SQL and BACPAC setup on a clean Mac</summary>
 
-Use the standalone executable from a verified release archive and the matching source checkout. Install Rex, the .NET 10 SDK and the SQL Server test prerequisites listed under **Build from source and run tests**. After accepting the SQL Server Developer license, replace the path below and run
+Use the standalone 0.1.1 executable and run the test from the [source revision with the test runner](https://github.com/jnordlund/radverk/tree/0dcc86549de6eb7677545744b8fb9f997489c634). The runner was added after the v0.1.1 tag. Install Rex, the .NET 10 SDK and the SQL Server test prerequisites listed under **Build from source and run tests**. After accepting the SQL Server Developer license, replace the path below and run
 
 ```sh
 ACCEPT_EULA=Y python3 scripts/test-mssql.py --manual-tools --binary /path/to/radverk
