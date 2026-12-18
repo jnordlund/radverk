@@ -1,6 +1,8 @@
 # Radverk
 
-Browse Microsoft SQL Server tables, run SQL and export results from your Mac terminal. Use the keyboard or mouse to explore a database, inspect a row or move data with a BACPAC file.
+Radverk is a terminal workspace for Microsoft SQL Server on macOS, inspired by Lazygit and SQL Server Management Studio (SSMS). Browse tables, run queries and inspect results side by side using your keyboard or mouse.
+
+![Radverk demo showing a SQL query, synthetic user records and details for the selected row](assets/radverk-demo.png)
 
 ## Install and try the demo
 
