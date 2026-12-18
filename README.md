@@ -2,20 +2,22 @@
 
 Radverk is a terminal workspace for Microsoft SQL Server on macOS. Browse a schema, preview a table with its SQL visible, and inspect a row without leaving the keyboard. You can also use the mouse to select cells, resize panels and open related rows.
 
-**Development build · 0.1.0** · Tested on Apple Silicon with Rex and SQL Server authentication. Install from source while the first release is in preparation.
+## Install on Apple Silicon
+
+[Radverk 0.1.0](https://github.com/jnordlund/radverk/releases/tag/v0.1.0) includes a Developer ID signed, Apple-notarized executable. Download the archive and checksum from the release page or use the [Homebrew tap](https://github.com/jnordlund/homebrew-radverk).
+
+```sh
+brew tap jnordlund/radverk
+brew trust --formula jnordlund/radverk/radverk
+brew install jnordlund/radverk/radverk
+radverk --version
+```
+
+If your Homebrew version has no `brew trust` command, skip that line. The [optional SQL Server and DacFx helpers](#optional-tools) are installed separately.
 
 ## Try it without a database
 
-Use a current stable Rust toolchain, Xcode Command Line Tools and a terminal at least 80 columns wide and 24 rows tall.
-
-```sh
-git clone https://github.com/jnordlund/radverk.git
-cd radverk
-cargo install --locked --path .
-radverk
-```
-
-Make sure Cargo's binary directory (usually `~/.cargo/bin`) is on your `PATH`. To try the demo without installing, run `cargo run --release --locked` from the checkout.
+Run `radverk` in a terminal at least 80 columns wide and 24 rows tall. The demo uses sample data.
 
 1. Double-click a table in **Objects** to see its SQL and a preview of up to 100 rows.
 2. Drag across cells in **Results**. Press `y` to copy the selection, or press `Enter` on a cell to inspect the full row.
@@ -95,6 +97,16 @@ dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radve
 ```
 
 ## Build and test
+
+To build from source, use a current stable Rust toolchain and Xcode Command Line Tools.
+
+```sh
+git clone https://github.com/jnordlund/radverk.git
+cd radverk
+cargo install --locked --path .
+```
+
+Make sure Cargo's binary directory (usually `~/.cargo/bin`) is on your `PATH`. To try the demo without installing, run `cargo run --release --locked` from the checkout.
 
 Run the same checks as [macOS CI](.github/workflows/ci.yml) from the repository root with Python 3.9 or later.
 
