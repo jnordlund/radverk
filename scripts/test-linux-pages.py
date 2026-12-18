@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from linux_pages import build_site
 
@@ -82,6 +83,33 @@ class PagesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_site([self.preview], self.site)
         self.assertFalse(self.site.exists())
+
+    @patch("linux_pages.subprocess.check_output", return_value="a" * 40)
+    @patch("linux_pages.subprocess.run")
+    @patch("linux_pages.verify_provenance")
+    def test_provenance_required_for_both_channels(self, verify, download, resolve):
+        def fetch(args, check):
+            self.assertTrue(check)
+            folder = Path(args[args.index("--dir") + 1])
+            (folder / "radverk-linux.sh").write_bytes(
+                b"preview" if args[3] == self.preview["tag_name"] else b"stable")
+
+        download.side_effect = fetch
+        releases = [self.stable, self.preview]
+        verify.side_effect = [None, subprocess.CalledProcessError(1, "gh")]
+        with self.assertRaises(subprocess.CalledProcessError):
+            build_site(releases, self.site, verify=True)
+        self.assertFalse(self.site.exists())
+        self.assertEqual([c.args[1:] for c in verify.call_args_list],
+                         [("jnordlund/radverk", r["tag_name"], "a" * 40) for r in releases])
+
+        verify.side_effect = None
+        build_site(releases, self.site, verify=True)
+        previous = (self.site / "preview").read_bytes()
+        self.preview["assets"][0]["digest"] = "sha256:" + "0" * 64
+        with self.assertRaisesRegex(ValueError, "Installer changed"):
+            build_site(releases, self.site, verify=True)
+        self.assertEqual((self.site / "preview").read_bytes(), previous)
 
     def test_install_update_and_failed_download(self):
         root = self.root

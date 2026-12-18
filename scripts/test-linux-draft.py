@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import call, patch
@@ -25,6 +26,9 @@ class DraftTests(unittest.TestCase):
         sleep = patch("draft_linux.time.sleep")
         self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
+        verify = patch("linux_attestation.subprocess.run")
+        self.verify = verify.start()
+        self.addCleanup(verify.stop)
         fake = patch("draft_linux.gh", self.github)
         fake.start()
         self.addCleanup(fake.stop)
@@ -66,6 +70,32 @@ class DraftTests(unittest.TestCase):
 
     def run_draft(self):
         attach(self.folder, "owner/repo", self.tag, "a" * 40)
+
+    def test_require_provenance_for_every_file_before_draft(self):
+        self.package()
+        self.run_draft()
+        self.assertEqual(self.verify.call_count, 5)
+        for file in self.folder.iterdir():
+            self.verify.assert_any_call(
+                ["gh", "attestation", "verify", str(file), "--repo", "owner/repo",
+                 "--signer-workflow", "owner/repo/.github/workflows/linux-package.yml",
+                 "--source-ref", "refs/tags/" + self.tag, "--source-digest", self.commit,
+                 "--deny-self-hosted-runners"], check=True)
+        self.assertIn("gh attestation verify radverk-linux.sh", self.created[0])
+        self.assertIn("--source-ref refs/tags/" + self.tag, self.created[0])
+        self.assertIn("--source-digest " + self.commit, self.created[0])
+
+    def test_retry_attestation_lookup_and_stop_on_failure(self):
+        self.package()
+        failure = subprocess.CalledProcessError(1, ["gh", "attestation", "verify"])
+        self.verify.side_effect = [None] * 4 + [failure] * 5
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_draft()
+        self.assertEqual(self.sleep.call_args_list, [call(1), call(2), call(4), call(8)])
+        self.assertFalse(self.created or self.uploads)
+        self.verify.side_effect = [failure] + [None] * 5
+        self.run_draft()
+        self.assertEqual(len(self.created), 1)
 
     def test_wait_for_draft_and_assets_without_repeating_writes(self):
         self.package()

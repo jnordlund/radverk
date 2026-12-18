@@ -8,6 +8,8 @@ import re
 import subprocess
 import time
 
+from linux_attestation import verification_command, verify_provenance
+
 
 def gh(*args):
     return subprocess.check_output(["gh", *args], text=True).strip()
@@ -84,14 +86,20 @@ def attach(folder, repo, tag, commit):
         if (folder / (name + ".sha256")).read_text() != f"{hashes[name]}  {name}\n":
             raise ValueError(f"Checksum mismatch for {name}")
 
+    for name in names:
+        verify_provenance(folder / name, repo, tag, commit)
     verify_tag(repo, tag, commit)
     release = find_release(repo, tag)
     if release is None:
         channel = "preview" if preview else "install"
         title = f"Radverk {base}" + (f" for Linux · Preview {number}" if preview else "")
+        verify = " ".join(verification_command(installer, repo, tag, commit))
         notes = ("Install or update on x86-64 Linux with glibc 2.34 or newer. "
-                 "The Linux installer is unsigned.\n\n"
+                 "GitHub Actions verified Sigstore build provenance for all five Linux files.\n\n"
                  f"```sh\ncurl -fsSL https://jnordlund.github.io/radverk/{channel} | sh\n```\n\n"
+                 "To verify this version locally before running it, use a recent GitHub CLI.\n\n"
+                 f"```sh\ngh release download {tag} --repo {repo} --pattern {installer} &&\\\n"
+                 f"  {verify} &&\\\n  sh {installer} --with-tools\n```\n\n"
                  f"SHA-256 of `{installer}` is `{hashes[installer]}`.")
         flags = ["--prerelease"] if preview else []
         gh("release", "create", tag, "--repo", repo, "--verify-tag", "--draft",

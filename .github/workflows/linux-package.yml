@@ -16,6 +16,7 @@ on:
       - .github/workflows/linux-package.yml
       - scripts/package-linux.py
       - scripts/draft_linux.py
+      - scripts/linux_attestation.py
       - scripts/test-linux-*.py
       - scripts/install-linux.sh.in
       - scripts/PKGBUILD.in
@@ -83,18 +84,39 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  draft:
+  attest:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: radverk-linux-x86_64
+          path: dist
+      - name: Attest the Linux release files with Sigstore
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'dist/*'
+
+  draft:
+    needs: attest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: read
       contents: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          sparse-checkout: scripts/draft_linux.py
+          sparse-checkout: |
+            scripts/draft_linux.py
+            scripts/linux_attestation.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

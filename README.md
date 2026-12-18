@@ -26,7 +26,7 @@ On x86-64 Linux with glibc 2.34 or newer, run
 curl -fsSL https://jnordlund.github.io/radverk/preview | sh
 ```
 
-This installs the latest unsigned Linux preview in `~/.local/bin` without `sudo`. Starting with [Preview 4](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.4), the command includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU and either unzip or Python 3.
+This installs the latest Linux preview in `~/.local/bin` without `sudo`. Starting with [Preview 4](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.4), the command includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU and either unzip or Python 3.
 
 The `/install` URL is reserved for stable Linux releases. Until the first stable release, it exits with a message and leaves your installation unchanged.
 
@@ -42,6 +42,26 @@ curl -fsSL https://jnordlund.github.io/radverk/preview | sh -s -- --minimal
 ```
 
 For [offline installation](#manual-installation-and-development), download the standalone script.
+
+</details>
+
+<details>
+<summary>Verify the installer before running it</summary>
+
+Starting with Preview 7, GitHub Actions signs a Sigstore attestation for the Linux release files. The [Pages workflow](.github/workflows/linux-pages.yml) verifies the installer before deployment. The one-line command trusts the script served by GitHub Pages and checks the installer's SHA-256 locally.
+
+To verify the build independently, use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in an empty directory. This example checks the repository, workflow and tag for Preview 7. The release notes also pin the exact source commit.
+
+```sh
+tag=v0.1.2-linux.7
+gh release download "$tag" --repo jnordlund/radverk --pattern radverk-linux.sh &&
+gh attestation verify radverk-linux.sh --repo jnordlund/radverk \
+  --signer-workflow jnordlund/radverk/.github/workflows/linux-package.yml \
+  --source-ref "refs/tags/$tag" --deny-self-hosted-runners &&
+sh radverk-linux.sh --with-tools
+```
+
+Omit `--with-tools` for the CLI alone. The extra .NET runtime and SqlPackage downloads use separate checksums pinned in the installer.
 
 </details>
 
@@ -138,7 +158,7 @@ Click **Commands** or press `Ctrl+P` to search actions for the current panel. Pr
 curl -fsSL https://jnordlund.github.io/radverk/install | sh
 ```
 
-Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.1-linux.6` means Preview 6. Previews 1 and 2 both report `radverk 0.1.1`.
+Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.2-linux.7` means Preview 7. Previews 1 and 2 both report `radverk 0.1.1`.
 
 If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change the end of the command to `| sh -s -- --replace`. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
 
@@ -228,7 +248,7 @@ On Linux, run the [online installer](#linux-preview) without `--minimal` to add 
 <details>
 <summary>Install offline or add optional tools</summary>
 
-**Linux** — Download `radverk-linux.sh` from [Preview 6](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.6). Run `sh radverk-linux.sh` to install the CLI offline or `sh radverk-linux.sh --with-tools` to download the tools as well. Append `--replace` to update an existing copy.
+**Linux** — Download `radverk-linux.sh` from [Preview 7](https://github.com/jnordlund/radverk/releases/tag/v0.1.2-linux.7). Run `sh radverk-linux.sh` to install the CLI offline or `sh radverk-linux.sh --with-tools` to download the tools as well. Append `--replace` to update an existing copy.
 
 **macOS** — Download `radverk-0.1.1-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) into an empty directory. In that directory, run
 
@@ -240,10 +260,10 @@ shasum -a 256 -c radverk-0.1.1-aarch64-apple-darwin.tar.gz.sha256 &&
 
 Expect `radverk 0.1.1`. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
 
-**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. For example, use `v0.1.1-linux.6` for Linux Preview 6 or `v0.1.1` for macOS.
+**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. For example, use `v0.1.2-linux.7` for Linux Preview 7 or `v0.1.1` for macOS.
 
 ```sh
-tag=v0.1.1-linux.6
+tag=v0.1.2-linux.7
 git clone --branch "$tag" --depth 1 https://github.com/jnordlund/radverk.git radverk-source
 cd radverk-source
 ```
@@ -324,9 +344,9 @@ If macOS asks for Keychain access again after a rebuild, use [the local signing 
 <details>
 <summary>Build and verify a Linux release candidate</summary>
 
-To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag such as `v0.1.1-linux.5` to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
+To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag such as `v0.1.2-linux.7` to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
 
-To prepare a release, push a new tag matching the version in `Cargo.toml`. Use `vX.Y.Z-linux.N` for preview number N or `vX.Y.Z` for a stable release. The workflow attaches the verified files to a GitHub release draft for that tag. It preserves any macOS assets and refuses to replace conflicting files or change a published release. If an upload is interrupted, rerun the failed draft job to reuse the original build.
+To prepare a release, push a new tag matching the version in `Cargo.toml`. Use `vX.Y.Z-linux.N` for preview number N or `vX.Y.Z` for a stable release. A separate job attests the five Linux files on tag pushes. The draft job verifies the provenance of each file against the workflow, tag and commit before attaching files to a GitHub release draft. It preserves any macOS assets and refuses to replace conflicting files or change a published release. If an upload is interrupted, rerun the failed draft job to reuse the original build.
 
 Review the draft, its channel, checksums and release notes before publishing it on GitHub. Publication triggers the [Pages workflow](.github/workflows/linux-pages.yml) for `/preview` and `/install`.
 

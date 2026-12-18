@@ -9,10 +9,12 @@ on:
       - .github/workflows/linux-pages.yml
       - scripts/install-latest.sh.in
       - scripts/linux_pages.py
+      - scripts/linux_attestation.py
       - scripts/test-linux-pages.py
 
 permissions:
   contents: read
+  attestations: read
 
 concurrency:
   group: linux-pages
@@ -38,7 +40,7 @@ jobs:
         shell: bash
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -s add | python3 scripts/linux_pages.py _site --release-tag "$RELEASE_TAG" > tags.json
+            jq -s add | python3 scripts/linux_pages.py _site --release-tag "$RELEASE_TAG" --verify > tags.json
       - name: Verify each channel in a separate temporary home
         id: verify
         shell: bash
