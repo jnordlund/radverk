@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 
 def gh(*args):
@@ -21,15 +22,47 @@ def find_release(repo, tag):
     return matches[0] if matches else None
 
 
-def pending_files(release, preview, hashes):
+def pending_files(release, preview, hashes, *, after_upload=False):
     if not release or not release["draft"] or release["prerelease"] != preview:
         raise ValueError("Expected an unpublished draft in the matching release channel")
     existing = {a["name"]: a for a in release["assets"]}
-    for name in hashes.keys() & existing.keys():
-        asset = existing[name]
-        if asset["state"] != "uploaded" or asset.get("digest") != "sha256:" + hashes[name]:
+    missing = []
+    for name, digest in hashes.items():
+        asset = existing.get(name)
+        if asset is None:
+            missing.append(name)
+        elif asset.get("digest") and asset["digest"] != "sha256:" + digest:
             raise ValueError(f"Refusing to overwrite {name} in the draft")
-    return [name for name in hashes if name not in existing]
+        elif asset["state"] != "uploaded" or not asset.get("digest"):
+            if not after_upload:
+                raise ValueError(f"Refusing to overwrite unverified {name} in the draft")
+            missing.append(name)
+    return missing
+
+
+def wait_for_draft(repo, tag, preview, *, uploaded=None):
+    # GitHub's release list can lag a successful write. Only repeat reads.
+    for delay in (0, 1, 2, 4, 8, 16):
+        if delay:
+            print(f"Waiting {delay}s for GitHub to show the draft changes for {tag}", flush=True)
+            time.sleep(delay)
+        release = find_release(repo, tag)
+        if release is None:
+            error = f"GitHub draft for {tag} is not visible after retries"
+        elif uploaded is None:
+            return release
+        else:
+            missing = pending_files(release, preview, uploaded, after_upload=True)
+            if not missing:
+                return release
+            error = f"Incomplete Linux upload for {tag} after retries: {', '.join(missing)}"
+    raise ValueError(error)
+
+
+def verify_tag(repo, tag, commit):
+    # Resolve annotated and lightweight tags to the commit that was built.
+    if gh("api", f"repos/{repo}/commits/refs%2Ftags%2F{tag}", "--jq", ".sha") != commit:
+        raise ValueError("The tag no longer points to the built commit")
 
 
 def attach(folder, repo, tag, commit):
@@ -51,9 +84,7 @@ def attach(folder, repo, tag, commit):
         if (folder / (name + ".sha256")).read_text() != f"{hashes[name]}  {name}\n":
             raise ValueError(f"Checksum mismatch for {name}")
 
-    # Resolve annotated and lightweight tags to the commit that was built.
-    if gh("api", f"repos/{repo}/commits/refs%2Ftags%2F{tag}", "--jq", ".sha") != commit:
-        raise ValueError("The tag no longer points to the built commit")
+    verify_tag(repo, tag, commit)
     release = find_release(repo, tag)
     if release is None:
         channel = "preview" if preview else "install"
@@ -65,13 +96,12 @@ def attach(folder, repo, tag, commit):
         flags = ["--prerelease"] if preview else []
         gh("release", "create", tag, "--repo", repo, "--verify-tag", "--draft",
            "--target", commit, "--title", title, "--notes", notes, *flags)
-        release = find_release(repo, tag)
+        release = wait_for_draft(repo, tag, preview)
+        verify_tag(repo, tag, commit)
     missing = pending_files(release, preview, hashes)
     if missing:
         gh("release", "upload", tag, "--repo", repo, *(folder / name for name in missing))
-        release = find_release(repo, tag)
-        if pending_files(release, preview, hashes):
-            raise ValueError("Incomplete Linux upload")
+        wait_for_draft(repo, tag, preview, uploaded=hashes)
 
 
 if __name__ == "__main__":
