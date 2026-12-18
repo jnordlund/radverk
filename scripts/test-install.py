@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 from threading import Thread
 
+from homebrew import build_helpers, write_formula
 from install_archive import (Package, check_candidate, check_candidate_upgrade, check_cli,
                              output, package_binary,
                              package_environment, read_candidate, remap_paths, sha256)
@@ -78,7 +79,7 @@ def prepare_homebrew(temp):
         if args[0] == "tap":
             brew_env = dict(env, GIT_ALLOW_PROTOCOL="https", GIT_TERMINAL_PROMPT="0")
         return subprocess.check_output([prefix / "bin/brew", *args], env=brew_env, cwd=temp,
-                                       text=True, timeout=420 if args[0] == "test" else 180, **kwargs).strip()
+                                       text=True, timeout=600 if args[0] in ("test", "fetch", "install", "upgrade") else 180, **kwargs).strip()
 
     if Path(brew("--prefix")) != prefix or Path(brew("--cellar")) != prefix / "Cellar":
         raise RuntimeError("Expected an isolated Homebrew prefix and Cellar")
@@ -103,7 +104,7 @@ user = "reader"
 '''
 
 
-def write_formula(recipe, version, url, revision, digest):
+def write_legacy_formula(recipe, version, url, revision, digest):
     recipe.write_text(f'''class Radverk < Formula
   desc "SQL Server workspace for the terminal"
   homepage "https://github.com/jnordlund/radverk"
@@ -172,7 +173,8 @@ def candidate_install(temp, home, record_path, tap, previous_path, previous_revi
             route = f"/{'upgrade' if index else 'install'}/{record['archive']}"
             routes.add(route)
             revision = int(index > 0 and record["version"] == records[0]["version"])
-            write_formula(recipe, record["version"], base + route, revision, record["sha256"])
+            writer = write_legacy_formula if record["version"] == "0.1.0" else write_formula
+            writer(recipe, record["version"], base + route, revision, record["sha256"])
             subprocess.run(["git", "add", "Formula/radverk.rb"], cwd=repo, env=env, check=True)
             subprocess.run(["git", "-c", "user.name=Radverk Test", "-c", "user.email=test@example.invalid",
                             "commit", "-qm", "Install the local candidate"], cwd=repo, env=env, check=True)
@@ -296,6 +298,8 @@ def check_homebrew(temp, previous, current, version, home):
             package = previous if stage == "install" else current
             route = f"/{stage}/{package.name}"
             write_formula(recipe, version, base + route, 0 if stage == "install" else 1, package.digest)
+            if stage == "install" and (prefix / "Library/Homebrew/cmd/trust.rb").is_file():
+                print(brew("trust", "--formula", formula))
             if stage == "corrupt":
                 reject_upgrade(sha256(current.data[:-1]))
             else:
@@ -383,6 +387,8 @@ def main():
         binary = prefix / "bin/radverk"
         check_cli(binary, version, home)
         documents = write_notices(metadata, messages, temp)
+        if args.archive or args.homebrew:
+            documents.extend(build_helpers(temp / "helpers"))
         package = package_binary(temp, binary, version, host, documents, paths)
         print("PASS  No local build paths in the packaged binary or license documents", flush=True)
         # Run the validated archive member from a new directory, as a user would.

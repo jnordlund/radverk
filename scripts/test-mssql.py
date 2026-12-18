@@ -270,6 +270,12 @@ def server(directory, password):
 def main():
     if os.environ.get("ACCEPT_EULA") != "Y":
         sys.exit("Set ACCEPT_EULA=Y only if you accept the SQL Server Developer license.")
+    installed_binary = None
+    if len(sys.argv) == 4 and sys.argv[1:3] == ["--databases", "--binary"]:
+        installed_binary = Path(sys.argv[3]).resolve(strict=True)
+        if not (installed_binary.parent.parent / "libexec/radverk/radverk-bacpac").is_file():
+            sys.exit("Expected a Homebrew installation with the bundled BACPAC tool.")
+        del sys.argv[2:]
     interactive = sys.argv[1:] == ["--interactive"]
     profiles = sys.argv[1:] == ["--profiles"]
     installed = sys.argv[1:] == ["--installed"]
@@ -278,7 +284,7 @@ def main():
     keychain = sys.argv[1:] == ["--keychain"]
     catalog = sys.argv[1:] == ["--catalog"]
     if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases | --dacpac | --profiler | --database-changes | --backup | --scripts | --catalog | --trusted-tls | --keychain | --profiles]")
+        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --dacpac | --profiler | --database-changes | --backup | --scripts | --catalog | --trusted-tls | --keychain | --profiles]")
     if profiles:
         run("cargo", "build", "--locked", "--release")
     elif not (installed or databases or trusted):
@@ -291,7 +297,10 @@ def main():
         sys.exit("A local Docker Desktop context is required.")
     with tempfile.TemporaryDirectory(prefix="radverk-") as directory:
         path = Path(directory).resolve()
-        if installed or databases or trusted or keychain:
+        if installed_binary:
+            (path / "cargo/bin").mkdir(parents=True)
+            (path / "cargo/bin/radverk").symlink_to(installed_binary)
+        elif installed or databases or trusted or keychain:
             run("cargo", "install", "--locked", "--path", ".", "--root", path / "cargo")
         ca = certificates(path, mismatch=trusted)
         if installed:

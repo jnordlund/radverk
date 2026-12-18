@@ -9,6 +9,8 @@ import re
 import subprocess
 import tarfile
 
+from homebrew import HELPERS
+
 
 DOCUMENTS = ("LICENSE", "THIRD-PARTY-NOTICES.txt", "COPYRIGHT-library.html")
 
@@ -56,12 +58,13 @@ def read_candidate(path, *, distribution=False):
     record = json.loads(path.read_text(encoding="utf-8"))
     version = record["version"]
     target = "aarch64-apple-darwin"
+    helpers = () if version == "0.1.0" else HELPERS
     if (not re.fullmatch(r"\d+\.\d+\.\d+", version)
             or record["target"] != target
             or record["archive"] != f"radverk-{version}-{target}.tar.gz"
             or not re.fullmatch(r"[0-9a-f]{40}", record["revision"])
             or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])
-            or set(record["files"]) != {"radverk", *DOCUMENTS}
+            or set(record["files"]) != {"radverk", *DOCUMENTS, *helpers}
             or not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in record["files"].values())):
         raise ValueError("Invalid Apple Silicon candidate record")
     if record["signing"] not in ("local", "developer-id"):
@@ -140,7 +143,7 @@ class Package:
         with tarfile.open(fileobj=BytesIO(data), mode="r:gz") as archive:
             for entry in archive:
                 if (not entry.isfile() or entry.name in files
-                        or entry.name not in ("radverk", *DOCUMENTS) or not entry.size):
+                        or entry.name not in ("radverk", *DOCUMENTS, *HELPERS) or not entry.size):
                     raise ValueError(f"Unexpected archive entry: {entry.name}")
                 if entry.name == "radverk" and not entry.mode & 0o111:
                     raise ValueError("The archived binary is not executable")
@@ -148,15 +151,15 @@ class Package:
                 if not previous and any(prefix in payload for prefix in local_paths):
                     raise ValueError(f"Local build path in archived {entry.name}")
                 files[entry.name] = sha256(payload)
-        if files.keys() != {"radverk", *DOCUMENTS}:
+        if set(files) not in ({"radverk", *DOCUMENTS}, {"radverk", *DOCUMENTS, *HELPERS}):
             raise ValueError("Incomplete Radverk archive")
         return cls(path.name, data, digest, files)
 
     def unpack(self, folder):
-        """Write only the four validated regular files with known permissions."""
+        """Write only the validated regular files with known permissions."""
         folder.mkdir()
         with tarfile.open(fileobj=BytesIO(self.data), mode="r:gz") as archive:
-            for name in ("radverk", *DOCUMENTS):
+            for name in self.files:
                 path = folder / name
                 path.write_bytes(archive.extractfile(name).read())
                 path.chmod(0o755 if name == "radverk" else 0o644)
@@ -169,6 +172,9 @@ class Package:
 
     def check_keg(self, keg: Path):
         for name, digest in self.files.items():
-            path = keg / ("bin" if name == "radverk" else "share/doc/radverk") / name
+            folder = "bin" if name == "radverk" else "share/doc/radverk"
+            if name in HELPERS:
+                folder = "libexec/radverk/sqlpackage"
+            path = keg / folder / name
             if sha256(path.read_bytes()) != digest:
                 raise RuntimeError(f"Installed {name} does not match its archive")

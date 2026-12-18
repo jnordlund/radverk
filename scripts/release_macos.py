@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 
+from homebrew import HELPERS, write_formula
 from install_archive import DOCUMENTS, Package, check_cli, output, package_binary, remap_paths
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,7 +103,7 @@ def build(revision, identity, xcode):
         out = work / "candidate"
         out.mkdir()
         package = package_binary(out, staged / "radverk", version, TARGET,
-                                 [staged / name for name in DOCUMENTS], paths)
+                                 [staged / name for name in (*DOCUMENTS, *HELPERS)], paths)
         checksum = package.name + ".sha256"
         (out / checksum).write_text(f"{package.digest}  {package.name}\n", encoding="ascii")
         subprocess.run(["/usr/bin/shasum", "-a", "256", "-c", checksum], cwd=out, check=True)
@@ -114,8 +115,11 @@ def build(revision, identity, xcode):
         home = work / "home"
         home.mkdir()
         check_cli(binary, version, home)
-        if any(package.files[name] != original.files[name] for name in DOCUMENTS):
-            raise ValueError("License files changed during signing")
+        if any(package.files[name] != original.files[name] for name in (*DOCUMENTS, *HELPERS)):
+            raise ValueError("License files or helpers changed during signing")
+        url = f"https://github.com/jnordlund/radverk/releases/download/v{version}/{package.name}"
+        write_formula(out / "radverk.rb", version, url, 0, package.digest)
+        record["dotnet_sdk"] = output("dotnet", "--version")
         record.update(version=version, archive=package.name, sha256=package.digest,
                       files=package.files)
         (out / "build.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

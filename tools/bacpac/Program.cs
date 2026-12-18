@@ -6,6 +6,15 @@ using Microsoft.Data.SqlClient;
 using Microsoft.SqlServer.Dac;
 using Microsoft.SqlServer.Dac.Compare;
 
+if (args is ["--self-test"])
+{
+    // Exercise the same provider and connection parser without opening a socket.
+    var builder = new SqlConnectionStringBuilder { DataSource = "127.0.0.1", InitialCatalog = "test" };
+    _ = new DacServices(builder.ConnectionString);
+    Console.WriteLine("DacFx ready");
+    return 0;
+}
+
 // Classify resource strings consistently on hosts with different locales.
 System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
 Console.InputEncoding = Console.OutputEncoding = Encoding.UTF8;

@@ -1,0 +1,59 @@
+class Radverk < Formula
+  desc "SQL Server workspace for the terminal"
+  homepage "https://github.com/jnordlund/radverk"
+  url "@URL@"
+  version "@VERSION@"
+  sha256 "@SHA256@"
+  license "MIT"
+@REVISION@
+  depends_on arch: :arm64
+  depends_on :macos
+
+  # Preserve Microsoft's signed dylibs when Homebrew uses a long prefix.
+  preserve_rpath
+
+  resource "runtime" do
+    url "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-arm64.tar.gz"
+    sha256 "fa832935df78a4fc7888645bc7adf7fa6ec402acb94b3b032e32d74904409b52"
+  end
+
+  resource "sqlpackage" do
+    url "https://api.nuget.org/v3-flatcontainer/microsoft.sqlpackage/170.6.60/microsoft.sqlpackage.170.6.60.nupkg", using: :nounzip
+    sha256 "692542e4bb06776a714e76e048792757348a304f037be7ba55788dbf9f47e5d4"
+  end
+
+  def install
+    bin.install "radverk"
+    doc.install "LICENSE", "THIRD-PARTY-NOTICES.txt", "COPYRIGHT-library.html"
+
+    # Keep the runtime private to this keg. Use the dependency graph from
+    # Microsoft's .NET 10 tool with the matching DacFx and ScriptDom versions.
+    root = libexec/"radverk"
+    (root/"runtime").install resource("runtime")
+    resource("sqlpackage").stage do
+      system "/usr/bin/unzip", "-q", Dir["*.nupkg"].fetch(0), "tools/net10.0/any/*", "license.txt"
+      root.install "tools/net10.0/any" => "sqlpackage"
+      root.install "license.txt" => "SQLPACKAGE-LICENSE.txt"
+    end
+    %w[radverk-sql radverk-bacpac].each do |name|
+      (root/"sqlpackage").install "#{name}.dll"
+      launcher = root/name
+      launcher.write <<~SH
+        #!/bin/sh
+        root="${0%/*}"
+        exec "$root/runtime/dotnet" exec --depsfile "$root/sqlpackage/sqlpackage.deps.json" \\
+          --runtimeconfig "$root/sqlpackage/sqlpackage.runtimeconfig.json" "$root/sqlpackage/#{name}.dll" "$@"
+      SH
+      launcher.chmod 0755
+    end
+  end
+
+  test do
+    assert_equal "radverk #{version}", shell_output("#{bin}/radverk --version").strip
+    assert_match "--version", shell_output("#{bin}/radverk --help")
+    assert_empty shell_output("#{bin}/radverk profile list").strip
+    tools = libexec/"radverk"
+    assert_match "SELECT 1 AS x;", pipe_output("#{tools}/radverk-sql format 0 0", "select  1 as x;", 0)
+    assert_equal "DacFx ready", shell_output("#{tools}/radverk-bacpac --self-test").strip
+  end
+end

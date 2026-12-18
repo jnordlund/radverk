@@ -22,10 +22,7 @@ pub enum Output {
 }
 
 fn analyze(sql: &str, range: Range<usize>, format: bool) -> Result<Output> {
-    let program = std::env::home_dir()
-        .filter(|p| p.is_absolute())
-        .ok_or(SETUP)?
-        .join(".local/share/radverk/sql/radverk-sql");
+    let program = radverk::helper::Helper::Sql.executable().ok_or(SETUP)?;
     let mut child = Command::new(program)
         .arg(if format { "format" } else { "statement" })
         .arg(range.start.to_string())

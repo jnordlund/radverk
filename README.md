@@ -4,16 +4,17 @@ Radverk is a terminal workspace for Microsoft SQL Server on macOS. Browse a sche
 
 ## Install on Apple Silicon
 
-[Radverk 0.1.0](https://github.com/jnordlund/radverk/releases/tag/v0.1.0) includes a Developer ID signed, Apple-notarized executable. Download the archive and checksum from the release page or use the [Homebrew tap](https://github.com/jnordlund/homebrew-radverk).
+Install [Radverk 0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) from the [Homebrew tap](https://github.com/jnordlund/homebrew-radverk) with one command.
 
 ```sh
-brew tap jnordlund/radverk
-brew trust --formula jnordlund/radverk/radverk
 brew install jnordlund/radverk/radverk
-radverk --version
 ```
 
-If your Homebrew version has no `brew trust` command, skip that line. The [optional SQL Server and DacFx helpers](#optional-tools) are installed separately.
+Already installed? Run `brew update` followed by `brew upgrade jnordlund/radverk/radverk`. Check with `radverk --version`.
+
+Homebrew installs SQL formatting, current-statement execution and BACPAC/DACPAC support with the CLI. It downloads pinned [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) and [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) packages directly from Microsoft, checks their SHA-256 hashes and keeps them inside Radverk's own installation directory. No separate .NET installation is needed.
+
+For a manual installation, download the archive and matching checksum from the release page and follow the [helper setup](#sql-and-database-tools) below.
 
 ## Try it without a database
 
@@ -78,9 +79,11 @@ A normal run retains up to 10,000 rows per result. `F11` **executes SQL again** 
 
 Save SQL files before quitting. Reopening a profile restores tabs, file paths, targets and layout without running SQL. Unsaved text and result rows are excluded. History stays in memory by default. `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive literals.
 
-## Optional tools
+## SQL and database tools
 
-From the checkout, use the .NET 10 SDK to install either helper independently. Basic queries and previews work with the Rust client alone.
+With the 0.1.1 Homebrew package, press `F7` to format SQL or open **DBs → Import BACPAC** and choose a file and a new database name. The SQL login needs permission to create the database.
+
+The commands below are for 0.1.0, source builds and manual archive installations. From the checkout, use the .NET 10 SDK to install either tool independently. Homebrew's private tools take priority over these per-user copies. Basic queries and previews work with the Rust client alone.
 
 **[SQL formatting and statement selection](tools/sql)** use Microsoft ScriptDom locally. `F7` formats SQL. `F8` selects and executes the statement at the cursor.
 
@@ -119,13 +122,13 @@ python3 scripts/test-install-archive.py
 python3 scripts/test-install.py
 ```
 
-- **Local package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. The packaging script remaps local Rust build paths, checks the executable and all three license documents for local paths, and runs the unpacked CLI before saving the archive. The same checks run in CI without saving a package.
+- **Local package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. Use the .NET 10 SDK for `--archive` and `--homebrew`. Both modes compile the two managed Radverk assemblies from locked dependencies. CI's default CLI check validates the executable and license files without building the tools.
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
 - **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL, Docker Desktop's local `desktop-linux` context and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. It creates a disposable server on loopback, runs synthetic tests and removes the container. Only if you accept Microsoft's SQL Server Developer license terms, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py`.
 
 ## Build an Apple Silicon candidate
 
-Use a trusted Git revision, a native ARM64 Rust toolchain and Xcode. From the checkout, run
+Use a trusted Git revision, a native ARM64 Rust toolchain, the .NET 10 SDK and Xcode. From the checkout, run
 
 ```sh
 python3 scripts/release_macos.py HEAD
@@ -133,7 +136,7 @@ python3 scripts/release_macos.py HEAD
 
 The script builds the committed source in a temporary directory, using the macOS SDK from `/Applications/Xcode.app`. Pass `--xcode /path/to/Xcode.app` to select another installation. Local changes to the application are excluded. The default build is ad hoc signed for local testing only.
 
-The output directory `target/candidates/<commit>/local/` contains the archive, its SHA-256 file and a `build.json` record with toolchain versions and file hashes. Run `shasum -a 256 -c *.sha256` in that directory to check the archive. Move any existing candidate out of the way before rebuilding the same revision and signing mode.
+The output directory `target/candidates/<commit>/local/` contains the archive, its SHA-256 file, a generated `radverk.rb` for the tap and a `build.json` record with toolchain versions and file hashes. Publish only the formula generated alongside the final signed archive. Run `shasum -a 256 -c *.sha256` in that directory to check the archive. Move any existing candidate out of the way before rebuilding the same revision and signing mode.
 
 To prepare a distribution candidate, pass `--developer-id SHA1` with the exact fingerprint of a valid Developer ID Application identity from `security find-identity -v -p codesigning`. This uses the signing key and requests a secure timestamp. The script checks the selected certificate, [Apple's Developer ID requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/), hardened runtime and timestamp on the unpacked executable. It saves a successful build under `developer-id/` alongside the local directory. Notarization and publication are separate steps.
 
@@ -145,7 +148,9 @@ On an Apple Silicon Mac with Homebrew and Rex, run the following command from th
 python3 -u scripts/test-install.py --candidate path/to/build.json
 ```
 
-This rehearses installation using a loopback download and a temporary tap. The test uses a disposable Homebrew prefix, cache, profile and Rex session. It checks the downloaded archive against the record, verifies the installed executable and license files, runs `brew test`, exercises the demo, then uninstalls Radverk and checks that the synthetic profile survived. Homebrew can download Ruby dependencies for its tests.
+This rehearses installation using a loopback download and a temporary tap. The test uses a disposable Homebrew prefix, cache, profile and Rex session. It checks the downloaded archive against the record, verifies the installed executable and license files, runs `brew test`, exercises the demo, then uninstalls Radverk and checks that the synthetic profile survived. Homebrew downloads the pinned Microsoft resources and can download Ruby dependencies for its tests. The installed demo checks F7 and F8 with an empty home directory.
+
+To exercise BACPAC export and import against a disposable local SQL Server, use Docker Desktop, Rex, the .NET 10 SDK for test fixture creation and an installed 0.1.1 build. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py --databases --binary "$(brew --prefix jnordlund/radverk/radverk)/bin/radverk"`. The test uses a temporary profile and synthetic data.
 
 For the distribution check, start on a clean Mac with no prior Radverk installation. Bring the trusted Developer ID build record and these test scripts. Append `--tap OWNER/NAME` with the intended GitHub tap. This mode fetches the archive over HTTPS through the tap and requires no local build or archive. Only use a trusted tap. The test grants trust to its Radverk formula in the temporary Homebrew installation. Save the command output, including warnings, and note any macOS prompts separately.
 

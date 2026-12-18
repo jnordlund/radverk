@@ -2,6 +2,7 @@ pub mod db;
 pub mod elapsed;
 pub mod export;
 pub mod grid;
+pub mod helper;
 pub mod storage;
 
 pub fn expand_home(path: std::path::PathBuf) -> storage::Result<std::path::PathBuf> {

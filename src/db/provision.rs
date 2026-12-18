@@ -20,7 +20,7 @@ const UNKNOWN: &str = "Outcome unknown. Check the server before retrying.";
 const CANCELLED: &str = "Import cancelled. Check for a partially created database.";
 const EXPORT_CANCELLED: &str = "Export cancelled. No BACPAC saved.";
 const FILE_EXISTS: &str = "File already exists. Choose a new file name.";
-const HELPER: &str = "Cannot start the BACPAC helper. See README for .NET 10 setup.";
+const HELPER: &str = "Cannot start the BACPAC helper. Reinstall Radverk or see README.";
 
 fn validate_name(name: &str) -> Result<()> {
     if name.is_empty()
@@ -404,13 +404,7 @@ fn run_helper(
     stop: CancellationToken,
     progress: Progress,
 ) -> Result<Option<String>> {
-    let executable = std::env::home_dir()
-        .filter(|p| p.is_absolute())
-        .ok_or(HELPER)?
-        .join(".local/share/radverk/bacpac/radverk-bacpac");
-    if !executable.is_file() {
-        return Err(HELPER);
-    }
+    let executable = crate::helper::Helper::Bacpac.executable().ok_or(HELPER)?;
     let password = profile.password()?;
     let compare = matches!(package, Package::Compare(..));
     let dacpac = compare || matches!(package, Package::Extract(_));

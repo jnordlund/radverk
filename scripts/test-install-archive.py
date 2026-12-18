@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import release_macos
+from homebrew import HELPERS, write_formula
 from install_archive import (DOCUMENTS, Package, check_candidate, check_candidate_upgrade,
                              package_environment,
                              read_candidate, remap_paths, sha256)
@@ -65,6 +66,40 @@ class ArchiveTests(unittest.TestCase):
         signed = dict(record, signing="developer-id", certificate="A1" * 20)
         path.write_text(json.dumps(signed))
         self.assertEqual(read_candidate(path, distribution=True), signed)
+
+    def test_both_managed_helpers_are_required_and_pinned_from_011(self):
+        record = dict(version="0.1.1", signing="local", revision="a" * 40,
+                      archive="radverk-0.1.1-aarch64-apple-darwin.tar.gz",
+                      target="aarch64-apple-darwin", sha256="b" * 64)
+        path = self.root / "build.json"
+        for name in HELPERS:
+            path.write_text(json.dumps(dict(record, files={n: sha256(v) for n, v in self.files.items()})))
+            with self.assertRaisesRegex(ValueError, "Invalid"):
+                read_candidate(path)
+            self.files[name] = name.encode()
+        self.write_archive()
+        package = Package.read(self.archive)
+        path.write_text(json.dumps(dict(record, sha256=package.digest, files=package.files)))
+        self.assertEqual(check_candidate(self.archive, read_candidate(path)), package)
+        package.unpack(self.root / "unpacked")
+        for name in HELPERS:
+            self.assertEqual((self.root / "unpacked" / name).read_bytes(), self.files[name])
+        self.files.pop(HELPERS[0])
+        self.write_archive()
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            Package.read(self.archive)
+
+    def test_formula_pins_microsoft_resources_and_the_candidate(self):
+        recipe = self.root / "radverk.rb"
+        url = "https://example.invalid/releases/radverk-0.1.1.tar.gz"
+        write_formula(recipe, "0.1.1", url, 0, "a" * 64)
+        formula = recipe.read_text()
+        self.assertIn(url, formula)
+        self.assertIn("a" * 64, formula)
+        self.assertEqual(formula.count('sha256 "'), 3)
+        self.assertIn("microsoft.sqlpackage/170.6.60/", formula)
+        self.assertIn("dotnet-runtime-10.0.16-osx-arm64", formula)
+        self.assertNotIn("@REVISION@", formula)
 
     def test_upgrade_requires_distinct_archives_and_executables(self):
         old = dict(version="0.1.9", sha256="a" * 64, files={"radverk": "b" * 64})

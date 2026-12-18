@@ -100,7 +100,7 @@ def check_editor(t):
     print("PASS  Editor tools, replace all, undo, line jump, comment, duplicate, move and indent", flush=True)
 
 
-def check(t):
+def check(t, bundled=False):
     t.expect("terminal-ready")
     before = modes(t)
     t.resize(120, 34)
@@ -112,13 +112,27 @@ def check(t):
             or inputs["echo"] or inputs["canonical"]):
         raise RuntimeError("Expected raw input, mouse capture, bracketed paste and a hidden cursor")
 
-    # This session has a temporary HOME with no optional SQL helper.
-    for button in ("F7 Format", "F8 Run current"):
-        t.click(button)
-        t.expect("Install the SQL helper", "Run F5", "Sara", absent=("active.sql *", "Run selection"))
-        t.send("4")
-        t.expect("Enter Edit", absent=("Install the SQL helper",))
-    print("PASS  Missing SQL helper leaves the script and selection unchanged", flush=True)
+    # The isolated HOME has no manually installed tools.
+    if bundled:
+        t.click("F7 Format")
+        t.expect("SQL formatted", "active.sql *", timeout=20)
+        t.click("SELECT TOP")
+        t.send("\x1a")
+        t.expect("SELECT TOP (100)", absent=("active.sql *",))
+        t.click("F8 Run current")
+        t.expect("Run selection F5", timeout=20)
+        t.click("Messages")
+        t.expect("Fixture data", "FROM dbo.Users")
+        t.click("Results")
+        t.expect("Sara")
+        print("PASS  Installed F7 and F8 with an empty HOME", flush=True)
+    else:
+        for button in ("F7 Format", "F8 Run current"):
+            t.click(button)
+            t.expect("Install the SQL helper", "Run F5", "Sara", absent=("active.sql *", "Run selection"))
+            t.send("4")
+            t.expect("Enter Edit", absent=("Install the SQL helper",))
+        print("PASS  Missing SQL helper leaves the script and selection unchanged", flush=True)
 
     t.select_sql("SELECT TOP (100)")
     t.expect("Run selection F5", "INSERT")
@@ -442,7 +456,9 @@ def main():
     group.add_argument("--prepare", action="store_true", help="only build the portable mouse guide")
     args = parser.parse_args()
     if args.installed_demo:
-        run_in_rex(args.installed_demo.absolute(), check)
+        binary = args.installed_demo.resolve(strict=True)
+        bundled = (binary.parent.parent / "libexec/radverk").is_dir()
+        run_in_rex(binary, lambda t: check(t, bundled))
         return
     runner = prepare_guide()
     if not args.prepare:
