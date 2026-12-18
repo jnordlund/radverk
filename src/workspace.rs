@@ -33,6 +33,7 @@ pub struct Source {
     pub catalog: Catalog,
     pub nodes: Vec<Node>,
     pub schema: Option<usize>,
+    pub found_column: Option<(usize, usize)>,
     pub status: &'static str,
     pub job: Option<Job<db::schema::Catalog>>,
 }
@@ -45,6 +46,7 @@ impl Source {
             catalog: Arc::default(),
             nodes: Vec::new(),
             schema: None,
+            found_column: None,
             status: "Press Enter to connect",
             job: None,
         }
@@ -100,6 +102,7 @@ impl Source {
     }
 
     fn rebuild(&mut self) {
+        self.found_column = None;
         self.nodes.clear();
         let mut first = 0;
         for (i, object) in self.catalog.objects.iter().enumerate() {
@@ -123,32 +126,6 @@ impl Source {
             Node::Object(i) => self.catalog.objects.get(i),
             Node::Schema(_) => None,
         }
-    }
-
-    pub fn locate(&mut self, term: &str) -> Option<(usize, Option<usize>)> {
-        let objects = &self.catalog.objects;
-        let exact = |name: &str| name.to_lowercase() == term;
-        let mut member = None;
-        let index = if let Some(i) = objects
-            .iter()
-            .position(|o| exact(&o.name) || exact(&o.label()))
-            .or_else(|| {
-                objects
-                    .iter()
-                    .position(|o| o.label().to_lowercase().contains(term))
-            }) {
-            i
-        } else {
-            let (i, j) = objects.iter().enumerate().find_map(|(i, o)| {
-                o.columns
-                    .iter()
-                    .position(|(name, _)| name.to_lowercase().contains(term))
-                    .map(|j| (i, j))
-            })?;
-            member = Some(j);
-            i
-        };
-        Some((self.reveal(index)?, member))
     }
 
     pub fn reveal(&mut self, index: usize) -> Option<usize> {

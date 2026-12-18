@@ -95,7 +95,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Objects, "↑ ↓", "Select an object"),
     entry(Objects, "Enter", "Expand or collapse"),
     entry(Objects, "v", "Preview up to 100 rows in a new tab"),
-    entry(Objects, "/", "Find an object").sql(),
+    entry(Objects, "/", "Find objects and columns").sql(),
     entry(Objects, "d", "Show databases").sql(),
     entry(Objects, "r", "Refresh objects").sql(),
     entry(Objects, "PgDn", "Show more columns").sql(),

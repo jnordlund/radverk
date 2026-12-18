@@ -44,7 +44,7 @@ impl Dialog {
                 d.error = "";
                 Some(&mut d.text)
             }
-            Self::Export(s) | Self::Filter(s) | Self::Path(_, s) | Self::Search(s) => Some(s),
+            Self::Export(s) | Self::Filter(s) | Self::Path(_, s) | Self::FindDatabase(s) => Some(s),
             _ => None,
         }
     }
@@ -106,6 +106,10 @@ impl App {
                     return;
                 }
                 if let Some(Dialog::History(panel)) = &mut self.dialog {
+                    panel.paste(&s);
+                    return;
+                }
+                if let Some(Dialog::Objects(panel)) = &mut self.dialog {
                     panel.paste(&s);
                     return;
                 }
@@ -208,6 +212,12 @@ impl App {
                 return;
             }
             if let Dialog::History(panel) = dialog {
+                if let Some(action) = panel.key(k) {
+                    self.act(action);
+                }
+                return;
+            }
+            if let Dialog::Objects(panel) = dialog {
                 if let Some(action) = panel.key(k) {
                     self.act(action);
                 }
@@ -622,6 +632,9 @@ impl App {
                     self.act(ProfileCommand(crate::profiles::Command::Step(
                         if m.kind == ScrollUp { -1 } else { 1 },
                     )));
+                }
+                ScrollDown | ScrollUp if let Some(Dialog::Objects(panel)) = &mut self.dialog => {
+                    panel.step(if m.kind == ScrollUp { -1 } else { 1 });
                 }
                 ScrollDown | ScrollUp if let Some(Dialog::Palette(panel)) = &mut self.dialog => {
                     panel.step(if m.kind == ScrollUp { -1 } else { 1 });

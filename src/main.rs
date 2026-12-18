@@ -13,6 +13,7 @@ mod history;
 mod layout;
 mod library;
 mod metadata;
+mod object_search;
 mod palette;
 #[cfg(target_os = "linux")]
 mod password;

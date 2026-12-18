@@ -28,6 +28,9 @@ pub enum Action {
     Browse(isize),
     ScrollObjects(isize),
     FindObject,
+    SearchSchema(bool),
+    SearchType(isize),
+    PickObject(crate::object_search::Hit),
     ListDatabases,
     CreateDatabase,
     ImportBacpac,
@@ -184,7 +187,8 @@ pub enum Dialog {
     Filter(String),
     Relations(crate::relations::Panel),
     Server(Box<crate::browse::Draft>),
-    Search(String),
+    FindDatabase(String),
+    Objects(Box<crate::object_search::Panel>),
     Metadata(Box<crate::metadata::Panel>),
     Path(bool, String),
     Discard(bool),
@@ -553,6 +557,7 @@ impl App {
             || matches!(&self.dialog, Some(Dialog::History(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Compare(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Summary(Some(_), _)))
+            || matches!(&self.dialog, Some(Dialog::Objects(p)) if p.job.is_some())
             || self.inspector.busy()
             || matches!(&self.dialog, Some(Dialog::Library(p)) if p.busy())
             || matches!(&self.dialog,Some(Dialog::Profiler(panel)) if panel.running())
@@ -615,6 +620,7 @@ impl App {
                 }
             }
         }
+        self.poll_object_search();
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let running = tab.job.is_some() || tab.query.run.is_some();
             tab.tick();
@@ -735,6 +741,10 @@ impl App {
             self.history_action(a);
             return;
         }
+        if matches!(self.dialog, Some(Dialog::Objects(_))) {
+            self.object_search_action(a);
+            return;
+        }
         if matches!(self.dialog, Some(Dialog::Palette(_))) {
             self.palette_action(a);
             return;
@@ -846,6 +856,7 @@ impl App {
                     | Dialog::Profiler(_)
                     | Dialog::Database(_)
                     | Dialog::Library(_)
+                    | Dialog::Objects(_)
                     | Dialog::Palette(_) => {
                         unreachable!()
                     }
@@ -871,7 +882,7 @@ impl App {
                             self.open(path.into());
                         }
                     }
-                    Dialog::Search(s) => {
+                    Dialog::FindDatabase(s) => {
                         let needle = s.to_lowercase();
                         if let Some(dbs) = &self.databases {
                             if let Some(row) = dbs
@@ -883,19 +894,6 @@ impl App {
                             } else {
                                 self.notice = "No matching database".into();
                             }
-                        } else if let Some((row, member)) =
-                            self.sources[self.target].locate(&needle)
-                        {
-                            self.table = row;
-                            self.expanded = member.map(|_| row);
-                            let size = self.column_page(row);
-                            let paged = self.sources[self.target]
-                                .object(row)
-                                .is_some_and(|o| o.columns.len() > size + 1);
-                            self.column_offset =
-                                member.filter(|_| paged).map_or(0, |j| j / size * size);
-                        } else {
-                            self.notice = "No matching object".into()
                         }
                         self.last_click = None;
                     }
@@ -1001,10 +999,15 @@ impl App {
             }
             FindObject if self.live() => {
                 self.focus(1);
-                self.dialog = Some(Dialog::Search(String::new()))
+                self.dialog = Some(if self.databases.is_some() {
+                    Dialog::FindDatabase(String::new())
+                } else {
+                    Dialog::Objects(Box::new(crate::object_search::Panel::new(self)))
+                })
             }
             MoreColumns if self.live() && self.expanded.is_some() => {
                 self.focus(1);
+                self.sources[self.target].found_column = None;
                 self.table = self.expanded.unwrap();
                 let size = self.column_page(self.table);
                 let Some(object) = self.sources[self.target].object(self.table) else {
@@ -1079,6 +1082,9 @@ impl App {
                 }
                 self.focus(1);
                 self.table = i;
+                if let Some(source) = self.sources.get_mut(self.target) {
+                    source.found_column = None;
+                }
                 self.column_offset = 0;
                 if let Some(dbs) = &self.databases {
                     self.last_click = None;
@@ -1265,7 +1271,7 @@ impl App {
                 }
             }
             Palette => self.dialog = Some(Dialog::Palette(crate::palette::Panel::new(self))),
-            PickCommand(_) => {}
+            PickCommand(_) | SearchSchema(_) | SearchType(_) | PickObject(_) => {}
             Help => self.dialog = Some(Dialog::Help(crate::help::Panel::new(self))),
             Shortcuts(_) => {}
             Filter => {

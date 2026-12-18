@@ -1,0 +1,253 @@
+use super::*;
+use crate::object_search::{Hit, Panel};
+use radverk::db::{
+    Kind::{Function, Procedure, Table, View},
+    Object,
+};
+
+fn fixture() -> App {
+    let mut app = query_fixture("DEV");
+    app.sources[0].login = |_| Err("Unexpected read");
+    let object = |schema: &str, name: &str, kind, columns| Object {
+        schema: schema.into(),
+        name: name.into(),
+        kind,
+        columns,
+    };
+    app.sources[0].install(
+        vec![
+            object(
+                "dbo",
+                "AccountLog",
+                Table,
+                vec![("OwnerId".into(), "int".into())],
+            ),
+            object(
+                "dbo",
+                "Accounts",
+                Table,
+                (0..25)
+                    .map(|i| (format!("Field{i}"), "int".into()))
+                    .collect(),
+            ),
+            object(
+                "dbo",
+                "List",
+                Procedure,
+                vec![("@owner".into(), "int".into())],
+            ),
+            object(
+                "report",
+                "Accounts",
+                View,
+                vec![("Owner".into(), "int".into())],
+            ),
+            object("report", "OwnerName", Function, vec![]),
+        ]
+        .into(),
+    );
+    app.focus(1);
+    app.table = 1;
+    paint(&mut app, 80, 24);
+    app
+}
+
+fn panel(app: &App) -> &Panel {
+    let Some(Dialog::Objects(panel)) = &app.dialog else {
+        panic!("Expected object search")
+    };
+    panel
+}
+
+#[test]
+fn exact_matches_precede_partial_names_and_filters_combine() {
+    let mut a = fixture();
+    key(&mut a, Char('/'));
+    a.input(Event::Paste("OwNeR".into()));
+    let hits = &panel(&a).hits;
+    assert_eq!(hits.len(), 4);
+    assert_eq!(
+        hits[0],
+        Hit {
+            object: 3,
+            column: Some(0)
+        }
+    );
+    assert_eq!(hits[1].object, 4);
+    ctrl(&mut a, 'u');
+    a.input(Event::Paste("accounts".into()));
+    let text = paint(&mut a, 80, 24);
+    for label in [
+        "Find object",
+        "Schema",
+        "Type",
+        "Column / parameter",
+        "1 of 2",
+        "dbo.Accounts",
+        "Enter Reveal",
+    ] {
+        assert!(text.contains(label), "{label}");
+    }
+    key(&mut a, Down);
+    assert!(paint(&mut a, 80, 24).contains("report.Accounts"));
+    key(&mut a, Tab);
+    a.input(Event::Paste("REPORT".into()));
+    assert_eq!(panel(&a).hits.len(), 1);
+    key(&mut a, Right);
+    assert!(paint(&mut a, 80, 24).contains("No matches"));
+    key(&mut a, Enter);
+    assert_eq!(a.table, 1);
+    click(&mut a, SearchType(1));
+    assert_eq!(panel(&a).filter.kind, Some(View));
+    assert_eq!(panel(&a).hits.len(), 1);
+    key(&mut a, Enter);
+    assert_eq!(
+        a.sources[0].object(a.table).unwrap().label(),
+        "report.Accounts"
+    );
+    assert_eq!(a.expanded, None);
+}
+
+#[test]
+fn later_pages_mouse_and_cancel_preserve_tree_state() {
+    let mut a = fixture();
+    click(&mut a, FindObject);
+    a.input(Event::Paste("field".into()));
+    key(&mut a, PageDown);
+    assert_eq!(panel(&a).selected, 10);
+    key(&mut a, End);
+    mouse(&mut a, Mouse::ScrollUp, 22, 10);
+    assert_eq!(panel(&a).selected, 23);
+    paint(&mut a, 80, 24);
+    click(
+        &mut a,
+        PickObject(Hit {
+            object: 1,
+            column: Some(23),
+        }),
+    );
+    assert_eq!(a.column_offset, 20);
+    assert!(paint(&mut a, 80, 24).contains("› Field23"));
+    let state = (a.table, a.expanded, a.column_offset, a.sources[0].schema);
+    key(&mut a, Char('/'));
+    a.input(Event::Paste("report.Accounts".into()));
+    assert_eq!(panel(&a).hits.len(), 1);
+    key(&mut a, Esc);
+    assert_eq!(
+        state,
+        (a.table, a.expanded, a.column_offset, a.sources[0].schema)
+    );
+    assert!(paint(&mut a, 80, 24).contains("› Field23"));
+}
+
+#[test]
+fn changed_catalog_or_database_cannot_reuse_a_hit() {
+    let mut a = fixture();
+    a.act(FindObject);
+    key(&mut a, End);
+    let mut objects = a.sources[0].catalog.objects.clone();
+    objects[4].name = "Replacement".into();
+    a.sources[0].install(objects.into());
+    key(&mut a, Enter);
+    assert!(a.notice.contains("changed"));
+    assert_eq!(a.table, 1);
+    a.act(FindObject);
+    let mut other = query_fixture("DEV").sources.remove(0);
+    other.profile.database = "Other".into();
+    other.install(
+        vec![Object {
+            schema: "archive".into(),
+            name: "Past".into(),
+            kind: Table,
+            columns: vec![],
+        }]
+        .into(),
+    );
+    a.sources.push(other);
+    a.select_target(1);
+    key(&mut a, Enter);
+    assert_eq!(a.table, 0);
+    a.act(FindObject);
+    assert_eq!(panel(&a).database, "Other");
+    assert_eq!(panel(&a).hits.len(), 1);
+    key(&mut a, Enter);
+    assert_eq!(a.sources[1].object(a.table).unwrap().name, "Past");
+}
+
+#[test]
+fn opening_during_catalog_load_keeps_the_query() {
+    let mut a = fixture();
+    let catalog = (*a.sources[0].catalog).clone();
+    a.sources[0].install(Default::default());
+    a.sources[0].job = Some(crate::workspace::start(move || Ok(catalog)));
+    a.act(FindObject);
+    a.input(Event::Paste("@owner".into()));
+    assert!(paint(&mut a, 80, 24).contains("Loading catalog"));
+    settle(&mut a);
+    assert_eq!(panel(&a).hits.len(), 1);
+    key(&mut a, Enter);
+    assert!(paint(&mut a, 80, 24).contains("› @owner"));
+}
+
+#[test]
+fn large_catalog_coalesces_edits_and_drops_cancelled_results() {
+    let mut a = fixture();
+    let objects = (0..2000)
+        .map(|i| Object {
+            schema: "dbo".into(),
+            name: format!("Table{i}"),
+            kind: Table,
+            columns: (0..20)
+                .map(|j| (format!("Key{i}_{j}"), "int".into()))
+                .collect(),
+        })
+        .collect::<Vec<_>>();
+    a.sources[0].install(objects.into());
+    a.act(FindObject);
+    a.input(Event::Paste("key".into()));
+    assert!(a.busy());
+    key(&mut a, Enter);
+    key(&mut a, Esc);
+    assert_eq!(a.table, 1);
+    a.act(FindObject);
+    a.input(Event::Paste("key1999_".into()));
+    key(&mut a, Char('1'));
+    key(&mut a, Char('9'));
+    key(&mut a, Enter);
+    settle(&mut a);
+    assert!(a.dialog.is_none());
+    assert_eq!(a.sources[0].object(a.table).unwrap().name, "Table1999");
+    assert!(paint(&mut a, 80, 24).contains("› Key1999_19"));
+}
+
+#[test]
+fn database_picker_keeps_its_own_name_search() {
+    let mut a = fixture();
+    a.databases = Some(crate::workspace::Databases {
+        entries: ["radverk_test", "radverk_alt"]
+            .into_iter()
+            .map(|name| radverk::db::Database {
+                name: name.into(),
+                accessible: true,
+                change_key: None,
+                owner: String::new(),
+                status: "ONLINE".into(),
+            })
+            .collect(),
+        status: "",
+        job: None,
+    });
+    a.table = 0;
+    key(&mut a, Char('/'));
+    assert!(paint(&mut a, 80, 24).contains("Find database"));
+    a.input(Event::Paste("ALT".into()));
+    key(&mut a, Enter);
+    assert_eq!(a.table, 1);
+    assert!(a.databases.is_some());
+}
+
+#[test]
+#[ignore = "Rex replay with synthetic metadata and no connection"]
+fn interactive() {
+    crate::run_ui(fixture()).unwrap();
+}

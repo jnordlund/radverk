@@ -322,6 +322,44 @@ def run_in_rex(binary, scenario, expected_status=0):
                 raise
 
 
+def check_object_search(binary):
+    label = "radverk-object-search-" + secrets.token_hex(4)
+    with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
+                     "--exact", "tests::object_search::interactive") as (block, child):
+        t = Terminal(block, child)
+        try:
+            t.resize(80, 24)
+            t.expect("Objects", "dbo.AccountLog")
+            t.click("/ Find")
+            t.send("accounts")
+            t.expect("Find object", "1 of 2", "dbo.Accounts", "Column / parameter")
+            x, y = t.position("Accounts")
+            t.send(f"\x1b[<65;{x};{y}M")
+            t.expect("2 of 2", "report.Accounts")
+            t.click("Schema")
+            t.paste("report")
+            t.expect("1 of 1", "report.Accounts")
+            t.click("Type All")
+            t.expect("No matches", "Type Table")
+            t.click("Type Table")
+            t.expect("1 of 1", "Type View")
+            t.click("Enter Reveal")
+            t.expect("report.Accounts", absent=("Find object",))
+            t.send("/field23\r")
+            t.expect("dbo.Accounts", "› Field23", absent=("Find object",))
+            t.send("/owner")
+            t.expect("1 of 4", "report.Accounts · Owner")
+            t.click("Esc Cancel")
+            t.expect("› Field23", absent=("Find object",))
+            t.send("q")
+            if child.wait(timeout=10):
+                raise RuntimeError("Object search replay failed")
+            print("PASS  Object search, filters, wheel, late columns and cancel at 80x24", flush=True)
+        except BaseException:
+            print(t.screen, file=sys.stderr)
+            raise
+
+
 def check_shortcuts(binary):
     label = "radverk-shortcuts-" + secrets.token_hex(4)
     with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
@@ -471,6 +509,7 @@ def main():
         run_in_rex(runner, cancel_guide, expected_status=101)
         check_activity(runner.parent / "mouse-test")
         check_shortcuts(runner.parent / "mouse-test")
+        check_object_search(runner.parent / "mouse-test")
 
 
 if __name__ == "__main__":

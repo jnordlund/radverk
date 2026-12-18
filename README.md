@@ -155,9 +155,17 @@ With a live connection, focus **Objects** and press `d` to open **DBs**.
 
 Press `Enter` to review the details. Check the server, database and file before confirming with `y`. If you cancel an import, check for a partially created database before retrying.
 
+## Find objects and columns
+
+Press `/` or click **Find** in **Objects**. Type an object name, `schema.name`, column or parameter. Matches come from the database selected in the tree. Exact names appear first.
+
+- Press `Tab` to switch between the search and an exact schema filter. Use `←` and `→` to cycle through object types. You can also click either field or the arrows beside **Type**. `Ctrl+U` clears all filters.
+- Move with `↑`, `↓`, the mouse wheel, `PgUp`, `PgDn`, `Home` or `End`. Press `Enter` or click a match to reveal it. For columns and parameters, Radverk opens the right page and marks the field.
+- Press `Esc` to keep your previous selection. If the catalog changes, reopen **Find** to search the new catalog.
+
 ## Work with results
 
-- **Find a table** — Press `/` in **Objects** to search. Press `v` to preview the selected table or view.
+- **Preview a table** — Press `v` on a table or view in **Objects** to preview it.
 - **Edit a cell** — Open a table preview from **Objects** and press `e` on an eligible cell. Review the row and proposed change before confirming. Results from your own SQL are read-only in the grid.
 - **Export rows** — In **Results**, press `x` and enter `~/report.csv`, `~/report.json` or `~/report.xlsx`. The file includes visible columns and filtered rows in their current order. A preview exports only the current page.
 

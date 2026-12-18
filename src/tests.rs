@@ -847,6 +847,20 @@ fn failed_preview_retries_preserve_an_unknown_write_outcome() {
     }
 }
 
+impl crate::workspace::Source {
+    fn fixture_row(&mut self, name: &str) -> usize {
+        let index = self
+            .catalog
+            .objects
+            .iter()
+            .position(|obj| {
+                obj.name.eq_ignore_ascii_case(name) || obj.label().eq_ignore_ascii_case(name)
+            })
+            .unwrap();
+        self.reveal(index).unwrap()
+    }
+}
+
 fn isolated_sources() -> App {
     use radverk::{db, storage::Secret};
     let mut app = query_fixture("DEV");
@@ -895,14 +909,21 @@ fn large_catalog() {
             .filter(|o| o.schema.starts_with("scale"));
         assert_eq!(tables.clone().count(), 2_000, "{}", source.status);
         assert_eq!(tables.map(|o| o.columns.len()).sum::<usize>(), 40_000);
+        paint(&mut app, 80, 24);
         let start = Instant::now();
-        let (row, member) = source.locate("field19_99_18").unwrap();
+        app.act(FindObject);
+        app.input(Event::Paste("field19_99_18".into()));
+        assert!(app.busy());
+        settle(&mut app);
         let search = start.elapsed();
-        assert_eq!(member, Some(19));
-        assert_eq!(source.object(row).unwrap().label(), "scale19.item99");
-        app.table = row;
+        assert!(paint(&mut app, 80, 24).contains("1 of 1"));
+        key(&mut app, Enter);
+        let source = &app.sources[0];
+        assert_eq!(source.object(app.table).unwrap().label(), "scale19.item99");
+        assert!(app.column_offset > 0);
+        assert!(paint(&mut app, 80, 24).contains("› field19_99_18"));
         let mut editor = crate::editor::Editor::new("");
-        editor.catalog = Some(source.catalog.clone());
+        editor.catalog = Some(app.sources[0].catalog.clone());
         editor.insert("SELECT * FROM scale19.item99 AS t WHERE t.field19_99_18");
         let start = Instant::now();
         editor.suggest();
@@ -1046,7 +1067,7 @@ fn isolated_csv() {
     let mut app = isolated_app();
     app.act(Target(1));
     settle(&mut app);
-    let (i, _) = app.sources[1].locate("transfer").unwrap();
+    let i = app.sources[1].fixture_row("transfer");
     app.act(Preview(i));
     settle(&mut app);
     let original = app.tab().grid.rows.len();
@@ -1106,7 +1127,7 @@ fn isolated_csv() {
     assert_eq!(app.tab().editor.text(), sql);
     assert!(app.history.is_empty());
     assert_eq!(app.tab().grid.rows.last().unwrap()[1].raw(), "Second");
-    let (index, _) = app.sources[0].locate("readonlytest").unwrap();
+    let index = app.sources[0].fixture_row("readonlytest");
     app.act(Preview(index));
     settle(&mut app);
     key(&mut app, Char('c'));
@@ -1125,7 +1146,7 @@ fn isolated_rows() {
     };
     app.act(Target(1));
     wait(&mut app, "target");
-    let (i, _) = app.sources[1].locate("rowitems").unwrap();
+    let i = app.sources[1].fixture_row("rowitems");
     app.act(Preview(i));
     wait(&mut app, "preview");
     assert!(app.tab().grid.rows.is_empty());
@@ -1301,7 +1322,7 @@ fn isolated_relations() {
     let mut app = isolated_app();
     app.act(Target(1));
     settle(&mut app);
-    let (i, _) = app.sources[1].locate("linkchild").unwrap();
+    let i = app.sources[1].fixture_row("linkchild");
     app.act(Preview(i));
     settle(&mut app);
     let original = app.tab().id;
@@ -1374,7 +1395,7 @@ fn isolated_relations() {
     assert!(app.notice.contains("source tab was closed"));
     assert_eq!(app.tab().origin, Some(parent));
 
-    let (i, _) = app.sources[0].locate("linkmasked").unwrap();
+    let i = app.sources[0].fixture_row("linkmasked");
     app.act(Preview(i));
     settle(&mut app);
     key(&mut app, Down);
@@ -1393,7 +1414,7 @@ fn isolated_paging() {
     app.act(Target(1));
     settle(&mut app);
     let open = |app: &mut App, name: &str| {
-        let (i, _) = app.sources[1].locate(name).unwrap();
+        let i = app.sources[1].fixture_row(name);
         app.act(Preview(i));
         settle(app);
         assert_eq!(app.tab().status, "Table preview");
@@ -1602,7 +1623,7 @@ fn isolated_cell_workflow() {
         assert_eq!(app.tab().last_sql, "SELECT 7;");
         assert_eq!(app.tab().grid.copy().as_deref(), Some("7"));
     }
-    let (i, _) = app.sources[1].locate("probe").unwrap();
+    let i = app.sources[1].fixture_row("probe");
     app.table = i;
     app.act(Focus(1));
     paint(&mut app, 120, 34);
@@ -1703,7 +1724,7 @@ fn isolated_cell_workflow() {
 fn isolated_cell_reload() {
     let mut app = isolated_app();
     app.select_target(1);
-    let (index, _) = app.sources[1].locate("reloadtest").unwrap();
+    let index = app.sources[1].fixture_row("reloadtest");
     app.act(Preview(index));
     settle(&mut app);
     key(&mut app, Right);
@@ -3376,6 +3397,7 @@ mod shortcuts;
 
 mod library;
 
+mod object_search;
 mod palette;
 
 mod compare;

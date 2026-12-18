@@ -8,6 +8,7 @@ mod history;
 mod insert;
 mod layout;
 mod library;
+mod object_search;
 mod palette;
 mod profiles;
 use crate::{
@@ -389,7 +390,9 @@ impl Canvas<'_, '_> {
                     self.item(b, y, text, ink(CYAN), MoreColumns);
                     continue;
                 }
+                let found = source.found_column == Some((index, j));
                 let label = match obj.columns.get(j) {
+                    Some((name, ty)) if found => format!("  › {name}  {ty}"),
                     Some((name, ty)) => format!("    {name}  {ty}"),
                     None if obj.columns.is_empty() => "    No visible fields".into(),
                     None => continue,
@@ -399,7 +402,7 @@ impl Canvas<'_, '_> {
                     y,
                     b.width - 4,
                     &clip(&label, b.width - 4),
-                    ink(DIM),
+                    if found { ink(MINT).bold() } else { ink(DIM) },
                 );
             } else {
                 use radverk::db::Kind;
@@ -2958,20 +2961,10 @@ impl Canvas<'_, '_> {
                 },
                 CYAN,
             ),
-            Dialog::Search(s) => (
-                if app.databases.is_some() {
-                    " Find database "
-                } else {
-                    " Find object "
-                },
-                format!(
-                    "Name    {s}▏\n\n{}",
-                    if app.databases.is_some() {
-                        "Search visible databases."
-                    } else {
-                        "Search schemas, objects, columns and parameters."
-                    }
-                ),
+            Dialog::Objects(panel) => return self.object_search(panel, r),
+            Dialog::FindDatabase(s) => (
+                " Find database ",
+                format!("Name    {s}▏\n\nSearch visible databases."),
                 " Enter  Find ",
                 CYAN,
             ),
