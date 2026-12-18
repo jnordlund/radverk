@@ -1,0 +1,24 @@
+# Build next to the matching Radverk archive with makepkg.
+pkgname=radverk-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Terminal workspace for Microsoft SQL Server'
+arch=('x86_64')
+url='https://github.com/jnordlund/radverk'
+license=('MIT')
+depends=('glibc>=2.34' 'libgcc' 'ca-certificates')
+optdepends=('wl-clipboard: copy on Wayland'
+            'xclip: copy on X11'
+            'xsel: alternative X11 clipboard'
+            'gnome-keyring: optional Secret Service provider')
+provides=("radverk=$pkgver")
+conflicts=('radverk')
+options=('!strip' '!debug')
+source=("radverk-$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+    install -Dm755 radverk "$pkgdir/usr/bin/radverk"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" \
+        LICENSE THIRD-PARTY-NOTICES.txt COPYRIGHT-library.html
+}

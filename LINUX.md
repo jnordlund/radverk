@@ -1,10 +1,58 @@
 # Linux support
 
-Linux uses session passwords by default, including over SSH. You can opt into Secret Service for individual profiles. There is no Linux release package yet.
+Linux uses session passwords by default, including over SSH. You can opt into Secret Service for individual profiles. Linux packages are local test builds. They have not been published to GitHub Releases or the AUR.
+
+## Install a Linux test build
+
+The x86-64 archive and the Arch package contain the same terminal application. It needs glibc 2.34 or later, the GCC runtime and system CA certificates for trusted connections. The optional [SQL and database package helpers](README.md#manual-installation-and-development) are installed separately. Alpine Linux with musl and ARM64 are outside this build's targets.
+
+### Arch Linux and Omarchy
+
+Use the local pacman package on x86-64 [Omarchy](https://omarchy.org/manual/) or Arch Linux. In the directory containing the package and its checksum, run
+
+```sh
+sha256sum -c radverk-bin-0.1.1-1-x86_64.pkg.tar.zst.sha256
+sudo pacman -U ./radverk-bin-0.1.1-1-x86_64.pkg.tar.zst
+radverk
+```
+
+For Wayland copy support, install `wl-clipboard` if it is missing. To uninstall, run `sudo pacman -R radverk-bin`. Local builds are unsigned. Only install artifacts you built or trust.
+
+### Other distributions
+
+For a per-user installation on Fedora, Rocky Linux, Debian, Ubuntu or another compatible system, run
+
+```sh
+sha256sum -c radverk-0.1.1-x86_64-unknown-linux-gnu.tar.gz
+mkdir -p "$HOME/.local/bin"
+tar -xzf radverk-0.1.1-x86_64-unknown-linux-gnu.tar.gz -C "$HOME/.local/bin" radverk
+"$HOME/.local/bin/radverk" --version
+```
+
+The archive passed CLI, profile creation and removal, and interactive demo tests with Unicode input in isolated Arch Linux, Fedora 45, Rocky Linux 9.9, Debian 12 and Ubuntu 22.04 environments. The Arch package also passed installation, removal, reinstallation, Wayland copy under Sway and credential storage with GNOME Keyring. A full Omarchy desktop session with Hyprland remains unverified.
+
+The packaged binary also passed the [live SQL profile checks](#verify-sql-server-on-linux) with each distribution's loader and runtime libraries. These checks used one isolated SQL Server 2022 instance, a temporary CA and private keyrings.
+
+## Build the Linux packages
+
+Use an x86-64 Debian 12 build environment with stable Rust, Python 3, `build-essential`, `binutils`, `pkg-config` and `libssl-dev`. Run from the checkout
+
+```sh
+python3 scripts/package-linux.py
+```
+
+The [builder](scripts/package-linux.py) writes a checked archive with license notices, a SHA-256 file and a matching `PKGBUILD` to `target/linux/`. It links OpenSSL statically so the host can use a different major version. **Rebuild the packages for OpenSSL security updates.** Normal Cargo builds still use the system OpenSSL libraries.
+
+To produce the pacman package, copy these three files into a clean directory on an x86-64 Arch system with `base-devel`. Run as a regular user
+
+```sh
+makepkg --clean
+sha256sum radverk-bin-*.pkg.tar.zst > "$(basename radverk-bin-*.pkg.tar.zst).sha256"
+```
 
 ## Use a Linux profile
 
-Build with `cargo build --locked` using the [dependencies below](#reproduce-the-baseline). Replace the example server, database and login with your own.
+For the examples below, use `radverk` in place of `./target/debug/radverk` if installed. For a source build, run `cargo build --locked` using the [dependencies below](#reproduce-the-baseline). Replace the example server, database and login with your own.
 
 ```sh
 ./target/debug/radverk profile add lab DEV sql.example.test,1433 Sample reader
@@ -122,4 +170,4 @@ cargo test --locked --bin radverk -- --ignored --exact sql_tools::tests::scriptd
 
 ## Remaining Linux work
 
-Run the SQL suites through a local Docker Engine and confirm the Ubuntu CI job on GitHub Actions. Then ship an archive for `x86_64-unknown-linux-gnu` with a documented glibc and OpenSSL baseline. Test on a clean machine, include license notices and a checksum, and keep .NET tools optional. The existing [archive verifier](scripts/install_archive.py) is specific to signed Apple Silicon builds.
+Test in a full Omarchy session, run the SQL suites through a local Docker Engine and confirm the Ubuntu CI job on GitHub Actions. Linux release signing and publication are still pending.
