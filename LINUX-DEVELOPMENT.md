@@ -25,6 +25,14 @@ makepkg --clean
 sha256sum radverk-bin-*.pkg.tar.zst > "$(basename radverk-bin-*.pkg.tar.zst).sha256"
 ```
 
+## Publish a Linux release
+
+Create a draft GitHub release from a commit containing the [Pages workflow](.github/workflows/linux-pages.yml). Use a version tag such as `v0.1.1-linux.2`, attach `target/linux/radverk-linux.sh` and wait for the upload to finish before publishing. Mark test builds as prereleases. Publish via the GitHub UI or an authenticated maintainer's CLI so the release event triggers GitHub Actions.
+
+The workflow selects the most recently published release containing `radverk-linux.sh`, including prereleases. It pins the tag and GitHub's SHA-256 digest in the [download script](scripts/install-latest.sh.in), checks the installation in a temporary home and deploys [the install URL](https://jnordlund.github.io/radverk/install). A missing digest or failed test blocks deployment. The digest checks the download and does not provide a release signature.
+
+The `github-pages` environment allows the `linux-support` and `main` branches and `v*` tags. Changes to the Pages workflow, generator, template or tests on either branch also refresh the URL. Run `python3 scripts/test-linux-pages.py` for offline tests.
+
 ## Install the packages manually
 
 The x86-64 archive and the Arch package contain the same terminal application. It needs glibc 2.34 or later, the GCC runtime and system CA certificates for trusted connections. The optional [SQL and database package helpers](README.md#manual-installation-and-development) are installed separately. Alpine Linux with musl and ARM64 are outside this build's targets.

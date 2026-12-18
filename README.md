@@ -9,7 +9,7 @@ Radverk is a terminal workspace for Microsoft SQL Server on macOS and Linux (pre
 On **x86-64 Linux**, install the [unsigned Linux preview](LINUX.md) without `sudo`.
 
 ```sh
-curl -fsSL https://github.com/jnordlund/radverk/releases/download/v0.1.1-linux.1/radverk-linux.sh | sh
+curl -fsSL https://jnordlund.github.io/radverk/install | sh
 ```
 
 On an **Apple Silicon Mac** with [Homebrew](https://brew.sh/), run these commands in a terminal at least 80 columns wide and 24 rows tall.
