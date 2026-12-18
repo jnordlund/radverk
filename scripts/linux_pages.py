@@ -1,9 +1,14 @@
 """Generate both Linux installer URLs from one snapshot of GitHub releases."""
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
+
+from linux_attestation import verify_provenance
 
 
 def select(releases):
@@ -48,12 +53,32 @@ def render(channel, candidate):
     return template.replace("@TAG@", tag).replace("@SHA256@", digest.removeprefix("sha256:"))
 
 
-def build_site(releases, folder, release_tag=None):
+def verify_installer(candidate):
+    # Verify exactly the bytes whose hash the Pages bootstrap will enforce.
+    _, tag, asset = candidate
+    repo = "jnordlund/radverk"
+    commit = subprocess.check_output(
+        ["gh", "api", f"repos/{repo}/commits/refs%2Ftags%2F{tag}", "--jq", ".sha"], text=True).strip()
+    if not re.fullmatch("[0-9a-f]{40}", commit):
+        raise ValueError(f"Missing commit for {tag}")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "radverk-linux.sh"
+        subprocess.run(["gh", "release", "download", tag, "--repo", repo,
+                        "--pattern", path.name, "--dir", tmp], check=True)
+        if "sha256:" + sha256(path.read_bytes()).hexdigest() != asset["digest"]:
+            raise ValueError(f"Installer changed for {tag}")
+        verify_provenance(path, repo, tag, commit)
+
+
+def build_site(releases, folder, release_tag=None, *, verify=False):
     latest = select(releases)
     tags = {channel: tag for channel, (_, tag, _) in latest.items()}
     if release_tag and release_tag not in tags.values():
         raise ValueError("The published release is not the latest in its channel")
     scripts = {channel: render(channel, latest.get(channel)) for channel in ("install", "preview")}
+    if verify:
+        for candidate in latest.values():
+            verify_installer(candidate)
     folder.mkdir(exist_ok=True)
     for channel, script in scripts.items():
         (folder / channel).write_text(script)
@@ -64,5 +89,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--release-tag", help="Require this release in the generated site")
+    parser.add_argument("--verify", action="store_true", help="Require GitHub build provenance for each installer")
     args = parser.parse_args()
-    print(json.dumps(build_site(json.load(sys.stdin), args.folder, args.release_tag)))
+    print(json.dumps(build_site(json.load(sys.stdin), args.folder, args.release_tag, verify=args.verify)))
