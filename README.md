@@ -23,10 +23,12 @@ Homebrew includes the SQL formatting and BACPAC/DACPAC tools and downloads their
 On x86-64 Linux with glibc 2.34 or newer, run
 
 ```sh
-curl -fsSL https://jnordlund.github.io/radverk/install | sh
+curl -fsSL https://jnordlund.github.io/radverk/preview | sh
 ```
 
 This installs the latest unsigned Linux preview in `~/.local/bin` without `sudo`. Starting with [Preview 4](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.4), the command includes SQL formatting and BACPAC/DACPAC tools. You need tar and either unzip or Python 3 for the tools.
+
+The `/install` URL is reserved for stable Linux releases. Until the first stable release, it exits with a message and leaves your installation unchanged.
 
 <details>
 <summary>Download size and minimal installation</summary>
@@ -36,7 +38,7 @@ The installer downloads a private .NET 10 runtime and [SqlPackage](https://www.n
 To skip the extra downloads and leave existing tools in place, run
 
 ```sh
-curl -fsSL https://jnordlund.github.io/radverk/install | sh -s -- --minimal
+curl -fsSL https://jnordlund.github.io/radverk/preview | sh -s -- --minimal
 ```
 
 For [offline installation](#manual-installation-and-development), download the standalone script.
@@ -130,7 +132,13 @@ Click **Commands** or press `Ctrl+P` to search actions for the current panel. Pr
 
 ## Update or uninstall
 
-**Linux** — Run the [same install command](#linux-preview) to update. Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.1-linux.4` means Preview 4. Previews 1 and 2 both report `radverk 0.1.1`.
+**Linux** — Run the [preview command](#linux-preview) to stay on previews, even if you originally used `/install`. Once a stable Linux release is available, use the following command to switch to stable or update it. Both channels use the same installation and profiles.
+
+```sh
+curl -fsSL https://jnordlund.github.io/radverk/install | sh
+```
+
+Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.1-linux.4` means Preview 4. Previews 1 and 2 both report `radverk 0.1.1`.
 
 If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change the end of the command to `| sh -s -- --replace`. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
 

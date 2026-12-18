@@ -1,4 +1,4 @@
-name: Publish Linux installer
+name: Publish Linux installers
 
 on:
   release:
@@ -22,34 +22,44 @@ jobs:
   build:
     if: github.event_name == 'push' || contains(github.event.release.assets.*.name, 'radverk-linux.sh')
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
-      checksum: ${{ steps.verify.outputs.checksum }}
+      install: ${{ steps.verify.outputs.install }}
+      preview: ${{ steps.verify.outputs.preview }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - run: python3 scripts/test-linux-pages.py
-      - name: Pin the latest Linux installer and checksum
+      - name: Pin the latest Linux installer and checksum in each channel
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         shell: bash
         run: |
-          mkdir _site
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -s add | python3 scripts/linux_pages.py > _site/install
-      - name: Verify the installer in a temporary home
+            jq -s add | python3 scripts/linux_pages.py _site --release-tag "$RELEASE_TAG" > tags.json
+      - name: Verify each channel in a separate temporary home
         id: verify
         shell: bash
         run: |
-          export HOME="$(mktemp -d)"
-          cat _site/install | sh
-          version=$("$HOME/.local/bin/radverk" --version)
-          echo "$version"
-          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
-            test "$version" = "radverk ${GITHUB_REF_NAME#v}"
-          fi
-          echo "checksum=$(sha256sum _site/install | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          for channel in install preview; do
+            HOME=$(mktemp -d)
+            export HOME
+            tag=$(jq -r --arg channel "$channel" '.[$channel] // empty' tags.json)
+            if [[ -n "$tag" ]]; then
+              sh < "_site/$channel"
+              version=$("$HOME/.local/bin/radverk" --version)
+              echo "/$channel installed $version"
+              test "$version" = "radverk ${tag#v}"
+            else
+              # An empty channel must refuse installation.
+              sh -n "_site/$channel"
+              if sh < "_site/$channel"; then exit 1; fi
+              test ! -e "$HOME/.local/bin/radverk"
+            fi
+            echo "$channel=$(sha256sum "_site/$channel" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
@@ -69,18 +79,21 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-      - name: Confirm the public URL serves the verified installer
+      - name: Confirm both public URLs serve the verified scripts
         env:
-          EXPECTED: ${{ needs.build.outputs.checksum }}
+          INSTALL: ${{ needs.build.outputs.install }}
+          PREVIEW: ${{ needs.build.outputs.preview }}
         shell: bash
         run: |
-          # A Pages edge can cache the old file for ten minutes.
+          printf '%s  install\n%s  preview\n' "$INSTALL" "$PREVIEW" > checksums
+          # A Pages edge can cache the old files for ten minutes.
           for attempt in {1..22}; do
             if curl -fsSL --max-time 15 https://jnordlund.github.io/radverk/install -o install &&
-               printf '%s  install\n' "$EXPECTED" | sha256sum --check --status; then
+               curl -fsSL --max-time 15 https://jnordlund.github.io/radverk/preview -o preview &&
+               sha256sum --check --status checksums; then
               exit 0
             fi
             sleep 30
           done
-          echo "The public installer does not match the verified build." >&2
+          echo "The public installers do not match the verified build." >&2
           exit 1
