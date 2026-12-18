@@ -23,6 +23,8 @@ jobs:
     if: github.event_name == 'push' || contains(github.event.release.assets.*.name, 'radverk-linux.sh')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      checksum: ${{ steps.verify.outputs.checksum }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -37,6 +39,7 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
             jq -s add | python3 scripts/linux_pages.py > _site/install
       - name: Verify the installer in a temporary home
+        id: verify
         shell: bash
         run: |
           export HOME="$(mktemp -d)"
@@ -46,14 +49,17 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
             test "$version" = "radverk ${GITHUB_REF_NAME#v}"
           fi
+          echo "checksum=$(sha256sum _site/install | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
 
   deploy:
+    # Pages uses the commit SHA as the deployment ID. Reserve it for the release.
+    if: github.event_name == 'release' || contains(github.event.head_commit.message, '[refresh-pages]')
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       pages: write
       id-token: write
@@ -63,3 +69,18 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Confirm the public URL serves the verified installer
+        env:
+          EXPECTED: ${{ needs.build.outputs.checksum }}
+        shell: bash
+        run: |
+          # A Pages edge can cache the old file for ten minutes.
+          for attempt in {1..22}; do
+            if curl -fsSL --max-time 15 https://jnordlund.github.io/radverk/install -o install &&
+               printf '%s  install\n' "$EXPECTED" | sha256sum --check --status; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "The public installer does not match the verified build." >&2
+          exit 1

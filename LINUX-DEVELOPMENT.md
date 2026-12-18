@@ -33,7 +33,7 @@ Create a draft GitHub release from the commit you built. Use the same tag you pa
 
 The workflow selects the most recently published release containing `radverk-linux.sh`, including prereleases. It pins the tag and GitHub's SHA-256 digest in the [download script](scripts/install-latest.sh.in), checks the installation in a temporary home and deploys [the install URL](https://jnordlund.github.io/radverk/install). A missing digest or failed test blocks deployment. The digest checks the download and does not provide a release signature.
 
-The `github-pages` environment allows the `linux-support` and `main` branches and `v*` tags. Changes to the Pages workflow, generator, template or tests on either branch also refresh the URL. Run `python3 scripts/test-linux-pages.py` for offline tests.
+The `github-pages` environment allows the `linux-support` and `main` branches and `v*` tags. Changes to the Pages workflow, generator, template or tests on either branch run verification. Deployment runs on release and checks the public download against the verified script. To refresh Pages separately, include `[refresh-pages]` in the commit message for a Pages change. Use a separate commit for the next release because Pages identifies deployments by commit SHA. Run `python3 scripts/test-linux-pages.py` for offline tests.
 
 ## Install the packages manually
 
