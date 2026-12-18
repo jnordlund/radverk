@@ -94,6 +94,8 @@ Click **Commands** or press `Ctrl+P` to search actions for the current panel. Pr
 
 **Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. Unsaved text and result rows are excluded.
 
+**In the source build**, files on an unresponsive network drive show **Loading** during workspace restoration. You can switch tabs and open local files while you wait. When the drive responds, untouched tabs load automatically. If you edited a waiting tab, Radverk keeps your changes as a **Draft** and asks for a path when you save. An unmounted drive normally produces **Missing** tabs. Remount the drive and reopen the workspace to retry.
+
 ## Update or uninstall
 
 ```sh
@@ -205,6 +207,7 @@ python3 scripts/test-install.py
 
 - **Local package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. Use the .NET 10 SDK for `--archive` and `--homebrew`. Both modes compile the two managed Radverk assemblies from locked dependencies. CI's default CLI check validates the executable and license files without building the tools.
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
+- **Workspace** — On macOS with Rex, run `python3 -B scripts/test-workspace.py`. The test mounts a temporary read-only WebDAV share on loopback, checks a disconnected volume, then pauses its own server with the volume still mounted. It checks local file access, unsaved edits and recovery, and verifies that no database connection was opened.
 - **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL, Docker Desktop's local `desktop-linux` context and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. It creates a disposable server on loopback, runs synthetic tests and removes the container.
 
 For repeatable SQL regression tests, run the driver and app tests first, then the Rex suite. The second command also needs Rex and Swift. Both suites create their own temporary SQL Server and use synthetic data. Rex uses a separate test clipboard. Run these commands only if you accept Microsoft's SQL Server Developer license terms.

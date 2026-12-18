@@ -196,6 +196,7 @@ pub struct Tab {
     pub cell: crate::cell::State,
     pub file: Option<Document>,
     pub missing_file: Option<PathBuf>,
+    pub restoring: Option<Job<Document>>,
     pub saving: Option<Job<Document>>,
 }
 impl Tab {
@@ -223,6 +224,7 @@ impl Tab {
             cell: Default::default(),
             file: None,
             missing_file: None,
+            restoring: None,
             saving: None,
         }
     }
@@ -237,7 +239,24 @@ impl Tab {
                 || !self.query.sets.is_empty()
                 || self.status == "Table preview")
     }
+    pub(crate) fn finish_restore(&mut self, result: radverk::storage::Result<Document>) {
+        let Some(path) = self.missing_file.as_ref() else {
+            return;
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if self.editor.revision != 0 || self.editor.dirty() || self.saving.is_some() {
+            self.name = format!("Draft · {name}");
+        } else if let Ok(doc) = result {
+            let mut editor = Editor::new(&doc.original.replace("\r\n", "\n"));
+            editor.catalog = self.editor.catalog.take();
+            self.editor = editor;
+            self.document(doc);
+        } else {
+            self.name = format!("Missing · {name}");
+        }
+    }
     fn document(&mut self, doc: Document) {
+        self.restoring = None;
         self.name = doc
             .path
             .file_name()
@@ -481,6 +500,29 @@ impl App {
     }
     pub fn active(&mut self) -> &mut Tab {
         &mut self.tabs[self.current]
+    }
+    pub fn restoring(&self) -> bool {
+        self.dialog.is_none()
+            && self
+                .tabs
+                .iter()
+                .enumerate()
+                .any(|(i, t)| t.restoring.is_some() && !(self.editing && i == self.current))
+    }
+    pub fn poll_restores(&mut self) -> bool {
+        if self.dialog.is_some() {
+            return false;
+        }
+        let mut changed = false;
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            if !(self.editing && i == self.current)
+                && let Some(result) = poll(&mut tab.restoring)
+            {
+                tab.finish_restore(result);
+                changed = true;
+            }
+        }
+        changed
     }
     pub fn busy(&self) -> bool {
         matches!(&self.dialog, Some(Dialog::Profiles(p)) if p.busy())
