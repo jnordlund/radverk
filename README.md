@@ -26,14 +26,14 @@ On x86-64 Linux with glibc 2.34 or newer, run
 curl -fsSL https://jnordlund.github.io/radverk/preview | sh
 ```
 
-This installs the latest unsigned Linux preview in `~/.local/bin` without `sudo`. Starting with [Preview 4](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.4), the command includes SQL formatting and BACPAC/DACPAC tools. You need tar and either unzip or Python 3 for the tools.
+This installs the latest unsigned Linux preview in `~/.local/bin` without `sudo`. Starting with [Preview 4](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.4), the command includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU and either unzip or Python 3.
 
 The `/install` URL is reserved for stable Linux releases. Until the first stable release, it exits with a message and leaves your installation unchanged.
 
 <details>
 <summary>Download size and minimal installation</summary>
 
-The installer downloads a private .NET 10 runtime and [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) from Microsoft, checks both downloads and tests both tools before installation. Allow about 116 MiB of extra downloads and 260 MiB of disk space. No system .NET SDK is required.
+The installer downloads a private .NET 10 runtime and [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) from Microsoft, checks both downloads and tests both tools before installation. Allow about 116 MiB of extra downloads and 260 MiB of disk space. No system .NET SDK is required. Minimal systems may need the ICU runtime package (`libicu70` on Ubuntu 22.04, `libicu72` on Debian 12, `libicu` on Fedora 45 and Rocky Linux 9, or `icu` on Arch).
 
 To skip the extra downloads and leave existing tools in place, run
 
@@ -138,7 +138,7 @@ Click **Commands** or press `Ctrl+P` to search actions for the current panel. Pr
 curl -fsSL https://jnordlund.github.io/radverk/install | sh
 ```
 
-Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.1-linux.4` means Preview 4. Previews 1 and 2 both report `radverk 0.1.1`.
+Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.1-linux.6` means Preview 6. Previews 1 and 2 both report `radverk 0.1.1`.
 
 If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change the end of the command to `| sh -s -- --replace`. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
 
@@ -227,7 +227,7 @@ On Linux, run the [online installer](#linux-preview) without `--minimal` to add 
 <details>
 <summary>Install offline or add optional tools</summary>
 
-**Linux** — Download `radverk-linux.sh` from [Preview 4](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.4). Run `sh radverk-linux.sh` to install the CLI offline or `sh radverk-linux.sh --with-tools` to download the tools as well. Append `--replace` to update an existing copy.
+**Linux** — Download `radverk-linux.sh` from [Preview 6](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.6). Run `sh radverk-linux.sh` to install the CLI offline or `sh radverk-linux.sh --with-tools` to download the tools as well. Append `--replace` to update an existing copy.
 
 **macOS** — Download `radverk-0.1.1-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) into an empty directory. In that directory, run
 
@@ -239,10 +239,10 @@ shasum -a 256 -c radverk-0.1.1-aarch64-apple-darwin.tar.gz.sha256 &&
 
 Expect `radverk 0.1.1`. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
 
-**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. For example, use `v0.1.1-linux.4` for Linux Preview 4 or `v0.1.1` for macOS.
+**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. For example, use `v0.1.1-linux.6` for Linux Preview 6 or `v0.1.1` for macOS.
 
 ```sh
-tag=v0.1.1-linux.4
+tag=v0.1.1-linux.6
 git clone --branch "$tag" --depth 1 https://github.com/jnordlund/radverk.git radverk-source
 cd radverk-source
 ```

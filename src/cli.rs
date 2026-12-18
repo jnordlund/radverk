@@ -2,7 +2,10 @@ use radverk::{
     db,
     storage::{Profile, Profiles, Result, Secret},
 };
-use std::path::PathBuf;
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+};
 use uuid::Uuid;
 
 const HELP: &str = "radverk                         Synthetic demo
@@ -31,6 +34,15 @@ pub struct Launch {
     pub file: Option<PathBuf>,
 }
 
+fn print_info(text: &str) -> Result<()> {
+    match writeln!(io::stdout().lock(), "{text}") {
+        Ok(()) => Ok(()),
+        // A reader such as grep -q may have already found its match.
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(_) => Err("Cannot write to standard output."),
+    }
+}
+
 pub fn parse(args: &[String]) -> Result<Option<Launch>> {
     if let Some(cmd) = args.first() {
         match cmd.as_str() {
@@ -38,18 +50,18 @@ pub fn parse(args: &[String]) -> Result<Option<Launch>> {
                 let version = env!("CARGO_PKG_VERSION");
                 #[cfg(target_os = "linux")]
                 let version = option_env!("RADVERK_LINUX_VERSION").unwrap_or(version);
-                println!("radverk {version}");
+                print_info(&format!("radverk {version}"))?;
                 return Ok(None);
             }
             "--help" | "-h" => {
-                println!("{HELP}");
+                print_info(HELP)?;
                 #[cfg(target_os = "linux")]
-                println!(
+                print_info(
                     "Linux defaults to session passwords. Append --secret-service to profile add, edit or import
 to save a password in your desktop keyring. Edit keeps the previous storage choice.
 radverk profile edit NAME --secret-service|--session-only   Change storage and reset workspace
 Use --session-only on launch or profile test for a temporary override."
-                );
+                )?;
                 return Ok(None);
             }
             "profile" => {
