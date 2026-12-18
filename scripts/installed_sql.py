@@ -290,13 +290,16 @@ def check_timeout(t):
 
 
 @contextmanager
-def installed_terminal(binary, settings):
+def installed_terminal(binary, settings, *, home=None):
     if not Path(REX).is_file():
         raise RuntimeError("Rex CLI not found")
     label = "radverk-installed-" + secrets.token_hex(4)
     print(f"Starting {label}", flush=True)
+    env = [f"RADVERK_CONFIG_DIR={settings}"]
+    if home is not None:
+        env.append(f"HOME={home}")
     with rex_session(label, "--cwd", settings, "--shell=none", "--", "/usr/bin/env",
-                     f"RADVERK_CONFIG_DIR={settings}", binary, "r05") as (block, child):
+                     *env, binary, "r05") as (block, child):
         t = Terminal(block, child)
         try:
             yield t

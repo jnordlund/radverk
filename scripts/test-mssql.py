@@ -271,20 +271,26 @@ def main():
     if os.environ.get("ACCEPT_EULA") != "Y":
         sys.exit("Set ACCEPT_EULA=Y only if you accept the SQL Server Developer license.")
     installed_binary = None
-    if len(sys.argv) == 4 and sys.argv[1:3] == ["--databases", "--binary"]:
+    manual = len(sys.argv) == 4 and sys.argv[1:3] == ["--manual-tools", "--binary"]
+    if manual or (len(sys.argv) == 4 and sys.argv[1:3] == ["--databases", "--binary"]):
         installed_binary = Path(sys.argv[3]).resolve(strict=True)
-        if not (installed_binary.parent.parent / "libexec/radverk/radverk-bacpac").is_file():
+        bundled = installed_binary.parent.parent / "libexec/radverk"
+        if manual and installed_binary.parent.name == "bin" and bundled.is_dir():
+            sys.exit("Use the standalone Radverk executable without Homebrew helpers.")
+        if not manual and not (bundled / "radverk-bacpac").is_file():
             sys.exit("Expected a Homebrew installation with the bundled BACPAC tool.")
         del sys.argv[2:]
     interactive = sys.argv[1:] == ["--interactive"]
     profiles = sys.argv[1:] == ["--profiles"]
     installed = sys.argv[1:] == ["--installed"]
-    databases = sys.argv[1:] in (["--databases"], ["--database-changes"], ["--backup"], ["--scripts"], ["--dacpac"], ["--profiler"])
+    databases = manual or sys.argv[1:] in (
+        ["--databases"], ["--database-changes"], ["--backup"], ["--scripts"], ["--dacpac"], ["--profiler"]
+    )
     trusted = sys.argv[1:] == ["--trusted-tls"]
     keychain = sys.argv[1:] == ["--keychain"]
     catalog = sys.argv[1:] == ["--catalog"]
     if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --dacpac | --profiler | --database-changes | --backup | --scripts | --catalog | --trusted-tls | --keychain | --profiles]")
+        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --catalog | --trusted-tls | --keychain | --profiles]")
     if profiles:
         run("cargo", "build", "--locked", "--release")
     elif not (installed or databases or trusted):
@@ -310,6 +316,10 @@ def main():
             if profiles:
                 from profile_sql import check_profiles
                 check_profiles(path, ROOT / "target/release/radverk", port, password)
+                return
+            if manual:
+                from manual_tools import check_manual_tools
+                check_manual_tools(path, port, password, sqlcmd)
                 return
             if databases:
                 from database_sql import check_backup, check_database_changes, check_databases, check_dacpac, check_profiler

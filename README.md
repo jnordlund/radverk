@@ -227,6 +227,19 @@ For the distribution test on a clean Apple Silicon Mac, use two Developer ID rec
 
 </details>
 
+<details>
+<summary>Test the manual SQL and BACPAC setup on a clean Mac</summary>
+
+Use the standalone executable from a verified release archive and the matching source checkout. Install Rex, the .NET 10 SDK and the SQL Server test prerequisites listed under **Build from source and run tests**. After accepting the SQL Server Developer license, replace the path below and run
+
+```sh
+ACCEPT_EULA=Y python3 scripts/test-mssql.py --manual-tools --binary /path/to/radverk
+```
+
+The test checks the missing-tool messages, builds both tools in a temporary home and exercises F7, F8, BACPAC export and import, and DACPAC schema comparison against a disposable SQL Server. The private test home links to your macOS Keychains directory for the temporary profile and can reuse the NuGet package cache. The test removes its profile and temporary files on exit. Record whether the Mac itself was clean.
+
+</details>
+
 ## License
 
 Radverk is distributed under the [MIT License](LICENSE). The [bundled license texts](licenses) supplement the dependency notices generated during packaging.

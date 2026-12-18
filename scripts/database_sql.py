@@ -55,7 +55,7 @@ THROW 51001, 'Profiler session leaked', 1;""")
         print("PASS  Live XE capture, cancellation, denial, database filter, automatic stop and cleanup", flush=True)
 
 
-def check_dacpac(path, port, password, sqlcmd):
+def check_dacpac(path, port, password, sqlcmd, *, home=None):
     from zipfile import ZipFile
 
     def sql(text):
@@ -68,8 +68,8 @@ USE rv_schema;
 CREATE TABLE dbo.Sample (id int PRIMARY KEY, city nvarchar(30));
 INSERT dbo.Sample VALUES (1, N'Malmö');""")
     binary = path / "cargo/bin/radverk"
-    settings = path / "settings"
-    with profile(binary, settings, port, password), installed_terminal(binary, settings) as t:
+    settings = path / "dacpac-settings"
+    with profile(binary, settings, port, password), installed_terminal(binary, settings, home=home) as t:
         t.resize(120, 34)
         t.expect("DEV / radverk_test", "dbo.", "LIVE SQL", timeout=30)
         t.click("d DBs")
@@ -145,7 +145,7 @@ THROW 51003, 'Compare changed target', 1;""")
         print("PASS  Invalid, equal and changed schema with unchanged target", flush=True)
 
 
-def check_databases(path, port, password, sqlcmd):
+def check_databases(path, port, password, sqlcmd, *, home=None):
     def sql(text):
         subprocess.run(sqlcmd, input=(text + "\nGO\n").encode(), check=True, timeout=45)
 
@@ -156,8 +156,8 @@ USE radverk_source;
 CREATE TABLE dbo.Sample (id int PRIMARY KEY, city nvarchar(30));
 INSERT dbo.Sample VALUES (1, N'Malmö'), (2, N'Umeå');""")
     binary = path / "cargo/bin/radverk"
-    settings = path / "settings"
-    with profile(binary, settings, port, password), installed_terminal(binary, settings) as t:
+    settings = path / "databases-settings"
+    with profile(binary, settings, port, password), installed_terminal(binary, settings, home=home) as t:
         t.resize(120, 34)
         t.expect("DEV / radverk_test", "dbo.", "LIVE SQL", timeout=30)
         package = settings / "sample data.bacpac"
