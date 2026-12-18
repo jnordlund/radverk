@@ -8,6 +8,7 @@ pub mod profiler;
 pub mod provision;
 pub mod schema;
 pub mod script;
+pub mod sqlcmd;
 use crate::{
     grid::{Column, Grid, Value},
     storage::{Profile, Result, Secret},
