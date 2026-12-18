@@ -111,6 +111,20 @@ python3 scripts/test-install.py
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
 - **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL, Docker Desktop's local `desktop-linux` context and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. It creates a disposable server on loopback, runs synthetic tests and removes the container. Only if you accept Microsoft's SQL Server Developer license terms, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py`.
 
+## Build an Apple Silicon candidate
+
+Use a trusted Git revision, a native ARM64 Rust toolchain and Xcode. From the checkout, run
+
+```sh
+python3 scripts/release_macos.py HEAD
+```
+
+The script builds the committed source in a temporary directory, using the macOS SDK from `/Applications/Xcode.app`. Pass `--xcode /path/to/Xcode.app` to select another installation. Local changes to the application are excluded. The default build is ad hoc signed for local testing only.
+
+The output directory `target/candidates/<commit>/local/` contains the archive, its SHA-256 file and a `build.json` record with toolchain versions and file hashes. Run `shasum -a 256 -c *.sha256` in that directory to check the archive. Move any existing candidate out of the way before rebuilding the same revision and signing mode.
+
+To prepare a distribution candidate, pass `--developer-id SHA1` with the exact fingerprint of a valid Developer ID Application identity from `security find-identity -v -p codesigning`. This uses the signing key and requests a secure timestamp. The script checks the selected certificate, [Apple's Developer ID requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/), hardened runtime and timestamp on the unpacked executable. It saves a successful build under `developer-id/` alongside the local directory. Notarization and publication are separate steps.
+
 ## License
 
 Radverk is distributed under the [MIT License](LICENSE). The [bundled license texts](licenses) supplement the dependency notices generated during packaging.

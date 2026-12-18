@@ -1,13 +1,52 @@
-"""Read local Radverk packages and compare their contents with an installed keg."""
+"""Build and inspect Radverk archives and compare them with an installed keg."""
 from dataclasses import dataclass
 import hashlib
 from io import BytesIO
 import os
 from pathlib import Path
+import subprocess
 import tarfile
 
 
 DOCUMENTS = ("LICENSE", "THIRD-PARTY-NOTICES.txt", "COPYRIGHT-library.html")
+
+
+def output(*args, **kwargs):
+    return subprocess.check_output(args, text=True, timeout=60, **kwargs).strip()
+
+
+def check_cli(binary, version, home):
+    env = dict(os.environ, HOME=str(home))
+    env.pop("RADVERK_CONFIG_DIR", None)
+
+    def cli(*args):
+        return output(binary, *args, cwd=home, env=env,
+                      stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+
+    for flag in ("--version", "-V"):
+        if cli(flag) != f"radverk {version}":
+            raise RuntimeError(f"Unexpected version from {binary} {flag}")
+    if "--version" not in cli("--help") or cli("profile", "list") or any(home.iterdir()):
+        raise RuntimeError("Expected help, an empty profile list and no files in HOME")
+    print(f"PASS  radverk {version} in {binary.parent}", flush=True)
+
+
+def package_binary(temp, binary, version, host, documents, paths):
+    def anonymous(info):
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        return info
+
+    archive = temp / f"radverk-{version}-{host}.tar.gz"
+    files = [binary, *documents]
+    with tarfile.open(archive, "w:gz") as package:
+        for path in files:
+            package.add(path, arcname=path.name, filter=anonymous)
+    result = Package.read(archive, build_paths=paths)
+    for path in files:
+        if result.files[path.name] != sha256(path.read_bytes()):
+            raise RuntimeError(f"Archive mismatch for {path.name}")
+    return result
 
 
 def remap_paths(root, target):
@@ -73,6 +112,15 @@ class Package:
         if files.keys() != {"radverk", *DOCUMENTS}:
             raise ValueError("Incomplete Radverk archive")
         return cls(path.name, data, digest, files)
+
+    def unpack(self, folder):
+        """Write only the four validated regular files with known permissions."""
+        folder.mkdir()
+        with tarfile.open(fileobj=BytesIO(self.data), mode="r:gz") as archive:
+            for name in ("radverk", *DOCUMENTS):
+                path = folder / name
+                path.write_bytes(archive.extractfile(name).read())
+                path.chmod(0o755 if name == "radverk" else 0o644)
 
     def check_upgrade_from(self, previous):
         if self.name != previous.name:

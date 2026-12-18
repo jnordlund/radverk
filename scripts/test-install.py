@@ -2,58 +2,19 @@
 import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import tarfile
 import tempfile
 from threading import Thread
 
-from install_archive import Package, package_environment, remap_paths, sha256
+from install_archive import (Package, check_cli, output, package_binary, package_environment,
+                             remap_paths, sha256)
 from notices import write_notices
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def output(*args, **kwargs):
-    return subprocess.check_output(args, text=True, timeout=60, **kwargs).strip()
-
-
-def check_cli(binary, version, home):
-    env = dict(os.environ, HOME=str(home))
-    env.pop("RADVERK_CONFIG_DIR", None)
-
-    def cli(*args):
-        return output(binary, *args, cwd=home, env=env,
-                      stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-
-    for flag in ("--version", "-V"):
-        if cli(flag) != f"radverk {version}":
-            raise RuntimeError(f"Unexpected version from {binary} {flag}")
-    if "--version" not in cli("--help") or cli("profile", "list") or any(home.iterdir()):
-        raise RuntimeError("Expected help, an empty profile list and no files in HOME")
-    print(f"PASS  radverk {version} in {binary.parent}", flush=True)
-
-
-def package_binary(temp, binary, version, host, documents, paths):
-    def anonymous(info):
-        info.uid = info.gid = 0
-        info.uname = info.gname = ""
-        return info
-
-    archive = temp / f"radverk-{version}-{host}.tar.gz"
-    files = [binary, *documents]
-    with tarfile.open(archive, "w:gz") as package:
-        for path in files:
-            package.add(path, arcname=path.name, filter=anonymous)
-    result = Package.read(archive, build_paths=paths)
-    for path in files:
-        if result.files[path.name] != sha256(path.read_bytes()):
-            raise RuntimeError(f"Archive mismatch for {path.name}")
-    return result
 
 
 @contextmanager
@@ -257,12 +218,9 @@ def main():
         package = package_binary(temp, binary, version, host, documents, paths)
         print("PASS  No local build paths in the packaged binary or license documents", flush=True)
         # Run the validated archive member from a new directory, as a user would.
-        unpacked = temp / "unpacked" / "radverk"
-        unpacked.parent.mkdir()
-        with tarfile.open(fileobj=BytesIO(package.data), mode="r:gz") as archive:
-            unpacked.write_bytes(archive.extractfile("radverk").read())
-        unpacked.chmod(0o755)
-        check_cli(unpacked, version, home)
+        unpacked = temp / "unpacked"
+        package.unpack(unpacked)
+        check_cli(unpacked / "radverk", version, home)
         if previous:
             package.check_upgrade_from(previous)
         if args.homebrew:

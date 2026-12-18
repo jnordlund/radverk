@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import release_macos
 from install_archive import DOCUMENTS, Package, package_environment, remap_paths, sha256
 
 
@@ -29,6 +30,53 @@ class ArchiveTests(unittest.TestCase):
             if extra:
                 package.addfile(extra, BytesIO(b"x"))
         self.checksum.write_text(f"{sha256(self.archive.read_bytes())}  {self.archive.name}\n")
+
+    def test_unpack_preserves_content_and_only_marks_the_cli_executable(self):
+        self.write_archive()
+        package = Package.read(self.archive)
+        folder = self.root / "unpacked"
+        package.unpack(folder)
+        for name, data in self.files.items():
+            path = folder / name
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(bool(path.stat().st_mode & 0o111), name == "radverk")
+        with self.assertRaises(FileExistsError):
+            package.unpack(folder)
+
+    def test_distribution_requires_an_exact_developer_id_application_match(self):
+        fingerprint = "A1" * 20
+        with patch("release_macos.output") as output:
+            for label in ("Apple Development", "Developer ID Installer", "Developer ID Application"):
+                output.return_value = f'  1) {fingerprint} "{label}: Example (TEST)"'
+                with self.assertRaises(ValueError):
+                    release_macos.developer_id("B2" * 20)
+                if label == "Developer ID Application":
+                    self.assertEqual(release_macos.developer_id(fingerprint.lower()), fingerprint)
+                else:
+                    with self.assertRaises(ValueError):
+                        release_macos.developer_id(fingerprint)
+            for invalid in ("", "-", "Apple Development:"):
+                with self.assertRaises(ValueError):
+                    release_macos.developer_id(invalid)
+
+    def test_verification_checks_sdk_architecture_runtime_and_timestamp(self):
+        arch = "arm64"
+        sdk = "platform MACOS\nsdk 27.3"
+        runtime = "CodeDirectory flags=0x10000(runtime)"
+        binary = self.root / "radverk"
+        fingerprint = "A1" * 20
+        with patch("release_macos.output") as output, patch("release_macos.subprocess.run") as run:
+            for info in (["x86_64"], [arch, "platform MACOS\nsdk 27.2"],
+                         [arch, sdk, "Timestamp=test"], [arch, sdk, runtime]):
+                output.side_effect = info
+                with self.assertRaises(ValueError):
+                    release_macos.verify_binary(binary, "27.3", fingerprint)
+            output.side_effect = [arch, sdk, runtime + "\nTimestamp=test"]
+            release_macos.verify_binary(binary, "27.3", fingerprint)
+            requirement = run.call_args.args[0][-2]
+            self.assertIn("anchor apple generic", requirement)
+            self.assertIn(fingerprint, requirement)
+            self.assertIn("1.2.840.113635.100.6.1.13", requirement)
 
     def test_local_paths_are_rejected_in_every_new_archive_member(self):
         for name in self.files:
