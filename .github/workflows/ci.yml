@@ -29,6 +29,7 @@ jobs:
       - run: cargo test --locked --test secret_service -- --ignored
       - run: python3 scripts/test-linux-installer.py
       - run: python3 scripts/test-linux-pages.py
+      - run: python3 scripts/test-linux-draft.py
 
   macos:
     runs-on: macos-15

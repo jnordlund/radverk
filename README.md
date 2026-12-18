@@ -290,6 +290,7 @@ On Linux, install `dbus-run-session`, `gnome-keyring-daemon` and `secret-tool` f
 cargo test --locked --test secret_service -- --ignored
 python3 scripts/test-linux-installer.py
 python3 scripts/test-linux-pages.py
+python3 scripts/test-linux-draft.py
 ```
 
 On macOS, also run
@@ -300,7 +301,7 @@ python3 scripts/test-install-archive.py
 python3 scripts/test-install.py
 ```
 
-- **Linux package** — On x86-64 Debian 12 with `binutils`, the .NET 10 SDK and the Linux build dependencies, run `python3 scripts/package-linux.py`. The standalone installer, archive, checksum and Arch `PKGBUILD` are written to `target/linux/`. The Arch recipe installs the CLI only.
+- **Linux package** — On x86-64 Debian 12 with `binutils`, the .NET 10 SDK and the Linux build dependencies, run `python3 scripts/package-linux.py`. Add `--test-tools` to download and test the private runtime and both tools. The standalone installer, archive, their SHA-256 files and the Arch `PKGBUILD` are written to `target/linux/`. The Arch recipe installs the CLI only.
 - **Local macOS package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. Use the .NET 10 SDK for `--archive` and `--homebrew`. Both modes compile the two managed Radverk assemblies from locked dependencies. CI's default CLI check validates the executable and license files without building the tools.
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
 - **Workspace** — On macOS with Rex, run `python3 -B scripts/test-workspace.py`. The test mounts a temporary read-only WebDAV share on loopback, checks a disconnected volume, then pauses its own server with the volume still mounted. It checks local file access, unsaved edits and recovery, and verifies that no database connection was opened.
@@ -316,6 +317,17 @@ ACCEPT_EULA=Y python3 scripts/test-mssql.py &&
 Wait for both commands to finish before starting another SQL suite. Each suite verifies committed rows and the contents of the alternate database from a separate connection before removing its container. If a run times out, keep the `TIMING` lines and the failing step. Rex times include terminal input and screen updates.
 
 If macOS asks for Keychain access again after a rebuild, use [the local signing script](scripts/build-local.sh) with an Apple Development identity. Run `./scripts/build-local.sh` and use `./target/local/radverk` consistently for profile commands and interactive sessions.
+
+</details>
+
+<details>
+<summary>Build and verify a Linux release candidate</summary>
+
+To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag such as `v0.1.1-linux.5` to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
+
+To prepare a release, push a new tag matching the version in `Cargo.toml`. Use `vX.Y.Z-linux.N` for preview number N or `vX.Y.Z` for a stable release. The workflow attaches the verified files to a GitHub release draft for that tag. It preserves any macOS assets and refuses to replace conflicting files or change a published release. If an upload is interrupted, rerun the failed draft job to reuse the original build.
+
+Review the draft, its channel, checksums and release notes before publishing it on GitHub. Publication triggers the [Pages workflow](.github/workflows/linux-pages.yml) for `/preview` and `/install`.
 
 </details>
 
