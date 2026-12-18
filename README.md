@@ -1,6 +1,6 @@
 # Radverk
 
-Radverk is a terminal workspace for Microsoft SQL Server on macOS and Linux (preview), inspired by Lazygit and SQL Server Management Studio (SSMS). Browse tables, run queries and inspect results side by side using your keyboard or mouse.
+Radverk is a terminal workspace for Microsoft SQL Server on macOS and Linux, inspired by Lazygit and SQL Server Management Studio (SSMS). Browse tables, run queries and inspect results side by side using your keyboard or mouse.
 
 ![Radverk demo showing a SQL query, synthetic user records and details for the selected row](assets/radverk-demo.png)
 
@@ -18,17 +18,17 @@ brew install jnordlund/radverk/radverk
 
 Homebrew includes the SQL formatting and BACPAC/DACPAC tools and downloads their .NET runtime.
 
-### Linux preview
+### Linux
 
 On x86-64 Linux with glibc 2.34 or newer, run
 
 ```sh
-curl -fsSL https://jnordlund.github.io/radverk/preview | sh
+curl -fsSL https://jnordlund.github.io/radverk/install | sh
 ```
 
-This installs the latest Linux preview in `~/.local/bin` without `sudo`. Starting with [Preview 4](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.4), the command includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU and either unzip or Python 3.
+This installs the latest stable Linux release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU and either unzip or Python 3.
 
-The `/install` URL is reserved for stable Linux releases. Until the first stable release, it exits with a message and leaves your installation unchanged.
+If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 
 <details>
 <summary>Download size and minimal installation</summary>
@@ -38,7 +38,7 @@ The installer downloads a private .NET 10 runtime and [SqlPackage](https://www.n
 To skip the extra downloads and leave existing tools in place, run
 
 ```sh
-curl -fsSL https://jnordlund.github.io/radverk/preview | sh -s -- --minimal
+curl -fsSL https://jnordlund.github.io/radverk/install | sh -s -- --minimal
 ```
 
 For [offline installation](#manual-installation-and-development), download the standalone script.
@@ -50,10 +50,10 @@ For [offline installation](#manual-installation-and-development), download the s
 
 Starting with Preview 7, GitHub Actions signs a Sigstore attestation for the Linux release files. The [Pages workflow](.github/workflows/linux-pages.yml) verifies the installer before deployment. The one-line command trusts the script served by GitHub Pages and checks the installer's SHA-256 locally.
 
-To verify the build independently, use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in an empty directory. This example checks the repository, workflow and tag for Preview 7. The release notes also pin the exact source commit.
+To verify the build independently, use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in an empty directory. This example checks the repository, workflow and tag for Linux 0.1.2. The release notes also pin the exact source commit.
 
 ```sh
-tag=v0.1.2-linux.7
+tag=v0.1.2
 gh release download "$tag" --repo jnordlund/radverk --pattern radverk-linux.sh &&
 gh attestation verify radverk-linux.sh --repo jnordlund/radverk \
   --signer-workflow jnordlund/radverk/.github/workflows/linux-package.yml \
@@ -152,13 +152,13 @@ Click **Commands** or press `Ctrl+P` to search actions for the current panel. Pr
 
 ## Update or uninstall
 
-**Linux** — Run the [preview command](#linux-preview) to stay on previews, even if you originally used `/install`. Once a stable Linux release is available, use the following command to switch to stable or update it. Both channels use the same installation and profiles.
+**Linux** — Run the [Linux installation command](#linux) to update or switch to stable. To opt into previews, run the following command. Both channels use the same installation and profiles.
 
 ```sh
-curl -fsSL https://jnordlund.github.io/radverk/install | sh
+curl -fsSL https://jnordlund.github.io/radverk/preview | sh
 ```
 
-Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.2-linux.7` means Preview 7. Previews 1 and 2 both report `radverk 0.1.1`.
+Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.2` is the first stable Linux release and `radverk 0.1.2-linux.7` is Preview 7. Previews 1 and 2 both report `radverk 0.1.1`.
 
 If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change the end of the command to `| sh -s -- --replace`. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
 
@@ -183,7 +183,7 @@ Both uninstall methods keep your profiles and saved passwords. To delete a profi
 
 ## Compatibility and requirements
 
-[Radverk 0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) is available for **Apple Silicon (arm64)**. The [Linux preview](#linux-preview) requires x86-64, glibc 2.34 or newer, the GCC runtime and system CA certificates. The installer uses curl, gzip and coreutils. There are no release packages for Intel Macs or Windows.
+[Radverk 0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) is available for **Apple Silicon (arm64)**. [Radverk 0.1.2 for Linux](https://github.com/jnordlund/radverk/releases/tag/v0.1.2) requires x86-64, glibc 2.34 or newer, the GCC runtime and system CA certificates. The installer uses curl, gzip and coreutils. There are no release packages for Intel Macs or Windows.
 
 | Test environment | What we verified |
 | --- | --- |
@@ -194,7 +194,7 @@ Both uninstall methods keep your profiles and saved passwords. To delete a profi
 | macOS 27.2.1, Apple Silicon, Homebrew 7.0.21 | Installation from the public tap, upgrade from 0.1.0 and removal with the saved profile intact |
 | macOS 15.8.3, Apple Silicon, [GitHub Actions](https://github.com/jnordlund/radverk/actions/runs/50218542909) | Build, automated tests, command-line installation and package checks |
 
-On Omarchy, use the [Linux command](#linux-preview). In Foot, press `y` to copy a result cell or selection and `Super+V` to paste into the SQL editor.
+On Omarchy, use the [Linux command](#linux). In Foot, press `y` to copy a result cell or selection and `Super+V` to paste into the SQL editor.
 
 We tested the interactive interface in Rex. Homebrew and manual installation tests used isolated directories on an existing Mac. First launch on a fresh macOS installation remains unverified.
 
@@ -239,7 +239,7 @@ Use a trusted certificate matching the server name whenever possible. For a loca
 <details>
 <summary>SQL formatting or BACPAC tools are missing</summary>
 
-On Linux, run the [online installer](#linux-preview) without `--minimal` to add both tools. On macOS, [upgrade with Homebrew](#update-or-uninstall) to 0.1.1 or later. For source builds and manual installs, see the [optional tool setup](#manual-installation-and-development).
+On Linux, run the [online installer](#linux) without `--minimal` to add both tools. On macOS, [upgrade with Homebrew](#update-or-uninstall) to 0.1.1 or later. For source builds and manual installs, see the [optional tool setup](#manual-installation-and-development).
 
 </details>
 
@@ -248,7 +248,7 @@ On Linux, run the [online installer](#linux-preview) without `--minimal` to add 
 <details>
 <summary>Install offline or add optional tools</summary>
 
-**Linux** — Download `radverk-linux.sh` from [Preview 7](https://github.com/jnordlund/radverk/releases/tag/v0.1.2-linux.7). Run `sh radverk-linux.sh` to install the CLI offline or `sh radverk-linux.sh --with-tools` to download the tools as well. Append `--replace` to update an existing copy.
+**Linux** — Download `radverk-linux.sh` from [release v0.1.2](https://github.com/jnordlund/radverk/releases/tag/v0.1.2). Run `sh radverk-linux.sh` to install the CLI offline or `sh radverk-linux.sh --with-tools` to download the tools as well. Append `--replace` to update an existing copy.
 
 **macOS** — Download `radverk-0.1.1-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) into an empty directory. In that directory, run
 
@@ -260,10 +260,10 @@ shasum -a 256 -c radverk-0.1.1-aarch64-apple-darwin.tar.gz.sha256 &&
 
 Expect `radverk 0.1.1`. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
 
-**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. For example, use `v0.1.2-linux.7` for Linux Preview 7 or `v0.1.1` for macOS.
+**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. For example, use `v0.1.2` for Linux 0.1.2 or `v0.1.1` for macOS.
 
 ```sh
-tag=v0.1.2-linux.7
+tag=v0.1.2
 git clone --branch "$tag" --depth 1 https://github.com/jnordlund/radverk.git radverk-source
 cd radverk-source
 ```
@@ -344,7 +344,7 @@ If macOS asks for Keychain access again after a rebuild, use [the local signing 
 <details>
 <summary>Build and verify a Linux release candidate</summary>
 
-To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag such as `v0.1.2-linux.7` to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
+To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag such as `v0.1.2` to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
 
 To prepare a release, push a new tag matching the version in `Cargo.toml`. Use `vX.Y.Z-linux.N` for preview number N or `vX.Y.Z` for a stable release. A separate job attests the five Linux files on tag pushes. The draft job verifies the provenance of each file against the workflow, tag and commit before attaching files to a GitHub release draft. It preserves any macOS assets and refuses to replace conflicting files or change a published release. If an upload is interrupted, rerun the failed draft job to reuse the original build.
 
