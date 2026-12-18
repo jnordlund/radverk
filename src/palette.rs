@@ -419,6 +419,7 @@ impl Commands {
         }
         if app.live() {
             use radverk::db::execution::Transaction::*;
+            self.add(Sql, "", "Toggle SQLCMD mode", ToggleSqlcmd);
             self.add(Sql, "F12", "Transaction status and controls", Transactions);
             for &action in t.transaction_state().actions() {
                 let label = match action {
@@ -438,7 +439,7 @@ impl Commands {
                     (false, false) => "Simulate SQL script",
                 };
                 self.add(Sql, "F5", run, Run);
-                if !selected {
+                if !selected && !t.sqlcmd {
                     self.add(
                         Sql,
                         "F8",
@@ -461,16 +462,18 @@ impl Commands {
                     );
                 }
             }
-            self.add(
-                Sql,
-                "F7",
-                if selected {
-                    "Format selection"
-                } else {
-                    "Format SQL script"
-                },
-                FormatSql,
-            );
+            if !t.sqlcmd {
+                self.add(
+                    Sql,
+                    "F7",
+                    if selected {
+                        "Format selection"
+                    } else {
+                        "Format SQL script"
+                    },
+                    FormatSql,
+                );
+            }
         }
         self.add(General, "h", "Query history", History);
         self.add(General, "?", "Keyboard shortcuts", Help);

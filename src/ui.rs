@@ -569,17 +569,28 @@ impl Canvas<'_, '_> {
             ink(if action == Cancel { RED } else { MINT }).bold(),
             action,
         );
-        let target = clip(&target, end - r.x - 15);
+        let mut name_x = r.x + 14;
+        // The compact footer also hosts panel shortcuts. Keep room for the target.
+        if app.live() && (r.height > 1 || t.sqlcmd) {
+            let (label, color) = if t.sqlcmd {
+                (" SQLCMD ON ", GOLD)
+            } else {
+                (" SQLCMD ", DIM)
+            };
+            self.button(name_x, r.y, label, ink(color).bold(), ToggleSqlcmd);
+            name_x += label.len() as u16;
+        }
+        let target = clip(&target, end - name_x - 1);
         let x = end - target.width() as u16 - 1;
         self.put(x, r.y, target.width() as u16, &target, ink(color).bold());
         self.profile_marker(x + 1, r.y, marker);
-        if x > r.x + 19 {
+        if x > name_x + 5 {
             let name = format!(" {}{} ", t.name, if t.editor.dirty() { " *" } else { "" });
             self.put(
-                r.x + 14,
+                name_x,
                 r.y,
-                x - r.x - 15,
-                &clip(&name, x - r.x - 15),
+                x - name_x - 1,
+                &clip(&name, x - name_x - 1),
                 ink(DIM),
             );
         }
@@ -601,8 +612,10 @@ impl Canvas<'_, '_> {
                 2
             };
         let y = r.bottom() - 1;
-        self.button(tools, y, " F7 Format ", ink(CYAN), FormatSql);
-        if !t.editor.has_selection() && action != Cancel {
+        if !t.sqlcmd {
+            self.button(tools, y, " F7 Format ", ink(CYAN), FormatSql);
+        }
+        if !t.sqlcmd && !t.editor.has_selection() && action != Cancel {
             let label = if r.right() - tools >= 39 {
                 " F8 Run current "
             } else {
@@ -613,7 +626,9 @@ impl Canvas<'_, '_> {
         if live && action != Cancel {
             let end = r.right() - if edit { 10 } else { 1 };
             let left = tools
-                + if t.editor.has_selection() {
+                + if t.sqlcmd {
+                    0
+                } else if t.editor.has_selection() {
                     11
                 } else if r.right() - tools >= 39 {
                     27
@@ -2004,7 +2019,8 @@ impl Canvas<'_, '_> {
             );
             self.button(x + 40, footer, " End ", ink(CYAN), ScrollReview(isize::MAX));
         }
-        review.can_approve = height > target_height;
+        review.can_approve =
+            height > target_height && sql_top + height - target_height > review.sql_start;
         if !review.can_approve {
             self.put(x + 46, footer, 22, "Scroll to review SQL", ink(GOLD));
             return;
@@ -2767,6 +2783,18 @@ impl Canvas<'_, '_> {
                 }
                 return;
             }
+            Dialog::Sqlcmd(_) => (
+                " SQLCMD ",
+                "Reading scripts… No SQL sent.".into(),
+                " Enter Cancel ",
+                CYAN,
+            ),
+            Dialog::SqlcmdError(error) => (
+                " SQLCMD · No SQL sent ",
+                display_text(error),
+                " Enter Close ",
+                RED,
+            ),
             Dialog::Sql(pending) => (
                 " SQL Server · Local analysis ",
                 if pending.format {
@@ -2859,6 +2887,21 @@ impl Canvas<'_, '_> {
                             format!("Writes can commit! · New session · {scope}"),
                             " y  Profile ",
                         ),
+                    };
+                    let title = if review.script.is_some() {
+                        match review.snapshot.mode {
+                            Mode::Run
+                                if review.snapshot.limit
+                                    == radverk::db::execution::RowLimit::Large =>
+                            {
+                                " SQLCMD · Run large result · Writes can commit! "
+                            }
+                            Mode::Run => " SQLCMD · Review execution ",
+                            Mode::Estimate => " SQLCMD · Estimated plan ",
+                            Mode::Profile => " SQLCMD · Query Profiler ",
+                        }
+                    } else {
+                        title
                     };
                     self.review_sql(&mut review.body, r, title, &description, submit);
                 }

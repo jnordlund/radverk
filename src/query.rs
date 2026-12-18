@@ -6,6 +6,7 @@ use crate::{
     workspace::{Job, Source, poll, start},
 };
 use radverk::db::execution::{Event, Mode, Outcome, RowLimit, Run, Session, Transaction};
+use radverk::db::sqlcmd::{self, Script, Sources};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::error::TryRecvError;
 
@@ -20,6 +21,7 @@ pub struct Approval {
     tab: uuid::Uuid,
     session: Option<uuid::Uuid>,
     profile_id: String,
+    sqlcmd: Option<(u64, Option<std::path::PathBuf>)>,
 }
 
 // Fit the smallest supported terminal. Resizing changes only the page height.
@@ -28,6 +30,7 @@ pub const REVIEW_WIDTH: u16 = 68;
 pub struct Review {
     pub snapshot: Approval,
     pub body: ReviewBody,
+    pub script: Option<Script>,
 }
 
 pub struct ReviewBody {
@@ -37,12 +40,63 @@ pub struct ReviewBody {
     pub top: usize,
     pub page: usize,
     pub can_approve: bool,
+    pub sql_start: usize,
 }
 
 impl Review {
     fn new(snapshot: Approval) -> Self {
         let body = ReviewBody::new(&snapshot.target, &snapshot.sql);
-        Self { snapshot, body }
+        Self {
+            snapshot,
+            body,
+            script: None,
+        }
+    }
+
+    // This runs entirely on the preparation worker, including wrapping long scripts.
+    fn sqlcmd(snapshot: Approval) -> Result<Self, String> {
+        let (_, path) = snapshot.sqlcmd.as_ref().unwrap();
+        let base = std::env::current_dir().map_err(|_| "Cannot resolve working directory")?;
+        let script = sqlcmd::expand(
+            &snapshot.sql,
+            path.as_deref(),
+            &base,
+            snapshot.selection.map_or(1, |(line, _)| line),
+        )?;
+        let sources = &script.sources;
+        let mut text = format!(
+            "Files: {} · Batches: {}\n",
+            sources.includes.len() + 1,
+            script.batches
+        );
+        for id in 0..=sources.includes.len() {
+            text.push_str(if id == 0 { "Source   " } else { "Include  " });
+            text.extend(
+                sources
+                    .label(id)
+                    .chars()
+                    .map(|c| if c.is_control() { '�' } else { c }),
+            );
+            text.push('\n');
+        }
+        text.push_str("── Expanded SQL ──");
+        let sql_start = Document::plain(&text, REVIEW_WIDTH, Format::Sql).lines;
+        text.push('\n');
+        text.push_str(&script.sql);
+        let body = ReviewBody {
+            target: Document::plain(&snapshot.target, REVIEW_WIDTH, Format::Heading),
+            sql: Some(Document::plain(&text, REVIEW_WIDTH, Format::Sql)),
+            pending: None,
+            top: 0,
+            page: 0,
+            can_approve: false,
+            sql_start,
+        };
+        Ok(Self {
+            snapshot,
+            body,
+            script: Some(script),
+        })
     }
 }
 
@@ -67,6 +121,7 @@ impl ReviewBody {
             top: 0,
             page: 0,
             can_approve: false,
+            sql_start: 0,
         }
     }
 
@@ -88,6 +143,7 @@ pub struct Query {
     pub database: Option<String>,
     pub messages: String,
     pub errors: Vec<(usize, usize)>,
+    pub sources: Option<Sources>,
     pub revision: u64,
     // Plan tabs contain only the selected source.
     source_offset: usize,
@@ -136,6 +192,8 @@ impl App {
             tab: t.id,
             session: t.query.session.as_ref().map(Session::id),
             profile_id: self.sources[t.target].profile.id.clone(),
+            sqlcmd: (t.sqlcmd && control.is_none())
+                .then(|| (t.editor.revision, t.file.as_ref().map(|d| d.path.clone()))),
         }
     }
     pub fn review_transaction(&mut self, action: Transaction) {
@@ -179,16 +237,33 @@ impl App {
         if self.prompt_query_password() {
             return;
         }
-        if limit == RowLimit::Large
+        if snapshot.sqlcmd.is_some() {
+            self.dialog = Some(Dialog::Sqlcmd(Some(start(move || {
+                Ok(Review::sqlcmd(snapshot))
+            }))));
+        } else if limit == RowLimit::Large
             || mode == Mode::Profile
             || self.sources[self.tab().target].profile.environment == "PROD"
         {
             self.dialog = Some(Dialog::Approve(Box::new(Review::new(snapshot))));
         } else {
-            self.submit(snapshot)
+            self.submit(snapshot, None)
         }
     }
-    pub fn approve(&mut self, approval: Approval) {
+    pub fn poll_sqlcmd(&mut self) {
+        let Some(Dialog::Sqlcmd(job)) = &mut self.dialog else {
+            return;
+        };
+        let Some(result) = poll(job) else { return };
+        let result = result.unwrap_or_else(|error| Err(error.into()));
+        self.dialog_scroll = 0;
+        self.dialog = Some(match result {
+            Ok(review) => Dialog::Approve(Box::new(review)),
+            Err(error) => Dialog::SqlcmdError(error),
+        });
+    }
+    pub fn approve(&mut self, review: Review) {
+        let approval = review.snapshot;
         if let Some(action) = approval.control
             && !self.tab().transaction_state().actions().contains(&action)
         {
@@ -199,9 +274,13 @@ impl App {
             self.notice = "Target or SQL changed. Run again to review.".into();
             return;
         }
-        self.submit(approval);
+        self.submit(approval, review.script);
     }
-    fn submit(&mut self, approval: Approval) {
+    fn submit(&mut self, mut approval: Approval, script: Option<Script>) {
+        let sources = script.map(|script| {
+            approval.sql = script.sql;
+            script.sources
+        });
         let mode = approval.mode;
         if mode != Mode::Run {
             let previous = self.tab();
@@ -228,7 +307,11 @@ impl App {
             }
             login
         };
-        let first_line = approval.selection.map_or(1, |(line, _)| line);
+        let first_line = if sources.is_some() {
+            1
+        } else {
+            approval.selection.map_or(1, |(line, _)| line)
+        };
         let run = match mode {
             Mode::Run => {
                 let session = match approval.control {
@@ -278,6 +361,7 @@ impl App {
                 tab.query.current = 0;
                 tab.query.scroll = 0;
                 tab.query.errors.clear();
+                tab.query.sources = sources;
                 tab.query.revision = tab.editor.revision;
                 tab.query.source_offset = if mode == Mode::Run { 0 } else { first_line - 1 };
                 tab.query.messages = format!(
@@ -305,7 +389,11 @@ impl App {
                         .push_str("Large result · Up to 100,000 rows per result · 64 MiB total\n"),
                     Mode::Run => {}
                 }
-                if mode != Mode::Estimate && approval.control.is_none() {
+                // Expanded SQL can contain values and file contents never typed in this tab.
+                if mode != Mode::Estimate
+                    && approval.control.is_none()
+                    && tab.query.sources.is_none()
+                {
                     self.remember();
                 }
             }

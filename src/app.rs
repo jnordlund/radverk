@@ -69,6 +69,7 @@ pub enum Action {
     Undo,
     Redo,
     Run,
+    ToggleSqlcmd,
     RunStatement,
     RunLarge,
     Transactions,
@@ -156,6 +157,8 @@ pub enum Dialog {
     Tools(crate::editor::commands::Panel),
     Profiler(Box<crate::profiler::Panel>),
     Sql(crate::sql_tools::Pending),
+    Sqlcmd(Option<Job<Result<crate::query::Review, String>>>),
+    SqlcmdError(String),
     Scripts(Box<crate::scripting::Menu>),
     Database(Box<crate::provision::Form>),
     Cell(Box<crate::cell::Draft>),
@@ -186,6 +189,7 @@ pub struct Tab {
     pub id: uuid::Uuid,
     pub origin: Option<uuid::Uuid>,
     pub query: crate::query::Query,
+    pub sqlcmd: bool,
     pub name: String,
     pub target: usize,
     pub editor: Editor,
@@ -210,6 +214,7 @@ impl Tab {
             id: uuid::Uuid::new_v4(),
             origin: None,
             query: Default::default(),
+            sqlcmd: false,
             name: name.into(),
             target,
             editor: Editor::new(sql),
@@ -544,7 +549,7 @@ impl App {
             || self.inspector.busy()
             || matches!(&self.dialog, Some(Dialog::Library(p)) if p.busy())
             || matches!(&self.dialog,Some(Dialog::Profiler(panel)) if panel.running())
-            || matches!(self.dialog, Some(Dialog::Sql(_)))
+            || matches!(self.dialog, Some(Dialog::Sql(_) | Dialog::Sqlcmd(_)))
             || matches!(&self.dialog, Some(Dialog::Scripts(m)) if m.job.is_some())
             || matches!(&self.dialog, Some(Dialog::Database(f)) if f.running())
             || matches!(self.dialog, Some(Dialog::PreparingDelete(_)))
@@ -664,6 +669,7 @@ impl App {
         self.poll_transfer();
         self.poll_script();
         self.poll_sql_tool();
+        self.poll_sqlcmd();
     }
     pub fn focus(&mut self, i: usize) {
         self.focus = i;
@@ -838,6 +844,8 @@ impl App {
                     }
                     Dialog::Transactions
                     | Dialog::Summary(..)
+                    | Dialog::Sqlcmd(_)
+                    | Dialog::SqlcmdError(_)
                     | Dialog::Sql(_)
                     | Dialog::Tools(_)
                     | Dialog::Help(_)
@@ -895,7 +903,7 @@ impl App {
                     Dialog::RowWrite(review) => self.write_row(*review),
                     Dialog::Cell(draft) => self.review_cell(draft),
                     Dialog::Write(review) => self.write_cell(*review),
-                    Dialog::Approve(review) => self.approve(review.snapshot),
+                    Dialog::Approve(review) => self.approve(*review),
                     Dialog::Prod(sql) => {
                         self.active().execute(sql);
                         self.remember();
@@ -1185,6 +1193,17 @@ impl App {
                 crossterm::event::KeyCode::Char(if a == Undo { 'z' } else { 'y' }),
                 crossterm::event::KeyModifiers::CONTROL,
             )),
+            ToggleSqlcmd => {
+                if self.live() {
+                    self.active().sqlcmd = !self.tab().sqlcmd;
+                    self.notice = if self.tab().sqlcmd {
+                        "SQLCMD on · F5 reviews expanded SQL"
+                    } else {
+                        "SQLCMD off"
+                    }
+                    .into();
+                }
+            }
             FormatSql | RunStatement => self.sql_tool(a == FormatSql),
             Transactions => {
                 if self.live() {

@@ -61,6 +61,10 @@ pub struct Pending {
 
 impl App {
     pub fn sql_tool(&mut self, format: bool) {
+        if self.tab().sqlcmd {
+            self.notice = "F7/F8 unavailable in SQLCMD mode. Select SQL and use F5.".into();
+            return;
+        }
         let tab = self.active();
         tab.editor.choices.clear();
         if !format && tab.editor.has_selection() {

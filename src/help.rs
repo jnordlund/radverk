@@ -134,6 +134,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Editor, "4", "Focus SQL editor in navigation mode"),
     entry(Editor, "Enter", "Start editing SQL"),
     entry(Editor, "Esc", "Dismiss suggestions or navigate"),
+    entry(Editor, "Ctrl+P", "Toggle SQLCMD mode for this tab").sql(),
     entry(Editor, "F5", "Run selection or entire script").sql(),
     entry(Editor, "F5", "Simulate execution").demo(),
     entry(Editor, "F6", "Cancel query"),

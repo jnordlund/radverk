@@ -3383,4 +3383,5 @@ mod history;
 mod layout;
 mod profiles;
 mod results;
+mod sqlcmd;
 mod transactions;
