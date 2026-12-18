@@ -1,11 +1,11 @@
 //! Export and clipboard transfer.
+mod clipboard;
 use crate::{
     app::{App, Dialog},
     workspace::{poll, start},
 };
+use clipboard::Clipboard;
 use radverk::export::{Destination, View};
-use std::io::{BufWriter, Write};
-use std::process::{Command, Stdio};
 
 impl App {
     pub fn export_scope(&self) -> String {
@@ -137,36 +137,7 @@ impl App {
             View::selection(&self.tab().grid).map(Clipboard::Cells)
         };
         if let Some(data) = data {
-            self.clipboard = Some(start(move || {
-                let err = "Clipboard unavailable";
-                let mut proc = Command::new("pbcopy")
-                    .stdin(Stdio::piped())
-                    .spawn()
-                    .map_err(|_| err)?;
-                let write = {
-                    let mut out = BufWriter::new(proc.stdin.take().unwrap());
-                    data.write(&mut out).and_then(|_| out.flush())
-                };
-                if proc.wait().is_ok_and(|s| s.success()) && write.is_ok() {
-                    Ok(())
-                } else {
-                    Err(err)
-                }
-            }));
-        }
-    }
-}
-
-enum Clipboard {
-    Sql(String),
-    Cells(View),
-}
-
-impl Clipboard {
-    fn write(&self, out: &mut impl Write) -> std::io::Result<()> {
-        match self {
-            Self::Sql(s) => out.write_all(s.as_bytes()),
-            Self::Cells(view) => view.clipboard(out),
+            self.clipboard = Some(start(move || data.copy()));
         }
     }
 }

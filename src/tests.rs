@@ -562,6 +562,8 @@ fn separate_live_targets_and_failed_refresh() {
             id: uuid::Uuid::new_v4().to_string(),
             name: db.into(),
             host: "fixture.invalid".into(),
+            #[cfg(target_os = "linux")]
+            secret_service: false,
             trust_server_certificate: false,
             user: "probe".into(),
             port: 1433,
@@ -672,6 +674,8 @@ fn query_fixture(environment: &str) -> App {
         color: None,
         environment: environment.into(),
         id: uuid::Uuid::new_v4().to_string(),
+        #[cfg(target_os = "linux")]
+        secret_service: false,
         trust_server_certificate: environment == "LOCAL",
     })];
     app.select_target(0);

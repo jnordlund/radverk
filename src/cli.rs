@@ -35,11 +35,21 @@ pub fn parse(args: &[String]) -> Result<Option<Launch>> {
     if let Some(cmd) = args.first() {
         match cmd.as_str() {
             "--version" | "-V" => {
-                println!("radverk {}", env!("CARGO_PKG_VERSION"));
+                let version = env!("CARGO_PKG_VERSION");
+                #[cfg(target_os = "linux")]
+                let version = option_env!("RADVERK_LINUX_VERSION").unwrap_or(version);
+                println!("radverk {version}");
                 return Ok(None);
             }
             "--help" | "-h" => {
                 println!("{HELP}");
+                #[cfg(target_os = "linux")]
+                println!(
+                    "Linux defaults to session passwords. Append --secret-service to profile add, edit or import
+to save a password in your desktop keyring. Edit keeps the previous storage choice.
+radverk profile edit NAME --secret-service|--session-only   Change storage and reset workspace
+Use --session-only on launch or profile test for a temporary override."
+                );
                 return Ok(None);
             }
             "profile" => {
@@ -51,9 +61,13 @@ pub fn parse(args: &[String]) -> Result<Option<Launch>> {
     }
     let (mut name, mut file, mut database) = (None, None, None);
     let mut local_history = false;
+    #[cfg(target_os = "linux")]
+    let mut session_only = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
+            #[cfg(target_os = "linux")]
+            "--session-only" if !session_only => session_only = true,
             "--local-history" if !local_history => local_history = true,
             "--profile" if name.is_none() => name = Some(it.next().ok_or(HELP)?),
             "--file" if file.is_none() => file = Some(PathBuf::from(it.next().ok_or(HELP)?)),
@@ -79,6 +93,8 @@ pub fn parse(args: &[String]) -> Result<Option<Launch>> {
             profile.database = db.clone();
             profile.validate()?;
         }
+        #[cfg(target_os = "linux")]
+        sign_in(&settings.profiles[target], session_only)?;
     } else if database.is_some() {
         return Err(HELP);
     }
@@ -99,12 +115,29 @@ fn prompt(text: &str) -> Result<Secret> {
     Ok(s)
 }
 
+#[cfg(target_os = "linux")]
+fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
+    if p.secret_service && !session_only {
+        return Ok(());
+    }
+    let tls = if p.trust_server_certificate {
+        " · certificate NOT verified"
+    } else {
+        ""
+    };
+    let password = prompt(&format!(
+        "{} · {} · {}@{}:{}{tls}\nSQL password (this session only): ",
+        p.environment, p.name, p.user, p.host, p.port
+    ))?;
+    radverk::storage::vault::set(&p.account(), &password)
+}
+
 fn profile(args: &[String]) -> Result<()> {
     let command = args.first().ok_or(HELP)?.as_str();
     if command == "list" && args.len() == 1 {
         for p in Profiles::load()?.profiles {
             println!(
-                "{}  {}  {}  {}:{} / {}{}{}",
+                "{}  {}  {}  {}:{} / {}{}{}{}",
                 p.name,
                 p.environment,
                 p.group,
@@ -113,6 +146,11 @@ fn profile(args: &[String]) -> Result<()> {
                 p.database,
                 p.color
                     .map_or_else(String::new, |c| format!("  {}", String::from(c))),
+                if p.uses_secret_service() {
+                    "  [Secret Service]"
+                } else {
+                    ""
+                },
                 if p.trust_server_certificate {
                     "  [TLS certificate unchecked]"
                 } else {
@@ -123,9 +161,14 @@ fn profile(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let name = args.get(1).ok_or(HELP)?;
-    if command == "test" && args.len() == 2 {
+    if command == "test"
+        && (args.len() == 2
+            || (cfg!(target_os = "linux") && args.len() == 3 && args[2] == "--session-only"))
+    {
         let settings = Profiles::load()?;
         let p = &settings.profiles[settings.find(name)?];
+        #[cfg(target_os = "linux")]
+        sign_in(p, args.len() == 3)?;
         let count = db::read(p, db::catalog)?.len();
         println!(
             "Connected · {} / {} · {count} visible objects",
@@ -160,23 +203,61 @@ fn profile(args: &[String]) -> Result<()> {
         ("add" | "import", Some(_)) => return Err("Profile exists. Use profile edit."),
         _ => {}
     }
-    let env = args.get(2).ok_or(HELP)?.to_ascii_uppercase();
-    let (p, password) = match command {
-        "add" | "edit" => {
-            let trust_server_certificate = args
-                .last()
-                .is_some_and(|s| s == "--trust-server-certificate");
-            let args = &args[..args.len() - usize::from(trust_server_certificate)];
-            if !(6..=7).contains(&args.len())
-                || args.iter().any(|s| s == "--trust-server-certificate")
-            {
-                return Err(HELP);
+    let mut trust_server_certificate = false;
+    let mut storage = None;
+    let mut args = args;
+    while let Some(flag) = args.last().filter(|s| s.starts_with("--")) {
+        match flag.as_str() {
+            "--trust-server-certificate" if command != "import" && !trust_server_certificate => {
+                trust_server_certificate = true;
             }
+            "--secret-service" | "--session-only"
+                if cfg!(target_os = "linux") && storage.is_none() =>
+            {
+                storage = Some(flag == "--secret-service");
+            }
+            _ => return Err(HELP),
+        }
+        args = &args[..args.len() - 1];
+    }
+    if args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--trust-server-certificate" | "--secret-service" | "--session-only"
+        )
+    }) {
+        return Err(HELP);
+    }
+    #[cfg(target_os = "linux")]
+    let persistent =
+        storage.unwrap_or_else(|| existing.is_some_and(|i| settings.profiles[i].secret_service));
+    let env = args.get(2).map(|s| s.to_ascii_uppercase());
+    let (p, password) = match command {
+        #[cfg(target_os = "linux")]
+        "edit" if args.len() == 2 && storage.is_some() && !trust_server_certificate => {
+            let mut profile = settings.profiles[existing.unwrap()].clone();
+            if !persistent && !profile.secret_service {
+                return Err("This profile already uses session passwords.");
+            }
+            profile.id = Uuid::new_v4().to_string();
+            profile.secret_service = persistent;
+            eprintln!(
+                "Editing starts a new workspace for {} on {}:{}.",
+                profile.name, profile.host, profile.port
+            );
+            let password = if persistent {
+                Some(prompt("SQL password (save in Secret Service): ")?)
+            } else {
+                None
+            };
+            (profile, password)
+        }
+        "add" | "edit" if (6..=7).contains(&args.len()) => {
             let (host, port) = args[3].split_once(',').unwrap_or((&args[3], "1433"));
             let profile = Profile {
                 id: Uuid::new_v4().to_string(),
                 name: name.clone(),
-                environment: env,
+                environment: env.ok_or(HELP)?,
                 color: existing.and_then(|i| settings.profiles[i].color),
                 group: args.get(6).cloned().unwrap_or_default(),
                 host: host.into(),
@@ -184,23 +265,56 @@ fn profile(args: &[String]) -> Result<()> {
                 database: args[4].clone(),
                 user: args[5].clone(),
                 trust_server_certificate,
+                #[cfg(target_os = "linux")]
+                secret_service: persistent,
             };
             profile.validate()?;
-            (profile, prompt("SQL password: ")?)
+            let password = if profile.uses_secret_service() {
+                Some(prompt("SQL password (save in Secret Service): ")?)
+            } else if cfg!(target_os = "linux") {
+                None
+            } else {
+                Some(prompt("SQL password: ")?)
+            };
+            (profile, password)
         }
-        "import" if args.len() <= 4 => Profile::import(
-            name.clone(),
-            env,
-            args.get(3).cloned().unwrap_or_default(),
-            &prompt("ADO.NET connection string: ")?,
-        )?,
+        "import" if (3..=4).contains(&args.len()) => {
+            let env = env.ok_or(HELP)?;
+            let group = args.get(3).cloned().unwrap_or_default();
+            #[cfg(target_os = "linux")]
+            if persistent {
+                let input =
+                    prompt("ADO.NET connection string (save password in Secret Service): ")?;
+                let (mut p, secret) = Profile::import(name.clone(), env, group, &input)?;
+                p.secret_service = true;
+                (p, Some(secret))
+            } else {
+                let input = prompt("ADO.NET connection string (password optional, not saved): ")?;
+                (
+                    Profile::import_settings(name.clone(), env, group, &input)?,
+                    None,
+                )
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let input = prompt("ADO.NET connection string: ")?;
+                let (p, secret) = Profile::import(name.clone(), env, group, &input)?;
+                (p, Some(secret))
+            }
+        }
         _ => return Err(HELP),
     };
     if p.trust_server_certificate {
         eprintln!("Local TLS is encrypted but the server certificate will not be verified.");
     }
-    if let Some(warning) = settings.put(existing, p, Some(&password))? {
+    if let Some(warning) = settings.put(existing, p, password.as_ref())? {
         return Err(warning);
+    }
+    #[cfg(target_os = "linux")]
+    if persistent {
+        println!("Password saved in Secret Service.");
+    } else {
+        println!("Password not saved. Enter it when opening or testing this profile.");
     }
     println!("Saved. Test with radverk profile test {name}");
     Ok(())

@@ -59,3 +59,83 @@ user = "reader"
     assert!(cli(&["color", "fixture", "default"]).status.success());
     assert!(read() == old);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_cli_manages_settings_without_a_terminal_or_keyring() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("RADVERK_CONFIG_DIR", dir.path())
+            .arg("profile")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let read = || {
+        let data = fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(!data.contains("password"));
+        toml::from_str::<Profiles>(&data).unwrap().profiles
+    };
+    assert!(
+        cli(&["add", "lab", "DEV", "localhost", "db", "tester"]).contains("Password not saved")
+    );
+    let original = read().remove(0);
+    cli(&["edit", "lab", "DEV", "other.invalid", "other", "tester"]);
+    let edited = read().remove(0);
+    assert_ne!(original.id, edited.id);
+    assert_eq!(edited.host, "other.invalid");
+    assert!(edited.password().is_err());
+    cli(&["remove", "lab"]);
+    assert!(read().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unavailable_secret_service_preserves_the_saved_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("RADVERK_CONFIG_DIR", dir.path())
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}/missing", dir.path().display()),
+            )
+            .arg("profile")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(
+        cli(&["add", "lab", "DEV", "localhost", "db", "tester"])
+            .status
+            .success()
+    );
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("secret_service"));
+    let persistent = format!("{saved}secret_service = true\n");
+    fs::write(&path, &persistent).unwrap();
+    let list = cli(&["list"]);
+    assert!(
+        String::from_utf8(list.stdout)
+            .unwrap()
+            .contains("[Secret Service]")
+    );
+    for args in [
+        &["test", "lab"][..],
+        &["remove", "lab"],
+        &["edit", "lab", "--session-only"],
+    ] {
+        let out = cli(args);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("Secret Service unavailable")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), persistent);
+    }
+}

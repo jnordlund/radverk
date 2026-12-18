@@ -143,6 +143,10 @@ impl App {
             self.notice = "Transaction action unavailable in this tab.".into();
             return;
         }
+        #[cfg(target_os = "linux")]
+        if self.prompt_query_password() {
+            return;
+        }
         self.active().editor.choices.clear();
         let snapshot = self.snapshot(Mode::Run, RowLimit::Standard, Some(action));
         self.dialog = Some(Dialog::Approve(Box::new(Review::new(snapshot))));
@@ -168,8 +172,14 @@ impl App {
         self.active().editor.choices.clear();
         let snapshot = self.snapshot(mode, limit, None);
         if snapshot.sql.trim().is_empty() {
-            self.notice = "No SQL to run".into()
-        } else if limit == RowLimit::Large
+            self.notice = "No SQL to run".into();
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if self.prompt_query_password() {
+            return;
+        }
+        if limit == RowLimit::Large
             || mode == Mode::Profile
             || self.sources[self.tab().target].profile.environment == "PROD"
         {

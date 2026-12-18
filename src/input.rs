@@ -84,6 +84,11 @@ impl App {
             Event::Key(k) => self.key(k),
             Event::Mouse(m) => self.mouse(m),
             Event::Paste(s) => {
+                #[cfg(target_os = "linux")]
+                if let Some(Dialog::Password(p)) = &mut self.dialog {
+                    p.paste(radverk::storage::Secret::new(s));
+                    return;
+                }
                 if let Some(Dialog::Profiles(p)) = &mut self.dialog {
                     p.paste(radverk::storage::Secret::new(s));
                     return;
@@ -160,6 +165,13 @@ impl App {
         let ctrl = k.modifiers.contains(Mods::CONTROL);
         let shift = k.modifiers.contains(Mods::SHIFT);
         if let Some(dialog) = &mut self.dialog {
+            #[cfg(target_os = "linux")]
+            if let Dialog::Password(p) = dialog {
+                if let Some(action) = p.key(k) {
+                    self.act(action);
+                }
+                return;
+            }
             if let Dialog::Layout(split) = dialog {
                 if let Some(a) = split.key(k) {
                     self.act(a);
@@ -504,6 +516,8 @@ impl App {
             Delete if self.focus == 1 && self.databases.is_some() => DeleteDatabase(self.table),
             Char('s') if self.focus == 1 && self.databases.is_some() => ExtractDacpac(self.table),
             Char('p') if self.focus == 1 && self.databases.is_some() => LiveProfiler,
+            #[cfg(target_os = "linux")]
+            Char('u') if self.focus == 0 && self.live() => SessionPassword,
             Char('p') if self.focus == 0 => Profiles,
             Char('m') if self.focus == 1 && self.databases.is_some() => CompareSchema(self.table),
             Char('x') if self.focus == 1 && self.databases.is_some() => ExportBacpac(self.table),

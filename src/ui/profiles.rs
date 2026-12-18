@@ -1,5 +1,5 @@
 use super::*;
-use crate::profiles::{COLOR, Command as C, ENV, LABELS, PAGE, PASSWORD, Panel, TRUST};
+use crate::profiles::{COLOR, Command as C, ENV, LABELS, PAGE, PASSWORD, Panel, STORAGE, TRUST};
 
 impl Canvas<'_, '_> {
     pub(super) fn profiles(&mut self, p: &mut Panel, r: Rect, live: bool) {
@@ -66,6 +66,9 @@ impl Canvas<'_, '_> {
                 let value = match i {
                     PASSWORD if !f.secret.is_empty() => "••••••••",
                     PASSWORD if f.import => "Paste here · hidden",
+                    PASSWORD if f.original.is_some() && cfg!(target_os = "linux") => {
+                        "Blank keeps login if settings are unchanged"
+                    }
                     PASSWORD if f.original.is_some() => {
                         "Blank keeps password for unchanged connection"
                     }
@@ -77,7 +80,7 @@ impl Canvas<'_, '_> {
                     TRUST => "[ ] Verify server certificate",
                     _ => &f.fields[i],
                 };
-                let value = if i == ENV {
+                let value = if matches!(i, ENV | STORAGE) {
                     format!("◀  {value}  ▶")
                 } else if active && i != TRUST && i != PASSWORD {
                     format!("{value}▏")
@@ -100,6 +103,10 @@ impl Canvas<'_, '_> {
             }
             let hint = if f.import {
                 "Parse first. Review the fields before testing or saving."
+            } else if f.persistent() {
+                "TLS required · Save password in your desktop keyring."
+            } else if cfg!(target_os = "linux") {
+                "TLS required · Passwords stay in memory until exit."
             } else {
                 "TLS required · Passwords are stored in macOS Keychain."
             };
@@ -191,8 +198,16 @@ impl Canvas<'_, '_> {
             }
             if let Some(profile) = p.profiles.get(p.selected) {
                 let text = format!(
-                    "{}:{} / {} · {}",
-                    profile.host, profile.port, profile.database, profile.user
+                    "{}{}:{} / {} · {}",
+                    if profile.uses_secret_service() {
+                        "Secret Service · "
+                    } else {
+                        ""
+                    },
+                    profile.host,
+                    profile.port,
+                    profile.database,
+                    profile.user
                 );
                 self.put(x, y + 11, width, &clip(&text, width), ink(FG));
                 if profile.trust_server_certificate {
