@@ -1,11 +1,17 @@
 //! Workspace layout, file references and destinations survive a normal exit.
-use crate::{app::App, files, workspace::Source};
+use crate::{
+    app::{App, Tab},
+    files,
+    workspace::Source,
+};
 use radverk::storage::{Profiles, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
 };
 
 const READ: &str = "Cannot read workspace. Original kept.";
@@ -43,38 +49,50 @@ struct Snapshot {
     tabs: Vec<SavedTab>,
 }
 
-struct PendingTab {
-    target: usize,
-    file: Option<PathBuf>,
-    document: Option<files::Document>,
-}
-
-// Keep file reads independent of the UI and build editors in saved order.
+// Each tab owns its receiver. Closing a tab drops its result, even if a new
+// tab reuses the same position. Never join a worker stuck in a filesystem call.
 fn read_documents(
-    tabs: &mut [PendingTab],
-    load: impl Fn(PathBuf) -> Result<files::Document> + Sync,
+    tabs: &mut [Tab],
+    load: impl Fn(PathBuf) -> Result<files::Document> + Send + Sync + 'static,
 ) {
-    let mut files: Vec<_> = tabs.iter_mut().filter(|tab| tab.file.is_some()).collect();
-    let read = |batch: &mut [&mut PendingTab]| {
-        for tab in batch {
-            if let Some(path) = &tab.file
-                && path.is_absolute()
-            {
-                tab.document = load(path.clone()).ok();
-            }
-        }
-    };
-    if files.len() < 2 {
-        return read(&mut files);
+    let mut jobs = Vec::new();
+    let mut directories = std::collections::HashMap::new();
+    for tab in tabs.iter_mut() {
+        let Some(path) = tab.missing_file.as_ref().filter(|p| p.is_absolute()) else {
+            continue;
+        };
+        let (tx, rx) = mpsc::channel();
+        tab.restoring = Some(rx);
+        let order = directories.entry(path.parent()).or_insert(0);
+        jobs.push((*order, path.clone(), tx));
+        *order += 1;
     }
-    let chunk_size = files.len().div_ceil(4);
-    std::thread::scope(|scope| {
-        let (first, rest) = files.split_at_mut(chunk_size);
-        for chunk in rest.chunks_mut(chunk_size) {
-            scope.spawn(|| read(chunk));
+    // Try one file from each directory before queuing a second from the same share.
+    jobs.sort_by_key(|job| job.0);
+    let workers = jobs.len().min(4);
+    let jobs = Arc::new(Mutex::new(jobs.into_iter()));
+    let load = Arc::new(load);
+    for _ in 0..workers {
+        let jobs = jobs.clone();
+        let load = load.clone();
+        std::thread::spawn(move || {
+            loop {
+                let next = jobs.lock().unwrap().next();
+                let Some((_, path, tx)) = next else { break };
+                let _ = tx.send(load(path));
+            }
+        });
+    }
+    // Give fast files a single shared budget for the first frame.
+    let deadline = Instant::now() + Duration::from_millis(100);
+    for tab in tabs {
+        if let Some(rx) = &tab.restoring
+            && let Ok(result) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            tab.restoring = None;
+            tab.finish_restore(result);
         }
-        read(first);
-    });
+    }
 }
 
 pub struct Workspace {
@@ -106,7 +124,7 @@ impl Workspace {
     pub(crate) fn load_with(
         path: PathBuf,
         app: &mut App,
-        load: impl Fn(PathBuf) -> Result<files::Document> + Sync,
+        load: impl Fn(PathBuf) -> Result<files::Document> + Send + Sync + 'static,
     ) -> Result<bool> {
         let previous = read(&path)?;
         if let Some(data) = &previous {
@@ -199,10 +217,13 @@ impl App {
 }
 
 impl Snapshot {
-    fn apply(self, app: &mut App, load: impl Fn(PathBuf) -> Result<files::Document> + Sync) {
+    fn apply(
+        self,
+        app: &mut App,
+        load: impl Fn(PathBuf) -> Result<files::Document> + Send + Sync + 'static,
+    ) {
         let mut skipped = 0;
-        let mut missing = 0;
-        let mut pending = Vec::new();
+        let mut tabs = Vec::new();
         let mut current = 0;
         for (i, saved) in self.tabs.into_iter().enumerate() {
             let Some(target) = app.database_target(&saved.target.profile, &saved.target.database)
@@ -211,37 +232,28 @@ impl Snapshot {
                 continue;
             };
             if i == self.active {
-                current = pending.len();
-            }
-            pending.push(PendingTab {
-                target,
-                file: saved.file,
-                document: None,
-            });
-        }
-        read_documents(&mut pending, load);
-        let mut tabs = Vec::with_capacity(pending.len());
-        for PendingTab {
-            target,
-            file,
-            document,
-        } in pending
-        {
-            if let Some(doc) = document {
-                tabs.push(app.file_tab(target, doc));
-                continue;
+                current = tabs.len();
             }
             let mut tab = app.blank(target, "untitled", "");
-            if let Some(path) = file {
-                missing += 1;
+            if let Some(path) = saved.file {
+                let label = if path.is_absolute() {
+                    "Loading"
+                } else {
+                    "Missing"
+                };
                 tab.name = format!(
-                    "Missing · {}",
+                    "{label} · {}",
                     path.file_name().unwrap_or_default().to_string_lossy()
                 );
                 tab.missing_file = Some(path);
             }
             tabs.push(tab);
         }
+        read_documents(&mut tabs, load);
+        let missing = tabs
+            .iter()
+            .filter(|t| t.missing_file.is_some() && t.restoring.is_none())
+            .count();
         if !tabs.is_empty() {
             app.tabs = tabs;
             app.current = current;

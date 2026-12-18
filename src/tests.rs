@@ -494,8 +494,9 @@ fn settle(a: &mut App) {
 
 fn settle_with_timeout(a: &mut App, timeout: Duration) {
     let start = Instant::now();
-    while a.busy() {
+    while a.busy() || a.restoring() {
         a.tick();
+        a.poll_restores();
         std::thread::sleep(Duration::from_millis(1));
         assert!(
             start.elapsed() < timeout,
@@ -2310,6 +2311,66 @@ fn restore_keeps_file_order_across_missing_files_and_profiles() {
 }
 
 #[test]
+fn stalled_workspace_keeps_local_files_and_protects_edits() {
+    use crate::{files, restore::Workspace};
+    use std::sync::{Arc, Condvar, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = dir.path().join("workspace.json");
+    let share = dir.path().join("share");
+    std::fs::create_dir(&share).unwrap();
+    let mut app = query_fixture("DEV");
+    Workspace::load(snapshot.clone(), &mut app).unwrap();
+    app.tabs.clear();
+    for i in 0..6 {
+        let root = if i == 5 { dir.path() } else { &share };
+        let path = root.join(format!("tab{i}.sql"));
+        std::fs::write(&path, format!("SELECT {i};")).unwrap();
+        app.tabs.push(app.file_tab(0, files::load(path).unwrap()));
+    }
+    app.workspace.as_ref().unwrap().save(&app).unwrap();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let worker = gate.clone();
+    Workspace::load_with(snapshot, &mut app, move |path| {
+        if path.parent().unwrap().ends_with("share") {
+            let (lock, wake) = &*worker;
+            let (_guard, timeout) = wake
+                .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(5), |ready| {
+                    !*ready
+                })
+                .unwrap();
+            assert!(!timeout.timed_out());
+        }
+        files::load(path)
+    })
+    .unwrap();
+    assert!(app.tab().restoring.is_some());
+    assert_eq!(app.tabs[5].editor.text(), "SELECT 5;");
+    app.act(Editor);
+    app.input(Event::Paste("SELECT 999;".into()));
+    key(&mut app, Esc);
+    app.act(Quit);
+    assert!(matches!(app.dialog, Some(Dialog::Discard(true))));
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    assert!(!app.poll_restores());
+    assert!(app.tab().restoring.is_some());
+    key(&mut app, Esc);
+    settle(&mut app);
+    assert_eq!(app.tab().editor.text(), "SELECT 999;");
+    assert!(app.tab().editor.dirty() && app.tab().file.is_none());
+    assert!(
+        app.tab()
+            .missing_file
+            .as_ref()
+            .unwrap()
+            .ends_with("tab0.sql")
+    );
+    assert_eq!(app.tabs[1].editor.text(), "SELECT 1;");
+    app.act(Save);
+    assert!(matches!(app.dialog, Some(Dialog::Path(true, _))));
+}
+
+#[test]
 #[ignore = "local workspace latency measurement"]
 fn large_workspace() {
     use crate::{files, restore::Workspace};
@@ -2330,13 +2391,14 @@ fn large_workspace() {
         let mut b = query_fixture("DEV");
         b.sources[0].profile = a.sources[0].profile.clone();
         let start = Instant::now();
-        let restored = Workspace::load_with(path.clone(), &mut b, |path| {
+        let restored = Workspace::load_with(path.clone(), &mut b, move |path| {
             if delay > 0 {
                 std::thread::sleep(Duration::from_millis(delay));
             }
             files::load(path)
         })
         .unwrap();
+        settle(&mut b);
         let elapsed = start.elapsed();
         assert!(restored);
         assert_eq!(b.tabs.len(), 100);

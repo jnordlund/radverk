@@ -6,22 +6,33 @@ Radverk is a terminal workspace for Microsoft SQL Server on macOS and Linux (pre
 
 ## Install and try the demo
 
-On **x86-64 Linux**, install the [unsigned Linux preview](LINUX.md) without `sudo`.
+Use a terminal at least 80 columns wide and 24 rows tall.
+
+### macOS
+
+On an Apple Silicon Mac with [Homebrew](https://brew.sh/), run
+
+```sh
+brew install jnordlund/radverk/radverk
+```
+
+Homebrew includes the SQL formatting and BACPAC/DACPAC tools and downloads their .NET runtime.
+
+### Linux preview
+
+On x86-64 Linux with glibc 2.34 or newer, run
 
 ```sh
 curl -fsSL https://jnordlund.github.io/radverk/install | sh
 ```
 
-On an **Apple Silicon Mac** with [Homebrew](https://brew.sh/), run these commands in a terminal at least 80 columns wide and 24 rows tall.
+This runs the latest unsigned Linux installer from GitHub and installs Radverk in `~/.local/bin` without `sudo`. [Offline installation and optional .NET tools](#manual-installation-and-development) are available separately.
 
-```sh
-brew install jnordlund/radverk/radverk
-radverk
-```
+### Start the demo
 
-The Homebrew installation includes SQL formatting and BACPAC/DACPAC tools. Homebrew downloads the required Microsoft components automatically. No separate .NET installation is needed.
+Run `radverk`. If your Linux shell can't find it, run `~/.local/bin/radverk`.
 
-**Try it without a database.** Double-click a table in **Objects** to open a tab with its SQL and up to 100 rows. Click a cell and press `Enter` to inspect the row, or drag across cells and press `y` to copy them. Press `Esc`, then `q` to quit.
+Double-click a table in **Objects** to open a tab with its SQL and up to 100 rows. Click a cell and press `Enter` to inspect the row, or drag across cells and press `y` to copy them. Press `Esc`, then `q` to quit.
 
 The demo uses sample rows even if you change the SQL. Profile changes and connection tests are real.
 
@@ -100,9 +111,15 @@ Click **Commands** or press `Ctrl+P` to search actions for the current panel. Pr
 
 **Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. Unsaved text and result rows are excluded.
 
+**In the source build**, files on an unresponsive network drive show **Loading** during workspace restoration. You can switch tabs and open local files while you wait. When the drive responds, untouched tabs load automatically. If you edited a waiting tab, Radverk keeps your changes as a **Draft** and asks for a path when you save. An unmounted drive normally produces **Missing** tabs. Remount the drive and reopen the workspace to retry.
+
 ## Update or uninstall
 
-On Linux, follow the [update and uninstall instructions](LINUX.md#update-or-uninstall). On macOS, use Homebrew.
+**Linux** — Run the [same install command](#linux-preview) to update. Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.1-linux.3` means Preview 3. Previews 1 and 2 both report `radverk 0.1.1`.
+
+If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change the end of the command to `| sh -s -- --replace`. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
+
+**macOS** — Update with Homebrew.
 
 ```sh
 brew update
@@ -110,17 +127,23 @@ brew upgrade jnordlund/radverk/radverk
 radverk --version
 ```
 
-Run `brew uninstall jnordlund/radverk/radverk` to remove Radverk and keep your profiles. To delete a profile and its saved password, run `radverk profile remove lab` before uninstalling.
+To uninstall, run `brew uninstall jnordlund/radverk/radverk`.
+
+Both uninstall methods keep your profiles and saved passwords. To delete a profile and its saved password, run `radverk profile remove lab` before uninstalling.
 
 ## Compatibility and requirements
 
-[Radverk 0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) is available for **Apple Silicon (arm64)**. The [Linux preview](LINUX.md) supports x86-64 with glibc 2.34 or newer. Run `radverk --version` to check your installation. There are no release packages for Intel Macs or Windows.
+[Radverk 0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) is available for **Apple Silicon (arm64)**. The [Linux preview](#linux-preview) requires x86-64, glibc 2.34 or newer, the GCC runtime and system CA certificates. The installer uses curl, gzip and coreutils. There are no release packages for Intel Macs or Windows.
 
 | Test environment | What we verified |
 | --- | --- |
+| Arch Linux, Fedora 45, Rocky Linux 9.9, Debian 12 and Ubuntu 22.04 on x86-64 | Installation, updates, the interactive demo and SQL Server logins in isolated environments |
+| Ubuntu 26.04.1 on x86-64 | SQL Server 2022 Developer logins, queries, transactions, cancellation, BACPAC transfers and DACPAC comparison |
 | macOS 27.2.1, Apple Silicon, Rex 1.0.1 | Keyboard and mouse controls, SQL logins, queries, formatting, BACPAC import and export, and DACPAC schema comparison against SQL Server 2022 Developer |
 | macOS 27.2.1, Apple Silicon, Homebrew 7.0.21 | Installation from the public tap, upgrade from 0.1.0 and removal with the saved profile intact |
 | macOS 15.8.3, Apple Silicon, [GitHub Actions](https://github.com/jnordlund/radverk/actions/runs/50218542909) | Build, automated tests, command-line installation and package checks |
+
+On Omarchy, use the [Linux command](#linux-preview). We tested Arch with Sway. A full Omarchy session with Hyprland remains unverified.
 
 We tested the interactive interface in Rex. Homebrew and manual installation tests used isolated directories on an existing Mac. First launch on a fresh macOS installation remains unverified.
 
@@ -131,7 +154,27 @@ We tested the interactive interface in Rex. Homebrew and manual installation tes
 
 Press `Esc`, then `1` and `p` to manage profiles in **Connections**, or run `radverk profile list` in your terminal. Use `LOCAL`, `DEV`, `STAGE` or `PROD` to label each environment.
 
-Radverk stores settings in `~/.config/radverk/config.toml`. Passwords stay in macOS Keychain, Linux Secret Service or session memory. See [Linux password storage](LINUX-DEVELOPMENT.md#save-a-password-in-secret-service) for setup and SSH overrides. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
+Radverk stores settings in `~/.config/radverk/config.toml`. Passwords stay in macOS Keychain, Linux Secret Service or session memory. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
+
+</details>
+
+<details>
+<summary>Save a Linux password or connect over SSH</summary>
+
+Linux prompts for a password when opening or testing a connection. With session storage, importing a connection string discards any password it contains. Press `1`, select a profile and press `u` to supply a password for the current process.
+
+- **Save a password** in an unlocked Secret Service keyring such as GNOME Keyring. Use `radverk profile edit lab --secret-service` or choose **Secret Service** under **Password storage** in the profile editor.
+- **Bypass the keyring once** with `radverk lab --session-only` or `radverk profile test lab --session-only`. This works over SSH and leaves the saved password intact.
+- **Stop saving** with `radverk profile edit lab --session-only`. This removes the keyring entry. Unlock the keyring before changing or deleting a saved login.
+
+Save open SQL before editing credentials or switching storage. These changes reset the profile's workspace.
+
+</details>
+
+<details>
+<summary>Copy and paste on Linux</summary>
+
+Install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Press `y` in **Results** to copy a cell or selection. In **Query**, select SQL and press `Ctrl+C`. Paste with your terminal's paste shortcut. Without a display or clipboard helper, press `x` in **Results** to export a file.
 
 </details>
 
@@ -145,16 +188,18 @@ Use a trusted certificate matching the server name whenever possible. For a loca
 <details>
 <summary>SQL formatting or BACPAC tools are missing</summary>
 
-Run `radverk --version`. The [Homebrew package](https://github.com/jnordlund/homebrew-radverk) includes both tools starting with [0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1). If you have 0.1.0, [upgrade with Homebrew](#update-or-uninstall). If you installed from source or a release archive, see the manual setup below.
+Run `radverk --version`. The [Homebrew package](https://github.com/jnordlund/homebrew-radverk) includes both tools starting with [0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1). If you have 0.1.0, [upgrade with Homebrew](#update-or-uninstall). For Linux, source builds and manual installs, see the [optional tool setup](#manual-installation-and-development).
 
 </details>
 
 ## Manual installation and development
 
 <details>
-<summary>Install from a release archive and add optional tools</summary>
+<summary>Install offline or add optional tools</summary>
 
-Download `radverk-0.1.1-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) into an empty directory. In that directory, run
+**Linux** — Download `radverk-linux.sh` from a [Linux release](https://github.com/jnordlund/radverk/releases/tag/v0.1.1-linux.3) and run `sh radverk-linux.sh`. To update an existing copy offline, run `sh radverk-linux.sh --replace`.
+
+**macOS** — Download `radverk-0.1.1-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) into an empty directory. In that directory, run
 
 ```sh
 shasum -a 256 -c radverk-0.1.1-aarch64-apple-darwin.tar.gz.sha256 &&
@@ -164,10 +209,11 @@ shasum -a 256 -c radverk-0.1.1-aarch64-apple-darwin.tar.gz.sha256 &&
 
 Expect `radverk 0.1.1`. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
 
-For a manual or source install, build either optional tool with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Run the commands below from the matching source tree. Homebrew users can skip this step. The formula downloads [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) and a private .NET 10 runtime.
+**Optional tools** — On Linux or macOS, build either tool with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Use the tag for your installed release. For example, use `v0.1.1-linux.3` for Linux Preview 3 or `v0.1.1` for macOS. Homebrew users can skip this step. The formula downloads [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) and a private .NET 10 runtime.
 
 ```sh
-git clone --branch v0.1.1 --depth 1 https://github.com/jnordlund/radverk.git radverk-source
+tag=v0.1.1-linux.3
+git clone --branch "$tag" --depth 1 https://github.com/jnordlund/radverk.git radverk-source
 cd radverk-source
 ```
 
@@ -190,7 +236,7 @@ dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radve
 <details>
 <summary>Build from source and run tests</summary>
 
-Use current stable Rust with Xcode Command Line Tools on macOS or the [Linux build dependencies](LINUX-DEVELOPMENT.md#reproduce-the-baseline).
+Use stable Rust with Xcode Command Line Tools on macOS. On Linux, install a C toolchain, pkg-config and OpenSSL development files. On Ubuntu, the packages are `build-essential`, `pkg-config` and `libssl-dev`.
 
 ```sh
 git clone https://github.com/jnordlund/radverk.git
@@ -200,20 +246,35 @@ cargo install --locked --path .
 
 Make sure Cargo's binary directory (usually `~/.cargo/bin`) is on your `PATH`. To try the demo without installing, run `cargo run --release --locked` from the checkout.
 
-Run the same checks as [macOS CI](.github/workflows/ci.yml) from the repository root with Python 3.9 or later.
+From the repository root, run the common [CI checks](.github/workflows/ci.yml). The Python scripts require Python 3.9 or later.
 
 ```sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+```
+
+On Linux, install `dbus-run-session`, `gnome-keyring-daemon` and `secret-tool` for the isolated keyring test.
+
+```sh
+cargo test --locked --test secret_service -- --ignored
+python3 scripts/test-linux-installer.py
+python3 scripts/test-linux-pages.py
+```
+
+On macOS, also run
+
+```sh
 python3 scripts/test-notices.py
 python3 scripts/test-install-archive.py
 python3 scripts/test-install.py
 ```
 
-- **Local package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. Use the .NET 10 SDK for `--archive` and `--homebrew`. Both modes compile the two managed Radverk assemblies from locked dependencies. CI's default CLI check validates the executable and license files without building the tools.
+- **Linux package** — On x86-64 Debian 12 with `binutils` and the Linux build dependencies, run `python3 scripts/package-linux.py`. The standalone installer, archive, checksum and Arch `PKGBUILD` are written to `target/linux/`.
+- **Local macOS package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. Use the .NET 10 SDK for `--archive` and `--homebrew`. Both modes compile the two managed Radverk assemblies from locked dependencies. CI's default CLI check validates the executable and license files without building the tools.
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
-- **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. Use Docker Desktop's `desktop-linux` context on macOS or a [local Docker Engine socket on Linux](LINUX-DEVELOPMENT.md#verify-sql-server-on-linux). It creates a disposable server on loopback, runs synthetic tests and removes the container.
+- **Workspace** — On macOS with Rex, run `python3 -B scripts/test-workspace.py`. The test mounts a temporary read-only WebDAV share on loopback, checks a disconnected volume, then pauses its own server with the volume still mounted. It checks local file access, unsaved edits and recovery, and verifies that no database connection was opened.
+- **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. Use Docker Desktop's `desktop-linux` context on macOS or a local Docker Engine Unix socket on Linux. It creates a disposable server on loopback, runs synthetic tests and removes the container.
 
 For repeatable SQL regression tests on macOS, run the driver and app tests first, then the Rex suite. The second command also needs Rex and Swift. Both suites create their own temporary SQL Server and use synthetic data. Rex uses a separate test clipboard. Run these commands only if you accept Microsoft's SQL Server Developer license terms.
 

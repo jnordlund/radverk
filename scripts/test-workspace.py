@@ -60,7 +60,7 @@ DocumentRoot "{files}"
                     time.sleep(0.03)
             else:
                 raise RuntimeError("Temporary WebDAV server did not respond")
-            yield f"http://{HOST}:{port}/"
+            yield f"http://{HOST}:{port}/", server
         finally:
             server.terminate()
 
@@ -181,6 +181,85 @@ def measure(root, files, port, url=None):
         print(f"PASS  {settings.name} {case}: {elapsed*1000:.0f} ms", flush=True)
 
 
+def check_stall(root, files, port, url, server):
+    # Use uncached paths and hold only our private single-process Apache instance.
+    settings = root / "stall"
+    volume = root / "webdav"
+    path, state = workspace(settings, volume, port)
+    local = root / "local.sql"
+    local.write_text("SELECT 901;")
+    extra = root / "extra.sql"
+    extra.write_text("SELECT 904;")
+    (files / "slow.sql").write_text("SELECT 902;")
+    (files / "other.sql").write_text("SELECT 903;")
+    state["active"] = 0
+    state["tabs"] = state["tabs"][:3]
+    for tab, file in zip(state["tabs"], [volume / "slow.sql", local, volume / "other.sql"]):
+        tab["file"] = str(file)
+    path.write_text(json.dumps(state))
+    label = "radverk-stall-" + secrets.token_hex(4)
+    with mounted(url, volume), rex_session(
+        label, "--cwd", settings, "--shell=none", "--env", f"RADVERK_CONFIG_DIR={settings}",
+        "--", "/bin/sh", "-c", 'echo ready-to-restore; read -r start; exec "$1" restore',
+        "start", BINARY,
+    ) as (block, child):
+        t = Terminal(block, child)
+        t.expect("ready-to-restore")
+        log = root / "requests.log"
+        offset = log.stat().st_size
+        start = time.monotonic()
+        try:
+            server.send_signal(signal.SIGSTOP)
+            t.send("\r")
+            t.expect("Loading", "DEV / Blue", "Run F5", timeout=2)
+            t.send("3\x1b[B\r")
+            t.expect("DEV / Green", "SELECT 901;", timeout=2)
+            print(f"PASS  Local SQL during stall in {(time.monotonic()-start)*1000:.0f} ms", flush=True)
+            t.send("\x0f")  # Open a new local file while the restore workers are blocked.
+            t.expect("Open UTF-8 SQL")
+            t.paste(extra)
+            t.send("\r")
+            t.expect("SELECT 904;", "extra.sql", timeout=2)
+            t.send("\x17")  # Close just the extra tab.
+            t.expect("Loading", absent=("SELECT 904;",))
+            t.send("3\x1b[A\x1b[A\r")
+            t.expect("Loading", "DEV / Blue", "slow.sql")
+            t.send("4\r")
+            t.expect("INSERT")
+            t.paste("SELECT 9999;")
+            t.send("\x1b")
+            t.expect("SELECT 9999;", absent=("INSERT",))
+            t.send("q")
+            t.expect("Discard unsaved SQL?")
+            t.send("\x1b")
+            t.expect("SELECT 9999;", absent=("Discard unsaved SQL?",))
+            # Keep the mount stalled past startup and exercise input again.
+            time.sleep(max(0, 3 - (time.monotonic() - start)))
+            t.send("q")
+            t.expect("Discard unsaved SQL?", timeout=2)
+            t.send("\x1b")
+            t.expect("SELECT 9999;", absent=("Discard unsaved SQL?",))
+        finally:
+            server.send_signal(signal.SIGCONT)
+            print(f"TIMING  WebDAV paused for {time.monotonic()-start:.2f} s", flush=True)
+        t.send("3\x1b[B\x1b[B\r")
+        t.expect("SELECT 903;", "DEV / Blue", timeout=15)
+        t.send("3\x1b[A\x1b[A\r")
+        t.expect("Draft", "SELECT 9999;", absent=("SELECT 902;", "Loading"))
+        t.send("q")
+        t.expect("Discard unsaved SQL?")
+        t.send("y")
+        if child.wait(timeout=10):
+            raise RuntimeError("Radverk did not exit cleanly after the stall")
+        fetched = log.read_bytes()[offset:].decode().splitlines()
+        if not all(any(line.startswith(f"GET /{name}.sql 20") for line in fetched)
+                   for name in ("slow", "other")):
+            raise RuntimeError("Expected both WebDAV files to be fetched after resume")
+    if json.loads(path.read_text()) != state:
+        raise RuntimeError("Stall changed workspace file references or targets")
+    print("PASS  WebDAV recovered, late SQL did not replace edits, discard required")
+
+
 def check_layout(root, files, port):
     settings = root / "layout"
     (files / "tab57.sql").write_text("SELECT 57;", encoding="utf-8")
@@ -264,8 +343,9 @@ def main():
         check_layout(root, files, port)
         if not args.layout:
             measure(root, files, port)
-            with webdav(root, files) as url:
+            with webdav(root, files) as (url, server):
                 measure(root, files, port, url)
+                check_stall(root, files, port, url, server)
         if select.select([listener], [], [], 0)[0]:
             raise RuntimeError("Unexpected database connection")
         print("PASS  No database connection during workspace restoration")

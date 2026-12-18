@@ -76,6 +76,9 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
         while !app.quit {
             let timeout = if app.busy() {
                 next.saturating_duration_since(Instant::now())
+            } else if app.restoring() {
+                // A stalled filesystem may take minutes. Avoid redrawing every frame.
+                Duration::from_millis(100)
             } else {
                 Duration::from_secs(60)
             };
@@ -91,6 +94,9 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
                 app.tick();
                 next = Instant::now() + Duration::from_millis(20);
                 dirty = true;
+            }
+            if app.restoring() {
+                dirty |= app.poll_restores();
             }
             if dirty && !app.quit {
                 terminal.draw(|f| ui::draw(f, &mut app))?;
