@@ -12,24 +12,31 @@ fn sql_tools_preserve_the_editor_and_review_only_the_original_statement() {
     key(&mut app, Home);
     let start = first.chars().count();
     let end = start + chosen.chars().count();
-    let response = |output| {
+    let editor = &app.tab().editor;
+    let document = (editor.document_id, editor.revision);
+    let response = |output, range| {
         Dialog::Sql(Pending {
             format: matches!(output, Output::Format { .. }),
-            job: Some({
-                let (tx, rx) = std::sync::mpsc::channel();
+            document,
+            range,
+            job: {
+                let (tx, rx) = tokio::sync::oneshot::channel();
                 tx.send(Ok(output)).unwrap();
                 rx
-            }),
+            },
         })
     };
 
     for (a, b) in [(start, start), (0, 2), (start, usize::MAX)] {
-        app.dialog = Some(response(Output::Statement { start: a, end: b }));
+        app.dialog = Some(response(
+            Output::Statement { start: a, end: b },
+            start..start,
+        ));
         app.tick();
         assert!(app.dialog.is_none() && app.tab().query.session.is_none());
         assert!(!app.tab().editor.has_selection());
     }
-    app.dialog = Some(response(Output::Statement { start, end }));
+    app.dialog = Some(response(Output::Statement { start, end }, start..start));
     app.tick();
     assert!(matches!(&app.dialog, Some(Dialog::Approve(review))
         if review.snapshot.sql == chosen && review.snapshot.selection == Some((2,1))));
@@ -40,10 +47,13 @@ fn sql_tools_preserve_the_editor_and_review_only_the_original_statement() {
     key(&mut app, Esc);
     key(&mut app, F(8));
     assert!(app.notice.contains("F5") && app.tab().query.session.is_none());
-    app.dialog = Some(response(Output::Format {
-        formatted: "SELECT 2;".into(),
-        cursor: 0,
-    }));
+    app.dialog = Some(response(
+        Output::Format {
+            formatted: "SELECT 2;".into(),
+            cursor: 0,
+        },
+        start..end,
+    ));
     app.tick();
     assert_eq!(app.tab().editor.selected().as_deref(), Some("SELECT 2;"));
     assert_eq!(app.tab().editor.text(), sql.replace(chosen, "SELECT 2;"));
@@ -75,5 +85,55 @@ fn sql_tool_buttons_fit_and_pending_work_can_be_dismissed() {
             assert_eq!(app.tab().editor.text(), "SELECT 1;");
             assert!(app.dialog.is_none() && app.tab().query.session.is_none());
         }
+    }
+}
+
+#[test]
+#[ignore = "requires the installed SQL helper"]
+fn scriptdom_format_then_review_current_statement() {
+    let mut app = query_fixture("PROD");
+    app.input(Event::Paste("select  1 as x;".into()));
+    key(&mut app, F(7));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_eq!(app.tab().editor.text(), "SELECT 1 AS x;");
+    key(&mut app, F(8));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert!(matches!(&app.dialog, Some(Dialog::Approve(review))
+        if review.snapshot.sql == "SELECT 1 AS x;"));
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
+}
+
+#[test]
+fn rejects_analysis_for_a_replaced_or_changed_document() {
+    use crate::sql_tools::{Output, Pending};
+    for format in [false, true] {
+        let mut app = query_fixture("PROD");
+        app.input(Event::Paste("SELECT 1;".into()));
+        let editor = &app.tab().editor;
+        let (reply, job) = tokio::sync::oneshot::channel();
+        app.dialog = Some(Dialog::Sql(Pending {
+            format,
+            job,
+            range: editor.range(),
+            document: (editor.document_id, editor.revision),
+        }));
+        let editor = &mut app.active().editor;
+        if format {
+            editor.revision += 1;
+            reply
+                .send(Ok(Output::Format {
+                    formatted: "SELECT 2;".into(),
+                    cursor: 0,
+                }))
+                .unwrap();
+        } else {
+            editor.document_id = uuid::Uuid::new_v4();
+            reply
+                .send(Ok(Output::Statement { start: 0, end: 9 }))
+                .unwrap();
+        }
+        app.tick();
+        assert_eq!(app.tab().editor.text(), "SELECT 1;");
+        assert!(app.dialog.is_none() && !app.tab().editor.has_selection());
     }
 }
