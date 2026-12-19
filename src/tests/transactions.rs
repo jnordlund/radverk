@@ -44,6 +44,29 @@ fn begin_uses_the_editor_tab_and_never_sends_its_selected_text() {
 }
 
 #[test]
+fn rollback_review_replaces_the_transaction_menu_click_targets() {
+    let mut app = query_fixture("PROD");
+    app.active().query.session = Some(offline_session(&app));
+    app.active().query.transaction = true;
+    key(&mut app, F(12));
+    paint(&mut app, 80, 24);
+    let rollback = find(&app, ReviewTransaction(Rollback));
+    click(&mut app, ReviewTransaction(Rollback));
+
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Rollback transaction") && screen.contains("y  Rollback"));
+    assert!(
+        !app.hits
+            .iter()
+            .any(|(_, a)| matches!(a, ReviewTransaction(_)))
+    );
+    // A second click in the same position must not approve the rollback.
+    mouse(&mut app, Mouse::Down(L), rollback.x, rollback.y);
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    assert!(app.tab().query.run.is_none() && app.tab().query.transaction);
+}
+
+#[test]
 fn transaction_approval_rejects_changed_tab_session_database_and_state() {
     for change in 0..5 {
         let mut app = query_fixture("PROD");

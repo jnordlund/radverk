@@ -2,7 +2,12 @@ use super::*;
 use crate::editor::commands::{Command::*, MENU, Panel};
 
 impl Canvas<'_, '_> {
-    pub(super) fn editor_tools(&mut self, panel: &Panel, results: Rect) {
+    pub(super) fn editor_tools(&mut self, app: &App, panel: &Panel, r: Rect) {
+        let results = if app.maximized {
+            Rect::new(0, r.height - 13, r.width, 10)
+        } else {
+            app.panels[4]
+        };
         let (title, height) = match panel.mode {
             Menu => (" Editor tools ", 10),
             Find => (" Find and replace · Match case ", 9),

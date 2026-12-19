@@ -22,6 +22,35 @@ fn fixture() -> App {
 }
 
 #[test]
+fn comparison_only_offers_confirmation_while_the_end_of_the_review_is_visible() {
+    let mut app = fixture();
+    app.act(CompareSchema(0));
+    app.input(Event::Paste(format!(
+        "/tmp/{}schema.dacpac",
+        "subfolder/".repeat(80)
+    )));
+    paint(&mut app, 80, 24);
+    let review = find(&app, Confirm);
+    click(&mut app, Confirm);
+    assert!(paint(&mut app, 80, 24).contains("Scroll to the end"));
+    assert!(!app.hits.iter().any(|(_, action)| *action == Confirm));
+
+    for _ in 0..20 {
+        key(&mut app, Down);
+    }
+    assert!(paint(&mut app, 80, 24).contains("y  Compare"));
+    let approve = find(&app, Confirm);
+    assert!(approve.right() <= review.x);
+    key(&mut app, Up);
+    paint(&mut app, 80, 24);
+    assert!(!app.hits.iter().any(|(_, action)| *action == Confirm));
+    mouse(&mut app, Mouse::Down(L), approve.x, approve.y);
+    key(&mut app, Char('y'));
+    assert!(!app.busy());
+    assert!(paint(&mut app, 80, 24).contains("Scroll to the end"));
+}
+
+#[test]
 fn live_comparison_uses_selected_database_and_keeps_profile_input_local() {
     let mut app = fixture();
     click(&mut app, CompareDatabases);

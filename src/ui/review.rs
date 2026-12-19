@@ -1,6 +1,125 @@
 use super::*;
+use crate::{query::Review, rows};
+use radverk::db::execution::{RowLimit, Transaction};
 
 impl Canvas<'_, '_> {
+    pub(super) fn row_review(&mut self, review: &mut rows::Review, r: Rect) {
+        use crate::rows::Change;
+        let description;
+        let (title, scope, button) = match &review.change {
+            Change::Delete(..) => (
+                " Confirm row deletion ",
+                "Permanently delete one row. Enter or Esc cancels.",
+                " y  Delete ",
+            ),
+            Change::Insert(_) => (
+                " Confirm row insertion ",
+                "Insert one row. Enter or Esc cancels.",
+                " y  Insert ",
+            ),
+            Change::Import(plan) => {
+                let unit = if plan.count == 1 { "row" } else { "rows" };
+                description = format!(
+                    "Append {} {unit} in one transaction. Enter or Esc cancels.",
+                    plan.count
+                );
+                (" Confirm CSV import ", description.as_str(), " y  Import ")
+            }
+        };
+        self.review_sql(&mut review.body, r, title, scope, button);
+    }
+
+    pub(super) fn agent_review(&mut self, review: &mut Review, r: Rect, prod: bool) {
+        // An agent may append more statements below the fold. Enable
+        // approval only on a page that shows the end of the draft.
+        if let Some(sql) = &review.body.sql {
+            review.body.sql_start = sql.lines.saturating_sub(1);
+        }
+        let estimate = review.snapshot.mode == Mode::Estimate;
+        let (title, scope, submit) = if estimate {
+            (
+                " Agent proposal · Estimated plan ",
+                "Separate session · No execution",
+                " y  Estimate ",
+            )
+        } else if prod {
+            (
+                " Confirm SQL · PROD · Agent proposal ",
+                "New session · Writes can commit!",
+                " y  Run SQL ",
+            )
+        } else {
+            (
+                " Confirm SQL · Agent proposal ",
+                "New session · Writes can commit!",
+                " y  Run SQL ",
+            )
+        };
+        self.review_sql(&mut review.body, r, title, scope, submit);
+    }
+
+    fn transaction_review(&mut self, review: &mut Review, r: Rect, control: Transaction) {
+        use Transaction::*;
+        let (title, scope, submit) = match control {
+            Begin => (
+                " Begin transaction ",
+                "Start a transaction for editor SQL in this tab.",
+                " y  Begin ",
+            ),
+            Commit => (
+                " Commit transaction ",
+                "Save pending changes in this tab's SQL session.",
+                " y  Commit ",
+            ),
+            Rollback => (
+                " Rollback transaction ",
+                "Discard ALL pending changes, including nested transactions.",
+                " y  Rollback ",
+            ),
+        };
+        self.review_sql(&mut review.body, r, title, scope, submit);
+    }
+
+    pub(super) fn query_review(&mut self, review: &mut Review, r: Rect) {
+        if let Some(control) = review.snapshot.control {
+            return self.transaction_review(review, r, control);
+        }
+        let scope = review.snapshot.selection.map_or_else(
+            || "Entire script".into(),
+            |(line, col)| format!("Selection from line {line}, column {col}"),
+        );
+        let large = review.snapshot.limit == RowLimit::Large;
+        let (title, description, submit) = match review.snapshot.mode {
+            Mode::Run if large => (
+                " Run large result · Writes can commit! ",
+                format!("{scope} · 100,000 rows/set · 64 MiB total"),
+                " y  Run SQL ",
+            ),
+            Mode::Run => (" Confirm SQL · PROD ", scope, " y  Run SQL "),
+            Mode::Estimate => (
+                " Estimated plan · PROD ",
+                format!("{scope} · Separate session · No execution"),
+                " y  Estimate ",
+            ),
+            Mode::Profile => (
+                " Query Profiler · Run SQL ",
+                format!("Writes can commit! · New session · {scope}"),
+                " y  Profile ",
+            ),
+        };
+        let title = if review.script.is_some() {
+            match review.snapshot.mode {
+                Mode::Run if large => " SQLCMD · Run large result · Writes can commit! ",
+                Mode::Run => " SQLCMD · Review execution ",
+                Mode::Estimate => " SQLCMD · Estimated plan ",
+                Mode::Profile => " SQLCMD · Query Profiler ",
+            }
+        } else {
+            title
+        };
+        self.review_sql(&mut review.body, r, title, &description, submit);
+    }
+
     pub(super) fn review_sql(
         &mut self,
         review: &mut crate::query::ReviewBody,

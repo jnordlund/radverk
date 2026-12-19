@@ -224,4 +224,50 @@ impl Canvas<'_, '_> {
             )
         }
     }
+
+    pub(super) fn completions(&mut self, app: &App, r: Rect) {
+        let e = &app.tab().editor;
+        if !app.editing || e.choices.is_empty() {
+            return;
+        }
+        let Some(p) = e.cursor() else { return };
+        let width = (r.width.saturating_mul(2) / 3).clamp(48, 72);
+        let x = p.x.min(r.right() - width);
+        let height = e.choices.len().min(6) as u16;
+        let y = if p.y + height < r.bottom() - 2 {
+            p.y + 1
+        } else {
+            p.y.saturating_sub(height)
+        };
+        let start = (e.choice + 1).saturating_sub(6);
+        let label = (width * 2 / 5).min(28);
+        for (i, s) in e.choices.iter().enumerate().skip(start).take(6) {
+            let row = Rect::new(x, y + (i - start) as u16, width, 1);
+            self.f.render_widget(Clear, row);
+            let style = if i == e.choice {
+                selected()
+            } else {
+                ink(FG).bg(ROW)
+            };
+            self.f.buffer_mut().set_style(row, style);
+            if i == e.choice {
+                self.put(x, row.y, 1, "›", style);
+            }
+            if i == start && start > 0 {
+                self.put(row.right() - 1, row.y, 1, "↑", style);
+            } else if i == start + 5 && i + 1 < e.choices.len() {
+                self.put(row.right() - 1, row.y, 1, "↓", style);
+            }
+            self.put(x + 1, row.y, label, &clip(&s.label, label), style);
+            let space = width - label - 4;
+            self.put(
+                x + label + 3,
+                row.y,
+                space,
+                &clip(&s.detail, space),
+                style.fg(if i == e.choice { MINT } else { DIM }),
+            );
+            self.hits.push((row, Complete(i)));
+        }
+    }
 }
