@@ -85,6 +85,10 @@ impl App {
             Event::Key(k) => self.key(k),
             Event::Mouse(m) => self.mouse(m),
             Event::Paste(s) => {
+                if let Some(Dialog::ChangePassword(p)) = &mut self.dialog {
+                    p.paste(radverk::storage::Secret::new(s));
+                    return;
+                }
                 if let Some(Dialog::Docker(p)) = &mut self.dialog {
                     p.paste(radverk::storage::Secret::new(s));
                     return;
@@ -188,6 +192,12 @@ impl App {
         if let Some(dialog) = &mut self.dialog {
             #[cfg(target_os = "linux")]
             if let Dialog::Password(p) = dialog {
+                if let Some(action) = p.key(k) {
+                    self.act(action);
+                }
+                return;
+            }
+            if let Dialog::ChangePassword(p) = dialog {
                 if let Some(action) = p.key(k) {
                     self.act(action);
                 }

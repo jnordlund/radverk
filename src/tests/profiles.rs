@@ -486,3 +486,79 @@ fn converting_to_kerberos_discards_the_sql_secret_and_rotates_the_workspace() {
     key(&mut app, Esc);
     assert!(app.sources[0].profile.uses_password());
 }
+
+#[test]
+fn password_change_masks_validates_and_cancels_without_running_sql() {
+    use radverk::db::password;
+    for reason in [password::REQUIRED, password::EXPIRED] {
+        let mut app = query_fixture("PROD");
+        app.active().editor.insert("SELECT 710;");
+        app.sources[0].job = Some(crate::workspace::start(move || Err(reason)));
+        settle(&mut app);
+        let s = paint(&mut app, 80, 24);
+        assert!(
+            s.contains(reason) && s.contains("radverk_probe") && s.contains("Change SQL password")
+        );
+        click(&mut app, Confirm);
+        assert!(paint(&mut app, 80, 24).contains("Enter the new password twice"));
+        app.input(Event::Paste("never\nsubmit".into()));
+        assert!(paint(&mut app, 80, 24).contains("single line"));
+        app.input(Event::Paste("Å;secret=710".into()));
+        key(&mut app, Tab);
+        app.input(Event::Paste("different".into()));
+        let screen = paint(&mut app, 120, 34);
+        assert_eq!(screen.matches("••••••••").count(), 2);
+        assert!(!screen.contains("secret") && !screen.contains("different"));
+        key(&mut app, Enter);
+        assert!(paint(&mut app, 80, 24).contains("Passwords do not match"));
+        click(&mut app, PasswordField(0));
+        ctrl(&mut app, 'u');
+        assert!(!paint(&mut app, 80, 24).contains("••••••••"));
+        click(&mut app, Dismiss);
+        assert!(app.dialog.is_none() && !app.busy() && app.history.is_empty());
+        assert_eq!(app.tab().editor.text(), "SELECT 710;");
+    }
+}
+
+#[test]
+fn password_change_does_not_replace_another_dialog_or_kerberos_login() {
+    for kerberos in [true, false] {
+        let mut app = query_fixture("DEV");
+        app.sources[0].profile.kerberos = kerberos;
+        if !kerberos {
+            manager(&mut app);
+        }
+        app.sources[0].job = Some(crate::workspace::start(|| {
+            Err(radverk::db::password::REQUIRED)
+        }));
+        settle(&mut app);
+        assert!(!matches!(app.dialog, Some(Dialog::ChangePassword(_))));
+        assert_eq!(app.dialog.is_none(), kerberos);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn password_change_rejection_keeps_the_session_and_allows_correction() {
+    use radverk::storage::{Secret, vault};
+    let mut app = query_fixture("DEV");
+    let p = app.sources[0].profile.clone();
+    let old = Secret::new("unchanged".into());
+    vault::set(&p.account(), &old).unwrap();
+    app.sources[0].job = Some(crate::workspace::start(|| {
+        Err(radverk::db::password::EXPIRED)
+    }));
+    settle(&mut app);
+    app.input(Event::Paste(old.to_string()));
+    key(&mut app, Enter);
+    app.input(Event::Paste(old.to_string()));
+    key(&mut app, Enter);
+    key(&mut app, Esc);
+    settle(&mut app);
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("different from your current one") && !s.contains("unchanged"));
+    assert!(p.password().is_ok_and(|s| s == old));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none());
+    vault::remove(&p.account()).unwrap();
+}

@@ -488,7 +488,7 @@ fn extreme_splits_keep_controls_inside_the_window() {
     }
 }
 
-fn settle(a: &mut App) {
+pub(crate) fn settle(a: &mut App) {
     settle_with_timeout(a, Duration::from_secs(3));
 }
 
@@ -663,7 +663,7 @@ fn separate_live_targets_and_failed_refresh() {
     assert!(paint(&mut a, 120, 34).contains("field0"));
 }
 
-fn query_fixture(environment: &str) -> App {
+pub(crate) fn query_fixture(environment: &str) -> App {
     let mut app = App::new();
     app.tabs.clear();
     app.sources = vec![crate::workspace::Source::new(radverk::storage::Profile {

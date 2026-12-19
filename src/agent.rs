@@ -80,6 +80,7 @@ fn read(
     .map_err(|message| match message {
         _ if stop.is_cancelled() => Error::new("cancelled", "Metadata request cancelled."),
         TIMED_OUT => Error::new("timeout", TIMED_OUT),
+        message if crate::db::password::required(message) => Error::new("authentication", message),
         _ => Error::new("connection_failed", "Check the target, TLS and SQL login."),
     })??;
     policy::check(profile, database, false)?;

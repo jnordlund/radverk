@@ -7,6 +7,7 @@ pub mod execution;
 mod kerberos;
 pub mod live;
 pub mod metadata;
+pub mod password;
 pub mod plan;
 pub mod profiler;
 pub mod provision;
@@ -503,6 +504,12 @@ pub(crate) fn with_connection_until<T>(
         .block_on(async {
             let work = async {
                 let mut db = Client::connect(&cfg).await.map_err(|e| {
+                    if profile.uses_password()
+                        && let mssql_rs::Error::Tds(err) = &e
+                        && let Some(message) = password::reason(err)
+                    {
+                        return message;
+                    }
                     kerberos::connection_error(
                         profile.kerberos,
                         e,

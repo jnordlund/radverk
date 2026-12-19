@@ -78,6 +78,14 @@ pub(super) fn get(account: &str) -> Result<Secret> {
     Ok(password)
 }
 
+pub(super) fn replace(account: &str, password: &Secret) -> Result<()> {
+    let service = service()?;
+    find(&service, account)?
+        .ok_or(MISSING)?
+        .set_secret(password.as_bytes(), "text/plain")
+        .map_err(|_| "Secret Service could not update the password.")
+}
+
 pub(super) fn remove(account: &str) -> Result<()> {
     let service = service()?;
     if let Some(item) = find(&service, account)? {

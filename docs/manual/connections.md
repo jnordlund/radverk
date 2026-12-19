@@ -25,6 +25,20 @@ radverk lab
 
 In **Connections**, select your profile and press `Enter` to browse its tables. To switch databases, press `d` and choose one for **new tabs**. Existing tabs keep their original database.
 
+## Change an expired SQL password
+
+**Development builds after 0.3.0.** Open or test a SQL login profile with its current password. If SQL Server reports an expired password (18487) or requires a change at the next sign-in (18488), Radverk opens **Change SQL password**.
+
+1. Check the profile, server and login. A password change affects that login everywhere it is used.
+2. Enter the new password twice. Use `Tab` to move between fields or `Ctrl+U` to clear the current field. Both fields are masked.
+3. Choose **Change password and sign in** or press `Enter` in the confirmation field. Press `Esc` before submitting to cancel.
+
+In an interactive terminal, `radverk profile test lab` prompts for the new password twice and asks for confirmation. Non-interactive clients report the error without changing the password.
+
+Radverk updates the session or secure credential store only after SQL Server accepts the change. A Linux `--session-only` override leaves the keyring untouched. If you tested a draft with an explicit password, save the profile to keep the updated credential. Radverk never reruns a query after a password change.
+
+If the connection drops during the change, verify the login before trying another change. If the server accepted the change but local storage failed, use the new password to update the profile.
+
 ## Choose an authentication method
 
 From navigation mode, press `1` then `p` to open **Profiles**. In the new profile form, `Shift+Tab` moves from **Name** to **Authentication**. Watch which fields appear as you cycle through the options.
