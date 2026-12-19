@@ -89,22 +89,22 @@ Custom reads require a separate grant and a dedicated, restricted SQL login. In 
 <details>
 <summary>Install offline or add optional tools</summary>
 
-**Linux** — Download `radverk-linux.sh` from [release v0.4.0](https://github.com/jnordlund/radverk/releases/tag/v0.4.0). Run `sh radverk-linux.sh` to install the CLI offline or `sh radverk-linux.sh --with-tools` to download the tools as well. Append `--replace` to update an existing copy.
+**Linux** — Download `radverk-linux.sh` from [release v0.4.1](https://github.com/jnordlund/radverk/releases/tag/v0.4.1). Run `sh radverk-linux.sh` to install the CLI offline or `sh radverk-linux.sh --with-tools` to download the tools as well. Append `--replace` to update an existing copy.
 
-**macOS** — Download `radverk-0.4.0-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.4.0](https://github.com/jnordlund/radverk/releases/tag/v0.4.0) into an empty directory. In that directory, run
+**macOS** — Download `radverk-0.4.1-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.4.1](https://github.com/jnordlund/radverk/releases/tag/v0.4.1) into an empty directory. In that directory, run
 
 ```sh
-shasum -a 256 -c radverk-0.4.0-aarch64-apple-darwin.tar.gz.sha256 &&
-  tar -xzf radverk-0.4.0-aarch64-apple-darwin.tar.gz &&
+shasum -a 256 -c radverk-0.4.1-aarch64-apple-darwin.tar.gz.sha256 &&
+  tar -xzf radverk-0.4.1-aarch64-apple-darwin.tar.gz &&
   ./radverk --version
 ```
 
-Expect `radverk 0.4.0`. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
+Expect `radverk 0.4.1`. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
 
-**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. Use `v0.4.0` for Radverk 0.4.0 on either platform.
+**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. Use `v0.4.1` for Radverk 0.4.1 on either platform.
 
 ```sh
-tag=v0.4.0
+tag=v0.4.1
 git clone --branch "$tag" --depth 1 https://github.com/jnordlund/radverk.git radverk-source
 cd radverk-source
 ```

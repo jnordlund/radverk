@@ -84,7 +84,7 @@ The [Pages workflow](.github/workflows/linux-pages.yml) ships the built manual a
 
 ## Build and verify a Linux release candidate
 
-To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag matching Cargo, such as `v0.4.0`, to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
+To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag matching Cargo, such as `v0.4.1`, to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
 
 To prepare a release, push a new tag matching the version in `Cargo.toml`. Use `vX.Y.Z-linux.N` for preview number N or `vX.Y.Z` for a stable release. A separate job attests the five Linux files on tag pushes. The draft job verifies the provenance of each file against the workflow, tag and commit before attaching files to a GitHub release draft. It preserves any macOS assets and refuses to replace conflicting files or change a published release. If an upload is interrupted, rerun the failed draft job to reuse the original build.
 
@@ -142,11 +142,11 @@ To test an SDK-style SQL project on macOS, use Rex, Docker Desktop, the .NET 10 
 
 To test DACPAC export, comparison, publishing and live schema comparisons on macOS, use Docker Desktop, Rex and the .NET 10 SDK. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --dacpac`. This builds the client and helper and checks that comparisons leave the synthetic databases unchanged. It also creates and updates a disposable target, repeats the deployment and checks cancellation, stale reviews and blocked destructive changes.
 
-To exercise BACPAC export and import against a disposable local SQL Server, use Docker Desktop, Rex, the .NET 10 SDK for test fixture creation and an installed 0.4.0 build. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py --databases --binary "$(brew --prefix jnordlund/radverk/radverk)/bin/radverk"`. The test uses a temporary profile and synthetic data.
+To exercise BACPAC export and import against a disposable local SQL Server, use Docker Desktop, Rex, the .NET 10 SDK for test fixture creation and an installed 0.4.1 build. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py --databases --binary "$(brew --prefix jnordlund/radverk/radverk)/bin/radverk"`. The test uses a temporary profile and synthetic data.
 
 ## Test the manual SQL and BACPAC setup on a clean Mac
 
-Use the standalone 0.4.0 executable and the test runner from the [matching source](https://github.com/jnordlund/radverk/tree/v0.4.0). Install Rex, the .NET 10 SDK and the SQL Server test prerequisites listed under [Build from source and run tests](#build-from-source-and-run-tests). After accepting the SQL Server Developer license, replace the path below and run
+Use the standalone 0.4.1 executable and the test runner from the [matching source](https://github.com/jnordlund/radverk/tree/v0.4.1). Install Rex, the .NET 10 SDK and the SQL Server test prerequisites listed under [Build from source and run tests](#build-from-source-and-run-tests). After accepting the SQL Server Developer license, replace the path below and run
 
 ```sh
 ACCEPT_EULA=Y python3 scripts/test-mssql.py --manual-tools --binary /path/to/radverk
