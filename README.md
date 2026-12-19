@@ -48,7 +48,7 @@ Start with the [interactive tour](https://jnordlund.github.io/radverk/docs/). Pr
 - [Use your Kerberos ticket](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-kerberos) on macOS or Linux. Press `1`, then `p`, choose **Kerberos** under **Authentication** and test with `Ctrl+T`. The CLI accepts `radverk profile add lab DEV sql.example.test Sample --kerberos`. Use a trusted server because the driver requests delegation.
 - [Sign in to Azure SQL with Microsoft Entra ID](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-microsoft-entra-id). Press `1`, then `p`. Add or edit a profile, select **Entra MFA** or **Azure CLI** under **Authentication** and press `Ctrl+T` to test.
 - [Run SQL Server locally with Docker](https://jnordlund.github.io/radverk/docs/connections/#run-sql-server-locally-with-docker). Press `Ctrl+P`, search for Docker, then use `n` to create a server and `p` to review its LOCAL profile once ready.
-- [Connect to SQL Server](https://jnordlund.github.io/radverk/docs/connections/) and [browse objects](https://jnordlund.github.io/radverk/docs/objects/).
+- [Connect to SQL Server](https://jnordlund.github.io/radverk/docs/connections/), [change an expired SQL password](docs/manual/connections.md#change-an-expired-sql-password) and [browse objects](https://jnordlund.github.io/radverk/docs/objects/).
 - [Run SQL](https://jnordlund.github.io/radverk/docs/editor/), [work with results](https://jnordlund.github.io/radverk/docs/results/) and [set up Quick Queries](https://jnordlund.github.io/radverk/docs/quick-queries/).
 - [Investigate performance](https://jnordlund.github.io/radverk/docs/performance/) and [manage databases and SQL projects](https://jnordlund.github.io/radverk/docs/database-tools/).
 
@@ -56,7 +56,7 @@ Check `radverk --version` against the [changelog](CHANGELOG.md) and [published r
 
 ## Use Radverk with a coding agent
 
-The source build includes a [Radverk skill](.agents/skills/radverk/SKILL.md) and a [non-interactive CLI and MCP server](docs/manual/agents.md). Configure your MCP client to launch `radverk mcp` over stdio. Run `radverk profile list --json` to see enabled targets. All profiles start private. After an operator grants metadata access, try `radverk context "customer invoice" --profile billing --budget 2000 --json`. Custom reads require a separate grant and a dedicated, restricted SQL login.
+Radverk 0.4.0 adds a [non-interactive CLI and MCP server](docs/manual/agents.md). The repository includes a [Radverk skill](.agents/skills/radverk/SKILL.md). Configure your MCP client to launch `radverk mcp` over stdio. Run `radverk profile list --json` to see enabled targets. All profiles start private. After an operator grants metadata access, try `radverk context "customer invoice" --profile billing --budget 2000 --json`. Custom reads require a separate grant and a dedicated, restricted SQL login.
 
 In the TUI, press **Ctrl+P** and choose **Agents** to [pair a local MCP client](docs/manual/agents.md#pair-a-local-agent-with-the-tui), share selected context, inspect activity or review proposed SQL before execution.
 
@@ -177,7 +177,7 @@ If macOS asks for Keychain access again after a rebuild, use [the local signing 
 <details>
 <summary>Build and verify a Linux release candidate</summary>
 
-To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag matching Cargo, such as `v0.3.0`, to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
+To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag matching Cargo, such as `v0.4.0`, to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
 
 To prepare a release, push a new tag matching the version in `Cargo.toml`. Use `vX.Y.Z-linux.N` for preview number N or `vX.Y.Z` for a stable release. A separate job attests the five Linux files on tag pushes. The draft job verifies the provenance of each file against the workflow, tag and commit before attaching files to a GitHub release draft. It preserves any macOS assets and refuses to replace conflicting files or change a published release. If an upload is interrupted, rerun the failed draft job to reuse the original build.
 

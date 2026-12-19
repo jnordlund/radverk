@@ -46,4 +46,4 @@ Choose a task to watch it step by step. Click any key below a recording to jump 
 
 ## Which version am I using?
 
-This manual covers [Radverk 0.3.0](https://github.com/jnordlund/radverk/releases/tag/v0.3.0) on macOS and Linux. Run `radverk --version` to check your installation. [Update Radverk](getting-started.md#update-or-uninstall) to keep the application and its SQL tools in sync.
+Run `radverk --version` and compare it with the [published releases](https://github.com/jnordlund/radverk/releases). [Coding agents](agents.md) and [interactive SQL password changes](connections.md#change-an-expired-sql-password) require Radverk 0.4.0 or later. [Update Radverk](getting-started.md#update-or-uninstall) to keep the application and its SQL tools in sync.

@@ -27,7 +27,7 @@ In **Connections**, select your profile and press `Enter` to browse its tables. 
 
 ## Change an expired SQL password
 
-**Development builds after 0.3.0.** Open or test a SQL login profile with its current password. If SQL Server reports an expired password (18487) or requires a change at the next sign-in (18488), Radverk opens **Change SQL password**.
+**Requires Radverk 0.4.0 or later.** Open or test a SQL login profile with its current password. If SQL Server reports an expired password (18487) or requires a change at the next sign-in (18488), Radverk opens **Change SQL password**.
 
 1. Check the profile, server and login. A password change affects that login everywhere it is used.
 2. Enter the new password twice. Use `Tab` to move between fields or `Ctrl+U` to clear the current field. Both fields are masked.

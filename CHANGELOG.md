@@ -1,3 +1,24 @@
+# Radverk 0.4.0
+
+## Work with a coding agent
+
+- Find tables, columns and foreign keys from the command line. For example, `radverk context "customer invoice" --profile billing --budget 2000 --json` returns relevant objects and join predicates within a byte budget. Check `partial` before relying on the result.
+- Run bounded reads with `radverk query` or request an estimated plan with `radverk explain`. Both accept SQL from a file or stdin. Custom reads require a separate grant and a dedicated, restricted SQL login. Radverk blocks custom agent queries on PROD.
+- Start a local MCP server with `radverk mcp`. It reuses catalog snapshots for related requests, supports batched object descriptions and can trace dependencies or compare two schemas. Schema comparison requires the matching DacFx helper.
+- Press `Ctrl+P` and choose **Agents** to pair a local client. Preview and share selected SQL, schema details or a plan summary. Inspect activity, cancel a request or revoke access. Review, edit or reject proposed SQL before it runs. Execution requires explicit approval in Radverk.
+
+## SQL Server sign-in
+
+- Change an expired SQL login password during interactive sign-in or `radverk profile test`. Radverk updates the saved credential after SQL Server accepts the change. Non-interactive clients report the error without prompting.
+
+## Upgrading
+
+Existing profiles stay private. To opt in, start with metadata access to a test database and check the visible targets with `radverk profile list --json`. SQL Server permissions determine what the login can read. Local grants cannot isolate an agent with unrestricted access to your shell.
+
+If you have a profile named `mcp`, open it with `radverk --profile mcp`. Running `radverk mcp` now starts the MCP server.
+
+See the [agent guide](https://jnordlund.github.io/radverk/docs/agents/) for setup, the [Radverk skill](https://github.com/jnordlund/radverk/tree/main/.agents/skills/radverk) and a synthetic billing example.
+
 # Radverk 0.3.0
 
 ## Connections and local development
