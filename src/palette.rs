@@ -552,6 +552,12 @@ impl Commands {
             ToggleSyntax,
         );
         self.add(General, "h", "Query history", History);
+        self.add(
+            General,
+            "",
+            "Agents · Pair, share context, activity and SQL proposals",
+            Agents,
+        );
         self.add(General, "?", "Keyboard shortcuts", Help);
         for (i, (key, label)) in [
             ("1", "Focus Connections"),

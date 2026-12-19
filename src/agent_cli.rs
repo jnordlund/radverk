@@ -24,6 +24,8 @@ const USAGE: Error = Error::new(
 const MAX_SQL: usize = 1024 * 1024;
 
 pub(crate) enum Operation<'a> {
+    // MCP-only local collaboration. No SQL connection or CLI parser path.
+    Collaborate(&'a dyn Fn(Option<&Profile>) -> Result<Value>),
     List,
     Access(Option<Access>),
     Discover(Request<'a>),
@@ -281,8 +283,11 @@ fn target(p: &Profile) -> Value {
     json!({"profile":p.name,"database":p.database,"environment":p.environment})
 }
 
+type OnStart<'a> = &'a mut dyn FnMut(Option<&Profile>) -> Result<()>;
+
 #[derive(Default)]
 pub(crate) struct Session<'a> {
+    pub on_start: Option<OnStart<'a>>,
     pub cache: Option<&'a Cache>,
     pub refresh: bool,
     pub stop: CancellationToken,
@@ -305,6 +310,7 @@ fn execute(
         })
     };
     match cmd.op {
+        Operation::Collaborate(call) => complete(call(selected)?),
         Operation::List => {
             let mut visible = vec![];
             for (p, access) in policy::visible(&profiles.profiles)? {
@@ -409,6 +415,7 @@ pub(crate) fn run(cmd: Command<'_>, mut session: Session<'_>) -> Result<Value> {
     if matches!(
         cmd.op,
         Operation::Access(Some(Access::Read | Access::Metadata))
+            | Operation::Collaborate(_)
             | Operation::Sql { .. }
             | Operation::Discover(_)
             | Operation::Inspect(_)
@@ -416,7 +423,11 @@ pub(crate) fn run(cmd: Command<'_>, mut session: Session<'_>) -> Result<Value> {
     ) {
         policy::audit(name, profile, "requested")?;
     }
-    let result = execute(cmd, &profiles, profile, &mut session);
+    let result = session
+        .on_start
+        .take()
+        .map_or(Ok(()), |start| start(profile))
+        .and_then(|()| execute(cmd, &profiles, profile, &mut session));
     policy::audit(name, profile, status(&result))?;
     let out = result?;
     let mut response =

@@ -67,6 +67,12 @@ impl Dialog {
 
 impl App {
     pub fn input(&mut self, event: Event) {
+        if matches!(self.dialog, Some(Dialog::Agents)) && !matches!(event, Event::Resize(..)) {
+            if !self.too_small {
+                self.agent_input(event);
+            }
+            return;
+        }
         match event {
             Event::Resize(..) => {
                 self.column_offset = 0;
