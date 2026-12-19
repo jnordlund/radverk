@@ -1,28 +1,6 @@
 //! Live checks for the disposable instance created by scripts/test-mssql.py.
 //! No default server, saved profiles or externally supplied SQL.
-use futures_util::TryStreamExt;
-use std::{
-    env,
-    time::{Duration, Instant},
-};
-use tiberius::{
-    AuthMethod, Client, ColumnData, Config, EncryptionLevel, QueryItem, Row, error::Error,
-    numeric::Numeric,
-};
-use tokio::{net::TcpStream, sync::mpsc, time::timeout};
-use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
-type Db = Client<Compat<TcpStream>>;
-type Result<T = ()> = std::result::Result<T, Error>;
-const TYPED: &str = "
-        SELECT CAST(1234567890123456789012345678901234.5600 AS decimal(38,4)) AS amount,
-               CAST('2026-01-02T03:04:05.1234567+05:30' AS datetimeoffset(7)) AS stamp,
-               CAST(NULL AS nvarchar(10)) AS missing, N'' AS blank, N'NULL' AS literal,
-               N'Malmö' AS city, 0x00FF10 AS bytes;
-        SELECT 1 AS empty_column WHERE 1=0;
-        SELECT CAST(REPLICATE(CAST('x' AS varchar(max)), 2097152) AS varbinary(max)) AS payload;
-    ";
-const HOST: &str = "radverk.test";
 const MILLION: &str = "
 WITH digits(n) AS (SELECT * FROM (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) d(n))
 SELECT CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS int) AS id
@@ -30,325 +8,8 @@ FROM digits a CROSS JOIN digits b CROSS JOIN digits c
 CROSS JOIN digits d CROSS JOIN digits e CROSS JOIN digits f
 OPTION (MAXDOP 1);";
 
-async fn connect(host: &str, trust_ca: bool) -> Result<Db> {
-    let port: u16 = env::var("RADVERK_TEST_PORT")
-        .expect("Use scripts/test-mssql.py")
-        .parse()
-        .unwrap();
-    let mut config = Config::new();
-    config.host("127.0.0.1");
-    config.port(port);
-    config.database("radverk_test");
-    config.authentication(AuthMethod::sql_server(
-        "radverk_probe",
-        env::var("RADVERK_TEST_PASSWORD").unwrap(),
-    ));
-    config.encryption(EncryptionLevel::Required);
-    config.hostname_in_certificate(host);
-    if trust_ca {
-        config.trust_cert_ca(env::var("RADVERK_TEST_CA").unwrap())
-    }
-    timeout(Duration::from_secs(10), async {
-        let socket = TcpStream::connect(("127.0.0.1", port)).await?;
-        socket.set_nodelay(true)?;
-        Client::connect(config, socket.compat_write()).await
-    })
-    .await
-    .expect("Connection timed out")
-}
-
-async fn one(db: &mut Db, sql: &str) -> Result<Row> {
-    Ok(db
-        .simple_query(sql)
-        .await?
-        .into_row()
-        .await?
-        .expect("Expected one synthetic row"))
-}
-
-#[tokio::test]
-#[ignore = "requires scripts/test-mssql.py"]
-async fn validated_tls_and_login() -> Result {
-    let mut db = connect(HOST, true).await?;
-    let row = one(
-        &mut db,
-        "SELECT DB_NAME(), SUSER_SNAME(), CONVERT(nvarchar(128),SERVERPROPERTY('ProductVersion'))",
-    )
-    .await?;
-    assert_eq!(row.get::<&str, _>(0), Some("radverk_test"));
-    assert_eq!(row.get::<&str, _>(1), Some("radverk_probe"));
-    println!("SQL Server version {}", row.get::<&str, _>(2).unwrap());
-    for (name, trust) in [("wrong.test", true), (HOST, false)] {
-        match connect(name, trust).await {
-            Err(Error::Tls(s)) if s.contains("certificate") => {}
-            Err(e) => return Err(e),
-            Ok(_) => panic!("Invalid certificate accepted"),
-        }
-    }
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires scripts/test-mssql.py"]
-async fn typed_rows_and_empty_result() -> Result {
-    let mut db = connect(HOST, true).await?;
-    let mut stream = db.simple_query(TYPED).await?;
-    let mut names = vec![];
-    let mut counts = [0; 3];
-    while let Some(item) = stream.try_next().await? {
-        match item {
-            QueryItem::Metadata(meta) => {
-                assert_eq!(meta.result_index(), names.len());
-                names.push(meta.columns()[0].name().to_owned());
-            }
-            QueryItem::Row(row) => {
-                counts[row.result_index()] += 1;
-                if row.result_index() == 0 {
-                    let n = row.get::<Numeric, _>(0).unwrap();
-                    assert_eq!(
-                        (n.value(), n.scale()),
-                        (12345678901234567890123456789012345600, 4)
-                    );
-                    let stamp = row.cells().nth(1).unwrap().1;
-                    assert!(
-                        matches!(stamp, ColumnData::DateTimeOffset(Some(t)) if t.offset() == 330)
-                    );
-                    assert_eq!(row.get::<&str, _>(2), None);
-                    assert_eq!(row.get::<&str, _>(3), Some(""));
-                    assert_eq!(row.get::<&str, _>(4), Some("NULL"));
-                    assert_eq!(row.get::<&str, _>(5), Some("Malmö"));
-                    assert_eq!(row.get::<&[u8], _>(6), Some([0, 255, 16].as_slice()));
-                } else {
-                    assert_eq!(row.get::<&[u8], _>(0).unwrap().len(), 2_097_152);
-                }
-            }
-        }
-    }
-    assert_eq!(names, ["amount", "empty_column", "payload"]);
-    assert_eq!(counts, [1, 0, 1]);
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires scripts/test-mssql.py"]
-async fn late_error_after_rows() -> Result {
-    let mut db = connect(HOST, true).await?;
-    let mut stream = db
-        .simple_query("SELECT 1 AS ok; THROW 51001, 'Synthetic error', 1;")
-        .await?;
-    let mut rows = 0;
-    loop {
-        match stream.try_next().await {
-            Ok(Some(QueryItem::Row(_))) => rows += 1,
-            Ok(Some(_)) => {}
-            Ok(None) => panic!("Late error missing"),
-            Err(e) => {
-                assert_eq!(e.code(), Some(51001));
-                break;
-            }
-        }
-    }
-    assert_eq!(rows, 1);
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires scripts/test-mssql.py"]
-async fn bounded_stream() -> Result {
-    let mut db = connect(HOST, true).await?;
-    let start = Instant::now();
-    let stream = db.simple_query(MILLION).await?.into_row_stream();
-    measure(start, stream, |r| r.get::<i32, _>(0)).await
-}
-
-async fn measure<T, E>(
-    start: Instant,
-    mut stream: impl futures_util::Stream<Item = std::result::Result<T, E>> + Unpin,
-    id: fn(&T) -> Option<i32>,
-) -> std::result::Result<(), E> {
-    let (tx, mut rx) = mpsc::channel(8);
-    let producer = async move {
-        let mut batch = Vec::with_capacity(128);
-        let mut full = 0;
-        let mut first = true;
-        while let Some(row) = stream.try_next().await? {
-            if first {
-                println!("First row after {:?}", start.elapsed());
-                first = false;
-            }
-            batch.push(row);
-            if batch.len() == 128 {
-                if tx.capacity() == 0 {
-                    full += 1;
-                }
-                tx.send(batch).await.unwrap();
-                batch = Vec::with_capacity(128);
-            }
-        }
-        if !batch.is_empty() {
-            tx.send(batch).await.unwrap()
-        }
-        Ok::<_, E>(full)
-    };
-    let consumer = async move {
-        let mut cache = Vec::with_capacity(10_000);
-        let mut count = 0;
-        while let Some(batch) = rx.recv().await {
-            if count == 0 {
-                println!("First batch received after {:?}", start.elapsed());
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            for row in batch {
-                count += 1;
-                assert_eq!(id(&row), Some(count));
-                if cache.len() < 10_000 {
-                    cache.push(row)
-                }
-                if matches!(count, 100_000 | 500_000 | 1_000_000) {
-                    let rss = std::process::Command::new("ps")
-                        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
-                        .output()
-                        .unwrap();
-                    assert!(rss.status.success());
-                    println!(
-                        "RSS at {count} rows: {} KiB",
-                        String::from_utf8_lossy(&rss.stdout).trim()
-                    );
-                }
-            }
-        }
-        (count, cache.len())
-    };
-    let (sent, (count, retained)) = tokio::join!(producer, consumer);
-    let full = sent?;
-    println!(
-        "{count} rows in {:?}, {} cached, queue full {full} times",
-        start.elapsed(),
-        retained
-    );
-    assert_eq!(count, 1_000_000);
-    assert_eq!(retained, 10_000);
-    assert!(full > 0);
-    Ok(())
-}
-
-async fn acknowledge(mut db: Db) -> Result<Option<Db>> {
-    let start = Instant::now();
-    let result = timeout(Duration::from_secs(8), db.cancel_query())
-        .await
-        .expect("Cancel acknowledgement timed out; discard connection");
-    match result {
-        Ok(()) => {
-            println!("Cancel acknowledged after {:?}", start.elapsed());
-            Ok(Some(db))
-        }
-        Err(Error::Protocol(reason)) if reason.contains("Never got a DONE token acknowledging") => {
-            // Expected fallback for Tiberius 0.13.0. No query may follow on this connection.
-            drop(db);
-            eprintln!("UNCONFIRMED cancellation, discarded session: {reason}");
-            Ok(None)
-        }
-        Err(e) => Err(e),
-    }
-}
-
-async fn session(db: &mut Db) -> Result<(i32, i32, i32)> {
-    // Sample the transaction state independently of the table read.
-    let row = one(
-        db,
-        "DECLARE @depth int, @state int;
-         SET @depth = @@TRANCOUNT;
-         SET @state = XACT_STATE();
-         SELECT CAST(@@SPID AS int), @depth, @state",
-    )
-    .await?;
-    let marker = one(db, "SELECT id FROM #session_marker").await?;
-    assert_eq!(marker.get::<i32, _>(0), Some(1));
-    Ok((
-        row.get(0).unwrap(),
-        row.get(1).unwrap(),
-        row.get(2).unwrap(),
-    ))
-}
-
-async fn marked_session() -> Result<(Db, i32)> {
-    let mut db = connect(HOST, true).await?;
-    db.simple_query("CREATE TABLE #session_marker (id int); INSERT #session_marker VALUES (1);")
-        .await?
-        .into_results()
-        .await?;
-    let (id, depth, state) = session(&mut db).await?;
-    assert_eq!((depth, state), (0, 0));
-    Ok((db, id))
-}
-
-#[tokio::test]
-#[ignore = "requires scripts/test-mssql.py"]
-async fn tiberius_wait_cancel_or_discard() -> Result {
-    let (mut db, id) = marked_session().await?;
-    let wait = db.simple_query("WAITFOR DELAY '00:00:20'; SELECT 1");
-    assert!(timeout(Duration::from_millis(300), wait).await.is_err());
-    if let Some(mut db) = acknowledge(db).await? {
-        assert_eq!(session(&mut db).await?, (id, 0, 0));
-    } else {
-        let mut replacement = connect(HOST, true).await?;
-        let row = one(
-            &mut replacement,
-            "SELECT OBJECT_ID('tempdb..#session_marker')",
-        )
-        .await?;
-        assert_eq!(row.get::<i32, _>(0), None);
-    }
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires scripts/test-mssql.py"]
-async fn tiberius_stream_cancel_or_discard_releases_lock() -> Result {
-    let (mut db, id) = marked_session().await?;
-    let mut observer = connect(HOST, true).await?;
-    db.simple_query("SET XACT_ABORT OFF; BEGIN TRAN; UPDATE dbo.Probe SET value=1 WHERE id=1;")
-        .await?
-        .into_results()
-        .await?;
-    let read =
-        "SET LOCK_TIMEOUT 500; SELECT value FROM dbo.Probe WITH (READCOMMITTEDLOCK) WHERE id=1";
-    assert!(matches!(one(&mut observer, read).await, Err(e) if e.code() == Some(1222)));
-    {
-        let mut stream = db.simple_query(MILLION).await?.into_row_stream();
-        for _ in 0..256 {
-            assert!(stream.try_next().await?.is_some())
-        }
-    }
-    let Some(mut db) = acknowledge(db).await? else {
-        let row = one(
-            &mut observer,
-            "SET LOCK_TIMEOUT 5000; SELECT value FROM dbo.Probe WITH (READCOMMITTEDLOCK) WHERE id=1",
-        ).await?;
-        assert_eq!(row.get::<i32, _>(0), Some(0));
-        return Ok(());
-    };
-    let (after, depth, state) = session(&mut db).await?;
-    println!(
-        "After cancel: same session={}, open transactions={depth}, state={state}",
-        after == id
-    );
-    assert_eq!(after, id);
-    if depth > 0 {
-        assert!(matches!(state, -1 | 1));
-        assert!(matches!(one(&mut observer, read).await, Err(e) if e.code() == Some(1222)));
-        db.simple_query("ROLLBACK TRAN")
-            .await?
-            .into_results()
-            .await?;
-    }
-    assert_eq!(session(&mut db).await?, (id, 0, 0));
-    assert_eq!(one(&mut observer, read).await?.get::<i32, _>(0), Some(0));
-    Ok(())
-}
-
 mod microsoft {
-    use super::{HOST, MILLION, connect, one};
+    use super::MILLION;
     use futures_util::TryStreamExt;
     use mssql_rs::{Client, Config};
     use mssql_tds::{connection::tds_client::ExecuteOptions, core::CancelHandle, error::Error};
@@ -360,9 +21,22 @@ mod microsoft {
         env,
         time::{Duration, Instant},
     };
-    use tokio::time::{sleep, timeout};
+    use tokio::{
+        sync::mpsc,
+        time::{sleep, timeout},
+    };
 
     type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    const TYPED: &str = "
+            SELECT CAST(1234567890123456789012345678901234.5600 AS decimal(38,4)) AS amount,
+                   CAST('2026-01-02T03:04:05.1234567+05:30' AS datetimeoffset(7)) AS stamp,
+                   CAST(NULL AS nvarchar(10)) AS missing, N'' AS blank, N'NULL' AS literal,
+                   N'Malmö' AS city, 0x00FF10 AS bytes;
+            SELECT 1 AS empty_column WHERE 1=0;
+            SELECT CAST(REPLICATE(CAST('x' AS varchar(max)), 2097152) AS varbinary(max)) AS payload;
+        ";
+    const HOST: &str = "radverk.test";
 
     fn config() -> Check<Config> {
         let p = Profile {
@@ -833,6 +507,45 @@ mod microsoft {
 
     #[tokio::test]
     #[ignore = "requires scripts/test-mssql.py"]
+    async fn validated_tls_and_login() -> Check {
+        let mut cfg = config()?;
+        // The runner supplies a process-local CA on Linux. macOS uses the leaf pin.
+        #[cfg(target_os = "linux")]
+        cfg.host_name_in_certificate(HOST);
+        #[cfg(not(target_os = "linux"))]
+        cfg.trust_cert_ca(env::var("RADVERK_TEST_CERT")?);
+        let mut db = Client::connect(&cfg).await?;
+        let rows = db
+            .simple_query(
+                "SELECT DB_NAME(), SUSER_SNAME(), CONVERT(nvarchar(128), SERVERPROPERTY('ProductVersion'))",
+            )
+            .await?
+            .into_first_result();
+        let row = &rows[0];
+        assert_eq!(row.try_get::<&str, _>(0)?, Some("radverk_test"));
+        assert_eq!(row.try_get::<&str, _>(1)?, Some("radverk_probe"));
+        let version = row
+            .try_get::<&str, _>(2)?
+            .expect("Missing SQL Server version");
+        assert!(!version.is_empty());
+        println!("SQL Server version {version}");
+
+        #[cfg(target_os = "linux")]
+        {
+            cfg.host_name_in_certificate("wrong.test");
+            match Client::connect(&cfg).await {
+                Err(mssql_rs::Error::Tds(Error::TlsHandshakeError { expected_host, .. })) => {
+                    assert_eq!(expected_host, "wrong.test");
+                }
+                Err(e) => return Err(e.into()),
+                Ok(_) => panic!("Wrong certificate hostname accepted"),
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
     async fn reject_unknown_issuer_and_wrong_pin() -> Check {
         let mut cfg = config()?;
         cfg.host_name_in_certificate(HOST);
@@ -865,12 +578,70 @@ mod microsoft {
     async fn bounded_stream() -> Check {
         let mut db = client().await?;
         let start = Instant::now();
-        super::measure(
-            start,
-            db.simple_query_compat(MILLION).into_row_stream(),
-            |r| r.get::<i32, _>(0),
-        )
-        .await?;
+        let mut stream = db.simple_query_compat(MILLION).into_row_stream();
+        let (tx, mut rx) = mpsc::channel(8);
+        let producer = async move {
+            let mut batch = Vec::with_capacity(128);
+            let mut full = 0;
+            let mut first = true;
+            while let Some(row) = stream.try_next().await? {
+                if first {
+                    println!("First row after {:?}", start.elapsed());
+                    first = false;
+                }
+                batch.push(row);
+                if batch.len() == 128 {
+                    if tx.capacity() == 0 {
+                        full += 1;
+                    }
+                    tx.send(batch).await.unwrap();
+                    batch = Vec::with_capacity(128);
+                }
+            }
+            if !batch.is_empty() {
+                tx.send(batch).await.unwrap()
+            }
+            Ok::<_, mssql_rs::Error>(full)
+        };
+        let consumer = async move {
+            let mut cache = Vec::with_capacity(10_000);
+            let mut count = 0;
+            while let Some(batch) = rx.recv().await {
+                if count == 0 {
+                    println!("First batch received after {:?}", start.elapsed());
+                    sleep(Duration::from_millis(100)).await;
+                }
+                for row in batch {
+                    count += 1;
+                    assert_eq!(row.get::<i32, _>(0), Some(count));
+                    if cache.len() < 10_000 {
+                        cache.push(row)
+                    }
+                    if matches!(count, 100_000 | 500_000 | 1_000_000) {
+                        let rss = std::process::Command::new("ps")
+                            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+                            .output()
+                            .unwrap();
+                        assert!(rss.status.success());
+                        println!(
+                            "RSS at {count} rows: {} KiB",
+                            String::from_utf8_lossy(&rss.stdout).trim()
+                        );
+                    }
+                }
+            }
+            (count, cache.len())
+        };
+        let (sent, (count, retained)) = tokio::join!(producer, consumer);
+        let full = sent?;
+        println!(
+            "{count} rows in {:?}, {} cached, queue full {full} times",
+            start.elapsed(),
+            retained
+        );
+        assert_eq!(count, 1_000_000);
+        assert_eq!(retained, 10_000);
+        assert!(full > 0);
         Ok(())
     }
 
@@ -879,7 +650,7 @@ mod microsoft {
     async fn typed_rows_and_empty_result() -> Check {
         use mssql_rs::{ColumnValues, QueryItem};
         let mut db = client().await?;
-        let mut stream = db.simple_query_compat(super::TYPED);
+        let mut stream = db.simple_query_compat(TYPED);
         let mut names = vec![];
         let mut counts = [0; 3];
         while let Some(item) = stream.try_next().await? {
@@ -927,6 +698,14 @@ mod microsoft {
         assert_eq!(rows.try_next().await?.unwrap().get::<i32, _>(0), Some(1));
         let error = rows.try_next().await.expect_err("Late error missing");
         assert!(error.to_string().contains("Synthetic error"));
+        assert_sql_error(error, 51001)
+    }
+
+    fn assert_sql_error(error: mssql_rs::Error, number: u32) -> Check {
+        let mssql_rs::Error::Tds(Error::SqlServerError { diagnostics }) = error else {
+            return Err(error.into());
+        };
+        assert_eq!(diagnostics.errors.first().map(|e| e.number), Some(number));
         Ok(())
     }
 
@@ -983,17 +762,25 @@ mod microsoft {
         Ok(())
     }
 
+    const READ_PROBE: &str =
+        "SET LOCK_TIMEOUT 500; SELECT value FROM dbo.Probe WITH (READCOMMITTEDLOCK) WHERE id=1";
+
+    async fn assert_locked(observer: &mut Client) -> Check {
+        match observer.simple_query(READ_PROBE).await {
+            Err(error) => assert_sql_error(error, 1222),
+            Ok(_) => panic!("Observer read the locked row"),
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires scripts/test-mssql.py"]
     async fn cancel_mid_stream() -> Check {
         let mut db = client().await?;
         let initial = session(&mut db).await?;
-        let mut observer = connect(HOST, true).await?;
+        let mut observer = client().await?;
         db.simple_query("SET XACT_ABORT OFF; BEGIN TRAN; UPDATE dbo.Probe SET value=1 WHERE id=1;")
             .await?;
-        let read =
-            "SET LOCK_TIMEOUT 500; SELECT value FROM dbo.Probe WITH (READCOMMITTEDLOCK) WHERE id=1";
-        assert!(matches!(one(&mut observer, read).await, Err(e) if e.code() == Some(1222)));
+        assert_locked(&mut observer).await?;
         {
             let mut rows = db.simple_query_compat(MILLION).into_row_stream();
             for _ in 0..256 {
@@ -1015,11 +802,12 @@ mod microsoft {
         assert_eq!(id, initial.0);
         if depth > 0 {
             assert!(matches!(state, -1 | 1));
-            assert!(matches!(one(&mut observer, read).await, Err(e) if e.code() == Some(1222)));
+            assert_locked(&mut observer).await?;
             db.simple_query("ROLLBACK TRAN").await?;
         }
         assert_eq!(session(&mut db).await?, initial);
-        assert_eq!(one(&mut observer, read).await?.get::<i32, _>(0), Some(0));
+        let rows = observer.simple_query(READ_PROBE).await?.into_first_result();
+        assert_eq!(rows[0].get::<i32, _>(0), Some(0));
         Ok(())
     }
 }
