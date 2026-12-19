@@ -1,6 +1,6 @@
 # Use Radverk with a coding agent
 
-The **source build** includes non-interactive commands for exploring SQL Server and running small reads. Check `radverk --version` and look for `context` in `radverk --help`. The released 0.3.0 binary predates these commands. The interactive demo uses sample rows. These commands connect to the selected SQL Server.
+**Radverk 0.4.0** adds non-interactive commands for exploring SQL Server and running small reads. Check `radverk --version` and look for `context` in `radverk --help`. The interactive demo uses sample rows. These commands connect to the selected SQL Server.
 
 ## Set up a target
 
@@ -21,7 +21,7 @@ To use the [Radverk skill](https://github.com/jnordlund/radverk/tree/main/.agent
 
 ## Connect an MCP client
 
-Use a source build that shows `radverk mcp` in its help. Set up an enabled profile as above. Configure the client to launch the executable over [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). For clients using an `mcpServers` configuration, replace the path with the absolute path to your binary.
+Enable a profile as above and check that `radverk --help` lists `radverk mcp`. Configure the client to launch the executable over [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). For clients using an `mcpServers` configuration, replace the path with the absolute path to your binary.
 
 ```json
 {

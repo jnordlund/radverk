@@ -17,7 +17,7 @@ If asked to suggest a change, call `propose_change` with the authorized profile,
 
 ## Using the CLI
 
-Check `radverk --version` and look for `context` in `radverk --help`. Older releases lack the agent commands. The interactive demo returns synthetic results even when SQL changes. Use a configured SQL Server for real investigations.
+Check `radverk --version` for 0.4.0 or later and look for `context` in `radverk --help`. The interactive demo returns synthetic results even when SQL changes. Use a configured SQL Server for real investigations.
 
 Run `radverk profile list --json` to see enabled targets. Match the user's intended profile, database and environment. If the target is missing or unclear, stop and identify what is missing. Avoid the unfiltered interactive listing. Leave granting access and unlocking credentials to the operator.
 
@@ -32,7 +32,7 @@ radverk context "customer invoice" --profile billing --budget 2000 --json
 Check `ok`, `target` and `partial`. Context selects relevant columns. Request more detail only where needed.
 
 ```sh
-radverk schema search DeliveryStatus --profile billing --json
+radverk schema search CustomerId --profile billing --json
 radverk describe dbo.Invoices --profile billing --json
 radverk relations dbo.Invoices --profile billing --json
 radverk context --between dbo.Customers dbo.InvoiceQueue --profile billing --json
