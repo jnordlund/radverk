@@ -18,6 +18,7 @@ mod object_search;
 mod palette;
 #[cfg(target_os = "linux")]
 mod password;
+mod plan;
 mod profiler;
 mod profiles;
 mod provision;

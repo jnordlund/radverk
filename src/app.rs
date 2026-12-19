@@ -86,6 +86,8 @@ pub enum Action {
     ReviewTransaction(db::execution::Transaction),
     Estimate,
     ProfileQuery,
+    PlanTree,
+    PlanCommand(crate::plan::Command),
     LiveProfiler,
     FormatSql,
     Cancel,
@@ -182,6 +184,7 @@ pub enum Dialog {
     Palette(crate::palette::Panel),
     Library(Box<crate::library::Panel>),
     QuickMenu(crate::library::quick::Menu),
+    Plan(Box<crate::plan::Panel>),
     Quick(Box<crate::library::quick::Pending>),
     Help(crate::help::Panel),
     Export(String),
@@ -573,6 +576,7 @@ impl App {
             || matches!(&self.dialog, Some(Dialog::Summary(Some(_), _)))
             || matches!(&self.dialog, Some(Dialog::Objects(p)) if p.job.is_some())
             || matches!(self.dialog, Some(Dialog::Quick(_)))
+            || matches!(&self.dialog, Some(Dialog::Plan(p)) if p.busy())
             || self.inspector.busy()
             || matches!(&self.dialog, Some(Dialog::Library(p)) if p.busy())
             || matches!(&self.dialog,Some(Dialog::Profiler(panel)) if panel.running())
@@ -600,6 +604,9 @@ impl App {
     }
     pub fn tick(&mut self) {
         self.poll_profiles();
+        if let Some(Dialog::Plan(panel)) = &mut self.dialog {
+            panel.tick();
+        }
         if let Some(Dialog::Compare(panel)) = &mut self.dialog {
             panel.tick();
         }
@@ -741,6 +748,14 @@ impl App {
             self.layout_action(a);
             return;
         }
+        if let Some(Dialog::Plan(panel)) = &mut self.dialog {
+            if let PlanCommand(cmd) = a
+                && panel.command(cmd, &self.tabs[self.current])
+            {
+                self.dialog = None;
+            }
+            return;
+        }
         if matches!(self.dialog, Some(Dialog::Profiles(_))) {
             self.profile_action(a);
             return;
@@ -875,6 +890,7 @@ impl App {
                     | Dialog::History(_)
                     | Dialog::Profiler(_)
                     | Dialog::Database(_)
+                    | Dialog::Plan(_)
                     | Dialog::QuickMenu(_)
                     | Dialog::Library(_)
                     | Dialog::Objects(_)
@@ -1251,6 +1267,11 @@ impl App {
                 }
             }
             ReviewTransaction(action) => self.review_transaction(action),
+            PlanTree if self.tab().has_plan() => {
+                self.focus(4);
+                self.dialog = Some(Dialog::Plan(Box::new(crate::plan::Panel::open(self.tab()))));
+            }
+            PlanTree | PlanCommand(_) => {}
             Estimate | ProfileQuery => {
                 if self.live() {
                     use db::execution::Mode;

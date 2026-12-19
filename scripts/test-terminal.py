@@ -322,6 +322,43 @@ def run_in_rex(binary, scenario, expected_status=0):
                 raise
 
 
+def check_plan_tree(binary):
+    label = "radverk-plan-" + secrets.token_hex(4)
+    with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
+                     "--exact", "tests::plan::interactive_plan") as (block, child):
+        t = Terminal(block, child)
+        try:
+            t.resize(80, 24)
+            t.expect("t Tree", "1/2")
+            t.send("t")
+            t.expect("Actual plan · Tree", "Statement 1/2", "!~", "Nested Loops")
+            t.click("Nested Loops")
+            t.expect("Depth 1", "Row 2/4")
+            t.click("← Fold")
+            t.expect("Row 2/2", absent=("Index Seek",))
+            t.send("\x1b[C")
+            t.expect("Row 2/4", "Index Seek")
+            t.send("\x1b[B\x1b[B")
+            t.expect("Row 4/4", "Object  [dbo].[Items]")
+            t.send("\r")
+            t.expect("Operator details · Index Seek", "NodeId")
+            t.send("\x1b")
+            t.expect("Row 4/4", "Esc Grid")
+            t.click("] Next")
+            t.expect("Statement 2/2", "Constant Scan")
+            t.send("[")
+            t.expect("Statement 1/2", "Nested Loops")
+            t.click("Esc Grid")
+            t.expect("1/2", "Id", absent=("Statement 1/2",))
+            t.send("q")
+            if child.wait(timeout=8):
+                raise RuntimeError("Plan replay failed")
+            print("PASS  Execution tree, repeated operators, details and statements at 80x24", flush=True)
+        except BaseException:
+            print(t.screen, file=sys.stderr)
+            raise
+
+
 def check_connection_groups(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="groups-") as home:
         config = Path(home) / "config.toml"
@@ -634,6 +671,7 @@ def main():
         check_object_search(runner.parent / "mouse-test")
         check_quick_queries(runner.parent / "mouse-test")
         check_connection_groups(runner.parent / "mouse-test")
+        check_plan_tree(runner.parent / "mouse-test")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,209 @@
+use super::*;
+use crate::{
+    grid::{Column, Grid, Row, Value},
+    plan::{Command as C, Panel},
+};
+use radverk::db::execution::Mode;
+
+fn grid(rows: Vec<Row>) -> Grid {
+    Grid::new(
+        [
+            "StmtId",
+            "NodeId",
+            "Parent",
+            "StmtText",
+            "PhysicalOp",
+            "Argument",
+            "EstimateRows",
+            "Rows",
+            "EstimateCPU",
+            "EstimateIO",
+            "TotalSubtreeCost",
+            "EstimateExecutions",
+        ]
+        .into_iter()
+        .map(|name| Column::new(name, "", 14))
+        .collect(),
+        rows,
+    )
+}
+
+fn fixture() -> App {
+    use Value::{Float as F, Null as N, Number as I, Text as T};
+    let mut app = query_fixture("DEV");
+    let tab = app.active();
+    tab.query.mode = Mode::Profile;
+    tab.query.sets = vec![
+        Grid::default(),
+        grid(vec![
+            vec![
+                I(1),
+                I(1),
+                I(0),
+                T("SELECT o.Id FROM Orders o JOIN Items i ON o.Id = i.OrderId".into()),
+                N,
+                N,
+                I(80),
+                I(700),
+                N,
+                N,
+                F(1.0),
+                N,
+            ],
+            vec![
+                I(1),
+                I(2),
+                I(1),
+                N,
+                T("Nested Loops".into()),
+                N,
+                I(80),
+                I(700),
+                F(0.01),
+                F(0.0),
+                F(1.0),
+                I(1),
+            ],
+            vec![
+                I(1),
+                I(3),
+                I(2),
+                N,
+                T("Index Seek".into()),
+                T("OBJECT:([dbo].[Orders])".into()),
+                I(10),
+                I(10),
+                F(0.04),
+                F(0.05),
+                F(0.09),
+                I(1),
+            ],
+            vec![
+                I(1),
+                I(4),
+                I(2),
+                N,
+                T("Index Seek".into()),
+                T("OBJECT:([dbo].[Items]), SEEK:([OrderId]=[Id])".into()),
+                I(4),
+                I(700),
+                F(0.1),
+                F(0.8),
+                F(0.9),
+                I(10),
+            ],
+            vec![I(2), I(1), I(0), T("SELECT 1".into()), N],
+            vec![I(2), I(2), I(1), N, T("Constant Scan".into())],
+        ]),
+    ];
+    tab.grid = Grid::new(vec![Column::new("Id", "int", 10)], vec![vec![I(1)]]);
+    tab.status = "Profiled";
+    app.focus(4);
+    app
+}
+
+fn panel(app: &App) -> &Panel {
+    let Some(Dialog::Plan(p)) = &app.dialog else {
+        panic!("Expected plan tree")
+    };
+    p
+}
+
+#[test]
+fn actual_plan_navigation_retains_grid_and_compares_total_rows() {
+    let mut app = fixture();
+    assert!(paint(&mut app, 80, 24).contains("t Tree"));
+    click(&mut app, PlanTree);
+    settle(&mut app);
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("Statement 1/2") && s.contains("Nested Loops") && s.contains("!~"));
+    let ops = &panel(&app).statements[0].operators;
+    assert_eq!(ops[2].parent, Some(1));
+    assert_eq!(ops[3].parent, Some(1));
+    assert_eq!(ops[3].estimate, Some(40.0));
+    assert!(ops[3].expensive && ops[3].skew);
+    assert!(!ops[2].expensive && !ops[2].skew);
+    key(&mut app, Right);
+    key(&mut app, Left);
+    assert_eq!(panel(&app).visible, vec![0, 1]);
+    key(&mut app, Char(']'));
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("Constant Scan") && s.contains("—"));
+    click(&mut app, PlanCommand(C::Statement(-1)));
+    assert_eq!(panel(&app).visible, vec![0, 1]);
+    paint(&mut app, 80, 24);
+    click(&mut app, PlanCommand(C::SelectBranch(1)));
+    key(&mut app, End);
+    assert!(paint(&mut app, 80, 24).contains("[dbo].[Items]"));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("Operator details · Index Seek"));
+    key(&mut app, End);
+    assert!(paint(&mut app, 80, 24).contains("EstimateExecutions"));
+    key(&mut app, Esc);
+    key(&mut app, F(5));
+    key(&mut app, F(10));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none() && !app.busy() && app.history.is_empty());
+    assert_eq!(app.tab().query.current, 0);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "1");
+}
+
+#[test]
+fn partial_estimate_survives_deep_chains_cycles_and_grid_filtering() {
+    use Value::{Null, Number as I, Text as T};
+    let mut app = fixture();
+    let mut rows: Vec<_> = (1..=10000)
+        .map(|i| vec![I(1), I(i), I(i - 1), Null, T("Sort".into())])
+        .collect();
+    rows[0][3] = T("SELECT * FROM dbo.Parts".into());
+    rows[9999][4] = T("Scan".into());
+    let tab = app.active();
+    tab.query.mode = Mode::Estimate;
+    tab.grid = grid(rows);
+    tab.grid.partial = true;
+    tab.grid.filter = "unmatched".into();
+    tab.grid.visible.clear();
+    tab.query.sets = vec![
+        Grid::default(),
+        grid(vec![
+            vec![I(1), I(1), I(2), Null, T("Sort".into())],
+            vec![I(1), I(2), I(1), Null, T("Sort".into())],
+            vec![I(1), I(3), I(99), Null, T("Scan".into())],
+        ]),
+    ];
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("Estimated plan · Tree") && s.contains("Partial"));
+    key(&mut app, End);
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("Depth 9999") && s.contains("Scan"));
+    key(&mut app, Left);
+    assert_eq!(panel(&app).selected, 9998);
+    key(&mut app, Home);
+    key(&mut app, Char(' '));
+    assert_eq!(panel(&app).visible.len(), 1);
+    key(&mut app, Char(']'));
+    assert_eq!(panel(&app).visible.len(), 3);
+    key(&mut app, Esc);
+    assert_eq!(app.tab().grid.filter, "unmatched");
+    assert!(app.tab().grid.visible.is_empty());
+}
+
+#[test]
+fn ordinary_queries_and_empty_plans_never_offer_a_tree() {
+    let mut app = fixture();
+    app.active().query.mode = Mode::Run;
+    key(&mut app, Char('t'));
+    assert!(app.dialog.is_none() && !app.tab().has_plan());
+    app.active().query.mode = Mode::Estimate;
+    app.active().query.sets[1].rows.clear();
+    assert!(!app.tab().has_plan());
+}
+
+#[test]
+#[ignore = "Rex replay with captured synthetic plan rows"]
+fn interactive_plan() {
+    crate::run_ui(fixture()).unwrap();
+}

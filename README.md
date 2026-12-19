@@ -139,6 +139,22 @@ A Quick Query runs the saved SQL in a new tab with its own session. It uses the 
 
 Bindings persist across restarts. If a file changes, review its contents and save its shortcut again. If you move or rename the file, remove the missing binding and assign the new file.
 
+### Explore an execution plan
+
+Use `F9` for an estimated plan of one batch. **`F10` runs the SQL after confirmation and can commit writes.** Both open a separate diagnostics tab. After capture, click **Tree** in the Results header or focus **Results** with `5` and press `t`. The tree reads the captured plan without running SQL again.
+
+- Use `↑` and `↓` or the wheel to select an operator. Use `←` and `→` to fold, expand or move between parent and child. Click a triangle or press `Space` to toggle a branch.
+- Press `Enter` for the original operator fields. Scroll with the arrows or `PgUp` and `PgDn`. Press `Esc` to return to the tree, then `Esc` to return to the unchanged grid.
+- Use `[` and `]` for statements in the tree or result sets in the grid. The tree includes all captured plan rows, even when the grid is filtered.
+
+**Est. rows** includes estimated executions when available. **Actual** shows captured rows. **Est. cost** adds estimated CPU and I/O for the operator. The selected row also shows cumulative subtree cost. Both costs are optimizer estimates.
+
+| Mark | Meaning |
+| --- | --- |
+| `!` | At least 20% of the statement's known local operator costs |
+| `~` | At least a tenfold row difference, including zero versus a positive count |
+| `—` | Metric unavailable |
+
 ### Check T-SQL syntax while editing
 
 With the matching [SQL helper](tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. The helper from releases 0.1.1 and 0.1.2 predates live checks. For a source build, build the helper from the same checkout.

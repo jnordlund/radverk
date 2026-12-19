@@ -176,6 +176,12 @@ impl App {
                 }
                 return;
             }
+            if let Dialog::Plan(panel) = dialog {
+                if let Some(action) = panel.key(k.code) {
+                    self.act(action);
+                }
+                return;
+            }
             if let Dialog::Layout(split) = dialog {
                 if let Some(a) = split.key(k) {
                     self.act(a);
@@ -603,6 +609,7 @@ impl App {
             Down | PageDown if self.tab().grid.messages => {
                 ScrollMessages(if k.code == Down { 1 } else { 10 })
             }
+            Char('t') if !ctrl && self.tab().has_plan() => PlanTree,
             Char('m') => {
                 if self.tab().grid.messages {
                     Results
@@ -683,6 +690,11 @@ impl App {
                 }
                 ScrollDown | ScrollUp if let Some(Dialog::Objects(panel)) = &mut self.dialog => {
                     panel.step(if m.kind == ScrollUp { -1 } else { 1 });
+                }
+                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Plan(_))) => {
+                    self.act(PlanCommand(crate::plan::Command::Move(
+                        if m.kind == ScrollUp { -1 } else { 1 },
+                    )))
                 }
                 ScrollDown | ScrollUp if let Some(Dialog::QuickMenu(menu)) = &mut self.dialog => {
                     menu.step(if m.kind == ScrollUp { -1 } else { 1 });

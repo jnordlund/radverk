@@ -10,6 +10,7 @@ mod layout;
 mod library;
 mod object_search;
 mod palette;
+mod plan;
 mod profiles;
 use crate::{
     app::{
@@ -1123,6 +1124,7 @@ impl Canvas<'_, '_> {
         });
         let t = &mut app.tabs[app.current];
         let editable = t.editable().is_ok();
+        let plan = t.has_plan();
         let g = &mut t.grid;
         if (!g.detail || g.visible.is_empty() || g.messages) && !app.inspector.busy() {
             app.inspector = Default::default();
@@ -1180,7 +1182,10 @@ impl Canvas<'_, '_> {
         } else {
             format!("{} · {count}", t.status)
         };
-        let reserved = if t.origin.is_some() {
+        let reserved = if plan {
+            self.button(r.x + 26, r.y, " t Tree ", ink(MINT).bold(), PlanTree);
+            39
+        } else if t.origin.is_some() {
             self.button(r.x + 27, r.y, " b Back ", ink(CYAN).bold(), BackToSource);
             40
         } else {
@@ -2702,6 +2707,12 @@ impl Canvas<'_, '_> {
                 (" Selection summary ", text.clone(), " Enter Close ", MINT)
             }
             Dialog::Palette(panel) => return self.palette(app, panel, r),
+            Dialog::Plan(_) => {
+                if let Some(Dialog::Plan(panel)) = &mut app.dialog {
+                    self.plan_tree(panel, app.tabs[app.current].query.mode, r);
+                }
+                return;
+            }
             Dialog::QuickMenu(menu) => return self.quick_menu(app, menu, r),
             Dialog::Library(panel) => return self.library(app, panel, r),
             Dialog::Layout(split) => return self.layout_dialog(app, *split, r),

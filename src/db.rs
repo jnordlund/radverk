@@ -4,6 +4,7 @@ pub mod browse;
 pub mod edit;
 pub mod execution;
 pub mod metadata;
+pub mod plan;
 pub mod profiler;
 pub mod provision;
 pub mod schema;

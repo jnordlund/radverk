@@ -1027,6 +1027,13 @@ fn isolated_diagnostics() {
         app.tab().query.messages
     );
     assert!(app.tab().grid.cols.iter().any(|c| c.name == "PhysicalOp"));
+    app.act(PlanTree);
+    settle(&mut app);
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("Clustered Index Insert") && s.contains("Statement 1/1"));
+    key(&mut app, End);
+    assert!(paint(&mut app, 80, 24).contains("[Transfer]"));
+    key(&mut app, Esc);
     assert!(app.history.is_empty());
     app.act(Switch(0));
     assert_eq!(app.tab().editor.text(), sql);
@@ -1042,6 +1049,13 @@ fn isolated_diagnostics() {
         app.tab().query.messages
     );
     assert!(app.tab().grid.cols.iter().any(|c| c.name == "Rows"));
+    app.act(PlanTree);
+    settle(&mut app);
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("Clustered Index Insert") && s.contains("Statement 1/1"));
+    key(&mut app, End);
+    assert!(paint(&mut app, 80, 24).contains("[Transfer]"));
+    key(&mut app, Esc);
     assert_eq!(app.history.len(), 1);
     app.act(New);
     app.input(Event::Paste(
@@ -3399,6 +3413,7 @@ mod library;
 
 mod object_search;
 mod palette;
+mod plan;
 
 mod compare;
 mod history;

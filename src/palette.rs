@@ -292,6 +292,9 @@ impl Commands {
         let g = &t.grid;
         let q = &t.query;
 
+        if t.has_plan() {
+            self.add(Grid, "t", "Explore execution plan tree", PlanTree);
+        }
         if g.messages {
             self.add(Grid, "m", "Show results", Results);
             if let Some(&(_, line)) = q.errors.first()
