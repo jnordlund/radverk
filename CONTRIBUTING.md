@@ -115,7 +115,7 @@ The [Pages workflow](.github/workflows/linux-pages.yml) ships the built manual a
 
 ## Build and verify a Linux release candidate
 
-To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag matching Cargo, such as `v0.4.1`, to test the version shown by the binary. The workflow builds natively on x86-64 and ARM64 in pinned Debian 12 containers. It verifies the ELF loader, shared libraries and glibc requirements, then tests offline and full installs, including both .NET tools. The `radverk-linux-x86_64` and `radverk-linux-aarch64` artifacts are retained for 14 days.
+To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag matching Cargo, such as `v0.5.0`, to test the version shown by the binary. The workflow builds natively on x86-64 and ARM64 in pinned Debian 12 containers. It verifies the ELF loader, shared libraries and glibc requirements, then tests offline and full installs, including both .NET tools. The `radverk-linux-x86_64` and `radverk-linux-aarch64` artifacts are retained for 14 days.
 
 To repeat the [channel installation test](scripts/test-linux-package.py), unpack both artifacts for the same version into one empty directory. On each architecture run `python3 scripts/test-linux-package.py /path/to/directory`. Use Python 3.9+ with `pexpect`, Xvfb, `xvfb-run`, xauth, xclip, `secret-tool`, the Linux keyring test dependencies and the [installer prerequisites](https://jnordlund.github.io/radverk/docs/getting-started/#compatibility-and-requirements). This uses the local installers and downloads the pinned Microsoft dependencies. It checks a fresh minimal install, a fresh full install, copying from the demo on a private X display, and a minimal update that keeps the profile, keyring entry and tools. The update reinstalls the same build to exercise the receipt and replacement logic.
 
@@ -190,11 +190,11 @@ To test an SDK-style SQL project on macOS, use Rex, Docker Desktop, the .NET 10 
 
 To test DACPAC export, comparison, publishing and live schema comparisons on macOS, use Docker Desktop, Rex and the .NET 10 SDK. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --dacpac`. This builds the client and helper and checks that comparisons leave the synthetic databases unchanged. It also creates and updates a disposable target, repeats the deployment and checks cancellation, stale reviews and blocked destructive changes.
 
-To exercise BACPAC export and import against a disposable local SQL Server, use Docker Desktop, Rex, the .NET 10 SDK for test fixture creation and an installed 0.4.1 build. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py --databases --binary "$(brew --prefix jnordlund/radverk/radverk)/bin/radverk"`. The test uses a temporary profile and synthetic data.
+To exercise BACPAC export and import against a disposable local SQL Server, use Docker Desktop, Rex, the .NET 10 SDK for test fixture creation and an installed 0.5.0 build. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py --databases --binary "$(brew --prefix jnordlund/radverk/radverk)/bin/radverk"`. The test uses a temporary profile and synthetic data.
 
 ## Test the manual SQL and BACPAC setup on a clean Mac
 
-Use the standalone 0.4.1 executable and the test runner from the [matching source](https://github.com/jnordlund/radverk/tree/v0.4.1). Install Rex, the .NET 10 SDK and the SQL Server test prerequisites listed under [Build from source and run tests](#build-from-source-and-run-tests). After accepting the SQL Server Developer license, replace the path below and run
+Use the standalone 0.5.0 executable and the test runner from the [matching source](https://github.com/jnordlund/radverk/tree/v0.5.0). Install Rex, the .NET 10 SDK and the SQL Server test prerequisites listed under [Build from source and run tests](#build-from-source-and-run-tests). After accepting the SQL Server Developer license, replace the path below and run
 
 ```sh
 ACCEPT_EULA=Y python3 scripts/test-mssql.py --manual-tools --binary /path/to/radverk

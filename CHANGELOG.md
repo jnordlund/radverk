@@ -1,3 +1,16 @@
+# Radverk 0.5.0
+
+## Native ARM64 Linux support
+
+- Install Radverk on ARM64 Linux with the same [installation command](https://jnordlund.github.io/radverk/docs/getting-started/#linux) as on x86-64. The installer selects the matching binary and .NET runtime. SQL formatting and BACPAC/DACPAC tools run natively on both architectures.
+- For an offline ARM64 installation, download `radverk-linux-aarch64.sh`. On Arch Linux ARM, use `PKGBUILD-aarch64` with the matching archive. The existing x86-64 filenames and update command are unchanged.
+- Both Linux builds require glibc 2.34 or newer. Local SQL Server containers still require amd64 emulation on ARM64. Connecting to a remote SQL Server needs no emulation.
+
+## Verification
+
+- GitHub Actions now tests installation, updates, the demo, clipboard and keyring on both Linux architectures. The release workflow checks all ten Linux files against their Sigstore attestations.
+- The SQL Server integration suite now uses Microsoft's Rust driver throughout. New tests cover large BACPAC transfers and cancelling native backups and restores in progress.
+
 # Radverk 0.4.1
 
 ## Review and confirmation
