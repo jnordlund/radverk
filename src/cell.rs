@@ -1,6 +1,7 @@
 use crate::{
     app::{Action, App, Dialog, Tab},
     dialog::input,
+    rows::Command,
     workspace::{Job, poll, start},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers as Mods};
@@ -96,6 +97,18 @@ pub struct Draft {
 }
 
 impl Draft {
+    pub fn command(&mut self, command: Command) {
+        match command {
+            Command::ToggleNull => self.null = !self.null,
+            Command::ClearValue => {
+                self.null = false;
+                self.text.clear();
+            }
+            Command::RowField(_) | Command::DefaultValue => return,
+        }
+        self.error = "";
+    }
+
     fn field(&mut self) -> &mut String {
         self.null = false;
         self.error = "";
@@ -104,7 +117,7 @@ impl Draft {
 
     pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
         if k.code == KeyCode::Char('n') && k.modifiers.contains(Mods::CONTROL) {
-            return Some(Action::ToggleNull);
+            return Some(Command::ToggleNull.into());
         }
         input::text_key(k, scroll, || Some(self.field()))
     }

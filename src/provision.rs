@@ -14,6 +14,26 @@ use radverk::{
 use std::{path::PathBuf, sync::mpsc, time::Instant};
 use tokio_util::sync::CancellationToken;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    TogglePublishMode,
+    AcknowledgeDrop,
+    PreviewDrop,
+    DropFocus(isize),
+    ToggleDisconnect,
+    ToggleHistoryCleanup,
+    DeleteOptions,
+    DatabaseField(bool),
+    ScrollActivity(isize),
+    ToggleActivity,
+}
+
+impl From<Command> for Action {
+    fn from(command: Command) -> Self {
+        Self::DatabaseCommand(command)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
     Create,
@@ -38,10 +58,10 @@ pub enum Output {
     Report(crate::document::Document),
 }
 
-pub const DROP_CHOICES: [Action; 3] = [
-    Action::ToggleDisconnect,
-    Action::ToggleHistoryCleanup,
-    Action::AcknowledgeDrop,
+pub const DROP_CHOICES: [Command; 3] = [
+    Command::ToggleDisconnect,
+    Command::ToggleHistoryCleanup,
+    Command::AcknowledgeDrop,
 ];
 
 pub struct Form {
@@ -511,11 +531,13 @@ impl App {
     }
 
     pub fn database_action(&mut self, action: Action) {
+        use Action::DatabaseCommand as Cmd;
+        use Command::*;
         let Some(Dialog::Database(form)) = &mut self.dialog else {
             return;
         };
         match (&form.state, action) {
-            (State::Edit, Action::TogglePublishMode) if form.operation == Operation::Publish => {
+            (State::Edit, Cmd(TogglePublishMode)) if form.operation == Operation::Publish => {
                 form.error = "";
                 if form.selected.take().is_some() {
                     form.name.clear();
@@ -534,7 +556,7 @@ impl App {
                 }
                 form.editing_file = true;
             }
-            (_, Action::DeleteOptions) if form.can_retry_delete() => {
+            (_, Cmd(DeleteOptions)) if form.can_retry_delete() => {
                 form.state = State::Edit;
                 form.acknowledged = false;
                 form.drop_focus = 2;
@@ -543,18 +565,20 @@ impl App {
                 form.can_approve = false;
                 self.dialog_scroll = 0;
             }
-            (State::Edit, Action::DropFocus(delta)) if form.editing_delete() => {
+            (State::Edit, Cmd(DropFocus(delta))) if form.editing_delete() => {
                 form.drop_focus = (form.drop_focus as isize + delta)
                     .rem_euclid(DROP_CHOICES.len() as isize)
                     as usize;
             }
-            (State::Edit, choice) if form.editing_delete() && DROP_CHOICES.contains(&choice) => {
+            (State::Edit, Cmd(choice))
+                if form.editing_delete() && DROP_CHOICES.contains(&choice) =>
+            {
                 form.can_approve = false;
                 form.drop_focus = DROP_CHOICES.iter().position(|&a| a == choice).unwrap();
-                form.acknowledged = choice == Action::AcknowledgeDrop && !form.acknowledged;
+                form.acknowledged = choice == AcknowledgeDrop && !form.acknowledged;
                 match choice {
-                    Action::ToggleDisconnect => form.delete.disconnect = !form.delete.disconnect,
-                    Action::ToggleHistoryCleanup => form.delete.history = !form.delete.history,
+                    ToggleDisconnect => form.delete.disconnect = !form.delete.disconnect,
+                    ToggleHistoryCleanup => form.delete.history = !form.delete.history,
                     _ => {}
                 }
             }
@@ -564,7 +588,7 @@ impl App {
                 self.dialog_scroll = 0;
             }
             (State::Review { .. }, Action::Confirm) if form.operation == Operation::Delete => {}
-            (State::Edit, Action::Confirm | Action::PreviewDrop) if form.editing_delete() => {
+            (State::Edit, Action::Confirm | Cmd(PreviewDrop)) if form.editing_delete() => {
                 if action == Action::Confirm && !(form.acknowledged && form.can_approve) {
                     return;
                 }
@@ -585,8 +609,8 @@ impl App {
                     form.submit(&self.sources[self.target], selected);
                 }
             }
-            (State::Report(_), Action::ToggleActivity) => form.show_activity = !form.show_activity,
-            (_, Action::ScrollActivity(delta)) if form.show_activity => {
+            (State::Report(_), Cmd(ToggleActivity)) => form.show_activity = !form.show_activity,
+            (_, Cmd(ScrollActivity(delta))) if form.show_activity => {
                 if let Some(log) = &mut form.activity {
                     log.scroll(delta);
                 }
@@ -615,7 +639,7 @@ impl App {
             (_, Action::Dismiss) | (State::Done(_) | State::Report(_), Action::Confirm) => {
                 self.dialog = None
             }
-            (State::Edit, Action::DatabaseField(file))
+            (State::Edit, Cmd(DatabaseField(file)))
                 if matches!(
                     form.operation,
                     Operation::Import | Operation::Restore | Operation::Compare

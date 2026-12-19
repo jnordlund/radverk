@@ -9,6 +9,19 @@ use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods}
 use radverk::db::Kind;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    SearchSchema(bool),
+    SearchType(isize),
+    PickObject(Hit),
+}
+
+impl From<Command> for Action {
+    fn from(command: Command) -> Self {
+        Self::SearchCommand(command)
+    }
+}
+
 pub const PAGE: usize = 10;
 const KINDS: [Option<Kind>; 5] = [
     None,
@@ -129,8 +142,10 @@ impl Panel {
             PageUp => self.step(-(PAGE as isize)),
             Home => self.step(isize::MIN),
             End => self.step(isize::MAX),
-            Tab | BackTab => return Some(SearchSchema(!self.schema_focus)),
-            Left | Right => return Some(SearchType(if k.code == Left { -1 } else { 1 })),
+            Tab | BackTab => return Some(Command::SearchSchema(!self.schema_focus).into()),
+            Left | Right => {
+                return Some(Command::SearchType(if k.code == Left { -1 } else { 1 }).into());
+            }
             Backspace => {
                 self.field().pop();
                 self.update();
@@ -189,11 +204,11 @@ impl App {
                 self.dialog = None;
                 return;
             }
-            SearchSchema(schema) => {
+            SearchCommand(Command::SearchSchema(schema)) => {
                 p.schema_focus = schema;
                 return;
             }
-            SearchType(delta) => {
+            SearchCommand(Command::SearchType(delta)) => {
                 let i = KINDS
                     .iter()
                     .position(|&kind| kind == p.filter.kind)
@@ -214,7 +229,7 @@ impl App {
                 return;
             }
             Confirm => p.hits.get(p.selected).copied(),
-            PickObject(hit) if p.visible().contains(&hit) => Some(hit),
+            SearchCommand(Command::PickObject(hit)) if p.visible().contains(&hit) => Some(hit),
             _ => None,
         };
         let Some(hit) = hit else { return };

@@ -1,4 +1,5 @@
 use crate::app::{Action::*, App};
+use crate::syntax::Command::SyntaxStep;
 use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
 use radverk::db::metadata::Section;
 

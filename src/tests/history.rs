@@ -1,4 +1,5 @@
 use super::*;
+use crate::history::Command::ClearHistory;
 use crate::history::Store;
 use std::fs;
 

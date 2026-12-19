@@ -54,6 +54,11 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use crate::{
+    browse::Command::*, provision::Command::*, relations::Command::*, rows::Command::*,
+    syntax::Command::*,
+};
+
 const BG: Color = Color::Rgb(16, 20, 29);
 const FG: Color = Color::Rgb(229, 234, 244);
 const EDGE: Color = Color::Rgb(111, 131, 157);
@@ -113,8 +118,23 @@ fn clip(s: &str, n: u16) -> String {
 
 struct Canvas<'a, 'b> {
     f: &'a mut Frame<'b>,
-    hits: Vec<(Rect, Action)>,
+    hits: HitTargets,
 }
+
+// Buttons, list items and custom hit areas all accept feature commands.
+// Store a single action type for hit testing, dragging and double clicks.
+struct HitTargets(Vec<(Rect, Action)>);
+
+impl HitTargets {
+    fn push(&mut self, (area, action): (Rect, impl Into<Action>)) {
+        self.0.push((area, action.into()));
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 impl Canvas<'_, '_> {
     fn put(&mut self, x: u16, y: u16, w: u16, text: &str, style: Style) {
         if w > 0 {
@@ -123,7 +143,7 @@ impl Canvas<'_, '_> {
                 .set_stringn(x, y, text, w as usize, style);
         }
     }
-    fn button(&mut self, x: u16, y: u16, label: &str, style: Style, a: Action) {
+    fn button(&mut self, x: u16, y: u16, label: &str, style: Style, a: impl Into<Action>) {
         let w = label.width() as u16;
         self.put(x, y, w, label, style);
         self.hits.push((Rect::new(x, y, w, 1), a))
@@ -141,7 +161,7 @@ impl Canvas<'_, '_> {
             ink(if n == focus { MINT } else { FG }).bold(),
         )
     }
-    fn item(&mut self, r: Rect, y: u16, s: &str, style: Style, a: Action) {
+    fn item(&mut self, r: Rect, y: u16, s: &str, style: Style, a: impl Into<Action>) {
         let line = Rect::new(r.x + 1, y, r.width - 2, 1);
         self.f.buffer_mut().set_style(line, style);
         self.put(r.x + 2, y, r.width - 4, &clip(s, r.width - 4), style);
@@ -175,7 +195,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         );
         return;
     }
-    let mut canvas = Canvas { f, hits: vec![] };
+    let mut canvas = Canvas {
+        f,
+        hits: HitTargets(std::mem::take(&mut app.hits)),
+    };
     let main = h - 3;
     app.arrange(Rect::new(0, 0, w, main));
     for (i, title) in ["Connections", "Objects", "Queries", "Query", "Results"]
@@ -216,5 +239,5 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     canvas.footer(app, Rect::new(0, main, w, 3));
     canvas.popup(app, area);
-    app.hits = canvas.hits;
+    app.hits = canvas.hits.0;
 }

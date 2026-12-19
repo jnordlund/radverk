@@ -1,4 +1,5 @@
 use super::*;
+use crate::history::Command::*;
 use crate::history::{PAGE, Panel};
 
 impl Canvas<'_, '_> {

@@ -1,12 +1,28 @@
 //! Debounced local diagnostics. One helper at a time, independent of SQL sessions.
 use crate::{
     app::{
-        Action::{self, *},
+        Action::{self, Editor},
         App, Dialog,
     },
     workspace::{Job, poll, start},
 };
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    ToggleSyntax,
+    SyntaxStep(bool),
+    SyntaxJump(usize),
+    SyntaxDetails,
+}
+
+impl From<Command> for Action {
+    fn from(command: Command) -> Self {
+        Self::SyntaxCommand(command)
+    }
+}
+
+use Command::*;
 
 const PAUSE: Duration = Duration::from_millis(400);
 const MAX_BYTES: usize = 1024 * 1024;
@@ -97,7 +113,7 @@ impl App {
         changed
     }
 
-    pub fn syntax_action(&mut self, action: Action) {
+    pub fn syntax_action(&mut self, action: Command) {
         let live = &mut self.syntax;
         match action {
             ToggleSyntax => {
@@ -149,7 +165,6 @@ impl App {
                     self.act(Editor);
                 }
             }
-            _ => unreachable!(),
         }
     }
 }
@@ -186,9 +201,9 @@ mod tests {
                     );
                 }
                 1 => {
-                    app.act(Switch(1));
+                    app.act(Action::Switch(1));
                     app.poll_syntax(start);
-                    app.act(Switch(0));
+                    app.act(Action::Switch(0));
                     app.poll_syntax(start);
                 }
                 _ => app.act(ToggleSyntax),
