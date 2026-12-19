@@ -123,14 +123,15 @@ SELECT o.object_id, s.name, o.name, m.name, t.name, RTRIM(o.type),
        k.pk, k.uq, CAST(CASE WHEN EXISTS (
            SELECT 1 FROM sys.foreign_key_columns f
            WHERE f.parent_object_id=o.object_id AND f.parent_column_id=m.col
-       ) THEN 1 ELSE 0 END AS bit), m.output_param, m.is_nullable
+       ) THEN 1 ELSE 0 END AS bit), m.output_param, m.is_nullable, m.max_length, m.precision, m.scale
 FROM sys.objects o JOIN sys.schemas s ON o.schema_id=s.schema_id
 OUTER APPLY (
-    SELECT c.column_id AS col, c.name, c.user_type_id, CAST(0 AS bit) AS output_param, c.is_nullable
+    SELECT c.column_id AS col, c.name, c.user_type_id, CAST(0 AS bit) AS output_param, c.is_nullable,
+           c.max_length, c.precision, c.scale
     FROM sys.columns c WHERE c.object_id=o.object_id AND c.is_hidden=0 AND o.type IN ('U','V')
     UNION ALL
     SELECT -p.parameter_id, CASE WHEN p.parameter_id=0 THEN N'RETURNS' ELSE p.name END,
-           p.user_type_id, p.is_output, CAST(NULL AS bit)
+           p.user_type_id, p.is_output, CAST(NULL AS bit), p.max_length, p.precision, p.scale
     FROM sys.parameters p WHERE p.object_id=o.object_id AND o.type NOT IN ('U','V')
 ) m
 LEFT JOIN sys.types t ON m.user_type_id=t.user_type_id
@@ -241,9 +242,16 @@ pub async fn keys(client: &mut Client, object: &Object) -> Result<Vec<String>> {
 const METADATA: &str = "Cannot read schema. Check metadata permissions.";
 const PREVIEW: &str = "Preview failed. Check SELECT access and refresh Objects.";
 const VALUE: &str = "Cannot display a value of this type.";
-const LIMIT: &str = "Preview exceeds 64 MiB. No rows retained.";
+pub(crate) const LIMIT: &str = "Preview exceeds 64 MiB. No rows retained.";
 
 pub async fn catalog(client: &mut Client) -> Result<Vec<Object>> {
+    catalog_with_details(client, None).await
+}
+
+pub(crate) async fn catalog_with_details(
+    client: &mut Client,
+    mut details: Option<&mut schema::Details>,
+) -> Result<Vec<Object>> {
     let mut stream = client.simple_query_compat(CATALOG).into_row_stream();
     let mut objects = Vec::new();
     let mut last = None;
@@ -267,29 +275,36 @@ pub async fn catalog(client: &mut Client) -> Result<Vec<Object>> {
                 },
                 columns: vec![],
             });
+            if let Some(details) = &mut details {
+                details.object_ids.push(id);
+                details.fields.push(vec![]);
+            }
             last = Some(id);
         }
         if row.get::<&str, _>(3).is_none() {
             continue;
         }
         let name = text(3)?;
-        let mut ty = text(4).unwrap_or_else(|_| "?".into());
-        if row.get::<i32, _>(6) == Some(1) {
-            ty.push_str(" PK");
+        let field = schema::Field {
+            ty: text(4).ok(),
+            primary_key: row.get::<i32, _>(6) == Some(1),
+            unique_constraint: row.get::<i32, _>(7) == Some(1),
+            foreign_key: row.get::<bool, _>(8) == Some(true),
+            output: row.get::<bool, _>(9) == Some(true) && name != "RETURNS",
+            nullable: row.get(10),
+            max_length_bytes: row.get(11),
+            precision: row.get(12),
+            scale: row.get(13),
+        };
+        objects
+            .last_mut()
+            .unwrap()
+            .columns
+            .push((name, field.label()));
+        if let Some(details) = &mut details {
+            details.partial |= field.ty.is_none();
+            details.fields.last_mut().unwrap().push(field);
         }
-        if row.get::<i32, _>(7) == Some(1) {
-            ty.push_str(" UQ");
-        }
-        if row.get::<bool, _>(8) == Some(true) {
-            ty.push_str(" FK");
-        }
-        if row.get::<bool, _>(9) == Some(true) && name != "RETURNS" {
-            ty.push_str(" OUT");
-        }
-        if let Some(nullable) = row.get::<bool, _>(10) {
-            ty.push_str(if nullable { " NULL" } else { " NOT NULL" });
-        }
-        objects.last_mut().unwrap().columns.push((name, ty));
     }
     Ok(objects)
 }
@@ -301,7 +316,7 @@ fn money(v: i64) -> Value {
     }
 }
 
-fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<Value> {
+pub(crate) fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<Value> {
     use Value::{Null, Number, Text};
     Ok(match row.raw_value(i).ok_or(VALUE)? {
         Cell::Null => Null,
@@ -336,8 +351,13 @@ fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<Value> {
             row.get::<chrono::DateTime<chrono::FixedOffset>, _>(i)
                 .ok_or(VALUE)?,
         ),
-        Cell::String(_) | Cell::Json(_) => Text(row.get::<&str, _>(i).ok_or(VALUE)?.to_owned()),
-        Cell::Xml(v) => Text(v.as_string()),
+        Cell::String(_) | Cell::Json(_) | Cell::Xml(_) => {
+            let s = row.get::<&str, _>(i).ok_or(VALUE)?;
+            if s.len() > remaining {
+                return Err(LIMIT);
+            }
+            Text(s.to_owned())
+        }
         Cell::Bytes(bytes) => {
             if bytes.len() > remaining / 2 {
                 return Err(LIMIT);
@@ -464,7 +484,7 @@ fn with_connection<T>(
     )
 }
 
-fn with_connection_until<T>(
+pub(crate) fn with_connection_until<T>(
     profile: &Profile,
     login: impl FnOnce(&Profile) -> Result<Config>,
     stop: CancellationToken,

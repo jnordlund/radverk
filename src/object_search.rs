@@ -18,66 +18,7 @@ const KINDS: [Option<Kind>; 5] = [
     Some(Kind::Function),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Hit {
-    pub object: usize,
-    pub column: Option<usize>,
-}
-
-#[derive(Default, Clone)]
-pub struct Filter {
-    pub name: String,
-    pub schema: String,
-    pub kind: Option<Kind>,
-}
-
-impl Filter {
-    fn search(&self, catalog: &Catalog) -> Vec<Hit> {
-        let name = self.name.trim().to_lowercase();
-        let schema = self.schema.trim().to_lowercase();
-        // Keep catalog order within each rank, without sorting or copying metadata.
-        let [mut hits, mut columns, mut partial, mut fields]: [Vec<Hit>; 4] = Default::default();
-        for (index, obj) in catalog.objects.iter().enumerate() {
-            if self.kind.is_some_and(|kind| kind != obj.kind)
-                || (!schema.is_empty() && obj.schema.to_lowercase() != schema)
-            {
-                continue;
-            }
-            let object = Hit {
-                object: index,
-                column: None,
-            };
-            if name.is_empty() {
-                hits.push(object);
-                continue;
-            }
-            let label = obj.label().to_lowercase();
-            if obj.name.to_lowercase() == name || label == name {
-                hits.push(object);
-            } else if label.contains(&name) {
-                partial.push(object);
-            }
-            for (j, (field, _)) in obj.columns.iter().enumerate() {
-                let field = field.to_lowercase();
-                if field.contains(&name) {
-                    let rank = if field == name {
-                        &mut columns
-                    } else {
-                        &mut fields
-                    };
-                    rank.push(Hit {
-                        column: Some(j),
-                        ..object
-                    });
-                }
-            }
-        }
-        hits.extend(columns);
-        hits.extend(partial);
-        hits.extend(fields);
-        hits
-    }
-}
+pub use radverk::db::schema::{Filter, Hit};
 
 pub struct Panel {
     pub catalog: Catalog,

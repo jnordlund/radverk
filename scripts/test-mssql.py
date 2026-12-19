@@ -381,6 +381,7 @@ def main():
         del sys.argv[2:]
     interactive = sys.argv[1:] == ["--interactive"]
     profiles = sys.argv[1:] == ["--profiles"]
+    agents = LINUX and sys.argv[1:] == ["--agent-cli"]
     installed = sys.argv[1:] == ["--installed"]
     databases = manual or sys.argv[1:] in (
         ["--databases"], ["--database-changes"], ["--backup"], ["--scripts"], ["--project"], ["--dacpac"], ["--profiler"]
@@ -391,9 +392,9 @@ def main():
     packages = LINUX and sys.argv[1:] == ["--packages"]
     if LINUX and (installed or databases or trusted or keychain):
         sys.exit("This mode requires macOS. Linux supports --profiles, --packages, --catalog and --interactive.")
-    if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or packages):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --packages]")
-    if profiles:
+    if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages):
+        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli (Linux) | --packages]")
+    if profiles or agents:
         run("cargo", "build", "--locked", "--release")
     elif packages:
         exe = test_binary("test", "linux_packages")
@@ -424,6 +425,10 @@ def main():
             if packages:
                 from linux_sql import check_packages
                 check_packages(path, exe, port, password, sqlcmd)
+                return
+            if agents:
+                from agent_sql import check_agents
+                check_agents(path, ROOT / "target/release/radverk", port, ca, sqlcmd)
                 return
             if profiles:
                 binary_path = ROOT / "target/release/radverk"

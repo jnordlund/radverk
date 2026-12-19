@@ -16,6 +16,14 @@ radverk [--profile] NAME [-d DATABASE] [--file FILE] [--local-history]
 radverk [--file] FILE.sql       Open without execution in the demo
 radverk [--file] FILE.sqlproj   Browse a SQL project without building
 radverk profile list
+radverk profile list --json     List agent-enabled targets only
+radverk profile access NAME [off|metadata|read --dedicated-reader]
+radverk schema search TERM --profile NAME [--json]
+radverk describe|relations OBJECT --profile NAME [--json]
+radverk context TERM --profile NAME [--budget BYTES] [--json]
+radverk context --between FROM TO --profile NAME [--budget BYTES] [--json]
+radverk query|explain --profile NAME (--stdin|--file FILE|SQL) [--json]
+    [--limit ROWS] [--max-bytes BYTES] [--timeout SECONDS] [--summary]
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE USER [GROUP] [--trust-server-certificate]
 radverk profile add|edit NAME ENV FQDN[,PORT] DATABASE [GROUP] --kerberos
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --entra-mfa|--azure-cli TENANT_ID
@@ -46,6 +54,11 @@ fn print_info(text: &str) -> Result<()> {
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         Err(_) => Err("Cannot write to standard output."),
     }
+}
+
+pub(crate) fn is_document(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.ends_with(".sql") || path.ends_with(".sqlproj")
 }
 
 pub fn parse(args: &[String]) -> Result<Option<Launch>> {
@@ -90,12 +103,7 @@ Use --session-only on launch or profile test for a temporary override."
             "--file" if file.is_none() => file = Some(PathBuf::from(it.next().ok_or(HELP)?)),
             "-d" if database.is_none() => database = Some(it.next().ok_or(HELP)?),
             s if s.starts_with('-') => return Err(HELP),
-            s if file.is_none()
-                && (s.to_ascii_lowercase().ends_with(".sql")
-                    || s.to_ascii_lowercase().ends_with(".sqlproj")) =>
-            {
-                file = Some(PathBuf::from(s))
-            }
+            s if file.is_none() && is_document(s) => file = Some(PathBuf::from(s)),
             _ if name.is_none() => name = Some(arg),
             _ => return Err(HELP),
         }
