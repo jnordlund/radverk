@@ -402,7 +402,8 @@ def main():
     agents = tui or mcp or (LINUX and sys.argv[1:] == ["--agent-cli"])
     installed = sys.argv[1:] == ["--installed"]
     databases = manual or sys.argv[1:] in (
-        ["--databases"], ["--database-changes"], ["--backup"], ["--scripts"], ["--project"], ["--dacpac"], ["--profiler"]
+        ["--databases"], ["--database-changes"], ["--backup"], ["--large-backup"],
+        ["--scripts"], ["--project"], ["--dacpac"], ["--profiler"]
     )
     trusted = sys.argv[1:] == ["--trusted-tls"]
     keychain = sys.argv[1:] == ["--keychain"]
@@ -412,7 +413,7 @@ def main():
     if LINUX and (installed or databases or trusted or keychain):
         sys.exit("This mode requires macOS. Linux supports --profiles, --packages, --large-bacpac, --catalog and --interactive.")
     if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages or large_bacpac):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
+        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
     if profiles or agents or large_bacpac:
         run("cargo", "build", "--locked", "--release")
     elif packages:
@@ -473,9 +474,11 @@ def main():
                 return
             if databases:
                 from database_sql import check_backup, check_database_changes, check_databases, check_dacpac, check_profiler
+                from large_backup import check_large_backup
                 from object_scripts import check_scripts
                 from project_sql import check_project
-                check = {"--profiler": check_profiler, "--dacpac": check_dacpac, "--database-changes": check_database_changes, "--backup": check_backup,
+                check = {"--profiler": check_profiler, "--dacpac": check_dacpac, "--database-changes": check_database_changes,
+                         "--backup": check_backup, "--large-backup": check_large_backup,
                          "--databases": check_databases, "--scripts": check_scripts, "--project": check_project}[sys.argv[1]]
                 check(path, port, password, sqlcmd)
                 if sys.argv[1:] == ["--scripts"]:

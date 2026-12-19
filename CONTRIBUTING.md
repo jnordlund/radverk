@@ -61,6 +61,16 @@ Wait for both commands to finish before starting another SQL suite. Each suite v
 
 If macOS asks for Keychain access again after a rebuild, use [the local signing script](scripts/build-local.sh) with an Apple Development identity. Run `./scripts/build-local.sh` and use `./target/local/radverk` consistently for profile commands and interactive sessions.
 
+### Cancel a large native backup and restore on macOS
+
+Use the [SQL Server prerequisites](#packaging-and-integration-tests), Rex and several GiB of free Docker disk space. After accepting the SQL Server Developer license, run
+
+```sh
+ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --large-backup
+```
+
+The [test](scripts/large_backup.py) creates a roughly 1 GiB database. A separate SQL session waits for progress on each transfer before Rex sends `F6`. Missing that window fails the test. The test reports any partial destinations, checks the source rows and backup file, then verifies a fresh backup and restore using new destinations. Use `--backup` separately for review, early cancellation and conflict checks.
+
 ### Measure a large BACPAC transfer on Linux
 
 Use the [SQL Server prerequisites](#packaging-and-integration-tests), .NET 10 SDK and Python packages `pexpect` and `pyte`. Allow several GiB of free space for the two databases, the package and temporary files. After accepting the SQL Server Developer license, run

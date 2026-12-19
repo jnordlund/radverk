@@ -116,6 +116,8 @@ dotnet restore tools/sql --locked-mode
 dotnet publish tools/sql -c Release --no-restore -o "$HOME/.local/share/radverk/sql"
 ```
 
+**[Native backup and restore](docs/manual/database-tools.md#back-up-or-restore-a-database)** use a server-side `.bak` file. Open **DBs** and press `b` to back up or `o` to restore. After requesting cancellation with `F6`, check the server for an incomplete file or a database left in `RESTORING` before retrying.
+
 **[BACPAC and DACPAC operations](tools/bacpac)** use Microsoft DacFx. Open **DBs** to import or export a BACPAC, extract a schema, compare a trusted DACPAC with a database or review a DACPAC deployment. A cancelled import may leave a partially created database. Check it before retrying.
 
 ```sh
