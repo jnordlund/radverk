@@ -3361,9 +3361,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.hits.clear();
     app.too_small = w < 80 || h < 24;
     if app.too_small {
-        if let Some(dialog) = &mut app.dialog {
-            dialog.invalidate_approval();
-        }
+        app.invalidate_controls();
         f.render_widget(
             Paragraph::new("radverk\nResize to 80 × 24 or larger").style(ink(GOLD)),
             area,

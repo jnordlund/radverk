@@ -37,6 +37,25 @@ fn database() -> App {
 }
 
 #[test]
+fn sqlcmd_handoffs_drop_the_previous_dialog_and_workspace_controls() {
+    let mut app = fixture();
+    app.active().sqlcmd = true;
+    paint(&mut app, 80);
+    assert!(!app.hits.is_empty());
+    app.act(Run);
+    assert!(matches!(app.dialog, Some(Dialog::Sqlcmd(_))));
+    assert!(app.hits.is_empty());
+    paint(&mut app, 80);
+    assert!(!app.hits.is_empty());
+    settle(&mut app);
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    assert!(app.hits.is_empty());
+    assert!(paint(&mut app, 80));
+    app.act(Dismiss);
+    assert!(app.dialog.is_none() && app.hits.is_empty());
+}
+
+#[test]
 fn resize_revokes_a_visible_sql_review_immediately() {
     let mut app = fixture();
     app.act(Run);
@@ -102,6 +121,7 @@ fn create_import_and_export_need_a_painted_review_not_the_edit_button() {
         }
         assert!(paint(&mut app, 80));
         app.act(Confirm);
+        assert!(app.hits.is_empty());
         // Any actual submission would stop at the profile check, before I/O.
         app.sources[0].profile.host = "changed.invalid".into();
         app.act(Confirm);

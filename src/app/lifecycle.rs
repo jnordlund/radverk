@@ -19,6 +19,10 @@ impl App {
     }
 
     pub fn tick(&mut self) {
+        self.update_dialog(Self::poll_jobs);
+    }
+
+    fn poll_jobs(&mut self) {
         self.project.tick();
         self.inspector.tick();
         self.poll_dialog_jobs();

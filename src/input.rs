@@ -8,19 +8,14 @@ impl App {
     pub fn input(&mut self, event: Event) {
         if matches!(self.dialog, Some(Dialog::Agents)) && !matches!(event, Event::Resize(..)) {
             if !self.too_small {
-                self.agent_input(event);
+                self.update_dialog(|app| app.agent_input(event));
             }
             return;
         }
         match event {
             Event::Resize(..) => {
-                if let Some(dialog) = &mut self.dialog {
-                    dialog.invalidate_approval();
-                }
                 self.column_offset = 0;
-                self.hits.clear();
-                self.drag = None;
-                self.last_click = None
+                self.invalidate_controls();
             }
             Event::Key(k) if k.kind == KeyEventKind::Release => {}
             // The resize prompt obscures every control, including confirmations.
