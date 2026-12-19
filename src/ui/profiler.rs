@@ -3,6 +3,57 @@ use crate::{
     profiler::{Command as C, Form, Panel},
     query::REVIEW_WIDTH as WIDTH,
 };
+use radverk::db::profiler::Template;
+
+#[derive(PartialEq, Eq)]
+pub(crate) enum Screen {
+    Form(std::mem::Discriminant<Form>, bool),
+    Review(Template, u64, i32),
+    Capture {
+        selected: usize,
+        running: bool,
+        exportable: bool,
+    },
+}
+
+impl Modal for kind::Profiler {
+    type State = Box<crate::profiler::Panel>;
+    type Screen = Screen;
+    const SCREEN: ScreenKey<Self> = |p, _| {
+        if let Some(form) = &p.form {
+            Screen::Form(std::mem::discriminant(form), p.io())
+        } else if p.review.is_some() {
+            let s = p.settings;
+            Screen::Review(s.template, s.seconds, s.limit)
+        } else {
+            let capture = p.captures.get(p.selected);
+            Screen::Capture {
+                selected: p.selected,
+                running: capture.is_some_and(|c| c.running()),
+                exportable: capture.is_some_and(|c| c.view.is_some()),
+            }
+        }
+    };
+    const APPROVAL: ApprovalHook<Self> = |p| {
+        if p.form.is_some() {
+            Approval::None
+        } else {
+            p.review.as_mut().map_or(Approval::None, Approval::Review)
+        }
+    };
+    const JOBS: Jobs<Self::State> = Jobs::Local(
+        |p| {
+            p.running()
+                || (p.form.is_none() && p.review.as_ref().is_some_and(|r| r.pending.is_some()))
+        },
+        |p| p.tick(),
+    );
+    const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(ProfilerCommand(C::Scroll(2 * d)));
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::profiler_action);
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.profiler(r, p);
+}
 
 impl Canvas<'_, '_> {
     pub(super) fn profiler(&mut self, r: Rect, p: &mut Panel) {

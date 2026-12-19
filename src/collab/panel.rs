@@ -12,12 +12,20 @@ use ratatui::{
     widgets::{Block, Clear},
 };
 
-#[derive(Default, PartialEq, Clone, Copy)]
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Page {
     #[default]
     Sessions,
     Activity,
     Proposals,
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct PanelScreen {
+    page: Page,
+    detail: Option<usize>,
+    editing: bool,
+    sharing: Option<usize>,
 }
 
 #[derive(Default)]
@@ -231,6 +239,15 @@ fn line(f: &mut Frame, y: u16, text: &str, color: Color) {
 }
 
 impl Hub {
+    pub(crate) fn screen(&self) -> PanelScreen {
+        PanelScreen {
+            page: self.panel.page,
+            detail: self.panel.detail,
+            editing: self.panel.editor.is_some(),
+            sharing: self.panel.sharing.as_ref().map(|(id, _)| *id),
+        }
+    }
+
     pub fn draw(&mut self, f: &mut Frame, area: Rect) {
         let panel = &mut self.panel;
         if let Some((_, preview)) = &mut panel.sharing {

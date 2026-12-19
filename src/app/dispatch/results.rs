@@ -23,10 +23,10 @@ impl App {
             && let Some(view) = radverk::export::View::selection(&self.tab().grid)
         {
             self.dialog_scroll = 0;
-            self.dialog = Some(Dialog::Summary(
+            self.dialog = Some(Dialog::Summary((
                 Some(start(move || view.sum())),
                 "Summing selection…".into(),
-            ));
+            )));
         } else {
             self.notice = "Select cells in Results first.".into();
         }

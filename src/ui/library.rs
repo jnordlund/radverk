@@ -4,6 +4,35 @@ use crate::library::{
     Section::{self, *},
 };
 
+impl Modal for kind::Library {
+    type State = Box<crate::library::Panel>;
+    type Screen = (Section, bool, bool);
+    const SCREEN: ScreenKey<Self> = |p, _| (p.section, p.name.is_some(), p.slot.is_some());
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.busy(), App::poll_library);
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(LibraryCommand(C::Move(d)));
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::library_action);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.library(app, p, r);
+}
+
+impl Modal for kind::QuickMenu {
+    type State = crate::library::quick::Menu;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |_, _| {};
+    const WHEEL: Wheel<Self> = |p, d, _, _| {
+        p.step(d);
+        None
+    };
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::quick_menu_action);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.quick_menu(app, p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn library(&mut self, app: &App, panel: &Panel, r: Rect) {
         let w = if r.width <= 84 {

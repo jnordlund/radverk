@@ -1,6 +1,23 @@
 use super::*;
 use crate::designer::{Command as C, Panel, Stage};
 
+impl Modal for kind::Designer {
+    type State = Box<crate::designer::Panel>;
+    type Screen = crate::designer::Stage;
+    const SCREEN: ScreenKey<Self> = |p, _| p.stage;
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(DesignCommand(crate::designer::Command::Move(d)));
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let DesignCommand(cmd) = action {
+            app.design_action(cmd);
+        }
+    });
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.designer(p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn designer(&mut self, p: &mut Panel, r: Rect) {
         let w = (r.width - 4).min(106);

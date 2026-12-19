@@ -55,7 +55,7 @@ fn help_only_forwards_its_workspace_buttons_and_resets_the_scroll_position() {
     assert!(matches!(app.dialog, Some(Dialog::Help(_))));
     assert_eq!(app.dialog_scroll, 5);
     app.act(Open);
-    assert!(matches!(app.dialog, Some(Dialog::Path(false, _))));
+    assert!(matches!(app.dialog, Some(Dialog::Path((false, _)))));
     assert_eq!(app.dialog_scroll, 0);
     app.act(Confirm);
     assert_eq!(app.notice, "A file path is required");
@@ -80,5 +80,5 @@ fn a_stale_confirm_does_not_close_the_agent_panel() {
     let mut app = App::new();
     app.act(Agents);
     app.act(Confirm);
-    assert!(matches!(app.dialog, Some(Dialog::Agents)));
+    assert!(matches!(app.dialog, Some(Dialog::Agents(()))));
 }

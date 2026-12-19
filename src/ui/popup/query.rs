@@ -2,6 +2,175 @@ use super::*;
 use crate::{library, sql_tools};
 use radverk::storage::Profile;
 
+#[cfg(target_os = "linux")]
+impl Modal for kind::Password {
+    type State = crate::password::Prompt;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(radverk::storage::Secret::new(text));
+    const SUBMIT: fn(&mut App, Self::State) = App::accept_password;
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::password(p, &app.sources[p.target].profile);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Transactions {
+    type State = ();
+    type Screen = crate::query::TransactionState;
+    const SCREEN: ScreenKey<Self> = |_, app| app.tab().transaction_state();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |_, k, scroll| {
+        use crossterm::event::{KeyCode::Char, KeyEventKind};
+        if k.kind == KeyEventKind::Press && k.modifiers.is_empty() {
+            match k.code {
+                Char('b') => return Some(ReviewTransaction(Transaction::Begin)),
+                Char('c') => return Some(ReviewTransaction(Transaction::Commit)),
+                Char('r') => return Some(ReviewTransaction(Transaction::Rollback)),
+                _ => {}
+            }
+        }
+        input::message_key(k, scroll)
+    };
+    const PASTE: Paste<Self> = |_, _| {};
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let ReviewTransaction(cmd) = action {
+            app.review_transaction(cmd);
+        } else {
+            app.prompt_action(action);
+        }
+    });
+    const DRAW: Draw<Self> = |_, ui, app, r| {
+        let message = Message::transactions(app);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Sql {
+    type State = crate::sql_tools::Pending;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::AfterTabs(|_| true, App::poll_sql_tool);
+    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::sql(p);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Sqlcmd {
+    type State = Option<crate::workspace::Job<Result<crate::query::Review, String>>>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::AfterTabs(|_| true, App::poll_sqlcmd);
+    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const DRAW: Draw<Self> = |_, ui, app, r| {
+        let message = Message::sqlcmd();
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::SqlcmdError {
+    type State = String;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::sqlcmd_error(p);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Syntax {
+    type State = String;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::syntax(p);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Scripts {
+    type State = Box<crate::scripting::Menu>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::AfterTabs(|p| p.job.is_some(), App::poll_script);
+    const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let Generate(cmd) = action {
+            app.generate_script(cmd);
+        } else {
+            app.prompt_action(action);
+        }
+    });
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::scripts(p, &app.sources[p.target].profile);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Quick {
+    type State = Box<crate::library::quick::Pending>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Workspace(|_| true, App::poll_quick);
+    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::quick(p);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Prod {
+    type State = String;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |_, k, scroll| input::confirmation_key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const SUBMIT: fn(&mut App, Self::State) = App::execute_demo;
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::demo_run(p);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::FindDatabase {
+    type State = String;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, scroll| input::text_key(k, scroll, || Some(p));
+    const PASTE: Paste<Self> = |p, text| input::paste_text(p, &text);
+    const SUBMIT: fn(&mut App, Self::State) = |app, name| app.find_database(&name);
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::find_database(p);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
 impl Message {
     #[cfg(target_os = "linux")]
     pub(super) fn password(p: &crate::password::Prompt, profile: &Profile) -> Self {

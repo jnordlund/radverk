@@ -4,6 +4,41 @@ use crate::profiles::{
     TRUST, USER,
 };
 
+impl Modal for kind::ChangePassword {
+    type State = Box<crate::change_password::Change>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.busy(), App::poll_password_change);
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(radverk::storage::Secret::new(text));
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::change_action);
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.change_password(p, r);
+}
+
+impl Modal for kind::Profiles {
+    type State = Box<crate::profiles::Panel>;
+    type Screen = (Option<&'static [usize]>, bool, bool);
+    const SCREEN: ScreenKey<Self> = |p, _| {
+        (
+            p.form.as_ref().map(|f| f.order()),
+            p.review.is_some(),
+            p.sign_in.is_some(),
+        )
+    };
+    const APPROVAL: ApprovalHook<Self> = |p| {
+        p.review
+            .as_mut()
+            .map_or(Approval::None, |r| Approval::Review(&mut r.body))
+    };
+    const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.busy(), App::poll_profiles);
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(radverk::storage::Secret::new(text));
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(ProfileCommand(C::Step(d)));
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::profile_action);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.profiles(p, r, !app.sources.is_empty());
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn profiles(&mut self, p: &mut Panel, r: Rect, live: bool) {
         if let Some(review) = &mut p.review {

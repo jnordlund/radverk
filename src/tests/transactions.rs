@@ -26,7 +26,7 @@ fn transaction_shortcuts_and_review_require_separate_unmodified_presses() {
     app.act(Editor);
     key(&mut app, F(12));
     ignored(&mut app, 'b');
-    assert!(matches!(app.dialog, Some(Dialog::Transactions)));
+    assert!(matches!(app.dialog, Some(Dialog::Transactions(()))));
     key(&mut app, Char('b'));
     assert!(paint(&mut app, 80, 24).contains("y  Begin"));
     ignored(&mut app, 'y');

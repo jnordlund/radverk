@@ -43,7 +43,7 @@ impl App {
         match action {
             Focus(i) => self.focus(i),
             Layout | Maximize | ResetLayout => self.layout_action(action),
-            Agents => self.dialog = Some(Dialog::Agents),
+            Agents => self.dialog = Some(Dialog::Agents(())),
             Palette => self.dialog = Some(Dialog::Palette(crate::palette::Panel::new(self))),
             Help => self.dialog = Some(Dialog::Help(crate::help::Panel::new(self))),
 
@@ -90,7 +90,7 @@ impl App {
                 self.focus(2);
             }
             New => self.new_tab(),
-            Open => self.dialog = Some(Dialog::Path(false, String::new())),
+            Open => self.dialog = Some(Dialog::Path((false, String::new()))),
             Save | SaveAs => self.save_document(action == SaveAs),
             Close | Quit => self.request_close(action == Quit),
             Project => self.open_project(),
@@ -124,7 +124,7 @@ impl App {
             Estimate if self.live() => self.run_editor(Mode::Estimate),
             ProfileQuery if self.live() => self.run_editor(Mode::Profile),
             ToggleSqlcmd if self.live() => self.toggle_sqlcmd(),
-            Transactions if self.live() => self.dialog = Some(Dialog::Transactions),
+            Transactions if self.live() => self.dialog = Some(Dialog::Transactions(())),
             RunLarge | Estimate | ProfileQuery | ToggleSqlcmd | Transactions => {}
             ReviewTransaction(tx) => self.review_transaction(tx),
             PlanTree if self.tab().has_plan() => self.open_plan(),

@@ -1,6 +1,24 @@
 use super::*;
 use crate::editor::commands::{Command::*, MENU, Panel};
 
+impl Modal for kind::Tools {
+    type State = crate::editor::commands::Panel;
+    type Screen = crate::editor::commands::Command;
+    const SCREEN: ScreenKey<Self> = |p, _| p.mode;
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let EditorCommand(cmd) = action {
+            app.editor_command(cmd);
+        } else {
+            app.prompt_action(action);
+        }
+    });
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.editor_tools(app, p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn editor_tools(&mut self, app: &App, panel: &Panel, r: Rect) {
         let results = if app.maximized {

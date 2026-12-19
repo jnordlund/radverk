@@ -4,6 +4,23 @@ use crate::schema_compare::{
     Stage::{Changes, Databases, Detail, Profiles, Save, Script, Setup},
 };
 
+impl Modal for kind::Schema {
+    type State = Box<crate::schema_compare::Panel>;
+    type Screen = crate::schema_compare::Stage;
+    const SCREEN: ScreenKey<Self> = |p, _| p.stage;
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> =
+        |_, d, _, _| Some(SchemaCommand(crate::schema_compare::Command::Move(d)));
+    const ACTION: Actions<Self::State> = Actions::Local(|p, action| match action {
+        SchemaCommand(cmd) if p.command(cmd) => ModalOutcome::Close,
+        _ => ModalOutcome::Keep,
+    });
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.schema_compare(p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn schema_compare(&mut self, p: &mut Panel, r: Rect) {
         let w = (r.width - 4).min(124);

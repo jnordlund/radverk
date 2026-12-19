@@ -1,6 +1,112 @@
 use super::*;
 use crate::{cell, rows::CsvForm};
 
+impl Modal for kind::Summary {
+    type State = (Option<crate::workspace::Job<String>>, String);
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Local(
+        |p| p.0.is_some(),
+        |(job, text)| {
+            if let Some(result) = crate::workspace::poll(job) {
+                *text = result.unwrap_or_else(String::from);
+            }
+        },
+    );
+    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::summary(&p.1);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Cell {
+    type State = Box<crate::cell::Draft>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const ACTION: Actions<Self::State> = Actions::Local(|p, action| match action {
+        RowCommand(cmd) => {
+            p.command(cmd);
+            ModalOutcome::Keep
+        }
+        _ => ModalOutcome::prompt(action),
+    });
+    const SUBMIT: fn(&mut App, Self::State) = App::review_cell;
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::cell(p);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Csv {
+    type State = Box<crate::rows::CsvForm>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.job.is_some(), App::poll_row_review);
+    const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const SUBMIT: fn(&mut App, Self::State) = App::prepare_csv;
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::csv(p);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::PreparingDelete {
+    type State = Option<crate::workspace::Job<crate::rows::Review>>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Workspace(|_| true, App::poll_row_review);
+    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const DRAW: Draw<Self> = |_, ui, app, r| {
+        let message = Message::preparing_delete();
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Write {
+    type State = Box<crate::cell::Review>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |_, k, scroll| input::confirmation_key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const SUBMIT: fn(&mut App, Self::State) = |app, review| app.write_cell(*review);
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::write(p);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::Filter {
+    type State = String;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, scroll| input::text_key(k, scroll, || Some(p));
+    const PASTE: Paste<Self> = |p, text| input::paste_text(p, &text);
+    const SUBMIT: fn(&mut App, Self::State) = |app, text| {
+        let grid = &mut app.active().grid;
+        grid.filter = text;
+        grid.refresh();
+    };
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::filter(p);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
 impl Message {
     pub(super) fn summary(text: &str) -> Self {
         Self::new(" Selection summary ", text.into(), " Enter Close ", MINT)
