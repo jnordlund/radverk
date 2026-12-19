@@ -26,7 +26,7 @@ For a personal installation across projects, set `skills_dir` to the user-level 
 
 1. Check that `radverk/SKILL.md` exists in the skills directory. Reload skills or start a new session in the project.
 2. If your harness lists available skills, look for `radverk` and select it. Otherwise, ask the agent to load the Radverk skill and summarize its instructions before making any database calls.
-3. [Enable a test profile](agents.md#set-up-a-target) yourself. Check that `radverk --version` reports 0.4.0 or later where the agent runs. Try the following prompt using the profile, database and environment you approved.
+3. [Enable a test profile](agents.md#set-up-a-target) yourself. Try the following prompt using the profile, database and environment you approved.
 
 > Use the Radverk skill to find the join path between dbo.Customers and dbo.InvoiceQueue in the Billing database on the billing DEV profile. Use metadata only. Stop if the target is missing or the path is ambiguous.
 

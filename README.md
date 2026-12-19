@@ -34,8 +34,6 @@ curl -fsSL https://jnordlund.github.io/radverk/install | sh
 
 The installer detects `x86_64` or `aarch64` and installs the matching stable release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU, OpenSSL and either unzip or Python 3.
 
-**ARM64 Linux** — [Radverk 0.5.0](https://github.com/jnordlund/radverk/releases/tag/v0.5.0) is the first stable release with a native ARM64 installer. For offline installation, download `radverk-linux-aarch64.sh`. Older releases and previews that only provide `radverk-linux.sh` require x86-64.
-
 If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 
 ### Start the demo
@@ -64,7 +62,7 @@ Check `radverk --version` against the [changelog](CHANGELOG.md) and [published r
 
 ## Agentic use
 
-With Radverk 0.4.0 or later, an AI agent can trace foreign keys, investigate a failed delivery or propose SQL for your review. Use the [JSON CLI](https://jnordlund.github.io/radverk/docs/agent-cli/) or [connect your agent](https://jnordlund.github.io/radverk/docs/agent-mcp/) to the local MCP server over stdio. You can also [install the Radverk skill](https://jnordlund.github.io/radverk/docs/agent-skill/).
+An AI agent can trace foreign keys, investigate a failed delivery or propose SQL for your review. Use the [JSON CLI](https://jnordlund.github.io/radverk/docs/agent-cli/) or [connect your agent](https://jnordlund.github.io/radverk/docs/agent-mcp/) to the local MCP server over stdio. You can also [install the Radverk skill](https://jnordlund.github.io/radverk/docs/agent-skill/).
 
 **Start with metadata.** Profiles are private by default. [Set up a test profile](https://jnordlund.github.io/radverk/docs/agents/#set-up-a-target) with a saved SQL login. Replace `billing` with its name and grant access yourself.
 
@@ -95,24 +93,24 @@ Custom reads require a separate grant and a dedicated, restricted SQL login. In 
 <details>
 <summary>Install offline or add optional tools</summary>
 
-**Linux** — From [Releases](https://github.com/jnordlund/radverk/releases), download `radverk-linux.sh` for x86-64 or `radverk-linux-aarch64.sh` for ARM64. [Verify its Sigstore attestation](https://jnordlund.github.io/radverk/docs/getting-started/#verify-the-installer-before-running-it). Run `sh radverk-linux.sh` or `sh radverk-linux-aarch64.sh` to install the CLI offline. Append `--with-tools` to download the native .NET runtime and tools, and `--replace` to update an existing copy.
+**Linux** — From the [latest release](https://github.com/jnordlund/radverk/releases/latest), download `radverk-linux.sh` for x86-64 or `radverk-linux-aarch64.sh` for ARM64. [Verify its Sigstore attestation](https://jnordlund.github.io/radverk/docs/getting-started/#verify-the-installer-before-running-it). Run `sh radverk-linux.sh` or `sh radverk-linux-aarch64.sh` to install the CLI offline. Append `--with-tools` to download the native .NET runtime and tools, and `--replace` to update an existing copy.
 
-**macOS** — Download `radverk-0.5.0-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.5.0](https://github.com/jnordlund/radverk/releases/tag/v0.5.0) into an empty directory. In that directory, run
+**macOS** — From the [latest release](https://github.com/jnordlund/radverk/releases/latest), download the archive ending in `-aarch64-apple-darwin.tar.gz` and its `.sha256` file into an empty directory. In that directory, run
 
 ```sh
-shasum -a 256 -c radverk-0.5.0-aarch64-apple-darwin.tar.gz.sha256 &&
-  tar -xzf radverk-0.5.0-aarch64-apple-darwin.tar.gz &&
+shasum -a 256 -c radverk-*-aarch64-apple-darwin.tar.gz.sha256 &&
+  tar -xzf radverk-*-aarch64-apple-darwin.tar.gz &&
   ./radverk --version
 ```
 
-Expect `radverk 0.5.0`. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
+Check that the printed version matches the release. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
 
-**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. Use `v0.5.0` for Radverk 0.5.0 on either platform.
+**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and check out the source for your installed release. If you unpacked the macOS archive, use `./radverk` in the first command.
 
 ```sh
-tag=v0.5.0
-git clone --branch "$tag" --depth 1 https://github.com/jnordlund/radverk.git radverk-source
-cd radverk-source
+version=$(radverk --version) &&
+  git clone --branch "v${version#radverk }" --depth 1 https://github.com/jnordlund/radverk.git radverk-source &&
+  cd radverk-source
 ```
 
 **[SQL tools](tools/sql)** use Microsoft ScriptDom locally. The helper checks syntax as you type. `F7` formats SQL. `F8` selects and executes the statement at the cursor.

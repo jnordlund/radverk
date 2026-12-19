@@ -22,8 +22,6 @@ curl -fsSL https://jnordlund.github.io/radverk/install | sh
 
 The installer detects `x86_64` or `aarch64` and installs the matching stable release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU, OpenSSL and either unzip or Python 3.
 
-**ARM64 Linux** — [Radverk 0.5.0](https://github.com/jnordlund/radverk/releases/tag/v0.5.0) is the first stable release with a native ARM64 installer. For offline installation, download `radverk-linux-aarch64.sh`. Older releases and previews that only provide `radverk-linux.sh` require x86-64.
-
 If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 
 ## Start the demo
@@ -58,9 +56,8 @@ The installer downloads a private .NET 10 runtime for your processor and [SqlPac
 
 | Distribution | ICU | OpenSSL |
 | --- | --- | --- |
-| Ubuntu 22.04 | `libicu70` | `libssl3` |
-| Debian 12 | `libicu72` | `libssl3` |
-| Fedora 45 and Rocky Linux 9 | `libicu` | `openssl-libs` |
+| Ubuntu and Debian | `libicu` followed by the ICU major version | `libssl3` or `libssl3t64` |
+| Fedora and Rocky Linux | `libicu` | `openssl-libs` |
 | Arch Linux and Arch Linux ARM | `icu` | `openssl` |
 
 To skip the extra downloads and leave existing tools in place, run
@@ -69,7 +66,7 @@ To skip the extra downloads and leave existing tools in place, run
 curl -fsSL https://jnordlund.github.io/radverk/install | sh -s -- --minimal
 ```
 
-For [offline installation](https://github.com/jnordlund/radverk#manual-installation-and-development), download the standalone script.
+For [offline installation](https://github.com/jnordlund/radverk#manual-installation-and-development), download `radverk-linux.sh` for x86-64 or `radverk-linux-aarch64.sh` for ARM64.
 
 ## Verify the installer before running it
 
@@ -131,7 +128,7 @@ Both uninstall methods keep your profiles and saved passwords. To delete a profi
 
 ## Compatibility and requirements
 
-Linux builds target **x86-64** and **ARM64** on Ubuntu 22.04+, Debian 12+, Fedora 45+, Rocky Linux 9+ and Arch Linux (including Arch Linux ARM). Both builds require glibc 2.34 or newer, the GCC runtime and system CA certificates. The CLI links OpenSSL statically. The installer uses curl, gzip and GNU coreutils. Alpine and other musl systems are unsupported.
+Linux builds target **x86-64** and **ARM64** on Ubuntu, Debian, Fedora, Rocky Linux and Arch Linux (including Arch Linux ARM). Both builds require glibc 2.34 or newer, the GCC runtime and system CA certificates. The CLI links OpenSSL statically. The installer uses curl, gzip and GNU coreutils. Alpine and other musl systems are unsupported.
 
 For [clipboard access](troubleshooting.md#copy-and-paste-on-linux), install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Saving passwords requires an unlocked [Secret Service keyring](connections.md#save-a-linux-password-or-connect-over-ssh). [Local SQL Server containers](connections.md#run-sql-server-locally-with-docker) require Docker with Linux amd64 emulation on ARM64. Connecting to a remote SQL Server needs no emulation.
 

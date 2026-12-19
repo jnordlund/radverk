@@ -51,4 +51,4 @@ Choose a task to watch it step by step. Click any key below a recording to jump 
 
 ## Which version am I using?
 
-Run `radverk --version` and compare it with the [published releases](https://github.com/jnordlund/radverk/releases). [AI agent support](agents.md) and [interactive SQL password changes](connections.md#change-an-expired-sql-password) require Radverk 0.4.0 or later. [Update Radverk](getting-started.md#update-or-uninstall) to keep the application and its SQL tools in sync.
+Run `radverk --version` and compare it with the [published releases](https://github.com/jnordlund/radverk/releases). [Update Radverk](getting-started.md#update-or-uninstall) to keep the application and its SQL tools in sync.

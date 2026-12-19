@@ -17,7 +17,7 @@ If asked to suggest a change, call `propose_change` with the authorized profile,
 
 ## Using the CLI
 
-Check `radverk --version` for 0.4.0 or later and look for `context` in `radverk --help`. The interactive demo returns synthetic results even when SQL changes. Use a configured SQL Server for real investigations.
+The interactive demo returns synthetic results even when SQL changes. Use a configured SQL Server for real investigations.
 
 Run `radverk profile list --json` to see enabled targets. Match the user's intended profile, database and environment. If the target is missing or unclear, stop and identify what is missing. Avoid the unfiltered interactive listing. Leave granting access and unlocking credentials to the operator.
 

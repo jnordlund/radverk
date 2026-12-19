@@ -8,11 +8,10 @@ Follow the [quick start](agents.md) to enable metadata access on a test profile.
 
 ```sh
 command -v radverk
-radverk --version
 radverk profile list --json
 ```
 
-Check that the first command prints an absolute path, the version is 0.4.0 or later and the list contains the expected profile, database and environment. Use the same binary in your client. If the list is empty, check [profile permissions](agent-permissions.md) first.
+Check that the first command prints an absolute path and that the list contains the expected profile, database and environment. Use the same binary in your client. If the list is empty, check [profile permissions](agent-permissions.md) first.
 
 Keep passwords, connection strings and pairing codes out of client settings. The operator grants and revokes access outside MCP. To open a profile named `mcp` interactively, run `radverk --profile mcp`.
 

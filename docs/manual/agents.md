@@ -2,14 +2,13 @@
 
 Ask an AI agent how two tables relate, trace a failed invoice or review a proposed index in Radverk. Start with **metadata**. The agent can follow foreign keys without reading customer rows.
 
-You need [Radverk 0.4.0 or later](getting-started.md) and a real SQL Server test database. The interactive demo returns fixed sample rows. Agent commands connect to the database in the selected profile.
+[Install Radverk](getting-started.md) and use a real SQL Server test database. The interactive demo returns fixed sample rows. Agent commands connect to the database in the selected profile.
 
 ## Set up a target
 
 Run these steps yourself. The example uses a profile called `billing` for the `Billing` database in `DEV`. Substitute your own test server, database and dedicated SQL login. If you already have a [profile with a saved SQL password](agent-permissions.md), skip profile creation.
 
-1. Run `radverk --version` and check that `radverk --help` lists `context` and `mcp`.
-2. Create the profile using the command for your OS. Enter the password at Radverk's hidden prompt. Keep it out of prompts to your agent.
+1. Create the profile using the command for your OS. Enter the password at Radverk's hidden prompt. Keep it out of prompts to your agent.
 
     **macOS** uses Keychain.
 
@@ -23,7 +22,7 @@ Run these steps yourself. The example uses a profile called `billing` for the `B
     radverk profile add billing DEV sql.example.test,1433 Billing billing_reader --secret-service
     ```
 
-3. Test the login, then grant metadata access to this profile. Profiles start private. Metadata may include SQL definitions visible to that login.
+2. Test the login, then grant metadata access to this profile. Profiles start private. Metadata may include SQL definitions visible to that login.
 
     ```sh
     radverk profile test billing &&
@@ -31,7 +30,7 @@ Run these steps yourself. The example uses a profile called `billing` for the `B
       radverk profile list --json
     ```
 
-4. Verify the profile, database, environment and access level in the list. A newly enabled profile appears as an entry like this in `data`.
+3. Verify the profile, database, environment and access level in the list. A newly enabled profile appears as an entry like this in `data`.
 
     ```json
     {"profile":"billing","database":"Billing","environment":"DEV","access":"metadata"}
