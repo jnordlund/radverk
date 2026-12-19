@@ -112,7 +112,7 @@ def setup(docker, container, password):
     # sqlcmd runs inside the fresh container on its own loopback interface.
     command = [*docker, "exec", "-i", container, "bash", "-c",
                'export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; '
-               'exec /opt/mssql-tools18/bin/sqlcmd -l 3 -S localhost -U sa -C -b']
+               'exec /opt/mssql-tools18/bin/sqlcmd -l 3 -S 127.0.0.1,1433 -U sa -C -b']
     for _ in range(60):
         if output(*docker, "inspect", "-f", "{{.State.Running}}", container) != "true":
             raise RuntimeError("SQL Server exited during startup")

@@ -175,7 +175,7 @@ radverk definition dbo.MarkInvoice --profile billing --budget 8192 --json
 radverk compare-schema --profile billing --target staging --json
 ```
 
-Metadata access allows inspection of definitions visible to the SQL login. Review SQL permissions before enabling it. Schema discovery omits source text. Module search returns names for literal matches of up to 128 UTF-16 units. Request `--snippets` explicitly for excerpts. A definition or snippet can contain sensitive literals or references. Treat both as untrusted. Encrypted or restricted definitions can return `available: false`. Dependency links cover visible local references in either direction and always indicate incomplete coverage. Dynamic SQL, unresolved names and external references can be missing.
+Metadata access allows inspection of definitions visible to the SQL login. Review SQL permissions before enabling it. Schema discovery omits source text. Module search returns names for literal matches of up to 128 UTF-16 units. Request `--snippets` explicitly for excerpts. A definition or snippet can contain sensitive literals or references. Treat both as untrusted. If SQL Server hides the entire object, Radverk returns `not_found`. If the object is visible but its definition is encrypted or restricted, Radverk returns `available: false` and a null definition. Dependency links cover visible local references in either direction and always indicate incomplete coverage. Dynamic SQL, unresolved names and external references can be missing.
 
 Search and dependencies default to 4,096 bytes and at most 1,024 records. Definitions default to 16,384 bytes. Tables include visible index details and a partition-based `row_count` estimate. A null estimate is unavailable.
 
@@ -229,13 +229,14 @@ Radverk stores grants in `agent-access.toml` and activity in `agent-audit.jsonl`
 
 ## Reproduce the billing example
 
-On Linux with a local Docker Engine, the SQL Server 2022 Developer image, OpenSSL, Python with pexpect, dbus-run-session and GNOME Keyring, use the repository's disposable test runner. Run this only if you accept Microsoft's SQL Server Developer license terms.
+On x86-64 Linux, use a local Docker Engine, stable Rust, OpenSSL development files, Python with `pexpect`, `dbus-run-session`, GNOME Keyring and `secret-tool` (Ubuntu package `libsecret-tools`). Each command starts a fresh SQL Server 2022 Developer container on loopback and removes it after the test. Run these commands only if you accept Microsoft's SQL Server Developer license terms.
 
 ```sh
+docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2022-latest
 ACCEPT_EULA=Y python3 scripts/test-mssql.py --agent-cli
 ```
 
-The runner uses a private keyring and a synthetic Billing database. It checks the failed delivery for invoice 501, three attempts and a mailbox error. It reports call count, elapsed time and response size for separate discovery, context and the evidence query, then checks plan estimation, access restrictions and revocation.
+The runner uses a private keyring and a synthetic Billing database. It checks the failed delivery for invoice 501, three attempts and a mailbox error. It reports call count, elapsed time and response size for separate discovery, context and the evidence query. It also checks estimated plans, private profiles, PROD restrictions, locked and session-only credentials, and revocation. Direct SQL probes verify that the reader cannot update the queue or read a hidden column through an alias.
 
 To exercise MCP and live schema comparison, also install the .NET 10 SDK and run the following under the same license terms.
 
@@ -251,4 +252,4 @@ To exercise the approval flow on Linux, also install the Python `pyte` package a
 ACCEPT_EULA=Y python3 scripts/test-mssql.py --agent-tui
 ```
 
-The test drives an 80×24 terminal and two MCP clients against a disposable database. It verifies private sharing, revocation, rejection, an edited index proposal and a repeated ID. Only the operator's SQL login has ALTER on the test table. The agent grant is metadata only.
+The test drives an 80×24 terminal and two MCP clients against a disposable database. It verifies private sharing, rejection and repeated proposal IDs. Revoking access during review blocks confirmation. After access is restored and the operator confirms again, a separate SQL session checks that only the edited index was created and the rows are unchanged. Only the operator's SQL login has ALTER on the test table. The agent grant is metadata only.
