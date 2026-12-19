@@ -72,6 +72,37 @@ fn palette_uses_the_tab_and_preserves_prod_review() {
 }
 
 #[test]
+fn switching_from_palette_to_sql_review_replaces_mouse_targets() {
+    let mut app = query_fixture("PROD");
+    app.sources[0].login = |_| Err("Unexpected SQL request");
+    app.active().editor.insert("SELECT 1;");
+    paint(&mut app, 120, 34);
+    click(&mut app, Palette);
+    app.input(Event::Paste("F5".into()));
+    paint(&mut app, 120, 34);
+    let run = PickCommand(panel(&app).matches[0]);
+    let row = find(&app, run);
+    click(&mut app, run);
+
+    paint(&mut app, 120, 34);
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    assert!(app.hits.iter().any(|(_, a)| *a == Confirm));
+    assert!(
+        !app.hits
+            .iter()
+            .any(|(_, a)| matches!(a, PickCommand(_) | Run | Editor))
+    );
+    mouse(&mut app, Mouse::Down(L), row.x, row.y);
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    assert!(app.tab().query.session.is_none());
+
+    key(&mut app, Esc);
+    paint(&mut app, 120, 34);
+    assert!(app.hits.iter().any(|(_, a)| *a == Run));
+    assert!(!app.hits.iter().any(|(_, a)| *a == Confirm));
+}
+
+#[test]
 fn palette_mouse_and_keyboard_share_grid_actions() {
     let mut app = App::new();
     let col = app.tab().grid.col;

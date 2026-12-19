@@ -227,6 +227,29 @@ fn prod_review_needs_a_visible_page_and_sends_the_original_text() {
 }
 
 #[test]
+fn prod_review_ignores_pasted_repeated_and_released_confirmation() {
+    use crossterm::event::KeyEventKind;
+
+    let mut app = query_fixture("PROD");
+    app.sources[0].login = |_| Err("Unexpected SQL request");
+    app.active().editor.insert("SELECT 1;");
+    key(&mut app, F(5));
+    assert!(paint(&mut app, 80, 24).contains("y  Run SQL"));
+    app.input(Event::Paste("y\r\n".into()));
+    for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
+        app.input(Event::Key(KeyEvent::new_with_kind(
+            Char('y'),
+            Mods::empty(),
+            kind,
+        )));
+    }
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    assert!(app.tab().query.session.is_none() && app.history.is_empty());
+    key(&mut app, Enter);
+    assert!(app.dialog.is_none() && app.tab().query.session.is_none());
+}
+
+#[test]
 fn prod_dispatches_only_after_explicit_approval() {
     use radverk::db::execution::Session;
     for by_mouse in [true, false] {

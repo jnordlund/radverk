@@ -25,6 +25,31 @@ fn save(app: &mut App, name: &str) {
 }
 
 #[test]
+fn escape_from_save_returns_to_search_then_to_the_editor_selection() {
+    let (mut app, dir) = fixture();
+    app.active().editor.insert("SELECT 17;");
+    ctrl(&mut app, 'a');
+    library(&mut app);
+    app.input(Event::Paste("orders".into()));
+    ctrl(&mut app, 'n');
+    key(&mut app, Char('q'));
+    app.input(Event::Paste("uery".into()));
+    app.input(Event::Paste("\ny".into()));
+    key(&mut app, F(5));
+    assert!(paint(&mut app, 80, 24).contains("Paste a single line"));
+    assert!(matches!(&app.dialog, Some(Dialog::Library(p)) if p.name.as_deref() == Some("query")));
+
+    key(&mut app, Esc);
+    assert!(
+        matches!(&app.dialog, Some(Dialog::Library(p)) if p.name.is_none() && p.search == "orders")
+    );
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none() && app.editing && !app.quit);
+    assert_eq!(app.tab().editor.selected().as_deref(), Some("SELECT 17;"));
+    assert!(!dir.path().join("library").exists());
+}
+
+#[test]
 fn query_copies_use_regular_files_and_never_overwrite_or_execute() {
     let (mut app, dir) = fixture();
     let sql = "SELECT N'Göteborg' AS City;\nGO\nSELECT 2;";

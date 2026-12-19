@@ -29,6 +29,26 @@ fn arrange_with_mouse_and_keys_then_sum_in_a_narrow_terminal() {
 }
 
 #[test]
+fn closing_a_pending_summary_keeps_the_tab_job_running() {
+    use std::sync::mpsc::channel;
+
+    let mut app = App::new();
+    let (summary, job) = channel();
+    app.dialog = Some(Dialog::Summary(Some(job), "Summing…".into()));
+    app.tick();
+    assert!(app.busy());
+
+    let (rows, job) = channel();
+    app.active().job = Some(job);
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none() && app.busy());
+    assert!(summary.send(Ok("Late summary".into())).is_err());
+    drop(rows);
+    app.tick();
+    assert!(!app.busy() && app.dialog.is_none());
+}
+
+#[test]
 fn large_run_always_reviews_the_selection_and_rejects_a_changed_snapshot() {
     for env in ["DEV", "PROD"] {
         let mut app = query_fixture(env);
