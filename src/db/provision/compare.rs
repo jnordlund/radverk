@@ -1,7 +1,7 @@
 //! A single private DacFx process owns both models for the lifetime of the review.
-use super::{HELPER, Profile, Result, save_package, server_host};
+use super::{Endpoint, HELPER, Profile, Result, save_package};
 use crate::{helper::Helper, storage::Secret};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     path::Path,
@@ -13,30 +13,6 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 const FAILED: &str = "Comparison failed. Check logins, TLS, permissions and helper version.";
-
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
-struct Endpoint<'a> {
-    host: &'a str,
-    port: u16,
-    database: &'a str,
-    user: &'a str,
-    password: &'a str,
-    trust: bool,
-}
-
-impl<'a> Endpoint<'a> {
-    fn new(p: &'a Profile, password: &'a str) -> Self {
-        Self {
-            host: server_host(p),
-            port: p.port,
-            database: &p.database,
-            user: &p.user,
-            password,
-            trust: p.trust_server_certificate,
-        }
-    }
-}
 
 #[derive(Deserialize)]
 pub struct Change {
@@ -115,7 +91,10 @@ fn encode([a, b]: [&Profile; 2], [source, target]: [Secret; 2]) -> Result<Zeroiz
     let mut bytes = Zeroizing::new(Vec::new());
     serde_json::to_writer(
         &mut *bytes,
-        &[Endpoint::new(a, &source), Endpoint::new(b, &target)],
+        &[
+            Endpoint::new(a, &a.database, &source),
+            Endpoint::new(b, &b.database, &target),
+        ],
     )
     .map_err(|_| FAILED)?;
     bytes.push(b'\n');
@@ -272,6 +251,27 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
         }
+    }
+
+    #[test]
+    fn helper_receives_the_instance_and_explicit_null_port() {
+        let (a, secret) = Profile::import(
+            "lab".into(),
+            "DEV".into(),
+            String::new(),
+            r"Server=localhost\SQL;Database=One;UID=test;Pwd=x;TrustServerCertificate=True",
+        )
+        .unwrap();
+        let mut b = a.clone();
+        b.instance = None;
+        b.port = Some(1544);
+        let wire = encode([&a, &b], [secret.clone(), secret]).unwrap();
+        let pair: serde_json::Value = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(pair[0]["Host"], "127.0.0.1");
+        assert_eq!(pair[0]["Instance"], "SQL");
+        assert!(pair[0].get("Port").unwrap().is_null());
+        assert_eq!(pair[1]["Port"], 1544);
+        assert!(pair[1]["Instance"].is_null());
     }
 
     #[test]

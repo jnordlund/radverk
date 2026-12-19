@@ -470,9 +470,7 @@ impl App {
                 let old = &form.selected.as_ref().unwrap().name;
                 for (i, source) in self.sources.iter_mut().enumerate() {
                     let p = &source.profile;
-                    if !p.host.eq_ignore_ascii_case(&form.profile.host)
-                        || p.port != form.profile.port
-                    {
+                    if !p.same_server(&form.profile) {
                         continue;
                     }
                     if p.database == *old {
@@ -507,10 +505,7 @@ impl App {
             if form.operation == Operation::Publish && !form.preparing {
                 for source in &mut self.sources {
                     let p = &source.profile;
-                    if p.host.eq_ignore_ascii_case(&form.profile.host)
-                        && p.port == form.profile.port
-                        && p.database == form.name
-                    {
+                    if p.same_server(&form.profile) && p.database == form.name {
                         source.job = None;
                         source.refresh();
                     }

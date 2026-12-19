@@ -125,9 +125,13 @@ fn authenticated(p: &Profile, auth: AuthMethod) -> Result<Config> {
     let mut cfg = mssql_rs::Config::new();
     // Do not rely on DNS or the hosts file when skipping certificate verification.
     let host = server_host(p);
-    cfg.host(host)
-        .port(p.port)
-        .database(&p.database)
+    cfg.host(host);
+    if let Some(instance) = &p.instance {
+        cfg.instance_name(instance);
+    } else if let Some(port) = p.port {
+        cfg.port(port);
+    }
+    cfg.database(&p.database)
         .authentication(auth)
         .encryption(EncryptionLevel::Required);
     if p.trust_server_certificate {

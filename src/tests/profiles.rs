@@ -81,6 +81,49 @@ fn changed_destination_never_uses_the_saved_password_and_tls_stays_guarded() {
 }
 
 #[test]
+fn named_instance_is_visible_in_the_form_and_review_and_cannot_have_a_port() {
+    use crate::profiles::{DATABASE, NAME, PORT, USER};
+    let mut app = query_fixture("DEV");
+    manager(&mut app);
+    app.act(ProfileCommand(C::Add));
+    for (field, value) in [
+        (NAME, "Test"),
+        (HOST, r"db\REPORTS"),
+        (DATABASE, "Sample"),
+        (USER, "reader"),
+        (PASSWORD, "synthetic-secret"),
+        (PORT, "1433"),
+    ] {
+        app.act(ProfileCommand(C::Field(field)));
+        app.input(Event::Paste(value.into()));
+    }
+    ctrl(&mut app, 's');
+    assert!(panel(&app).message.contains("Clear Port"));
+    ctrl(&mut app, 'u');
+    app.act(ProfileCommand(C::Field(HOST)));
+    assert!(paint(&mut app, 80, 24).contains("SQL Browser"));
+    ctrl(&mut app, 's');
+    assert!(paint(&mut app, 80, 24).contains(r"db\REPORTS / Sample"));
+    let p = panel(&app)
+        .review
+        .as_ref()
+        .unwrap()
+        .next
+        .as_ref()
+        .unwrap()
+        .clone();
+    app.sources[0].profile = p;
+    app.dialog = None;
+    assert!(paint(&mut app, 80, 24).contains(r"DEV / Sample · db\REPORTS"));
+    manager(&mut app);
+    assert!(paint(&mut app, 80, 24).contains(r"db\REPORTS / Sample"));
+    key(&mut app, Char('e'));
+    let f = panel(&app).form.as_ref().unwrap();
+    assert_eq!(f.fields[HOST], r"db\REPORTS");
+    assert!(f.fields[PORT].is_empty());
+}
+
+#[test]
 fn removal_checks_all_tabs_and_databases_for_open_transactions() {
     let mut app = query_fixture("DEV");
     let old = app.sources[0].profile.clone();

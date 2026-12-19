@@ -39,8 +39,10 @@ impl Canvas<'_, '_> {
             self.put(x, line, 8, side, ink(color).bold());
             if let Some(profile) = profile {
                 let name = format!(
-                    "{} · {}:{} · {}",
-                    profile.environment, profile.host, profile.port, profile.name
+                    "{} · {} · {}",
+                    profile.environment,
+                    profile.endpoint(),
+                    profile.name
                 );
                 self.put(
                     x + 8,

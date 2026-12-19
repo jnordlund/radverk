@@ -131,7 +131,7 @@ impl Panel {
         let n = self.choices[i];
         if self.stage == Stage::Profiles {
             let p = &self.profiles[n];
-            format!("{} · {} · {}:{}", p.environment, p.name, p.host, p.port)
+            format!("{} · {} · {}", p.environment, p.name, p.endpoint())
         } else {
             self.names[n].clone()
         }

@@ -70,7 +70,11 @@ impl Canvas<'_, '_> {
                     if marker.is_some() { "◆ " } else { "" },
                     p.environment,
                     app.tab().query.database.as_ref().unwrap_or(&p.database),
-                    p.name
+                    if p.instance.is_some() {
+                        format!("{} · {}", p.server(), p.name)
+                    } else {
+                        p.name.clone()
+                    }
                 ),
                 env_color(&p.environment),
                 marker,

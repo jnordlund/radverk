@@ -121,7 +121,8 @@ pub(crate) fn query_fixture(environment: &str) -> App {
     app.sources = vec![crate::workspace::Source::new(radverk::storage::Profile {
         name: "fixture".into(),
         host: "127.0.0.1".into(),
-        port: 1433,
+        port: Some(1433),
+        instance: None,
         user: "radverk_probe".into(),
         kerberos: false,
         entra: None,
@@ -159,7 +160,7 @@ fn isolated_sources() -> App {
     let mut app = query_fixture("DEV");
     app.sources.push(query_fixture("PROD").sources.remove(0));
     for s in &mut app.sources {
-        s.profile.port = std::env::var("RADVERK_TEST_PORT").unwrap().parse().unwrap();
+        s.profile.port = Some(std::env::var("RADVERK_TEST_PORT").unwrap().parse().unwrap());
         s.login = |p| {
             let password = Secret::new(std::env::var("RADVERK_TEST_PASSWORD").unwrap());
             let mut cfg = db::config(p, &password)?;

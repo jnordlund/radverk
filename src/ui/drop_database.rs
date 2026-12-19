@@ -15,7 +15,8 @@ impl Canvas<'_, '_> {
         let details = footer - 14;
         let mut prompt = format!(
             "Drop '{}' from '{}'. This action cannot be undone.",
-            db.name, form.profile.host
+            db.name,
+            form.profile.server()
         );
         if target.width() > width as usize {
             prompt = format!("{target}\n{prompt}");

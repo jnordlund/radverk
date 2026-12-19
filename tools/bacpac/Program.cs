@@ -27,7 +27,10 @@ if (args is ["--xel"])
 if (args is ["--self-test"])
 {
     // Exercise the same provider and connection parser without opening a socket.
-    var builder = new SqlConnectionStringBuilder { DataSource = "127.0.0.1", InitialCatalog = "test" };
+    var builder = new SqlConnectionStringBuilder { DataSource = SqlTarget.DataSource("127.0.0.1", 1433, null), InitialCatalog = "test" };
+    _ = new DacServices(builder.ConnectionString);
+    builder.DataSource = SqlTarget.DataSource("sql.example.test", null, "SQLEXPRESS");
+    if (new SqlConnectionStringBuilder(builder.ConnectionString).DataSource != @"tcp:sql.example.test\SQLEXPRESS") return 10;
     _ = new DacServices(builder.ConnectionString);
     Console.WriteLine("DacFx ready");
     return 0;
@@ -50,7 +53,7 @@ try
     failure = 11;
     var connection = new SqlConnectionStringBuilder
     {
-        DataSource = $"tcp:{request.Host},{request.Port}",
+        DataSource = SqlTarget.DataSource(request.Host, request.Port, request.Instance),
         InitialCatalog = request.Path is null ? request.Database : "master",
         UserID = request.User,
         Password = request.Password,
@@ -176,6 +179,17 @@ catch (SqlException e) when (failure == 12 && e.Number == 262) { return 16; }
 catch (Exception) { return failure; }
 
 // An export must never supply an import path, even to an older helper.
-record Request(string? Path, string Database, string Host, int Port, string User, string Password,
+record Request(string? Path, string Database, string Host, int? Port, string? Instance, string User, string Password,
                bool Trust, string? ExportPath, string? ExtractPath, string? ComparePath, string? ScriptPath,
                Publication? Publication);
+
+internal static class SqlTarget
+{
+    internal static string DataSource(string host, int? port, string? instance) =>
+        (port, instance) switch
+        {
+            (>= 1 and <= 65535, null) => $"tcp:{host},{port}",
+            (null, { Length: > 0 }) => $@"tcp:{host}\{instance}",
+            _ => throw new InvalidDataException()
+        };
+}

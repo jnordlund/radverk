@@ -57,7 +57,7 @@ fn edits_to_the_target_or_identity_invalidate_grants() {
         |p| p.name.push('2'),
         |p| p.environment = "STAGE".into(),
         |p| p.host = "other.invalid".into(),
-        |p| p.port += 1,
+        |p| p.port = Some(1444),
         |p| p.user = "other".into(),
         |p| p.database = "master".into(),
         |p| p.trust_server_certificate = true,
@@ -89,6 +89,19 @@ fn edits_to_the_target_or_identity_invalidate_grants() {
     moved.group.clear();
     moved.color = Some(crate::storage::ProfileColor(1, 2, 3));
     assert_eq!(effective(&path, &moved).unwrap(), Access::Read);
+}
+
+#[test]
+fn permissions_do_not_follow_a_change_of_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(GRANTS);
+    let mut p = fixture();
+    p.port = None;
+    p.instance = Some("REPORTS".into());
+    update(&path, &p, Access::Read).unwrap();
+    assert_eq!(effective(&path, &p).unwrap(), Access::Read);
+    p.instance = Some("PAYROLL".into());
+    assert_eq!(effective(&path, &p).unwrap(), Access::Off);
 }
 
 #[test]

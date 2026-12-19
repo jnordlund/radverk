@@ -14,10 +14,9 @@ impl Canvas<'_, '_> {
         let source = app.sources.get(app.tab().target).map(|s| {
             let p = &s.profile;
             format!(
-                "{} · {}:{} / {}",
+                "{} · {} / {}",
                 p.environment,
-                p.host,
-                p.port,
+                p.endpoint(),
                 app.tab().query.database.as_ref().unwrap_or(&p.database)
             )
         });

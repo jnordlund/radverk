@@ -86,8 +86,8 @@ impl Form {
             fields = [
                 p.name.clone(),
                 p.environment.clone(),
-                p.host.clone(),
-                p.port.to_string(),
+                p.server(),
+                p.port.map(|port| port.to_string()).unwrap_or_default(),
                 p.database.clone(),
                 p.user.clone(),
                 String::new(),
@@ -117,7 +117,6 @@ impl Form {
         } else {
             fields[AUTH] = SQL.into();
             fields[ENV] = "DEV".into();
-            fields[PORT] = "1433".into();
             fields[TRUST] = "false".into();
             fields[STORAGE] = SESSION.into();
         }
@@ -225,15 +224,16 @@ impl Form {
         {
             return Err("Use a path like Team/Operations or clear Group to move to the root.");
         }
+        let (host, port, instance) =
+            Profile::parse_server(&f[HOST], (!f[PORT].is_empty()).then_some(f[PORT].as_str()))?;
         let mut p = Profile {
             name: f[NAME].clone(),
             environment: f[ENV].clone(),
             group: f[GROUP].clone(),
-            host: f[HOST].clone(),
+            host,
+            port,
+            instance,
             database: f[DATABASE].clone(),
-            port: f[PORT]
-                .parse()
-                .map_err(|_| "Enter a port from 1 to 65535.")?,
             user: if self.kerberos() {
                 String::new()
             } else {
@@ -291,8 +291,11 @@ impl Review {
     fn new(old: Option<Profile>, next: Option<Profile>) -> Self {
         let p = next.as_ref().or(old.as_ref()).unwrap();
         let target = format!(
-            "{} · {} · {}:{} / {}",
-            p.environment, p.name, p.host, p.port, p.database
+            "{} · {} · {} / {}",
+            p.environment,
+            p.name,
+            p.endpoint(),
+            p.database
         );
         let mut text = format!(
             "{}\nGroup      {}\nColor      {}\nTLS        {}\n\n",

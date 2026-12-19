@@ -52,11 +52,10 @@ impl Target {
     pub fn label(&self) -> String {
         let p = &self.profile;
         format!(
-            "{} · {} · {}:{} / {} · {}",
+            "{} · {} · {} / {} · {}",
             p.environment,
             p.name,
-            p.host,
-            p.port,
+            p.endpoint(),
             p.database,
             self.table.name()
         )

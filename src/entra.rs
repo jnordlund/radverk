@@ -31,6 +31,72 @@ pub struct Entra {
     pub tenant: String,
 }
 
+// A SQL host may select a known cloud, never an arbitrary authority or resource.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Cloud {
+    name: &'static str,
+    suffix: &'static str,
+    authority: &'static str,
+    resource: &'static str,
+    verification: &'static str,
+}
+
+const CLOUDS: [Cloud; 3] = [
+    Cloud {
+        name: "AzureCloud",
+        suffix: ".database.windows.net",
+        authority: "https://login.microsoftonline.com",
+        resource: "https://database.windows.net/",
+        verification: "https://microsoft.com/devicelogin",
+    },
+    Cloud {
+        name: "AzureUSGovernment",
+        suffix: ".database.usgovcloudapi.net",
+        authority: "https://login.microsoftonline.us",
+        resource: "https://database.usgovcloudapi.net/",
+        verification: "https://login.microsoftonline.us/common/oauth2/deviceauth",
+    },
+    Cloud {
+        name: "AzureChinaCloud",
+        suffix: ".database.chinacloudapi.cn",
+        authority: "https://login.chinacloudapi.cn",
+        resource: "https://database.chinacloudapi.cn/",
+        verification: "https://login.chinacloudapi.cn/common/oauth2/deviceauth",
+    },
+];
+
+const UNTRUSTED: &str = "Custom Entra host. Verify ownership and set RADVERK_ENTRA_HOSTS=host=AzureCloud or the matching cloud.";
+
+impl Cloud {
+    pub(crate) fn for_host(host: &str) -> Option<Self> {
+        let host = host.to_ascii_lowercase();
+        CLOUDS.into_iter().find(|c| host.ends_with(c.suffix))
+    }
+
+    fn resolve(host: &str, trusted: &str) -> Result<Self> {
+        if let Some(cloud) = Self::for_host(host) {
+            return Ok(cloud);
+        }
+        // Keep consent outside the profile so editing its host cannot redirect a token.
+        let mut matches = trusted
+            .split(',')
+            .filter_map(|entry| entry.trim().split_once('='))
+            .filter(|(name, _)| host.eq_ignore_ascii_case(name));
+        let (_, name) = matches.next().ok_or(UNTRUSTED)?;
+        if matches.next().is_some() {
+            return Err(UNTRUSTED);
+        }
+        CLOUDS.into_iter().find(|c| c.name == name).ok_or(UNTRUSTED)
+    }
+
+    fn for_profile(p: &Profile) -> Result<Self> {
+        Self::resolve(
+            &p.host,
+            &std::env::var("RADVERK_ENTRA_HOSTS").unwrap_or_default(),
+        )
+    }
+}
+
 const WRONG: &str = "Entra account or tenant differs from the profile. Check your sign-in.";
 const EXPIRED: &str = "Entra token expired. Test the profile again to sign in.";
 const CANCELLED: &str = "Entra sign-in cancelled or timed out.";
@@ -42,22 +108,38 @@ const PYTHON: &str = "Install Python 3 and the msal package in the active enviro
 #[derive(Clone, Default)]
 pub struct SignIn {
     pub stop: CancellationToken,
-    code: Arc<Mutex<Option<Secret>>>,
+    code: Arc<Mutex<Option<Challenge>>>,
 }
+#[derive(Clone)]
+pub struct Challenge {
+    pub url: &'static str,
+    pub code: Secret,
+}
+
 impl SignIn {
-    pub fn code(&self) -> Option<Secret> {
+    pub fn challenge(&self) -> Option<Challenge> {
         self.code.lock().ok()?.clone()
     }
     // Explicit tests always verify the provider's current identity.
-    pub fn authenticate(&self, p: &Profile, show: impl Fn(&str)) -> Result<()> {
+    pub fn authenticate(&self, p: &Profile, show: impl Fn(&Challenge)) -> Result<()> {
         p.validate()?;
         let Some(a) = &p.entra else { return Ok(()) };
+        let cloud = Cloud::for_profile(p)?;
         if let Ok(mut cache) = CACHE.lock() {
-            cache.retain(|entry| !entry.matches(p));
+            cache.retain(|entry| !entry.matches(p, cloud));
         }
         let result = match a.method {
-            Method::AzureCli => cli(p, self),
-            Method::DeviceCode => device(a, self, show),
+            Method::AzureCli => cli(p, cloud, self),
+            Method::DeviceCode => device(a, cloud, self, |code| {
+                let challenge = Challenge {
+                    url: cloud.verification,
+                    code: Secret::new(code.into()),
+                };
+                if let Ok(mut slot) = self.code.lock() {
+                    *slot = Some(challenge.clone());
+                }
+                show(&challenge);
+            }),
         };
         if let Ok(mut code) = self.code.lock() {
             *code = None;
@@ -66,7 +148,7 @@ impl SignIn {
         if self.stop.is_cancelled() {
             return Err(CANCELLED);
         }
-        save(p, token)
+        save(p, cloud, token)
     }
 }
 
@@ -79,14 +161,16 @@ struct Token {
     account: Option<String>,
 }
 struct Entry {
+    cloud: Cloud,
     profile: Profile,
     secret: Secret,
     expires: u64,
 }
 impl Entry {
-    fn matches(&self, p: &Profile) -> bool {
+    fn matches(&self, p: &Profile, cloud: Cloud) -> bool {
         // A tab may change databases on the same Azure SQL server.
-        self.profile.id == p.id
+        self.cloud == cloud
+            && self.profile.id == p.id
             && self.profile.entra == p.entra
             && self.profile.user == p.user
             && self.profile.host == p.host
@@ -102,7 +186,7 @@ fn cutoff() -> u64 {
         .as_secs()
         + 120
 }
-fn save(p: &Profile, token: Token) -> Result<()> {
+fn save(p: &Profile, cloud: Cloud, token: Token) -> Result<()> {
     let secret = Secret::new(token.value);
     let auth = p.entra.as_ref().ok_or(WRONG)?;
     if !auth.tenant.eq_ignore_ascii_case(&token.tenant)
@@ -116,8 +200,9 @@ fn save(p: &Profile, token: Token) -> Result<()> {
         return Err(EXPIRED);
     }
     let mut cache = CACHE.lock().map_err(|_| EXPIRED)?;
-    cache.retain(|v| v.expires > cutoff() && !v.matches(p));
+    cache.retain(|v| v.expires > cutoff() && !v.matches(p, cloud));
     cache.push(Entry {
+        cloud,
         profile: p.clone(),
         secret,
         expires: token.expires_on,
@@ -131,12 +216,13 @@ pub(crate) fn forget(id: &str) {
 }
 pub(crate) fn token(p: &Profile) -> Result<Secret> {
     let auth = p.entra.as_ref().ok_or(WRONG)?;
+    let cloud = Cloud::for_profile(p)?;
     let cached = || {
         let mut cache = CACHE.lock().ok()?;
         cache.retain(|v| v.expires > cutoff());
         cache
             .iter()
-            .find(|e| e.matches(p))
+            .find(|e| e.matches(p, cloud))
             .map(|e| e.secret.clone())
     };
     if let Some(secret) = cached() {
@@ -194,9 +280,6 @@ fn run(
                     && (4..=24).contains(&code.len())
                     && code.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
                 {
-                    if let Ok(mut slot) = flow.code.lock() {
-                        *slot = Some(Secret::new(code.into()));
-                    }
                     show(code);
                 } else {
                     data.push_str(&line);
@@ -222,7 +305,7 @@ fn run(
         _ => Err(failure),
     }
 }
-fn device(a: &Entra, flow: &SignIn, show: impl Fn(&str)) -> Result<Token> {
+fn device(a: &Entra, cloud: Cloud, flow: &SignIn, show: impl Fn(&str)) -> Result<Token> {
     let client = std::env::var("RADVERK_ENTRA_CLIENT_ID")
         .ok()
         .and_then(|s| Uuid::parse_str(&s).ok())
@@ -234,6 +317,8 @@ fn device(a: &Entra, flow: &SignIn, show: impl Fn(&str)) -> Result<Token> {
         include_str!("entra/device.py"),
         &a.tenant,
         &client.to_string(),
+        cloud.authority,
+        cloud.resource,
     ]);
     let data = run(cmd, flow, PYTHON, DEVICE, Some(&show))?;
     serde_json::from_str(&data).map_err(|_| DEVICE)
@@ -241,6 +326,8 @@ fn device(a: &Entra, flow: &SignIn, show: impl Fn(&str)) -> Result<Token> {
 
 #[derive(Deserialize, PartialEq, Eq)]
 struct Account {
+    #[serde(rename = "environmentName")]
+    environment: String,
     id: String,
     #[serde(rename = "tenantId")]
     tenant: String,
@@ -252,8 +339,8 @@ struct User {
     #[serde(rename = "type")]
     kind: String,
 }
-fn cli(p: &Profile, flow: &SignIn) -> Result<Token> {
-    acquire_cli(p, |args| {
+fn cli(p: &Profile, cloud: Cloud, flow: &SignIn) -> Result<Token> {
+    acquire_cli(p, cloud, |args| {
         let mut cmd = Command::new("az");
         cmd.arg("account")
             .args(args)
@@ -261,9 +348,18 @@ fn cli(p: &Profile, flow: &SignIn) -> Result<Token> {
         run(cmd, flow, MISSING, CLI, None)
     })
 }
-fn acquire_cli(p: &Profile, call: impl Fn(&[&str]) -> Result<Secret>) -> Result<Token> {
+fn acquire_cli(
+    p: &Profile,
+    cloud: Cloud,
+    call: impl Fn(&[&str]) -> Result<Secret>,
+) -> Result<Token> {
     let current = || -> Result<Account> {
         let a: Account = serde_json::from_str(&call(&["show"])?).map_err(|_| CLI)?;
+        if a.environment != cloud.name {
+            return Err(
+                "Azure CLI cloud differs from the profile. Check az cloud show and az login.",
+            );
+        }
         if a.user.kind != "user"
             || !a.user.name.eq_ignore_ascii_case(&p.user)
             || !a
@@ -280,7 +376,7 @@ fn acquire_cli(p: &Profile, call: impl Fn(&[&str]) -> Result<Secret>) -> Result<
     let json = call(&[
         "get-access-token",
         "--resource",
-        "https://database.windows.net/",
+        cloud.resource,
         "--subscription",
         &account.id,
     ])?;
@@ -306,7 +402,8 @@ mod tests {
             group: String::new(),
             environment: "DEV".into(),
             host: "example.database.windows.net".into(),
-            port: 1433,
+            port: Some(1433),
+            instance: None,
             database: "Sample".into(),
             user: USER.into(),
             kerberos: false,
@@ -323,7 +420,7 @@ mod tests {
     }
     fn fake_account(user: &str) -> Secret {
         Secret::new(
-            serde_json::json!({"id":SUB,"tenantId":TENANT,"user":{"name":user,"type":"user"}})
+            serde_json::json!({"environmentName":"AzureCloud","id":SUB,"tenantId":TENANT,"user":{"name":user,"type":"user"}})
                 .to_string(),
         )
     }
@@ -332,10 +429,124 @@ mod tests {
     }
 
     #[test]
+    fn cloud_selection_pins_the_authority_and_sql_audience() {
+        for (host, name, authority, resource) in [
+            (
+                "mi.public.zone.database.windows.net",
+                "AzureCloud",
+                "https://login.microsoftonline.com",
+                "https://database.windows.net/",
+            ),
+            (
+                "sql.DATABASE.USGOVCLOUDAPI.NET",
+                "AzureUSGovernment",
+                "https://login.microsoftonline.us",
+                "https://database.usgovcloudapi.net/",
+            ),
+            (
+                "sql.database.chinacloudapi.cn",
+                "AzureChinaCloud",
+                "https://login.chinacloudapi.cn",
+                "https://database.chinacloudapi.cn/",
+            ),
+        ] {
+            let mut p = profile(Method::AzureCli);
+            p.host = host.into();
+            let cloud = Cloud::resolve(host, &format!("{host}=WrongCloud")).unwrap();
+            assert_eq!(cloud.name, name);
+            assert_eq!(cloud.authority, authority);
+            assert_eq!(cloud.resource, resource);
+            let acquired = Cell::new(false);
+            acquire_cli(&p, cloud, |args| {
+                if args == ["show"] {
+                    return Ok(Secret::new(fake_account(USER).replace("AzureCloud", name)));
+                }
+                assert_eq!(
+                    args,
+                    [
+                        "get-access-token",
+                        "--resource",
+                        resource,
+                        "--subscription",
+                        SUB
+                    ]
+                );
+                acquired.set(true);
+                Ok(fake_token(TENANT, cutoff() + 600))
+            })
+            .unwrap();
+            assert!(acquired.get());
+            if name != "AzureCloud" {
+                assert!(
+                    acquire_cli(&p, cloud, |args| {
+                        assert_eq!(args, ["show"]);
+                        Ok(fake_account(USER))
+                    })
+                    .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn custom_hosts_require_an_exact_and_unambiguous_cloud_mapping() {
+        let trusted = "sql.corp.test=AzureChinaCloud, other.corp.test=AzureCloud";
+        assert_eq!(
+            Cloud::resolve("SQL.corp.test", trusted).unwrap().name,
+            "AzureChinaCloud"
+        );
+        assert_eq!(
+            Cloud::resolve("other.corp.test", trusted).unwrap().name,
+            "AzureCloud"
+        );
+        for host in [
+            "corp.test",
+            "sub.sql.corp.test",
+            "sql.database.windows.net.example",
+            "notdatabase.windows.net",
+        ] {
+            assert_eq!(Cloud::resolve(host, trusted), Err(UNTRUSTED));
+        }
+        for invalid in [
+            "",
+            "*.corp.test=AzureCloud",
+            "sql.corp.test=https://example.test",
+            "sql.corp.test=AzureCloud,SQL.corp.test=AzureChinaCloud",
+        ] {
+            assert_eq!(Cloud::resolve("sql.corp.test", invalid), Err(UNTRUSTED));
+        }
+    }
+
+    #[test]
+    fn cached_tokens_are_isolated_by_cloud_endpoint_and_identity() {
+        let p = profile(Method::DeviceCode);
+        let entry = Entry {
+            profile: p.clone(),
+            cloud: CLOUDS[0],
+            secret: Secret::default(),
+            expires: cutoff() + 600,
+        };
+        assert!(entry.matches(&p, CLOUDS[0]));
+        assert!(!entry.matches(&p, CLOUDS[1]));
+        let changes: &[fn(&mut Profile)] = &[
+            |p| p.port = Some(3342),
+            |p| p.host = "other.database.windows.net".into(),
+            |p| p.user = "other@example.test".into(),
+            |p| p.entra.as_mut().unwrap().tenant = SUB.into(),
+            |p| p.entra.as_mut().unwrap().method = Method::AzureCli,
+        ];
+        for change in changes {
+            let mut other = p.clone();
+            change(&mut other);
+            assert!(!entry.matches(&other, CLOUDS[0]));
+        }
+    }
+
+    #[test]
     fn cli_checks_both_sides_of_acquisition_and_pins_the_subscription() {
         let p = profile(Method::AzureCli);
         let acquired = Cell::new(false);
-        let token = acquire_cli(&p, |args| {
+        let token = acquire_cli(&p, CLOUDS[0], |args| {
             if args == ["show"] {
                 return Ok(fake_account(USER));
             }
@@ -354,7 +565,7 @@ mod tests {
         })
         .unwrap();
         assert!(acquired.get());
-        save(&p, token).unwrap();
+        save(&p, CLOUDS[0], token).unwrap();
         let mut other_db = p.clone();
         other_db.database = "Other".into();
         let cfg = crate::db::login(&other_db).unwrap();
@@ -369,9 +580,16 @@ mod tests {
             ))
             .unwrap(),
         );
-        assert!(!CACHE.lock().unwrap().iter().any(|e| e.matches(&other_db)));
+        assert!(
+            !CACHE
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e.matches(&other_db, CLOUDS[0]))
+        );
         save(
             &other_db,
+            CLOUDS[0],
             Token {
                 value: "fake-access-token".into(),
                 tenant: TENANT.into(),
@@ -390,7 +608,7 @@ mod tests {
 
         let switched = Cell::new(false);
         assert!(matches!(
-            acquire_cli(&p, |args| {
+            acquire_cli(&p, CLOUDS[0], |args| {
                 if args == ["show"] {
                     return Ok(fake_account(if switched.get() {
                         "other@example.test"
@@ -404,7 +622,7 @@ mod tests {
             Err(WRONG)
         ));
         for (tenant, expires, error) in [(SUB, cutoff() + 600, WRONG), (TENANT, 1, EXPIRED)] {
-            let token = acquire_cli(&p, |args| {
+            let token = acquire_cli(&p, CLOUDS[0], |args| {
                 Ok(if args == ["show"] {
                     fake_account(USER)
                 } else {
@@ -412,7 +630,7 @@ mod tests {
                 })
             })
             .unwrap();
-            assert_eq!(save(&p, token), Err(error));
+            assert_eq!(save(&p, CLOUDS[0], token), Err(error));
         }
     }
 
@@ -425,19 +643,23 @@ mod tests {
             tenant: TENANT.into(),
             account: Some(user.into()),
         };
-        assert_eq!(save(&p, result("other@example.test")), Err(WRONG));
-        save(&p, result(USER)).unwrap();
+        assert_eq!(
+            save(&p, CLOUDS[0], result("other@example.test")),
+            Err(WRONG)
+        );
+        save(&p, CLOUDS[0], result(USER)).unwrap();
         let mut changed = p.clone();
         changed.host = "another.database.windows.net".into();
         assert!(token(&changed).is_err());
         changed.host = "outside.example.test".into();
-        assert!(changed.validate().is_err());
+        assert!(changed.validate().is_ok());
+        assert!(token(&changed).is_err());
         assert!(crate::db::login(&p).is_ok());
         CACHE
             .lock()
             .unwrap()
             .iter_mut()
-            .find(|e| e.matches(&p))
+            .find(|e| e.matches(&p, CLOUDS[0]))
             .unwrap()
             .expires = 1;
         assert!(crate::db::login(&p).is_err());

@@ -17,7 +17,8 @@ fn separate_live_targets_and_failed_refresh() {
             user: "probe".into(),
             kerberos: false,
             entra: None,
-            port: 1433,
+            port: Some(1433),
+            instance: None,
             database: db.into(),
             color: None,
             group: String::new(),
@@ -186,7 +187,7 @@ fn keychain_denied() {
     assert_eq!(launch.profiles.len(), 1);
     let profile = &launch.profiles[0];
     assert_eq!(profile.host, "127.0.0.1");
-    assert_eq!(profile.port, port);
+    assert_eq!(profile.port, Some(port));
     assert_eq!(profile.user, "radverk_probe");
     assert_eq!(profile.database, "radverk_test");
     let _guard = SecKeychain::disable_user_interaction().unwrap();

@@ -12,6 +12,7 @@ CLIENT = "22222222-2222-4333-8444-555555555555"
 
 # Execute the actual embedded MSAL adapter with a fake in-memory provider.
 PYTHON = '''
+import os
 import sys
 import time
 import types
@@ -20,9 +21,9 @@ from pathlib import Path
 class Fake:
     def __init__(self, client, authority):
         assert client == sys.argv[2]
-        assert authority == "https://login.microsoftonline.com/" + sys.argv[1]
+        assert authority == os.environ["TEST_AUTHORITY"] + "/" + sys.argv[1]
     def initiate_device_flow(self, scopes):
-        assert scopes == ["https://database.windows.net/.default"]
+        assert scopes == [os.environ["TEST_RESOURCE"] + ".default"]
         return {"user_code": "DEMO1234"}
     def acquire_token_by_device_flow(self, flow):
         if not Path("finish").exists():
@@ -38,19 +39,21 @@ exec(sys.argv[0])
 
 AZ = '''
 import json
+import os
 import sys
 assert sys.argv[1] == "account"
 tenant = "11111111-2222-4333-8444-555555555555"
 if sys.argv[2] == "show":
-    print(json.dumps({"id": "33333333-2222-4333-8444-555555555555", "tenantId": tenant,
+    print(json.dumps({"environmentName": os.environ["TEST_CLOUD"],
+                      "id": "33333333-2222-4333-8444-555555555555", "tenantId": tenant,
                       "user": {"name": "dev@example.test", "type": "user"}}))
 else:
-    assert sys.argv[2] == "get-access-token"
+    assert sys.argv[2:5] == ["get-access-token", "--resource", os.environ["TEST_RESOURCE"]]
     print(json.dumps({"tenant": tenant, "accessToken": "private-fixture", "expires_on": 1}))
 '''
 
 
-def exercise(t, root):
+def exercise(t, root, host, verification):
     t.resize(80, 24)
     t.expect("SIMULATED")
     t.send("1p")
@@ -60,14 +63,14 @@ def exercise(t, root):
     t.send("lab")
     t.click("Authentication")
     t.expect("Entra MFA", "Tenant ID", absent=("Password",))
-    for label, value in [("Server", "sample.database.windows.net"), ("Database", "Sample"),
+    for label, value in [("Server", host), ("Database", "Sample"),
                          ("Entra account", "dev@example.test"), ("Tenant ID", TENANT)]:
         t.click(label)
         t.paste(value)
         t.expect(value)
     for click in [True, False]:
         t.click("Ctrl+T Test")
-        t.expect("devicelogin", "DEMO1234", "Esc Cancel")
+        t.expect(verification, "DEMO1234", "Esc Cancel")
         if click:
             t.click("Esc Cancel")
         else:
@@ -98,8 +101,7 @@ def exercise(t, root):
     assert t.child.wait(timeout=10) == 0
 
 
-def main():
-    binary = Path(sys.argv[1]).resolve(strict=True)
+def check_cloud(binary, host, cloud, authority, resource, verification):
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as path:
         root = Path(path)
         for name, script in [("python3", PYTHON), ("az", AZ)]:
@@ -108,9 +110,24 @@ def main():
             file.chmod(0o700)
         with rex_session("radverk-entra-" + secrets.token_hex(5), "--cwd", path, "--shell=none",
                          "--", "/usr/bin/env", "PATH=" + path, "RADVERK_CONFIG_DIR=" + path,
-                         "RADVERK_ENTRA_CLIENT_ID=" + CLIENT, str(binary)) as (block, child):
-            exercise(Terminal(block, child), root)
-    print("PASS  Device cancellation, account mismatch, Azure CLI expiry and profile editing")
+                         "RADVERK_ENTRA_CLIENT_ID=" + CLIENT, "TEST_CLOUD=" + cloud,
+                         "TEST_AUTHORITY=" + authority, "TEST_RESOURCE=" + resource,
+                         "RADVERK_ENTRA_HOSTS=sql.corp.test=AzureUSGovernment",
+                         str(binary)) as (block, child):
+            exercise(Terminal(block, child), root, host, verification)
+    print("PASS ", host, "device cancellation, account mismatch, Azure CLI expiry and editing")
+
+
+def main():
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    check_cloud(binary, "mi.zone.database.windows.net", "AzureCloud",
+                "https://login.microsoftonline.com", "https://database.windows.net/", "devicelogin")
+    for host in ["sql.database.usgovcloudapi.net", "sql.corp.test"]:
+        check_cloud(binary, host, "AzureUSGovernment", "https://login.microsoftonline.us",
+                    "https://database.usgovcloudapi.net/", "login.microsoftonline.us/common/oauth2/deviceauth")
+    check_cloud(binary, "sql.database.chinacloudapi.cn", "AzureChinaCloud",
+                "https://login.chinacloudapi.cn", "https://database.chinacloudapi.cn/",
+                "login.chinacloudapi.cn/common/oauth2/deviceauth")
 
 
 if __name__ == "__main__":
