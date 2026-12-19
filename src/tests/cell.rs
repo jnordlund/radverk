@@ -1,0 +1,192 @@
+use super::*;
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_cell_workflow() {
+    let mut app = isolated_app();
+    app.input(Event::Paste("SELECT 99;\nSELECT 7;".into()));
+    paint(&mut app, 120, 34);
+    let rect = find(&app, Editor);
+    mouse(&mut app, Mouse::Down(L), rect.x, rect.y + 1);
+    mouse(&mut app, Mouse::Drag(L), rect.x + 9, rect.y + 1);
+    mouse(&mut app, Mouse::Up(L), rect.x + 9, rect.y + 1);
+    app.act(Target(1));
+    settle(&mut app);
+    app.act(Focus(3));
+    for by_mouse in [false, true] {
+        assert!(paint(&mut app, 80, 24).contains("DEV / radverk_test"));
+        if by_mouse {
+            click(&mut app, Run)
+        } else {
+            key(&mut app, F(5))
+        }
+        assert!(app.dialog.is_none());
+        settle(&mut app);
+        assert_eq!(app.tab().last_sql, "SELECT 7;");
+        assert_eq!(app.tab().grid.copy().as_deref(), Some("7"));
+    }
+    let i = app.sources[1].fixture_row("probe");
+    app.table = i;
+    app.act(Focus(1));
+    paint(&mut app, 120, 34);
+    // Expansion can move the object. A double-click stays at one position.
+    let target = find(&app, Table(i));
+    click(&mut app, Table(i));
+    paint(&mut app, 120, 34);
+    mouse(&mut app, Mouse::Down(L), target.x, target.y);
+    mouse(&mut app, Mouse::Up(L), target.x, target.y);
+    settle(&mut app);
+    assert!(app.tab().preview && app.dialog.is_none());
+    assert!(paint(&mut app, 80, 24).contains("PROD / radverk_test"));
+    assert_eq!(app.tab().grid.rows.len(), 1);
+    assert_eq!(app.tab().grid.rows[0][1].raw(), "0");
+    key(&mut app, Char('e'));
+    assert!(app.notice.contains("key"));
+    key(&mut app, Right);
+    let review = |app: &mut App| {
+        paint(app, 80, 24);
+        click(app, Edit);
+        assert!(matches!(app.dialog, Some(Dialog::Cell(_))));
+        ctrl(app, 'u');
+        app.input(Event::Paste("37".into()));
+        key(app, Enter);
+        let screen = paint(app, 80, 24);
+        assert!(
+            screen.contains("PROD")
+                && screen.contains("[id]")
+                && screen.contains("UPDATE [dbo].[Probe]")
+                && screen.contains("37"),
+            "{screen}"
+        );
+    };
+    review(&mut app);
+    ctrl(&mut app, 'y');
+    key(&mut app, F(5));
+    key(&mut app, Enter);
+    assert!(app.dialog.is_none() && !app.busy());
+    review(&mut app);
+    app.sources[1].profile.database = "changed".into();
+    key(&mut app, Char('y'));
+    assert!(app.notice.contains("Nothing sent") && !app.busy());
+    app.sources[1].profile.database = "radverk_test".into();
+    review(&mut app);
+    app.active().grid.select(0, 0, false);
+    key(&mut app, Char('y'));
+    assert!(app.notice.contains("Nothing sent") && !app.busy());
+    app.act(Focus(1));
+    key(&mut app, Char('v'));
+    settle(&mut app);
+    assert!(app.tab().preview && app.dialog.is_none());
+    assert_eq!(app.tab().grid.rows[0][1].raw(), "0");
+    key(&mut app, Right);
+    review(&mut app);
+    click(&mut app, Confirm);
+    app.act(Quit);
+    assert!(!app.quit && app.tab().cell.pending.is_some());
+    settle(&mut app);
+    assert_eq!(
+        app.tab().grid.rows[0][1].raw(),
+        "37",
+        "{}",
+        app.tab().cell.message()
+    );
+    key(&mut app, F(5));
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    key(&mut app, Esc);
+    assert!(app.tab().query.session.is_none() && app.tab().preview);
+    key(&mut app, F(5));
+    paint(&mut app, 80, 24);
+    key(&mut app, Char('y'));
+    settle(&mut app);
+    assert_eq!(app.tab().grid.rows[0][1].raw(), "37");
+    key(&mut app, Char('e'));
+    assert!(app.notice.contains("Read-only"));
+    app.act(Switch(1));
+    app.act(Focus(4));
+    key(&mut app, Right);
+    review(&mut app);
+    key(&mut app, Char('y'));
+    settle(&mut app);
+    assert!(app.tab().grid.messages && app.tab().cell.message().contains("changed"));
+    assert_eq!(app.tab().grid.rows[0][1].raw(), "0");
+    assert!(app.tab().editable().is_err());
+    app.select_target(0);
+    paint(&mut app, 80, 24);
+    click(&mut app, Reload);
+    settle(&mut app);
+    assert_eq!(app.tab().target, 1);
+    assert_eq!(app.tab().grid.rows[0][1].raw(), "37");
+    assert!(!app.tab().grid.messages);
+    app.act(Switch(0));
+    assert_eq!(app.tab().editor.selected().as_deref(), Some("SELECT 7;"));
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_cell_reload() {
+    let mut app = isolated_app();
+    app.select_target(1);
+    let index = app.sources[1].fixture_row("reloadtest");
+    app.act(Preview(index));
+    settle(&mut app);
+    key(&mut app, Right);
+    assert_eq!(app.tab().grid.copy().as_deref(), Some("123"));
+    key(&mut app, Char('e'));
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("saved".into()));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("UPDATE [dbo].[ReloadTest]"));
+    click(&mut app, Confirm);
+    settle(&mut app);
+
+    // The non-persisted computed column fails only on SELECT *. Verify
+    // the committed value independently through the original DEV tab.
+    let warning = "Committed. Reload failed.";
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains(warning) && !screen.contains("Outcome unknown"),
+        "{screen}"
+    );
+    assert!(app.tab().grid.messages);
+    app.act(Switch(0));
+    app.active().editor = crate::editor::Editor::new("SELECT note FROM dbo.ReloadTest WHERE id=1;");
+    app.act(Run);
+    settle(&mut app);
+    assert_eq!(app.tab().grid.copy().as_deref(), Some("saved"));
+
+    app.act(Switch(1));
+    app.act(Focus(4));
+    key(&mut app, Char('r'));
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains(warning) && screen.contains("Preview failed"),
+        "{screen}"
+    );
+    app.act(Results);
+    assert_eq!(app.tab().grid.copy().as_deref(), Some("123"));
+    key(&mut app, Char('e'));
+    assert!(app.dialog.is_none() && app.notice.contains(warning));
+    app.act(Export);
+    assert!(app.dialog.is_none());
+    app.act(Messages);
+
+    // Restore readability without changing the edited field.
+    app.act(Switch(0));
+    app.active().editor =
+        crate::editor::Editor::new("UPDATE dbo.ReloadTest SET skip_check=1 WHERE id=1;");
+    app.act(Run);
+    settle(&mut app);
+    app.act(Switch(1));
+    paint(&mut app, 80, 24);
+    click(&mut app, Reload);
+    settle(&mut app);
+    assert_eq!(app.tab().target, 1);
+    assert_eq!(app.tab().grid.rows[0][1].raw(), "saved");
+    assert_eq!(app.tab().grid.rows[0][2].raw(), "1");
+    assert!(!app.tab().grid.messages);
+    key(&mut app, Right);
+    assert!(app.tab().editable().is_ok());
+    app.act(Messages);
+    assert!(!paint(&mut app, 80, 24).contains(warning));
+}

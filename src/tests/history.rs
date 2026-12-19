@@ -196,3 +196,84 @@ fn local_history_preserves_corrupt_files_and_concurrent_changes() {
     assert!(d.history_store.is_none());
     assert_eq!(fs::read_to_string(path).unwrap(), "oops");
 }
+
+#[test]
+fn history_is_bounded_and_reopens_the_selection_in_its_own_tab() {
+    let mut app = App::new();
+    app.act(New);
+    app.input(Event::Paste("SELECT 99;\nSELECT 7;".into()));
+    paint(&mut app, 120, 34);
+    let rect = find(&app, Editor);
+    mouse(&mut app, Mouse::Down(L), rect.x, rect.y + 1);
+    mouse(&mut app, Mouse::Drag(L), rect.x + 9, rect.y + 1);
+    mouse(&mut app, Mouse::Up(L), rect.x + 9, rect.y + 1);
+    key(&mut app, F(5));
+    assert_eq!(app.history[0].sql, "SELECT 7;");
+    let first = app.current;
+    app.act(Target(3));
+    app.act(New);
+    app.input(Event::Paste("SELECT 8;".into()));
+    key(&mut app, F(5));
+    key(&mut app, Esc);
+    assert_eq!(app.history.len(), 1);
+    key(&mut app, F(5));
+    key(&mut app, Char('y'));
+    key(&mut app, Esc);
+    key(&mut app, Char('h'));
+    key(&mut app, Down);
+    assert!(paint(&mut app, 80, 24).contains("2 / 2"));
+    key(&mut app, Enter);
+    assert_eq!(app.tab().target, 1);
+    assert_eq!(app.tab().editor.text(), "SELECT 7;");
+    assert!(app.tab().last_sql.is_empty() && app.tab().grid.rows.is_empty());
+    assert_eq!(app.tabs[first].editor.text(), "SELECT 99;\nSELECT 7;");
+    key(&mut app, Char('?'));
+    paint(&mut app, 80, 24);
+    click(
+        &mut app,
+        Shortcuts(crate::help::Command::Choose(crate::help::Category::General)),
+    );
+    paint(&mut app, 80, 24);
+    click(&mut app, History);
+    paint(&mut app, 80, 24);
+    click(&mut app, PickHistory(0));
+    assert_eq!(app.tab().target, 3);
+    assert_eq!(app.tab().editor.text(), "SELECT 8;");
+    key(&mut app, F(5));
+    assert!(matches!(app.dialog, Some(Dialog::Prod(_))));
+    for i in 0..105 {
+        app.active().last_sql = format!("SELECT {i}");
+        app.remember();
+    }
+    assert_eq!(app.history.len(), 100);
+    assert_eq!(app.history[99].sql, "SELECT 5");
+    assert!(App::new().history.is_empty());
+}
+
+#[test]
+fn history_keeps_live_database_and_prod_guard_without_reconnecting() {
+    let mut app = query_fixture("PROD");
+    app.active().query.database = Some("test_other".into());
+    app.active().last_sql = "SELECT 1;".into();
+    app.remember();
+    app.active().query.database = None;
+    app.act(History);
+    assert!(paint(&mut app, 80, 24).contains("test_other"));
+    key(&mut app, Enter);
+    assert!(app.tab().query.session.is_none());
+    assert_eq!(app.tab().query.database.as_deref(), Some("test_other"));
+    assert!(
+        app.tab()
+            .editor
+            .catalog
+            .as_ref()
+            .unwrap()
+            .objects
+            .is_empty()
+    );
+    key(&mut app, F(5));
+    assert!(paint(&mut app, 80, 24).contains("127.0.0.1:1433 / test_other"));
+    key(&mut app, Esc);
+    assert_eq!(app.history.len(), 1);
+    assert!(app.tab().query.session.is_none());
+}

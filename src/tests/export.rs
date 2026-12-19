@@ -1,0 +1,151 @@
+use super::*;
+
+#[test]
+fn export_warning_tracks_the_exported_result_even_after_switching() {
+    use radverk::{
+        db::execution::{Event as Sql, Outcome, Report, Session},
+        export::Destination,
+        grid::{Column, Value},
+    };
+    let mut app = query_fixture("DEV");
+    app.active().query.session = Some(Session::with_login(app.sources[0].profile.clone(), |_| {
+        panic!("Export must not connect")
+    }));
+    for n in [7, 8] {
+        app.active()
+            .apply_event(Sql::Columns(vec![Column::new("n", "int", 8)]));
+        app.active()
+            .apply_event(Sql::Rows(vec![vec![Value::Number(n)]]));
+        if n == 7 {
+            app.active().apply_event(Sql::Partial);
+        }
+    }
+    app.active().apply_event(Sql::Finished(Report {
+        login_failed: false,
+        errors: vec![],
+        outcome: Outcome::Complete,
+        database: "radverk_test".into(),
+        transaction: false,
+        partial: true,
+        messages: String::new(),
+    }));
+    let dir = tempfile::tempdir().unwrap();
+    let save = |app: &mut App, name: &str| {
+        app.save_export(Destination::check(dir.path().join(name)).unwrap());
+    };
+    assert!(app.export_scope().contains("Result 1 of 2 · Partial"));
+    assert!(app.export_scope().contains("Only loaded rows"));
+    save(&mut app, "first.json");
+    app.act(ChangeResult(1));
+    settle(&mut app);
+    assert_eq!(app.notice, "Exported 1 row · Partial");
+    assert!(
+        app.export_scope()
+            .contains("Result 2 of 2 · Other results partial or omitted")
+    );
+    assert!(paint(&mut app, 80, 24).contains("Other results partial"));
+    save(&mut app, "second.json");
+    app.act(ChangeResult(-1));
+    settle(&mut app);
+    assert_eq!(app.notice, "Exported 1 row");
+    for (name, n) in [("first.json", 7), ("second.json", 8)] {
+        let bytes = std::fs::read(dir.path().join(name)).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            serde_json::json!([{"n": n}])
+        );
+    }
+    assert!(app.history.is_empty());
+}
+
+#[test]
+fn export_matches_the_filtered_sorted_view_and_freezes_it() {
+    use radverk::{
+        export::{Destination, View},
+        grid::{Column, Grid, Value::*},
+    };
+    let mut app = App::new();
+    let mut grid = Grid::new(
+        vec![
+            Column::new("Id", "int", 8),
+            Column::new("City", "nvarchar", 12),
+        ],
+        vec![
+            vec![Number(3), Text("Malmö".into())],
+            vec![Number(2), Text("Uppsala".into())],
+            vec![Number(1), Text("Malmö".into())],
+        ],
+    );
+    grid.cols[1].pinned = true;
+    grid.filter = "malmö".into();
+    grid.sort_by(0);
+    grid.partial = true;
+    grid.select(0, 1, false);
+    grid.select(1, 0, true);
+    assert_eq!(grid.copy().unwrap(), "Malmö\t1\nMalmö\t3");
+    app.active().grid = grid;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("my city.csv");
+    paint(&mut app, 80, 24);
+    click(&mut app, Export);
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("2 of 3 rows")
+            && screen.contains("Partial")
+            && screen.contains("filtered rows")
+    );
+    app.input(Event::Paste(path.to_string_lossy().into()));
+    paint(&mut app, 80, 24);
+    click(&mut app, Confirm);
+    settle(&mut app);
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "\"City\",\"Id\"\r\n\"Malmö\",1\r\n\"Malmö\",3\r\n"
+    );
+    let empty = dir.path().join("empty.json");
+    app.active().grid.filter = "no such city".into();
+    app.active().grid.refresh();
+    let snapshot = View::all(&app.tab().grid);
+    app.act(Clear);
+    Destination::check(empty.clone())
+        .unwrap()
+        .save(snapshot)
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(empty).unwrap()).unwrap(),
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn overwrite_needs_explicit_consent_and_unchanged_destination() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("my.json");
+    fs::write(&path, "original").unwrap();
+    let mut app = App::new();
+    let export = |app: &mut App| {
+        key(app, Char('x'));
+        app.input(Event::Paste(path.to_string_lossy().into()));
+        key(app, Enter);
+        settle(app);
+        assert!(paint(app, 80, 24).contains("Replace existing file?"));
+    };
+    export(&mut app);
+    ctrl(&mut app, 'y');
+    assert!(matches!(app.dialog, Some(Dialog::Overwrite(_))));
+    key(&mut app, Enter);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+    export(&mut app);
+    fs::write(&path, "changed elsewhere").unwrap();
+    key(&mut app, Char('y'));
+    settle(&mut app);
+    assert!(app.notice.contains("changed"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "changed elsewhere");
+    export(&mut app);
+    click(&mut app, Confirm);
+    settle(&mut app);
+    let data: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(data.as_array().unwrap().len(), app.tab().grid.visible.len());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
