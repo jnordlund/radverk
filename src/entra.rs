@@ -308,6 +308,7 @@ mod tests {
             port: 1433,
             database: "Sample".into(),
             user: USER.into(),
+            kerberos: false,
             entra: Some(Entra {
                 method,
                 tenant: TENANT.into(),

@@ -378,6 +378,7 @@ mod microsoft {
             port: env::var("RADVERK_TEST_PORT")?.parse()?,
             database: "radverk_test".into(),
             user: "radverk_probe".into(),
+            kerberos: false,
             entra: None,
         };
         Ok(db::config(
@@ -1042,6 +1043,7 @@ mod execution {
             port: env::var("RADVERK_TEST_PORT").unwrap().parse().unwrap(),
             database: "radverk_test".into(),
             user: "radverk_probe".into(),
+            kerberos: false,
             entra: None,
             #[cfg(target_os = "linux")]
             secret_service: false,

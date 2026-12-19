@@ -426,7 +426,13 @@ fn write_once<T>(
             let mut db = timeout(LIMIT, Client::connect(&cfg))
                 .await
                 .map_err(|_| "Login timed out. Nothing sent.")?
-                .map_err(|_| "Cannot connect. Nothing sent.")?;
+                .map_err(|e| {
+                    super::kerberos::connection_error(
+                        profile.kerberos,
+                        e,
+                        "Cannot connect. Nothing sent.",
+                    )
+                })?;
             action(&mut db).await
         })
 }

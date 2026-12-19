@@ -49,7 +49,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>Enter</kbd> | Expand or collapse selected group | Source · Live |
 | <kbd>g</kbd> | Rename or color selected group | Source · Live |
 | <kbd>p</kbd> | Manage connection profiles | All |
-| <kbd>Space</kbd> | Change [authentication method](connections.md#sign-in-with-microsoft-entra-id) | Source · Authentication field |
+| <kbd>Space</kbd> | Choose SQL password, [Entra](connections.md#sign-in-with-microsoft-entra-id) or [Kerberos](connections.md#sign-in-with-kerberos) | Source · Authentication field |
 | <kbd>Ctrl+T</kbd> / <kbd>t</kbd> | Sign in and test a draft / selected profile | Source · Profiles |
 | <kbd>Esc</kbd> | Cancel Entra sign-in | Source · Profiles |
 | <kbd>Ctrl+P</kbd> Docker | [Manage local SQL Server containers](connections.md#run-sql-server-locally-with-docker) | Source |
@@ -60,7 +60,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>Space</kbd> / <kbd>y</kbd> | Toggle volume deletion / confirm removal | Source · Docker review |
 | <kbd>Enter</kbd> | Connect and show objects | Live |
 | <kbd>Enter</kbd> | Focus demo objects | Demo |
-| <kbd>u</kbd> | Re-enter session password and refresh | Live · Linux |
+| <kbd>u</kbd> | Re-enter session password and refresh | Live · Linux · SQL password |
 | <kbd>d</kbd> | Show databases | Live |
 | <kbd>r</kbd> | Refresh objects | Live |
 | <kbd>Esc</kbd> | Return to results | All |

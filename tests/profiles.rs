@@ -189,3 +189,87 @@ fn entra_cli_add_edit_and_remove_never_require_password_storage() {
     );
     assert!(cli(&["remove", "lab"]).status.success());
 }
+
+#[test]
+fn kerberos_profiles_round_trip_without_sql_credentials_or_a_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("RADVERK_CONFIG_DIR", dir.path())
+            .env(
+                "KRB5CCNAME",
+                format!("FILE:{}/missing", dir.path().display()),
+            )
+            .arg("profile")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(
+        cli(&[
+            "add",
+            "lab",
+            "DEV",
+            "sql.example.test",
+            "Sample",
+            "--kerberos"
+        ])
+        .status
+        .success()
+    );
+    assert!(
+        cli(&[
+            "edit",
+            "lab",
+            "DEV",
+            "sql.example.test,1444",
+            "Sample",
+            "Team",
+            "--kerberos"
+        ])
+        .status
+        .success()
+    );
+    let saved = fs::read_to_string(&path).unwrap();
+    let profile = toml::from_str::<Profiles>(&saved)
+        .unwrap()
+        .profiles
+        .remove(0);
+    assert!(
+        profile.kerberos
+            && profile.user.is_empty()
+            && profile.group == "Team"
+            && profile.port == 1444
+    );
+    assert!(!saved.contains("user") && !saved.contains("password") && !saved.contains("entra"));
+    assert!(String::from_utf8_lossy(&cli(&["list"]).stdout).contains("[Kerberos]"));
+    for flags in [
+        ["--kerberos", "--trust-server-certificate"],
+        ["--kerberos", "--secret-service"],
+        ["--kerberos", "--kerberos"],
+    ] {
+        assert!(
+            !cli(&[
+                "edit",
+                "lab",
+                "DEV",
+                "sql.example.test",
+                "Sample",
+                flags[0],
+                flags[1]
+            ])
+            .status
+            .success()
+        );
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+    let test = cli(&["test", "lab"]);
+    let message = String::from_utf8_lossy(&test.stderr);
+    assert!(
+        !test.status.success()
+            && (message.contains("kinit") || message.contains("Cannot run klist"))
+    );
+    assert!(!message.contains("SQL password"));
+    assert!(cli(&["remove", "lab"]).status.success());
+}

@@ -114,7 +114,7 @@ pub(super) fn start(
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => Ok(()),
-                    result = observe(cfg, application(id), &tx) => result,
+                    result = observe(cfg,profile.kerberos, application(id), &tx) => result,
                 }
             })
         })();
@@ -127,13 +127,20 @@ pub(super) fn start(
 
 async fn observe(
     cfg: mssql_rs::Config,
+    kerberos: bool,
     tag: String,
     tx: &mpsc::Sender<Result<Option<Snapshot>>>,
 ) -> Result<()> {
     let mut db = timeout(Duration::from_secs(10), Client::connect(&cfg))
         .await
         .map_err(|_| "Statistics connection timed out.")?
-        .map_err(|_| "Cannot connect for live statistics. Check TLS, database and login.")?;
+        .map_err(|e| {
+            super::kerberos::connection_error(
+                kerberos,
+                e,
+                "Cannot connect for live statistics. Check TLS, database and login.",
+            )
+        })?;
     let probe = timeout(
         Duration::from_secs(5),
         db.simple_query(

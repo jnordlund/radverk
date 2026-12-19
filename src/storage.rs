@@ -49,7 +49,10 @@ pub struct Profile {
     pub host: String,
     pub port: u16,
     pub database: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub user: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kerberos: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entra: Option<crate::entra::Entra>,
     #[serde(default)]
@@ -60,6 +63,17 @@ pub struct Profile {
 }
 
 impl Profile {
+    pub fn uses_password(&self) -> bool {
+        !self.kerberos && self.entra.is_none()
+    }
+    pub fn login_label(&self) -> &str {
+        if self.kerberos {
+            "Kerberos · current ticket"
+        } else {
+            &self.user
+        }
+    }
+
     pub fn uses_secret_service(&self) -> bool {
         #[cfg(target_os = "linux")]
         return self.secret_service;
@@ -73,6 +87,7 @@ impl Profile {
             && self.port == other.port
             && self.database == other.database
             && self.user == other.user
+            && self.kerberos == other.kerberos
             && self.entra == other.entra
             && self.trust_server_certificate == other.trust_server_certificate
             && self.uses_secret_service() == other.uses_secret_service()
@@ -96,11 +111,39 @@ impl Profile {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
             || self.group.chars().any(char::is_control)
-            || [&self.name, &self.host, &self.database, &self.user]
+            || (!self.kerberos
+                && (self.user.trim().is_empty() || self.user.chars().any(char::is_control)))
+            || [&self.name, &self.host, &self.database]
                 .iter()
                 .any(|s| s.trim().is_empty() || s.chars().any(char::is_control))
         {
             return Err("Invalid profile. Check name, environment, host, port, database and user.");
+        }
+        if self.kerberos {
+            if !cfg!(any(target_os = "macos", target_os = "linux")) {
+                return Err("Kerberos profiles require macOS or Linux.");
+            }
+            if self.entra.is_some()
+                || !self.user.is_empty()
+                || self.trust_server_certificate
+                || self.uses_secret_service()
+            {
+                return Err("Kerberos requires verified TLS and the current ticket only.");
+            }
+            if !self.host.contains('.')
+                || self.host.parse::<IpAddr>().is_ok()
+                || self.host.split('.').any(|label| {
+                    label.is_empty()
+                        || label.len() > 63
+                        || label.starts_with('-')
+                        || label.ends_with('-')
+                        || !label
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                })
+            {
+                return Err("Use the fully qualified SQL Server DNS name for Kerberos and TLS.");
+            }
         }
         if let Some(auth) = &self.entra {
             if self.trust_server_certificate
@@ -147,10 +190,8 @@ impl Profile {
     }
     pub fn password(&self) -> Result<Secret> {
         self.validate()?;
-        if self.entra.is_some() {
-            return Err(
-                "This operation requires a SQL login. Entra profiles have no SQL password.",
-            );
+        if !self.uses_password() {
+            return Err("This operation requires a SQL login with a password.");
         }
         let account = self.account();
         #[cfg(target_os = "linux")]
@@ -167,6 +208,9 @@ impl Profile {
         vault::set(&self.account(), password)
     }
     fn remove_password(&self) -> Result<()> {
+        if self.kerberos {
+            return Ok(());
+        }
         if self.entra.is_some() {
             crate::entra::forget(&self.id);
             return Ok(());
@@ -219,6 +263,7 @@ impl Profile {
             port: 1433,
             database: String::new(),
             user: String::new(),
+            kerberos: false,
             entra: None,
             #[cfg(target_os = "linux")]
             secret_service: false,
@@ -397,13 +442,13 @@ impl Profiles {
         }
         let new_id = !self.profiles.iter().any(|p| p.id == next.id);
         if let Some(secret) = password {
-            if next.entra.is_some() || secret.is_empty() || !new_id {
+            if !next.uses_password() || secret.is_empty() || !new_id {
                 return Err("Expected a new credential.");
             }
             next.save_password(secret)?;
         } else if !old.is_some_and(|p| p.id == next.id && p.same_connection(&next))
             && !(new_id
-                && (next.entra.is_some()
+                && (!next.uses_password()
                     || (cfg!(target_os = "linux") && !next.uses_secret_service())))
         {
             // Linux CLI profiles can be saved before the first password prompt.

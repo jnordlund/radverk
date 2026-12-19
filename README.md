@@ -45,6 +45,7 @@ The demo uses sample rows even if you change the SQL. Profile changes and connec
 Start with the [interactive tour](https://jnordlund.github.io/radverk/docs/). Press `Esc` to leave text input, `1`–`5` to focus a panel, `?` for shortcuts or `Ctrl+P` to search commands.
 
 - [Install, verify, update or uninstall](https://jnordlund.github.io/radverk/docs/getting-started/) and [troubleshoot](https://jnordlund.github.io/radverk/docs/troubleshooting/).
+- [Use your Kerberos ticket](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-kerberos) on macOS or Linux in a source build. Press `1`, then `p`, choose **Kerberos** under **Authentication** and test with `Ctrl+T`. The CLI accepts `radverk profile add lab DEV sql.example.test Sample --kerberos`. Use a trusted server because the driver requests delegation.
 - [Sign in to Azure SQL with Microsoft Entra ID](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-microsoft-entra-id) in a source build. Press `1`, then `p`. Add or edit a profile, select **Entra MFA** or **Azure CLI** under **Authentication** and press `Ctrl+T` to test.
 - [Run SQL Server locally with Docker](https://jnordlund.github.io/radverk/docs/connections/#run-sql-server-locally-with-docker) in a source build. Press `Ctrl+P`, search for Docker, then use `n` to create a server and `p` to review its LOCAL profile once ready.
 - [Connect to SQL Server](https://jnordlund.github.io/radverk/docs/connections/) and [browse objects](https://jnordlund.github.io/radverk/docs/objects/).
@@ -203,6 +204,8 @@ python3 -u scripts/test-install.py --candidate path/to/build.json
 This rehearses installation using a loopback download and a temporary tap. The test uses a disposable Homebrew prefix, cache, profile and Rex session. It checks the downloaded archive against the record, verifies the installed executable and license files, runs `brew test`, exercises the demo, then uninstalls Radverk and checks that the synthetic profile survived. Homebrew downloads the pinned Microsoft resources and can download Ruby dependencies for its tests. The installed demo checks F7 and F8 with an empty home directory.
 
 After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --scripts` on macOS with Docker Desktop and Rex to test object scripting and the table designer against a disposable database.
+
+To test Kerberos without a domain, run `cargo build --locked` and `python3 -B scripts/test-kerberos.py target/debug/radverk` with Rex and the system Kerberos tools. The test uses an empty cache for its own processes. See the [domain test](docs/manual/connections.md#verify-the-domain-identity) for a live login.
 
 To test Entra sign-in offline, run `cargo build --locked` and `python3 -B scripts/test-entra.py target/debug/radverk` with Rex. This uses simulated providers. See the [Azure SQL smoke test](docs/manual/connections.md#verify-both-methods-on-a-test-database) for live verification.
 

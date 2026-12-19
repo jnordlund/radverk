@@ -17,6 +17,7 @@ radverk [--file] FILE.sql       Open without execution in the demo
 radverk [--file] FILE.sqlproj   Browse a SQL project without building
 radverk profile list
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE USER [GROUP] [--trust-server-certificate]
+radverk profile add|edit NAME ENV FQDN[,PORT] DATABASE [GROUP] --kerberos
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --entra-mfa|--azure-cli TENANT_ID
 radverk profile import NAME ENV [GROUP]
 radverk profile color NAME RRGGBB|default
@@ -112,7 +113,7 @@ Use --session-only on launch or profile test for a temporary override."
             profile.database = db.clone();
             profile.validate()?;
         }
-        entra_sign_in(&settings.profiles[target])?;
+        prepare_identity(&settings.profiles[target])?;
         #[cfg(target_os = "linux")]
         sign_in(&settings.profiles[target], session_only)?;
     } else if database.is_some() {
@@ -138,7 +139,7 @@ fn prompt(text: &str) -> Result<Secret> {
 
 #[cfg(target_os = "linux")]
 fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
-    if p.entra.is_some() || (p.secret_service && !session_only) {
+    if !p.uses_password() || (p.secret_service && !session_only) {
         return Ok(());
     }
     let tls = if p.trust_server_certificate {
@@ -153,7 +154,14 @@ fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
     radverk::storage::vault::set(&p.account(), &password)
 }
 
-fn entra_sign_in(p: &Profile) -> Result<()> {
+fn prepare_identity(p: &Profile) -> Result<()> {
+    if p.kerberos {
+        eprintln!(
+            "Kerberos · {}:{} · Use trusted servers only. The driver requests ticket delegation.",
+            p.host, p.port
+        );
+        return Ok(());
+    }
     let Some(a) = &p.entra else { return Ok(()) };
     if a.method == Method::DeviceCode && !io::stderr().is_terminal() {
         return Err("Use an interactive terminal to keep the device code out of logs.");
@@ -198,7 +206,9 @@ fn profile(args: &[String]) -> Result<()> {
                 p.database,
                 p.color
                     .map_or_else(String::new, |c| format!("  {}", String::from(c))),
-                if p.uses_secret_service() {
+                if p.kerberos {
+                    "  [Kerberos]"
+                } else if p.uses_secret_service() {
                     "  [Secret Service]"
                 } else {
                     ""
@@ -219,7 +229,7 @@ fn profile(args: &[String]) -> Result<()> {
     {
         let settings = Profiles::load()?;
         let p = &settings.profiles[settings.find(name)?];
-        entra_sign_in(p)?;
+        prepare_identity(p)?;
         #[cfg(target_os = "linux")]
         sign_in(p, args.len() == 3)?;
         let count = db::read(p, db::catalog)?.len();
@@ -259,6 +269,7 @@ fn profile(args: &[String]) -> Result<()> {
     let mut trust_server_certificate = false;
     let mut storage = None;
     let mut args = args;
+    let mut kerberos = false;
     let mut entra = None;
     if matches!(command, "add" | "edit") && args.len() >= 8 {
         let method = match args[args.len() - 2].as_str() {
@@ -276,6 +287,7 @@ fn profile(args: &[String]) -> Result<()> {
     }
     while let Some(flag) = args.last().filter(|s| s.starts_with("--")) {
         match flag.as_str() {
+            "--kerberos" if matches!(command, "add" | "edit") && !kerberos => kerberos = true,
             "--trust-server-certificate" if command != "import" && !trust_server_certificate => {
                 trust_server_certificate = true;
             }
@@ -296,6 +308,7 @@ fn profile(args: &[String]) -> Result<()> {
                 | "--session-only"
                 | "--entra-mfa"
                 | "--azure-cli"
+                | "--kerberos"
         )
     }) {
         return Err(HELP);
@@ -303,24 +316,26 @@ fn profile(args: &[String]) -> Result<()> {
     #[cfg(target_os = "linux")]
     let persistent =
         storage.unwrap_or_else(|| existing.is_some_and(|i| settings.profiles[i].secret_service));
-    if entra.is_some() && (storage.is_some() || trust_server_certificate) {
+    if (kerberos && entra.is_some())
+        || ((kerberos || entra.is_some()) && (storage.is_some() || trust_server_certificate))
+    {
         return Err(HELP);
     }
     let env = args.get(2).map(|s| s.to_ascii_uppercase());
     if command == "edit"
-        && existing.is_some_and(|i| settings.profiles[i].entra.is_some())
+        && existing.is_some_and(|i| !settings.profiles[i].uses_password())
         && entra.is_none()
+        && !kerberos
     {
-        return Err(
-            "Specify --entra-mfa or --azure-cli with the tenant ID. Use Profiles to switch to SQL login.",
-        );
+        return Err("Specify --kerberos or an Entra method. Use Profiles to switch to SQL login.");
     }
+    let group_index = if kerberos { 5 } else { 6 };
     let (p, password) = match command {
         #[cfg(target_os = "linux")]
         "edit" if args.len() == 2 && storage.is_some() && !trust_server_certificate => {
             let mut profile = settings.profiles[existing.unwrap()].clone();
-            if profile.entra.is_some() {
-                return Err("Entra profiles do not use password storage.");
+            if !profile.uses_password() {
+                return Err("Only SQL logins use password storage.");
             }
             if !persistent && !profile.secret_service {
                 return Err("This profile already uses session passwords.");
@@ -338,25 +353,30 @@ fn profile(args: &[String]) -> Result<()> {
             };
             (profile, password)
         }
-        "add" | "edit" if (6..=7).contains(&args.len()) => {
+        "add" | "edit" if (group_index..=group_index + 1).contains(&args.len()) => {
             let (host, port) = args[3].split_once(',').unwrap_or((&args[3], "1433"));
             let profile = Profile {
                 id: Uuid::new_v4().to_string(),
                 name: name.clone(),
                 environment: env.ok_or(HELP)?,
                 color: existing.and_then(|i| settings.profiles[i].color),
-                group: args.get(6).cloned().unwrap_or_default(),
+                group: args.get(group_index).cloned().unwrap_or_default(),
                 host: host.into(),
                 port: port.parse().map_err(|_| "Invalid port.")?,
                 database: args[4].clone(),
-                user: args[5].clone(),
+                user: if kerberos {
+                    String::new()
+                } else {
+                    args[5].clone()
+                },
+                kerberos,
                 entra: entra.clone(),
                 trust_server_certificate,
                 #[cfg(target_os = "linux")]
-                secret_service: entra.is_none() && persistent,
+                secret_service: !kerberos && entra.is_none() && persistent,
             };
             profile.validate()?;
-            let password = if profile.entra.is_some() {
+            let password = if !profile.uses_password() {
                 None
             } else if profile.uses_secret_service() {
                 Some(prompt("SQL password (save in Secret Service): ")?)
@@ -400,8 +420,8 @@ fn profile(args: &[String]) -> Result<()> {
         return Err(warning);
     }
     #[cfg(target_os = "linux")]
-    if entra.is_some() {
-        println!("Entra profile saved without credentials.");
+    if kerberos || entra.is_some() {
+        println!("Profile saved without credentials.");
     } else if persistent {
         println!("Password saved in Secret Service.");
     } else {

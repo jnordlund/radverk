@@ -708,7 +708,12 @@ impl App {
             Char('u') if !ctrl && self.focus == 1 && self.databases.is_some() => QueryStore,
             Char('p') if self.focus == 1 && self.databases.is_some() => LiveProfiler,
             #[cfg(target_os = "linux")]
-            Char('u') if self.focus == 0 && self.live() && self.connections.group.is_none() => {
+            Char('u')
+                if self.focus == 0
+                    && self.live()
+                    && self.connections.group.is_none()
+                    && self.sources[self.target].profile.uses_password() =>
+            {
                 SessionPassword
             }
             Char('p') if self.focus == 0 => Profiles,

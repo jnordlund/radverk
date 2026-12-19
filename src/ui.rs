@@ -1737,6 +1737,13 @@ impl Canvas<'_, '_> {
                 ("g", "Edit group", EditGroup),
                 ("p", "Profiles", Profiles),
             ],
+            #[cfg(target_os = "linux")]
+            0 if app.live() && !app.sources[app.target].profile.uses_password() => &[
+                ("Enter", "Connect", Target(app.target)),
+                ("p", "Profiles", Profiles),
+                ("r", "Refresh", Refresh),
+                ("n", "New", New),
+            ],
             0 if app.live() => &[
                 ("Enter", "Connect", Target(app.target)),
                 #[cfg(target_os = "linux")]
@@ -2157,7 +2164,11 @@ impl Canvas<'_, '_> {
         );
         let target = format!(
             "{} · {} · {}:{} · {}",
-            p.environment, p.name, p.host, p.port, p.user
+            p.environment,
+            p.name,
+            p.host,
+            p.port,
+            p.login_label()
         );
         self.put(x, y, width, &clip(&target, width), ink(color).bold());
         if p.trust_server_certificate {

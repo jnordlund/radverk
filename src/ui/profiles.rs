@@ -142,6 +142,15 @@ impl Canvas<'_, '_> {
                 "Review the new path and affected profile count before saving."
             } else if f.import {
                 "Parse first. Review the fields before testing or saving."
+            } else if f.kerberos() {
+                self.put(
+                    x,
+                    y + 11,
+                    width,
+                    "Current ticket · Server FQDN and TLS verification required",
+                    ink(CYAN),
+                );
+                "Use trusted servers only. The driver requests ticket delegation."
             } else if f.entra() {
                 "name@domain · Tenant GUID · Ctrl+T to sign in and test"
             } else if f.persistent() {
@@ -257,7 +266,7 @@ impl Canvas<'_, '_> {
                     profile.host,
                     profile.port,
                     profile.database,
-                    profile.user
+                    profile.login_label()
                 );
                 self.put(x, y + 11, width, &clip(&text, width), ink(FG));
                 if let Some(a) = &profile.entra {

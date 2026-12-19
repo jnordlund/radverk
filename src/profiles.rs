@@ -61,6 +61,7 @@ pub const LABELS: [&str; 13] = [
 ];
 pub const AUTH: usize = 11;
 pub const TENANT: usize = 12;
+const KERBEROS: &str = "Kerberos";
 const SQL: &str = "SQL password";
 pub const PAGE: usize = 9;
 const CHANGED: &str = "Profiles changed elsewhere. Close and reopen Profiles.";
@@ -96,7 +97,12 @@ impl Form {
                     SESSION
                 }
                 .into(),
-                p.entra.as_ref().map_or(SQL, |a| a.method.label()).into(),
+                if p.kerberos {
+                    KERBEROS
+                } else {
+                    p.entra.as_ref().map_or(SQL, |a| a.method.label())
+                }
+                .into(),
                 p.entra
                     .as_ref()
                     .map_or_else(String::new, |a| a.tenant.clone()),
@@ -124,6 +130,8 @@ impl Form {
             &[GROUP, COLOR]
         } else if self.import {
             &[NAME, ENV, GROUP, PASSWORD]
+        } else if self.kerberos() {
+            &[NAME, ENV, HOST, PORT, DATABASE, AUTH, GROUP, COLOR]
         } else if self.entra() {
             &[
                 NAME, ENV, HOST, PORT, DATABASE, AUTH, USER, TENANT, GROUP, COLOR,
@@ -145,8 +153,11 @@ impl Form {
         self.field = order[(index as isize + delta).rem_euclid(order.len() as isize) as usize];
     }
 
+    pub fn kerberos(&self) -> bool {
+        self.fields[AUTH] == KERBEROS
+    }
     pub fn entra(&self) -> bool {
-        self.fields[AUTH] != SQL
+        self.fields[AUTH] != SQL && !self.kerberos()
     }
     fn cycle(&mut self) {
         if self.field == AUTH {
@@ -159,7 +170,12 @@ impl Form {
             ENV => &["LOCAL", "DEV", "STAGE", "PROD"],
             TRUST => &["false", "true"],
             STORAGE => &[SESSION, KEYRING],
-            AUTH => &[SQL, Method::DeviceCode.label(), Method::AzureCli.label()],
+            AUTH => &[
+                SQL,
+                Method::DeviceCode.label(),
+                Method::AzureCli.label(),
+                KERBEROS,
+            ],
             _ => return,
         };
         let i = choices.iter().position(|v| v == field).unwrap();
@@ -209,7 +225,12 @@ impl Form {
             port: f[PORT]
                 .parse()
                 .map_err(|_| "Enter a port from 1 to 65535.")?,
-            user: f[USER].clone(),
+            user: if self.kerberos() {
+                String::new()
+            } else {
+                f[USER].clone()
+            },
+            kerberos: self.kerberos(),
             id: self.draft.clone(),
             entra: self.entra().then(|| Entra {
                 tenant: f[TENANT].clone(),
@@ -228,7 +249,7 @@ impl Form {
             trust_server_certificate: f[TRUST] == "true",
         };
         p.validate()?;
-        if p.entra.is_some() {
+        if !p.uses_password() {
             if let Some(old) = self.original.as_ref().filter(|o| o.same_connection(&p)) {
                 p.id.clone_from(&old.id);
             }
@@ -260,7 +281,11 @@ impl Review {
         let mut text = format!(
             "{}\nGroup      {}\nColor      {}\nTLS        {}\n\n",
             p.entra.as_ref().map_or_else(
-                || format!("SQL user   {}", p.user),
+                || if p.kerberos {
+                    p.login_label().into()
+                } else {
+                    format!("SQL user   {}", p.user)
+                },
                 |a| format!("{}   {}\nTenant     {}", a.method.label(), p.user, a.tenant)
             ),
             p.group,
@@ -274,8 +299,15 @@ impl Review {
             }
         );
         text.push_str(match (&old, &next) {
+            (_, None) if p.kerberos => "Remove this profile. Your Kerberos ticket is unchanged.",
+            (Some(old), Some(new)) if old.uses_password() && new.kerberos => {
+                "Remove the SQL password. Use the current Kerberos ticket."
+            }
+            (_, Some(new)) if new.kerberos => {
+                "Verify TLS and use the current ticket. No password is saved."
+            }
             (_, None) if p.entra.is_some() => "Remove this profile and forget its in-memory token.",
-            (Some(old), Some(new)) if old.entra.is_none() && new.entra.is_some() => {
+            (Some(old), Some(new)) if old.uses_password() && new.entra.is_some() => {
                 "Remove the SQL password and start a new workspace. No token is saved."
             }
             (_, Some(new)) if new.entra.is_some() => {
@@ -611,6 +643,13 @@ impl Panel {
                 } else {
                     return Ok(());
                 };
+                if p.kerberos {
+                    self.message = "Checking Kerberos ticket and SQL Server login…";
+                    self.job = Some(start(move || {
+                        db::test_profile(&p, &Secret::default()).map(|()| Update::Connected)
+                    }));
+                    return Ok(());
+                }
                 if p.entra.is_some() {
                     self.message = "Checking Entra account and tenant…";
                     let flow = SignIn::default();

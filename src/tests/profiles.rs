@@ -459,3 +459,30 @@ fn switching_authentication_removes_the_sql_password_from_the_review() {
     key(&mut app, Esc);
     assert!(panel(&app).review.is_none());
 }
+
+#[test]
+fn converting_to_kerberos_discards_the_sql_secret_and_rotates_the_workspace() {
+    use crate::profiles::AUTH;
+    let mut app = query_fixture("DEV");
+    manager(&mut app);
+    app.act(ProfileCommand(C::Edit));
+    app.act(ProfileCommand(C::Field(PASSWORD)));
+    app.input(Event::Paste("synthetic-secret".into()));
+    app.act(ProfileCommand(C::Field(HOST)));
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("sql.example.test".into()));
+    app.act(ProfileCommand(C::Field(AUTH)));
+    key(&mut app, Char(' '));
+    key(&mut app, Char(' '));
+    let f = panel(&app).form.as_ref().unwrap();
+    assert!(f.kerberos() && f.secret.is_empty() && !f.order().contains(&PASSWORD));
+    ctrl(&mut app, 's');
+    let review = panel(&app).review.as_ref().unwrap();
+    let draft = review.next.as_ref().unwrap();
+    assert!(draft.kerberos && draft.user.is_empty() && !draft.trust_server_certificate);
+    assert_ne!(draft.id, app.sources[0].profile.id);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Remove the SQL password") && !screen.contains("synthetic-secret"));
+    key(&mut app, Esc);
+    assert!(app.sources[0].profile.uses_password());
+}

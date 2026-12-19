@@ -2,7 +2,7 @@
 
 ## Connect to SQL Server
 
-Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. Windows integrated authentication is unsupported. Source builds also support [Microsoft Entra ID](#sign-in-with-microsoft-entra-id) for Azure SQL.
+Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. Source builds also support [Kerberos](#sign-in-with-kerberos) on macOS and Linux and [Microsoft Entra ID](#sign-in-with-microsoft-entra-id) for Azure SQL.
 
 **Have a connection string?** Run this command and paste your ADO.NET connection string at the hidden prompt.
 
@@ -24,6 +24,49 @@ radverk lab
 ```
 
 In **Connections**, select your profile and press `Enter` to browse its tables. To switch databases, press `d` and choose one for **new tabs**. Existing tabs keep their original database.
+
+## Sign in with Kerberos
+
+**Source build only.** Use integrated authentication with the domain identity in your current Kerberos ticket cache. Radverk never asks for a SQL username or password in this mode. The driver requests credential delegation. Connect only to trusted servers and follow your organization's delegation policy.
+
+### Before connecting
+
+- On macOS, use the system Kerberos tools and GSSAPI. On Linux, install the MIT Kerberos client tools and GSSAPI library (for example `krb5-user` and `libgssapi-krb5-2` on Debian or Ubuntu).
+- Check `klist` in the same terminal. Verify the default principal and ticket lifetime. If needed, use your organization's sign-in process or `kinit`. Radverk checks the cache before each new connection with `klist -t` on macOS or [`klist -s`](https://web.mit.edu/kerberos/krb5-latest/doc/user/user_commands/klist.html) on Linux. It does not renew or destroy tickets.
+- Use the fully qualified server DNS name and TCP port. The TLS certificate must be trusted and match the name. If the driver reports an SPN error, check DNS, the realm and the clock. Ask your administrator to check the [service principal name](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/register-a-service-principal-name-for-kerberos-connections) for the canonical host and port, for example `MSSQLSvc/sql.example.test:1433`, and the account's database permissions.
+
+### Create or edit a profile
+
+Press `1`, then `p` and choose **Add** or **Edit**. Click **Authentication** or use `Space` until **Kerberos** appears. Enter the server and database, press `Ctrl+T` to test and `Ctrl+S` to review. Confirm with `y`. Save open SQL before switching methods. Switching from SQL login removes its saved password and starts a new workspace.
+
+```sh
+radverk profile add lab DEV sql.example.test,1433 Sample --kerberos
+radverk profile test lab
+radverk lab
+```
+
+Use `profile edit` with the same arguments to edit the profile. The profile stores the method, never a Kerberos principal or ticket. Each new connection uses the current cache. Existing sessions keep their original identity. Restart Radverk after changing principals. There is no automatic SQL password fallback. External DacFx operations that require SQL passwords are unavailable with this method.
+
+### Verify the domain identity
+
+1. Use a dedicated test database with a synthetic table and read-only domain access. Replace the sample server and database above. Verify the expected principal with `klist`, test the profile and open it.
+2. Browse the test table. In a new query tab, run the following and check the expected domain login, database and `KERBEROS` authentication scheme.
+
+    ```sql
+    SELECT ORIGINAL_LOGIN() AS original_login,
+           DB_NAME() AS database_name,
+           CONNECTIONPROPERTY('auth_scheme') AS auth_scheme;
+    ```
+
+3. Quit Radverk. Run the following in a POSIX shell to test a missing ticket in a separate process. Expect a ticket error before SQL runs, without a password prompt. The command leaves the normal cache untouched.
+
+    ```sh
+    empty_dir=$(mktemp -d) || exit 1
+    KRB5CCNAME="FILE:$empty_dir/missing" radverk profile test lab
+    rmdir "$empty_dir"
+    ```
+
+4. Retest with `radverk profile test lab` in the original environment. If the ticket expired, renew it first. Remove the test profile with `radverk profile remove lab`.
 
 ## Sign in with Microsoft Entra ID
 

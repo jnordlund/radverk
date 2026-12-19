@@ -4,6 +4,7 @@ pub mod browse;
 pub mod designer;
 pub mod edit;
 pub mod execution;
+mod kerberos;
 pub mod live;
 pub mod metadata;
 pub mod plan;
@@ -73,6 +74,9 @@ pub type Login = fn(&Profile) -> Result<Config>;
 
 pub fn login(profile: &Profile) -> Result<Config> {
     profile.validate()?;
+    if profile.kerberos {
+        return kerberos::config(profile, kerberos::check);
+    }
     if profile.entra.is_some() {
         let token = crate::entra::token(profile)?;
         return authenticated(profile, AuthMethod::aad_token(token.to_string()));
@@ -89,8 +93,8 @@ fn server_host(p: &Profile) -> &str {
 }
 
 pub fn config(p: &Profile, password: &Secret) -> Result<Config> {
-    if p.entra.is_some() {
-        return Err("Entra profiles cannot use SQL passwords.");
+    if !p.uses_password() {
+        return Err("This authentication method cannot use SQL passwords.");
     }
     authenticated(
         p,
@@ -430,7 +434,13 @@ pub fn read_cancellable<T>(
 pub fn test_profile(profile: &Profile, password: &Secret) -> Result<()> {
     with_connection(
         profile,
-        |p| config(p, password),
+        |p| {
+            if p.uses_password() {
+                config(p, password)
+            } else {
+                login(p)
+            }
+        },
         Duration::from_secs(20),
         "Connection test timed out.",
         async |_| Ok(()),
@@ -472,9 +482,13 @@ fn with_connection_until<T>(
         .map_err(|_| "Cannot start SQL worker.")?
         .block_on(async {
             let work = async {
-                let mut db = Client::connect(&cfg)
-                    .await
-                    .map_err(|_| "Connection failed. Check host, TLS, database and login.")?;
+                let mut db = Client::connect(&cfg).await.map_err(|e| {
+                    kerberos::connection_error(
+                        profile.kerberos,
+                        e,
+                        "Connection failed. Check host, TLS, database and login.",
+                    )
+                })?;
                 if !db
                     .inner_mut()
                     .database()

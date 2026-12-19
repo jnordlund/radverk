@@ -1,0 +1,231 @@
+//! Integrated SQL Server login uses the current Unix credential cache.
+//! Run checks on the same connection worker as the driver, never in the UI.
+use crate::storage::Result;
+use mssql_tds::{error::Error, security::SecurityError};
+use std::{
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const TICKET: &str = "Kerberos ticket missing or expired. Check klist and run kinit.";
+const SPN: &str = "Check DNS and the SQL Server SPN (MSSQLSvc/fqdn:port) with your admin.";
+const LIBRARY: &str = "Kerberos needs a working GSSAPI library (libgssapi_krb5).";
+const KLIST: &str = "Cannot run klist. Install the Kerberos client tools.";
+
+pub(super) fn config(
+    profile: &crate::storage::Profile,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<mssql_rs::Config> {
+    check()?;
+    super::authenticated(profile, mssql_rs::AuthMethod::integrated())
+}
+
+pub(super) fn check() -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let (program, flag) = ("/usr/bin/klist", "-t");
+    #[cfg(not(target_os = "macos"))]
+    let (program, flag) = ("klist", "-s");
+    check_ticket(Command::new(program).arg(flag))?;
+    #[cfg(unix)]
+    mssql_tds::security::GssapiContext::check_availability().map_err(|_| LIBRARY)?;
+    Ok(())
+}
+
+fn check_ticket(cmd: &mut Command) -> Result<()> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| KLIST)?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(TICKET)
+                };
+            }
+            Ok(None) if start.elapsed() < Duration::from_secs(5) => {
+                thread::sleep(Duration::from_millis(25))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Cannot check the Kerberos ticket. Run klist in this terminal.");
+            }
+        }
+    }
+}
+
+// GSSAPI minor status text can contain domain, account and server details.
+// Classify it locally and return only fixed guidance.
+fn context_error(message: &str) -> &'static str {
+    let message = message.to_ascii_lowercase();
+    if [
+        "expired",
+        "no credentials",
+        "no kerberos credentials",
+        "credentials cache",
+        "credential cache",
+        "no ticket",
+        "no valid credentials",
+    ]
+    .iter()
+    .any(|s| message.contains(s))
+    {
+        TICKET
+    } else if [
+        "server not found",
+        "principal unknown",
+        "target unknown",
+        "service principal",
+        "not found in kerberos database",
+        "spn",
+    ]
+    .iter()
+    .any(|s| message.contains(s))
+    {
+        SPN
+    } else {
+        "Kerberos failed. Check klist, realm, clock, DNS and MSSQLSvc/fqdn:port SPN."
+    }
+}
+
+pub(super) fn tds_error(kerberos: bool, error: &Error, default: &'static str) -> &'static str {
+    use SecurityError::*;
+    if !kerberos {
+        return default;
+    }
+    let Error::Security(error) = error else {
+        return default;
+    };
+    match error {
+        LoadLibraryFailed(_) | NotSupported(_) => LIBRARY,
+        CredentialsExpired | NoCredentials | AcquireCredentialsFailed { .. } => TICKET,
+        TargetUnknown(_) | InvalidSpnFormat(_) => SPN,
+        InitContextFailed { message, .. } => context_error(message),
+        #[cfg(unix)]
+        GssapiError { message, .. } => context_error(message),
+        AuthenticationDenied(_) => {
+            "Kerberos login denied. Check the current principal and SQL permissions."
+        }
+        _ => "Kerberos login failed. Check your ticket, SQL Server SPN and permissions.",
+    }
+}
+pub(super) fn connection_error(
+    kerberos: bool,
+    error: mssql_rs::Error,
+    default: &'static str,
+) -> &'static str {
+    match error {
+        mssql_rs::Error::Tds(error) => tds_error(kerberos, &error, default),
+        _ => default,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{Profile, Secret};
+    use mssql_tds::{connection::client_context::TdsAuthenticationMethod, core::EncryptionSetting};
+
+    fn fixture() -> Profile {
+        toml::from_str(
+            r#"
+id="11111111-2222-4333-8444-555555555555"
+name="work"
+host="sql.example.test"
+environment="DEV"
+group=""
+port=1433
+database="Sample"
+kerberos=true
+"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn current_credentials_only_with_verified_tls() {
+        let mut p = fixture();
+        assert!(p.password().is_err());
+        assert!(crate::db::config(&p, &Secret::new("unused".into())).is_err());
+        assert!(matches!(config(&p, || Err(TICKET)), Err(TICKET)));
+        let ctx = config(&p, || Ok(())).unwrap().to_client_context();
+        assert!(matches!(
+            ctx.tds_authentication_method,
+            TdsAuthenticationMethod::SSPI
+        ));
+        assert!(ctx.user_name.is_empty() && ctx.password.is_empty() && ctx.access_token.is_none());
+        assert!(matches!(
+            ctx.encryption_options.mode,
+            EncryptionSetting::Required
+        ));
+        assert!(!ctx.encryption_options.trust_server_certificate);
+        p.trust_server_certificate = true;
+        assert!(p.validate().is_err());
+        p.trust_server_certificate = false;
+        p.user = "forbidden".into();
+        assert!(p.validate().is_err());
+        p.user.clear();
+        p.entra = Some(crate::entra::Entra {
+            method: crate::entra::Method::AzureCli,
+            tenant: p.id.clone(),
+        });
+        assert!(p.validate().is_err());
+        p.entra = None;
+        for host in ["localhost", "127.0.0.1", "bad..example.test", "::1"] {
+            p.host = host.into();
+            assert!(p.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn driver_errors_have_fixed_guidance_and_do_not_disclose_names() {
+        use SecurityError::*;
+        for (error, expected) in [
+            (NoCredentials, TICKET),
+            (CredentialsExpired, TICKET),
+            (LoadLibraryFailed("private path".into()), LIBRARY),
+            (TargetUnknown("private host".into()), SPN),
+            (
+                InitContextFailed {
+                    code: 0,
+                    message: "Server not found in Kerberos database (private host)".into(),
+                },
+                SPN,
+            ),
+            (
+                InitContextFailed {
+                    code: 0,
+                    message: "Ticket expired for private user".into(),
+                },
+                TICKET,
+            ),
+        ] {
+            let err = Error::Security(error);
+            assert_eq!(tds_error(false, &err, "original"), "original");
+            assert_eq!(tds_error(true, &err, "original"), expected);
+            assert_eq!(
+                connection_error(true, mssql_rs::Error::Tds(err), "original"),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn unavailable_ticket_tool_and_empty_cache_are_distinct() {
+        assert_eq!(
+            check_ticket(&mut Command::new("/nonexistent/radverk-test/klist")),
+            Err(KLIST)
+        );
+        assert_eq!(
+            check_ticket(Command::new("sh").args(["-c", "echo private >&2; exit 1"])),
+            Err(TICKET)
+        );
+    }
+}
