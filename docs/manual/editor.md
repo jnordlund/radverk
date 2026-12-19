@@ -26,7 +26,7 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 | In Query | Action |
 | --- | --- |
 | `F5` | Run the selected SQL, or the whole script if nothing is selected |
-| `u` in Results | Toggle live query statistics while running (source build) |
+| `u` in Results | Toggle live query statistics while running (0.3.0+) |
 | `F6` | Request cancellation. Earlier writes may still take effect |
 | `F7` | Format the selection or the whole script |
 | `F8` | Run just the statement at the cursor |
@@ -47,7 +47,7 @@ On a live connection, use `F12` to begin a transaction in the active tab. Run st
 
 ## Check T-SQL syntax while editing
 
-**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+**Requires Radverk 0.3.0 or later.**
 
 With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. The helper from releases 0.1.1 and 0.1.2 predates live checks. For a source build, build the helper from the same checkout.
 
@@ -59,7 +59,7 @@ Live checks pause for SQLCMD scripts and documents over 1 MiB. Radverk displays 
 
 ## Run a SQLCMD script
 
-**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+**Requires Radverk 0.3.0 or later.**
 
 In a live query tab, click **SQLCMD** or press `Ctrl+P` and choose **Toggle SQLCMD mode**. The button moves below the editor when you select SQL in a narrow panel. Look for **SQLCMD ON** in the header. Each new or restored tab starts with the mode off.
 

@@ -36,4 +36,4 @@ Press `z` to maximize a panel and again to restore the split. Use `F1` to adjust
 
 ## Which version am I using?
 
-Run `radverk --version` and check the [published releases](https://github.com/jnordlund/radverk/releases). This guide also covers the latest source code. Features marked **Source build** require a [build from source](https://github.com/jnordlund/radverk#manual-installation-and-development) and may share a version number with a published package.
+Run `radverk --version` and check the [published releases](https://github.com/jnordlund/radverk/releases). This guide covers Radverk 0.3.0. If your platform still lists an earlier release, [build from source](https://github.com/jnordlund/radverk#manual-installation-and-development) to try the features marked **0.3.0**. Build the optional tools from the same revision.

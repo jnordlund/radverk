@@ -4,7 +4,7 @@
 
 Use `F9` for an estimated plan of a single batch. **`F10` executes the SQL after confirmation and can commit writes.** Both open a diagnostics tab. Start with an estimate if execution could change data.
 
-The source build adds the interactive tree, plan comparisons, live statistics, Query Store dashboard and extended capture controls described below. The packaged versions include basic Live Profiler.
+Radverk 0.3.0 adds the interactive tree, plan comparisons, live statistics, Query Store dashboard and extended capture controls described below. macOS 0.1.1 and Linux 0.1.2 include basic Live Profiler.
 
 ## Watch a running query
 

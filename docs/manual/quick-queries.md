@@ -6,7 +6,7 @@ In **Query**, open `F3` and use `Tab` to reach **Queries**. Press `Ctrl+N` to sa
 
 ## Assign a shortcut and run it
 
-**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+**Requires Radverk 0.3.0 or later.**
 
 1. Open `F3` and select **Queries**. Choose a saved file you trust.
 2. Highlight the saved file and press `Ctrl+K` or click **Quick Queries**. Pick a free slot with `1`–`9`, the arrow keys or a click. Press `Enter` to save. Choosing another free slot moves the binding. `Ctrl+R` removes the highlighted binding and keeps the file.

@@ -2,7 +2,7 @@
 
 ## Connect to SQL Server
 
-Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. Source builds also support [Kerberos](#sign-in-with-kerberos) on macOS and Linux and [Microsoft Entra ID](#sign-in-with-microsoft-entra-id) for Azure SQL.
+Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. Radverk 0.3.0 also supports [Kerberos](#sign-in-with-kerberos) on macOS and Linux and [Microsoft Entra ID](#sign-in-with-microsoft-entra-id) for Azure SQL.
 
 **Have a connection string?** Run this command and paste your ADO.NET connection string at the hidden prompt.
 
@@ -27,7 +27,7 @@ In **Connections**, select your profile and press `Enter` to browse its tables. 
 
 ## Sign in with Kerberos
 
-**Source build only.** Use integrated authentication with the domain identity in your current Kerberos ticket cache. Radverk never asks for a SQL username or password in this mode. The driver requests credential delegation. Connect only to trusted servers and follow your organization's delegation policy.
+**New in 0.3.0.** Use integrated authentication with the domain identity in your current Kerberos ticket cache. Radverk never asks for a SQL username or password in this mode. The driver requests credential delegation. Connect only to trusted servers and follow your organization's delegation policy.
 
 ### Before connecting
 
@@ -70,7 +70,7 @@ Use `profile edit` with the same arguments to edit the profile. The profile stor
 
 ## Sign in with Microsoft Entra ID
 
-**Source build only.** Use a public Azure SQL server name such as `sample.database.windows.net` with a verified TLS certificate. Your organization must grant the selected account access to the target database. Use the actual database name, even if your account has no access to `master`.
+**New in 0.3.0.** Use a public Azure SQL server name such as `sample.database.windows.net` with a verified TLS certificate. Your organization must grant the selected account access to the target database. Use the actual database name, even if your account has no access to `master`.
 
 In **Connections** (`1`), press `p` and choose **Add** or **Edit**. Click **Authentication** or focus it and press `Space`. Choose a method, enter your account (`name@domain`) and tenant ID (GUID), then press `Ctrl+T` to test. Press `Ctrl+S` to review and `y` to save. Save open SQL first. Changing authentication replaces the workspace and switching away from a SQL login removes its saved password.
 
@@ -107,7 +107,7 @@ Use `profile edit` with the same arguments to change either profile. Radverk sto
 
 ## Run SQL Server locally with Docker
 
-**Source build only.** Press `Ctrl+P`, search for **Docker** and choose **Local SQL Server containers**. You can also click **Docker** in Help. This manages real local containers even in the demo. Use a local Docker Engine Unix socket with Linux amd64 support. On Apple Silicon the server needs amd64 emulation.
+**New in 0.3.0.** Press `Ctrl+P`, search for **Docker** and choose **Local SQL Server containers**. You can also click **Docker** in Help. This manages real local containers even in the demo. Use a local Docker Engine Unix socket with Linux amd64 support. On Apple Silicon the server needs amd64 emulation.
 
 1. Choose **New** (`n`). Enter a unique container name, an unused host port and a strong, unique test password for `sa`. Only `127.0.0.1` is published.
 2. Use `Tab` to move and `Space` or a click to switch between the Microsoft SQL Server 2022 and 2025 Developer images. **Container only** loses data on removal. **Named volume** keeps it by default. Review and accept the [Microsoft license](https://go.microsoft.com/fwlink/?linkid=857698) before pressing `Ctrl+S` to create and start the server. Docker may download the image.
@@ -139,7 +139,7 @@ Save open SQL before editing credentials or switching storage. These changes res
 
 ## Organize connections
 
-**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+**Requires Radverk 0.3.0 or later.**
 
 In **Connections** (`1`), press `p` to open **Profiles**. Select a profile and press `e`. Set **Group** to a name such as `Team` or a path such as `Team/Orders`. Change the path to move the profile, or clear it with `Ctrl+U` to return it to the top level. Leave the password blank when only moving a profile. Press `Ctrl+S` to review and `y` to save.
 

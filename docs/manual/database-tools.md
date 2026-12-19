@@ -25,7 +25,7 @@ Select the target in **DBs**, press `m` and choose a trusted local schema packag
 
 ## Compare two live database schemas
 
-**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+**Requires Radverk 0.3.0 or later.**
 
 In **Objects**, press `d` to open **DBs**. Highlight the source database and press `l` (lowercase L), click **Diff** or choose **Compare two live database schemas** from `Ctrl+P`. To compare a trusted DACPAC with a database, use `m` as before.
 
@@ -39,7 +39,7 @@ This requires the matching [DacFx helper](https://github.com/jnordlund/radverk/t
 
 ## Publish a DACPAC
 
-**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+**Requires Radverk 0.3.0 or later.**
 
 Use a trusted local schema package and the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac) from this checkout. Publishing can change a SQL Server database. Back up the target first and avoid concurrent schema changes.
 
@@ -53,7 +53,7 @@ Data loss protection stays on. Deployment alerts and reported drops, deletes or 
 
 ## Work with a SQL database project
 
-**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+**Requires Radverk 0.3.0 or later.**
 
 Open an SDK-style `.sqlproj` with `Ctrl+O` or run `radverk path/to/Store.sqlproj`. Use `radverk dev path/to/Store.sqlproj` with a saved development profile. Opening the project reads XML and lists local scripts. It does not evaluate MSBuild, restore packages, build or deploy.
 
@@ -68,7 +68,7 @@ Building requires a compatible .NET SDK on `PATH` and access to the project's Nu
 
 ## Design a SQL Server table
 
-**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+**Requires Radverk 0.3.0 or later.**
 
 With **Objects** focused on a live database, press `g`, click **Design** or choose **Table designer** from `Ctrl+P`. The designer uses the database in Objects, which can differ from the active query tab.
 
@@ -82,7 +82,7 @@ Existing column names, identity settings and primary keys are protected. Tables 
 
 ## Create a table from CSV
 
-**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+**Requires Radverk 0.3.0 or later.**
 
 In **Objects** on a live connection, press `c`, click **CSV** or choose **Create a new table from CSV** from `Ctrl+P`. The destination is the database shown in Objects. To append to an **existing** table instead, open its fixed preview and use `c` in **Results**. That flow requires an exact header match for the columns you supply.
 

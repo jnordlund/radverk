@@ -45,14 +45,14 @@ The demo uses sample rows even if you change the SQL. Profile changes and connec
 Start with the [interactive tour](https://jnordlund.github.io/radverk/docs/). Press `Esc` to leave text input, `1`–`5` to focus a panel, `?` for shortcuts or `Ctrl+P` to search commands.
 
 - [Install, verify, update or uninstall](https://jnordlund.github.io/radverk/docs/getting-started/) and [troubleshoot](https://jnordlund.github.io/radverk/docs/troubleshooting/).
-- [Use your Kerberos ticket](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-kerberos) on macOS or Linux in a source build. Press `1`, then `p`, choose **Kerberos** under **Authentication** and test with `Ctrl+T`. The CLI accepts `radverk profile add lab DEV sql.example.test Sample --kerberos`. Use a trusted server because the driver requests delegation.
-- [Sign in to Azure SQL with Microsoft Entra ID](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-microsoft-entra-id) in a source build. Press `1`, then `p`. Add or edit a profile, select **Entra MFA** or **Azure CLI** under **Authentication** and press `Ctrl+T` to test.
-- [Run SQL Server locally with Docker](https://jnordlund.github.io/radverk/docs/connections/#run-sql-server-locally-with-docker) in a source build. Press `Ctrl+P`, search for Docker, then use `n` to create a server and `p` to review its LOCAL profile once ready.
+- [Use your Kerberos ticket](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-kerberos) on macOS or Linux with Radverk 0.3.0 or later. Press `1`, then `p`, choose **Kerberos** under **Authentication** and test with `Ctrl+T`. The CLI accepts `radverk profile add lab DEV sql.example.test Sample --kerberos`. Use a trusted server because the driver requests delegation.
+- [Sign in to Azure SQL with Microsoft Entra ID](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-microsoft-entra-id) with Radverk 0.3.0 or later. Press `1`, then `p`. Add or edit a profile, select **Entra MFA** or **Azure CLI** under **Authentication** and press `Ctrl+T` to test.
+- [Run SQL Server locally with Docker](https://jnordlund.github.io/radverk/docs/connections/#run-sql-server-locally-with-docker) with Radverk 0.3.0 or later. Press `Ctrl+P`, search for Docker, then use `n` to create a server and `p` to review its LOCAL profile once ready.
 - [Connect to SQL Server](https://jnordlund.github.io/radverk/docs/connections/) and [browse objects](https://jnordlund.github.io/radverk/docs/objects/).
 - [Run SQL](https://jnordlund.github.io/radverk/docs/editor/), [work with results](https://jnordlund.github.io/radverk/docs/results/) and [set up Quick Queries](https://jnordlund.github.io/radverk/docs/quick-queries/).
 - [Investigate performance](https://jnordlund.github.io/radverk/docs/performance/) and [manage databases and SQL projects](https://jnordlund.github.io/radverk/docs/database-tools/).
 
-The guide marks features that require a source build. Save your SQL before quitting. Restored tabs exclude unsaved text and result rows.
+Check `radverk --version` before using features marked **0.3.0**. See [what changed in 0.3.0](CHANGELOG.md) and [published releases](https://github.com/jnordlund/radverk/releases). Save your SQL before quitting. Restored tabs exclude unsaved text and result rows.
 
 ## Build the manual
 
@@ -92,7 +92,7 @@ git clone --branch "$tag" --depth 1 https://github.com/jnordlund/radverk.git rad
 cd radverk-source
 ```
 
-**[SQL tools](tools/sql)** use Microsoft ScriptDom locally. Current source builds also use this helper for live syntax checks. `F7` formats SQL. `F8` selects and executes the statement at the cursor.
+**[SQL tools](tools/sql)** use Microsoft ScriptDom locally. Radverk 0.3.0 also uses this helper for live syntax checks. `F7` formats SQL. `F8` selects and executes the statement at the cursor.
 
 ```sh
 dotnet restore tools/sql --locked-mode
@@ -170,7 +170,7 @@ If macOS asks for Keychain access again after a rebuild, use [the local signing 
 <details>
 <summary>Build and verify a Linux release candidate</summary>
 
-To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag such as `v0.1.2` to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
+To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag matching Cargo, such as `v0.3.0`, to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
 
 To prepare a release, push a new tag matching the version in `Cargo.toml`. Use `vX.Y.Z-linux.N` for preview number N or `vX.Y.Z` for a stable release. A separate job attests the five Linux files on tag pushes. The draft job verifies the provenance of each file against the workflow, tag and commit before attaching files to a GitHub release draft. It preserves any macOS assets and refuses to replace conflicting files or change a published release. If an upload is interrupted, rerun the failed draft job to reuse the original build.
 

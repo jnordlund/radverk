@@ -27,7 +27,7 @@ To explore a relationship, [open related rows](results.md#follow-a-relationship)
 
 ## Find objects and columns
 
-**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+**Requires Radverk 0.3.0 or later.**
 
 Press `/` or click **Find** in **Objects**. Type an object name, `schema.name`, column or parameter. Matches come from the database selected in the tree. Exact names appear first.
 
