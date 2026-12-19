@@ -106,6 +106,24 @@ fn a_prepared_statement_still_needs_its_first_frame() {
 }
 
 #[test]
+fn failed_sql_preparation_cannot_leave_an_earlier_approval_available() {
+    let mut app = fixture();
+    app.act(Run);
+    assert!(paint(&mut app, 80));
+    let review = app.dialog.as_mut().unwrap().review().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    review.sql = None;
+    review.pending = Some(rx);
+    drop(tx);
+    app.tick();
+    assert!(!app.busy());
+    assert!(tests::paint(&mut app, 80, 24).contains("Cannot display SQL"));
+    key(&mut app, Char('y'));
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
+}
+
+#[test]
 fn create_import_and_export_need_a_painted_review_not_the_edit_button() {
     for action in [CreateDatabase, ImportBacpac, ExportBacpac(0)] {
         let mut app = database();
