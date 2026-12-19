@@ -12,6 +12,7 @@ use tokio::sync::mpsc::error::TryRecvError;
 
 #[derive(PartialEq)]
 pub struct Approval {
+    pub proposal: Option<(usize, u64)>,
     pub control: Option<Transaction>,
     pub limit: RowLimit,
     pub mode: Mode,
@@ -200,6 +201,7 @@ impl App {
             ),
         };
         Approval {
+            proposal: None,
             control,
             mode,
             limit,
@@ -279,8 +281,77 @@ impl App {
             Err(error) => Dialog::SqlcmdError(error),
         });
     }
+    fn proposal_snapshot(&self, index: usize, mode: Mode) -> Option<Approval> {
+        let p = self.agents.proposals.get(index)?;
+        if !p.matches(self) {
+            return None;
+        }
+        let tab = self.tab();
+        Some(Approval {
+            proposal: Some((index, p.revision)),
+            control: None,
+            mode,
+            limit: RowLimit::Standard,
+            sql: p.sql.clone(),
+            target: format!(
+                "Agent #{} {} · {} · revision {} · {}",
+                p.client,
+                p.origin,
+                p.id,
+                p.revision,
+                p.target()
+            ),
+            selection: None,
+            tab: tab.id,
+            session: tab.query.session.as_ref().map(Session::id),
+            profile_id: p.profile.id.clone(),
+            sqlcmd: None,
+        })
+    }
+
+    pub fn review_proposal(&mut self, index: usize, mode: Mode) -> Result<(), &'static str> {
+        let snapshot = self
+            .proposal_snapshot(index, mode)
+            .ok_or("Select a tab on this proposal’s exact profile and database first.")?;
+        #[cfg(target_os = "linux")]
+        if self.prompt_password(self.tab().target, None) {
+            return Ok(());
+        }
+        self.dialog = Some(Dialog::Approve(Box::new(Review::new(snapshot))));
+        Ok(())
+    }
+
     pub fn approve(&mut self, review: Review) {
         let approval = review.snapshot;
+        if let Some((index, _)) = approval.proposal {
+            self.poll_agents();
+            if !review.body.can_approve
+                || self.proposal_snapshot(index, approval.mode).as_ref() != Some(&approval)
+            {
+                self.notice = "Proposal, session or target changed. Review again.".into();
+                return;
+            }
+            let estimate = approval.mode == Mode::Estimate;
+            let target = self.tab().target;
+            if let Err(message) = self.agents.proposals[index].authorize(estimate) {
+                self.notice = message.into();
+                return;
+            }
+            // Never reuse a tab's open transaction or preload runnable editor text.
+            if !estimate {
+                let tab = self.blank(target, "Agent result", "");
+                self.tabs.push(tab);
+                self.current = self.tabs.len() - 1;
+                self.tab_cursor = self.current;
+                self.focus(4);
+            }
+            self.submit(approval, None);
+            if !estimate {
+                let tab = &self.tabs[self.current];
+                self.agents.submitted(index, tab);
+            }
+            return;
+        }
         if let Some(action) = approval.control
             && !self.tab().transaction_state().actions().contains(&action)
         {
@@ -308,7 +379,15 @@ impl App {
             } else {
                 "Query Profiler"
             };
-            let mut next = self.blank(previous.target, name, &approval.sql);
+            let mut next = self.blank(
+                previous.target,
+                name,
+                if approval.proposal.is_some() {
+                    ""
+                } else {
+                    &approval.sql
+                },
+            );
             next.query.database = previous.query.database.clone();
             next.sync_catalog(&self.sources[next.target]);
             self.tabs.push(next);
@@ -409,7 +488,8 @@ impl App {
                     Mode::Run => {}
                 }
                 // Expanded SQL can contain values and file contents never typed in this tab.
-                if mode != Mode::Estimate
+                if approval.proposal.is_none()
+                    && mode != Mode::Estimate
                     && approval.control.is_none()
                     && tab.query.sources.is_none()
                 {

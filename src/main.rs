@@ -4,6 +4,7 @@ mod browse;
 mod cell;
 mod change_password;
 mod cli;
+mod collab;
 mod columns;
 mod compare;
 mod connections;
@@ -95,6 +96,7 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
         let _capture = Capture;
         execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
         let mut next = Instant::now();
+        let mut agent_poll = next;
         app.poll_syntax(next);
         terminal.draw(|f| ui::draw(f, &mut app))?;
         while !app.quit {
@@ -106,6 +108,11 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
             } else {
                 Duration::from_secs(60)
             };
+            let timeout = if app.agents.active() {
+                timeout.min(agent_poll.saturating_duration_since(Instant::now()))
+            } else {
+                timeout
+            };
             let mut dirty = false;
             if event::poll(timeout.min(app.syntax.timeout(Instant::now())))? {
                 let input = event::read()?;
@@ -113,6 +120,10 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
                     app.input(input);
                     dirty = true;
                 }
+            }
+            if app.agents.active() && Instant::now() >= agent_poll {
+                dirty |= app.poll_agents();
+                agent_poll = Instant::now() + Duration::from_millis(100);
             }
             if app.busy() && Instant::now() >= next {
                 app.tick();

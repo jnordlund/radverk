@@ -382,7 +382,8 @@ def main():
     interactive = sys.argv[1:] == ["--interactive"]
     profiles = sys.argv[1:] == ["--profiles"]
     mcp = LINUX and sys.argv[1:] == ["--agent-mcp"]
-    agents = mcp or (LINUX and sys.argv[1:] == ["--agent-cli"])
+    tui = LINUX and sys.argv[1:] == ["--agent-tui"]
+    agents = tui or mcp or (LINUX and sys.argv[1:] == ["--agent-cli"])
     installed = sys.argv[1:] == ["--installed"]
     databases = manual or sys.argv[1:] in (
         ["--databases"], ["--database-changes"], ["--backup"], ["--scripts"], ["--project"], ["--dacpac"], ["--profiler"]
@@ -394,7 +395,7 @@ def main():
     if LINUX and (installed or databases or trusted or keychain):
         sys.exit("This mode requires macOS. Linux supports --profiles, --packages, --catalog and --interactive.")
     if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp (Linux) | --packages]")
+        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages]")
     if profiles or agents:
         run("cargo", "build", "--locked", "--release")
     elif packages:
@@ -428,7 +429,9 @@ def main():
                 check_packages(path, exe, port, password, sqlcmd)
                 return
             if agents:
-                if mcp:
+                if tui:
+                    from agent_tui import check_agents
+                elif mcp:
                     from agent_mcp import check_agents
                 else:
                     from agent_sql import check_agents

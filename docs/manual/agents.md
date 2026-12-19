@@ -69,6 +69,67 @@ For example, call `describe_objects` to fetch only the fields needed for a join.
 
 The batch accepts 1–16 names in order. Omitting `fields` or passing an empty list selects all fields, including `indexes` and `row_count`. Look for an error on each item. A short budget can omit trailing items or return `budget_exceeded` for a large object. The batch budget defaults to 16,384 bytes and accepts 2–65,536. MCP schema search defaults to 16,384 bytes. CLI schema search keeps all matches unless you supply `--budget`.
 
+## Pair a local agent with the TUI
+
+Pairing is optional. It lets you review proposed SQL, share selected text and monitor the paired MCP process. It grants no database permissions. Each MCP process can pair with one TUI. A TUI can host up to eight local sessions.
+
+1. Open a workspace, for example `radverk --profile billing`. In the TUI press **Ctrl+P**, search for **Agents** and press **Enter**.
+2. On **1 Sessions**, press **p** to create a single-use invitation. The code expires after two minutes. Press **p** again or close the panel with **Esc** to cancel an unused invitation.
+3. Have the intended local MCP client call `pair_tui` with the displayed `code` and an `origin` label of up to 40 printable ASCII characters. Keep the code out of logs, shared transcripts and configuration. The client must run under the same OS user on the same machine.
+4. Check the session number and label. The client chooses its own label. Use a fresh code for each additional client. Closing the panel keeps paired sessions connected.
+
+The local channel uses a private Unix socket. If pairing fails, check that the invitation is current, the workspace is still open and the two processes can access the same temporary directory. Pair only when the MCP server is idle.
+
+### Share selected context
+
+Select SQL in the active editor or focus an object for that tab's database. Reopen **Agents**, highlight the intended session with the arrow keys and press **s**. Nothing is selected initially.
+
+| Key | Content |
+| --- | --- |
+| **1** | Only the SQL selection. Radverk never substitutes the whole editor for an empty selection. |
+| **2** | The focused schema object and its fields |
+| **3** | A summary of plan operators and numeric metrics from a finished estimate or profile |
+| **r** | Toggle masking for SQL literals, quoted names and comments |
+
+Inspect the exact preview with **PgUp** and **PgDn**. SQL and plans can contain sensitive information. Masking can miss secrets, especially in identifiers. Check the preview even with masking enabled. **Esc** cancels. **Ctrl+S** makes the displayed text available for five minutes through `get_shared_context` on that session. The limit is 64 KiB. Radverk omits connection credentials, history, unrelated tabs and ordinary result rows. The agent can read the same share again until it expires or you replace it.
+
+In **Sessions**, use **r** to revoke future reads or **d** to disconnect. Neither action can recall content already delivered. Disconnection expires pending proposals and requests cancellation of active MCP calls. That MCP process must pair again before it can continue. Separate CLI calls and other MCP processes remain subject to their own grants.
+
+### Monitor activity
+
+Press **2** to view the 128 most recent tool calls with the session number, target when authorized, local start time, duration and outcome. Press **End** to select the latest call. Press **c** to request cancellation. Wait for the final outcome. A cancellation request can race with completion. A lost session can leave the outcome unknown. The activity list omits SQL, credentials and result values.
+
+### Review a proposed change
+
+Use `propose_change` with an enabled profile and a unique ID, for example with these arguments in a disposable billing database.
+
+```json
+{
+  "profile": "billing",
+  "database": "Billing",
+  "id": "invoice-lookup-01",
+  "explanation": "Index customer IDs for invoice lookup.",
+  "sql": "CREATE INDEX IX_Invoices_Customer ON dbo.Invoices(CustomerId)"
+}
+```
+
+Submission requires at least metadata access. The TUI checks the profile fingerprint and the grant. It holds up to 128 proposals in one workspace session. SQL is limited to 64 KiB and the explanation to 1,024 UTF-8 bytes. Pending proposals expire after 15 minutes.
+
+Press **3** and select a proposal with **Enter**. Check the origin, explanation, profile, environment, server, database and SQL. Treat all agent text as untrusted. Opening a proposal sends no SQL. For a plan or execution, use an active tab on the exact proposed target.
+
+| Key | Action |
+| --- | --- |
+| **x** | Reject the proposal |
+| **e** | Edit a private draft. **Ctrl+S** keeps the draft for a new review. **Esc** discards the edits. |
+| **F9** | Review an estimated plan request. Confirm with **y** to request SHOWPLAN where permitted. The proposal stays pending. |
+| **F5** | Review the entire draft for execution. Scroll to the end and press **y** to approve, or **Esc** to cancel the review. |
+
+**Approval can commit changes.** Only the TUI can approve. It checks the reviewed SQL, revision, tab, destination and current grant before submitting to a fresh session with the operator's profile. PROD retains its confirmation. SQLCMD expansion is disabled. Review embedded database references and the permissions of that SQL login. The result remains in Radverk. Use **F6** in the running tab to request cancellation of a human-approved execution. Disconnecting the agent does not undo that decision.
+
+Call `proposal_status` with the same `id`. The client receives the ID and status only. Status can be `pending`, `rejected`, `expired`, `running`, `completed`, `failed` or `unknown`. Changes, results and error text stay local unless separately shared. A failed or interrupted script may have committed earlier statements. Verify the database before considering another attempt.
+
+The TUI reserves an ID before dispatch by creating a private `agent-run-*` receipt beside the configuration, containing a digest of the submission. Keep these receipts to prevent duplicate execution across restarts. Repeating the identical proposal with the same origin returns its status. A conflicting submission is refused. After a restart a matching receipt yields `unknown`. Never resubmit under a fresh ID to resolve uncertainty.
+
 ## Enable reads deliberately
 
 **SQL Server permissions enforce the data boundary.** Provision a dedicated login mapped to a user only in the approved application database. Grant SELECT on reviewed views exposing the allowed columns. For example, a database administrator can grant an existing user access to one reporting view.
@@ -183,3 +244,11 @@ ACCEPT_EULA=Y python3 scripts/test-mssql.py --agent-mcp
 ```
 
 The runner compares two temporary databases in both directions. It checks query parity, restricted definitions, catalog changes and revocation. It repeats context, search, batch description and join discovery with a cold cache, a warm cache and forced refresh on every call. Each pass reports elapsed time, bytes of JSON-RPC replies, successful SQL logins and application-level SQL round trips. Counts include resets and visibility checks. They exclude transport packets and TLS negotiation.
+
+To exercise the approval flow on Linux, also install the Python `pyte` package and run the following under the same license terms.
+
+```sh
+ACCEPT_EULA=Y python3 scripts/test-mssql.py --agent-tui
+```
+
+The test drives an 80×24 terminal and two MCP clients against a disposable database. It verifies private sharing, revocation, rejection, an edited index proposal and a repeated ID. Only the operator's SQL login has ALTER on the test table. The agent grant is metadata only.

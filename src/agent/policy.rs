@@ -65,7 +65,7 @@ struct Grant {
 
 // The ID alone cannot detect an in-place edit to config.toml. Bind every
 // connection setting and the CLI name without copying the login to a second file.
-pub(super) fn target(profile: &Profile) -> Result<String> {
+pub fn target(profile: &Profile) -> Result<String> {
     let mut profile = profile.clone();
     profile.color = None;
     profile.group.clear();

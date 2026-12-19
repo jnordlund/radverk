@@ -10,6 +10,10 @@ use std::{
 };
 use tempfile::TempDir;
 
+#[allow(dead_code)]
+#[path = "../src/collab/wire.rs"]
+mod wire;
+
 const WAIT: Duration = Duration::from_secs(8);
 
 struct Client {
@@ -134,9 +138,7 @@ impl Drop for Client {
     }
 }
 
-#[test]
-fn discovery_and_policy_match_the_cli() {
-    let mut mcp = Client::new();
+fn billing_profile(mcp: &Client) {
     fs::write(
         mcp.config.path().join("config.toml"),
         r#"
@@ -152,6 +154,12 @@ group = "private_group"
 "#,
     )
     .unwrap();
+}
+
+#[test]
+fn discovery_and_policy_match_the_cli() {
+    let mut mcp = Client::new();
+    billing_profile(&mcp);
     mcp.initialize("2025-06-18", "2025-06-18");
     let list = mcp.request(1, "tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
@@ -169,6 +177,10 @@ group = "private_group"
         "search_modules",
         "dependencies",
         "compare_schema",
+        "pair_tui",
+        "propose_change",
+        "proposal_status",
+        "get_shared_context",
     ] {
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(tool["inputSchema"]["type"], "object");
@@ -338,6 +350,15 @@ fn tool_inputs_reject_unsupported_options_before_database_access() {
     client.initialize("2025-11-25", "2025-11-25");
     for (id, (tool, args)) in [
         ("list_profiles", json!({"include_private":true})),
+        ("propose_change", json!({"profile":"billing","id":"p","sql":"SELECT \u{202e}name","explanation":"test"})),
+        ("pair_tui", json!({"code":"marker","origin":"tester"})),
+        ("pair_tui", json!({"code":"a".repeat(32),"origin":"tester\n"})),
+        ("proposal_status", json!({"id":"a".repeat(65)})),
+        ("proposal_status", json!({"id":"foo bar"})),
+        ("get_shared_context", json!({"session":2})),
+        ("propose_change", json!({"profile":"billing","id":"p","sql":"marker","explanation":"test","approve":true})),
+        ("propose_change", json!({"profile":"billing","id":"p","sql":"ø".repeat(32769),"explanation":"test"})),
+        ("propose_change", json!({"profile":"billing","id":"p","sql":"SELECT 1","explanation":"x".repeat(1025)})),
         (
             "query",
             json!({"profile":"billing","sql":"SELECT 1","file":"marker"}),
@@ -374,4 +395,223 @@ fn tool_inputs_reject_unsupported_options_before_database_access() {
         );
     }
     client.shutdown();
+}
+
+// Act as the local TUI while driving an actual stdio MCP subprocess.
+fn poll_until<T>(mut poll: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(value) = poll() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "Timed out waiting for the peer");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn message(peer: &wire::Peer) -> Value {
+    poll_until(|| peer.receive().unwrap())
+}
+
+fn start(peer: &wire::Peer, tool: &str, profile: Option<&str>) -> Value {
+    let msg = message(peer);
+    let id = &msg["operation"];
+    uuid::Uuid::parse_str(id.as_str().unwrap()).unwrap();
+    assert_eq!(
+        msg,
+        json!({"type":"start","operation":id,"tool":tool,"profile":profile})
+    );
+    id.clone()
+}
+
+fn finish(peer: &wire::Peer, operation: &Value, status: &str) {
+    let mut msg = message(peer);
+    assert!(
+        msg.as_object_mut()
+            .unwrap()
+            .remove("elapsed_ms")
+            .unwrap()
+            .is_u64()
+    );
+    assert_eq!(
+        msg,
+        json!({"type":"finish","operation":operation,"status":status})
+    );
+}
+
+fn begin(mcp: &mut Client, id: u32, name: &str, args: Value) {
+    mcp.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+        "params":{"name":name,"arguments":args}}));
+}
+
+fn pair(mcp: &mut Client, id: u32) -> wire::Peer {
+    let mut listener = wire::Listener::new().unwrap();
+    begin(
+        mcp,
+        id,
+        "pair_tui",
+        json!({"origin":"tester","code":listener.code()}),
+    );
+    let peer = poll_until(|| listener.accept());
+    let msg = message(&peer);
+    assert_eq!(
+        mcp.call(900, "list_profiles", json!({}))["error"]["code"],
+        "busy"
+    );
+    assert_eq!(
+        msg,
+        json!({"type":"pair","request":msg["request"],"origin":"tester"})
+    );
+    peer.send(
+        json!({"type":"reply","request":msg["request"],"data":{"paired":true,"private":"marker"}}),
+    )
+    .unwrap();
+    let reply = mcp.receive();
+    assert_eq!(reply["id"], id);
+    assert_eq!(
+        reply["result"]["structuredContent"]["data"],
+        json!({"paired":true})
+    );
+    let log = fs::read_to_string(mcp.config.path().join("agent-audit.jsonl")).unwrap();
+    assert!(!log.contains(listener.code()));
+    assert!(!reply.to_string().contains(listener.code()));
+    peer
+}
+
+#[test]
+fn proposals_are_audited_and_forwarded_only_with_a_grant_and_an_explicit_pair() {
+    let mut mcp = Client::new();
+    mcp.initialize("2025-11-25", "2025-11-25");
+    billing_profile(&mcp);
+    let sql = " CREATE INDEX marker ON dbo.Invoices(Id);\r\n";
+    let args = json!({"profile":"billing","database":"Billing","id":"index.1","explanation":"marker","sql":sql});
+    assert_eq!(
+        mcp.call(1, "propose_change", args.clone())["error"]["code"],
+        "not_paired"
+    );
+    let pair_args = json!({"code":uuid::Uuid::new_v4().simple().to_string(),"origin":"tester"});
+    assert_eq!(
+        mcp.call(2, "pair_tui", pair_args.clone())["error"]["code"],
+        "pairing_failed"
+    );
+    let peer = pair(&mut mcp, 3);
+    assert_eq!(
+        mcp.call(4, "pair_tui", pair_args)["error"]["code"],
+        "conflict"
+    );
+    assert_eq!(
+        mcp.call(5, "propose_change", args.clone())["error"]["code"],
+        "forbidden"
+    );
+    let denied = start(&peer, "propose_change", None);
+    finish(&peer, &denied, "forbidden");
+
+    mcp.cli(&["profile", "access", "billing", "metadata"], 0);
+    let mut mismatch = args.clone();
+    mismatch["database"] = json!("elsewhere");
+    assert_eq!(
+        mcp.call(6, "propose_change", mismatch)["error"]["code"],
+        "forbidden"
+    );
+    let denied = start(&peer, "propose_change", None);
+    finish(&peer, &denied, "forbidden");
+    begin(&mut mcp, 7, "propose_change", args);
+    let operation = start(&peer, "propose_change", Some("billing"));
+    let msg = message(&peer);
+    assert_eq!(msg["type"], "propose");
+    assert_eq!(msg["id"], "index.1");
+    assert_eq!(msg["sql"], sql);
+    assert_eq!(msg["profile"], "billing");
+    assert_eq!(msg["explanation"], "marker");
+    assert_eq!(msg["fingerprint"].as_str().unwrap().len(), 64);
+    assert!(!msg.to_string().contains("private"));
+    peer.send(json!({"type":"reply","request":msg["request"],
+        "data":{"id":"index.1","status":"pending","sql":sql,"host":"private.invalid"}}))
+        .unwrap();
+    let reply = mcp.receive();
+    assert_eq!(
+        reply["result"]["structuredContent"]["data"],
+        json!({"id":"index.1","status":"pending"})
+    );
+    finish(&peer, &operation, "complete");
+    assert_eq!(
+        mcp.call(
+            8,
+            "query",
+            json!({"profile":"billing","sql":"SELECT 'marker'"})
+        )["error"]["code"],
+        "forbidden"
+    );
+    let op = start(&peer, "query", None);
+    finish(&peer, &op, "forbidden");
+    assert_eq!(mcp.call(9, "list_profiles", json!({}))["ok"], true);
+    let op = start(&peer, "list_profiles", None);
+    finish(&peer, &op, "complete");
+    mcp.shutdown();
+    let log = fs::read_to_string(mcp.config.path().join("agent-audit.jsonl")).unwrap();
+    assert!(
+        log.lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .any(|event| event["operation"] == "propose_change" && event["outcome"] == "complete")
+    );
+    for secret in ["index.1", "private", "marker", "tester"] {
+        assert!(!log.contains(secret));
+    }
+}
+
+#[test]
+fn paired_calls_route_by_request_and_only_tui_cancellation_returns_a_reply() {
+    let mut mcp = Client::new();
+    mcp.initialize("2025-11-25", "2025-11-25");
+    let peer = pair(&mut mcp, 1);
+    begin(&mut mcp, 2, "get_shared_context", json!({}));
+    let context = start(&peer, "get_shared_context", None);
+    let first = message(&peer);
+    assert_eq!(first["type"], "context");
+    begin(&mut mcp, 3, "proposal_status", json!({"id":"p"}));
+    let status = start(&peer, "proposal_status", None);
+    let second = message(&peer);
+    assert_eq!(second["type"], "status");
+    assert_ne!(first["request"], second["request"]);
+    peer.send(json!({"type":"reply","request":second["request"],"data":{"id":"p","status":"rejected","result":"private"}})).unwrap();
+    let reply = mcp.receive();
+    assert_eq!(reply["id"], 3);
+    assert_eq!(
+        reply["result"]["structuredContent"]["data"],
+        json!({"id":"p","status":"rejected"})
+    );
+    finish(&peer, &status, "complete");
+    peer.send(json!({"type":"reply","request":first["request"],"data":{"text":"selected","expires_in_seconds":90,"extra":"private"}})).unwrap();
+    let reply = mcp.receive();
+    assert_eq!(reply["id"], 2);
+    assert_eq!(
+        reply["result"]["structuredContent"]["data"],
+        json!({"text":"selected","expires_in_seconds":90})
+    );
+    finish(&peer, &context, "complete");
+    begin(&mut mcp, 4, "get_shared_context", json!({}));
+    let op = start(&peer, "get_shared_context", None);
+    assert_eq!(message(&peer)["type"], "context");
+    peer.send(json!({"type":"cancel","operation":op})).unwrap();
+    assert_eq!(
+        mcp.receive()["result"]["structuredContent"]["error"]["code"],
+        "cancelled"
+    );
+    finish(&peer, &op, "cancelled");
+
+    begin(&mut mcp, 5, "get_shared_context", json!({}));
+    start(&peer, "get_shared_context", None);
+    assert_eq!(message(&peer)["type"], "context");
+    drop(peer);
+    assert_eq!(
+        mcp.receive()["result"]["structuredContent"]["error"]["code"],
+        "not_paired"
+    );
+    assert_eq!(
+        mcp.call(6, "list_profiles", json!({}))["error"]["code"],
+        "not_paired"
+    );
+    let _peer = pair(&mut mcp, 7);
+    assert_eq!(mcp.call(8, "list_profiles", json!({}))["ok"], true);
+    mcp.shutdown();
 }

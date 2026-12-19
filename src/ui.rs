@@ -2779,6 +2779,10 @@ impl Canvas<'_, '_> {
         };
         self.hits.clear();
         let (title, body, action, color) = match dialog {
+            Dialog::Agents => {
+                app.agents.draw(self.f, r);
+                return;
+            }
             Dialog::ChangePassword(change) => {
                 self.change_password(change, r);
                 return;
@@ -3071,6 +3075,39 @@ impl Canvas<'_, '_> {
             }
             Dialog::Approve(_) => {
                 if let Some(Dialog::Approve(review)) = &mut app.dialog {
+                    if review.snapshot.proposal.is_some() {
+                        // An agent may append more statements below the fold. Enable
+                        // approval only on a page that shows the end of the draft.
+                        if let Some(sql) = &review.body.sql {
+                            review.body.sql_start = sql.lines.saturating_sub(1);
+                        }
+                        let estimate = review.snapshot.mode == Mode::Estimate;
+                        let (title, scope, submit) = if estimate {
+                            (
+                                " Agent proposal · Estimated plan ",
+                                "Separate session · No execution",
+                                " y  Estimate ",
+                            )
+                        } else if app.sources[app.tabs[app.current].target]
+                            .profile
+                            .environment
+                            == "PROD"
+                        {
+                            (
+                                " Confirm SQL · PROD · Agent proposal ",
+                                "New session · Writes can commit!",
+                                " y  Run SQL ",
+                            )
+                        } else {
+                            (
+                                " Confirm SQL · Agent proposal ",
+                                "New session · Writes can commit!",
+                                " y  Run SQL ",
+                            )
+                        };
+                        self.review_sql(&mut review.body, r, title, scope, submit);
+                        return;
+                    }
                     if let Some(control) = review.snapshot.control {
                         use radverk::db::execution::Transaction::*;
                         let (title, scope, submit) = match control {

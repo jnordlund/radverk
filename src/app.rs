@@ -19,6 +19,7 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Agents,
     #[cfg(target_os = "linux")]
     SessionPassword,
     PasswordField(usize),
@@ -178,6 +179,7 @@ pub enum Action {
 }
 
 pub enum Dialog {
+    Agents,
     ChangePassword(Box<crate::change_password::Change>),
     #[cfg(target_os = "linux")]
     Password(crate::password::Prompt),
@@ -376,6 +378,7 @@ impl Tab {
 }
 
 pub struct App {
+    pub agents: crate::collab::Hub,
     #[cfg(target_os = "linux")]
     pub prompt_passwords: bool,
     pub syntax: crate::syntax::Live,
@@ -422,6 +425,7 @@ impl App {
         active.grid.select(1, 1, false);
         active.grid.detail = true;
         Self {
+            agents: Default::default(),
             #[cfg(target_os = "linux")]
             prompt_passwords: false,
             syntax: Default::default(),
@@ -747,6 +751,7 @@ impl App {
                 stats.poll();
             }
             if running && tab.query.run.is_none() && tab.job.is_none() {
+                self.agents.finished(tab);
                 crate::history::finish(&mut self.history, tab);
             }
             if let Some(result) = poll(&mut tab.saving) {
@@ -1026,7 +1031,8 @@ impl App {
                 Confirm => match self.dialog.take().unwrap() {
                     #[cfg(target_os = "linux")]
                     Dialog::Password(prompt) => self.accept_password(prompt),
-                    Dialog::Layout(_)
+                    Dialog::Agents
+                    | Dialog::Layout(_)
                     | Dialog::ChangePassword(_)
                     | Dialog::Columns(_)
                     | Dialog::Compare(_)
@@ -1508,6 +1514,7 @@ impl App {
                     self.stop_demo(self.current);
                 }
             }
+            Agents => self.dialog = Some(Dialog::Agents),
             Palette => self.dialog = Some(Dialog::Palette(crate::palette::Panel::new(self))),
             PickCommand(_) | SearchSchema(_) | SearchType(_) | PickObject(_) => {}
             Help => self.dialog = Some(Dialog::Help(crate::help::Panel::new(self))),
