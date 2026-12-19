@@ -14,16 +14,6 @@ use radverk::db::metadata::Section;
 use std::time::{Duration, Instant};
 
 impl Dialog {
-    pub fn review(&mut self) -> Option<&mut crate::query::ReviewBody> {
-        match self {
-            Self::Profiles(p) => p.review.as_mut().map(|r| &mut r.body),
-            Self::Profiler(p) if p.form.is_none() => p.review.as_mut(),
-            Self::Approve(r) => Some(&mut r.body),
-            Self::RowWrite(r) => Some(&mut r.body),
-            _ => None,
-        }
-    }
-
     fn text_field(&mut self) -> Option<&mut String> {
         match self {
             Self::Profiler(p) => p.field(),

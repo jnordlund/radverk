@@ -12,6 +12,7 @@ mod containers;
 mod csv_create;
 mod demo;
 mod designer;
+mod dialog;
 mod document;
 mod editor;
 mod files;
