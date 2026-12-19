@@ -408,11 +408,12 @@ def main():
     keychain = sys.argv[1:] == ["--keychain"]
     catalog = sys.argv[1:] == ["--catalog"]
     packages = LINUX and sys.argv[1:] == ["--packages"]
+    large_bacpac = LINUX and sys.argv[1:] == ["--large-bacpac"]
     if LINUX and (installed or databases or trusted or keychain):
-        sys.exit("This mode requires macOS. Linux supports --profiles, --packages, --catalog and --interactive.")
-    if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages]")
-    if profiles or agents:
+        sys.exit("This mode requires macOS. Linux supports --profiles, --packages, --large-bacpac, --catalog and --interactive.")
+    if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages or large_bacpac):
+        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
+    if profiles or agents or large_bacpac:
         run("cargo", "build", "--locked", "--release")
     elif packages:
         exe = test_binary("test", "linux_packages")
@@ -422,7 +423,7 @@ def main():
             exe = binary(False)
     with tempfile.TemporaryDirectory(prefix="radverk-") as directory:
         path = Path(directory).resolve()
-        if packages or mcp:
+        if packages or mcp or large_bacpac:
             helper = path / ".local/share/radverk/bacpac"
             run("dotnet", "restore", "tools/bacpac", "--locked-mode")
             run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore", "-o", helper)
@@ -440,6 +441,10 @@ def main():
             check_certificate(path, ca)
         password = "Åa7;" + secrets.token_hex(18)
         with server(path / "server", password) as (port, sqlcmd):
+            if large_bacpac:
+                from large_bacpac import check_large_bacpac
+                check_large_bacpac(path, ROOT / "target/release/radverk", port, password, ca, sqlcmd)
+                return
             if packages:
                 from linux_sql import check_packages
                 check_packages(path, exe, port, password, sqlcmd)

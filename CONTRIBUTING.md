@@ -61,6 +61,27 @@ Wait for both commands to finish before starting another SQL suite. Each suite v
 
 If macOS asks for Keychain access again after a rebuild, use [the local signing script](scripts/build-local.sh) with an Apple Development identity. Run `./scripts/build-local.sh` and use `./target/local/radverk` consistently for profile commands and interactive sessions.
 
+### Measure a large BACPAC transfer on Linux
+
+Use the [SQL Server prerequisites](#packaging-and-integration-tests), .NET 10 SDK and Python packages `pexpect` and `pyte`. Allow several GiB of free space for the two databases, the package and temporary files. After accepting the SQL Server Developer license, run
+
+```sh
+ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --large-bacpac
+```
+
+The [test](scripts/large_bacpac.py) exports 256 tables with 4,096 rows each, then imports the same file into a new database. Each row has an integer key and 1,024 random bytes for a total of 1 GiB of payload. A separate SQL session compares every key and payload.
+
+Timing starts at confirmation in the 80×24 terminal and ends when the result appears. The test checks that the elapsed time updates at least once every three seconds, that new events arrive while the view is paused and that `End` resumes following. After each transfer it checks `Home`, `PgDn` and `End` against the latest 500 events.
+
+One run on 2026-12-19 with Radverk 0.4.1 (`8f5fc16`, release build) and DacFx 170.6.60 produced a **1,080,802,478-byte BACPAC**. All 1,048,576 keys and payloads matched after import.
+
+| Operation | Duration | Activity events | Longest observed gap between timer updates | Scrolling during and after | Outcome |
+| --- | ---: | ---: | ---: | --- | --- |
+| Export | 66.58 s | 545 | 1.02 s | Passed | Success |
+| Import | 40.65 s | 795 | 1.02 s | Passed | Success |
+
+The client and SQL Server 2022 Developer (16.0.4335.5, 4 GiB server memory limit) shared a Linux x86-64 host with four logical CPUs. This run used the SQL Server image in an isolated loopback network namespace via Bubblewrap because Docker was unavailable. Timings and package size vary with the machine and generated data.
+
 ## Change a TUI dialog
 
 Start with the panel that owns the state. Keep its controls in a local `Command` enum. Route keys and paste through [dialog input](src/dialog/input.rs) and send button clicks through the same [action dispatcher](src/dialog/dispatch.rs). An open dialog consumes even the actions it ignores.

@@ -19,6 +19,10 @@ With a live connection, focus **Objects** and press `d` to open **DBs**.
 
 Press `Enter` to review the details. Check the server, database and file before confirming with `y`. If you cancel an import, check for a partially created database before retrying.
 
+**Activity** follows new events during the transfer. Use the mouse wheel, arrow keys or `PgUp` and `PgDn` to read earlier events. **Paused** means the view has stopped following new events. The transfer continues and the timer keeps running. Press `End` to follow again.
+
+Radverk keeps the latest 500 events. After **Finished** appears, use `Home` for the oldest retained event and `End` for the result. Press `Enter` to close the log.
+
 ## Compare a DACPAC with a database
 
 Select the target in **DBs**, press `m` and choose a trusted local schema package. Review differences and use `Tab` to switch between the report and activity. Comparison leaves the target unchanged. Publishing is a separate operation.
