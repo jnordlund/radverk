@@ -3436,6 +3436,7 @@ mod palette;
 mod plan;
 
 mod compare;
+mod designer;
 mod history;
 mod layout;
 mod live;

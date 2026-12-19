@@ -90,6 +90,8 @@ pub enum Action {
     ProfileQuery,
     PlanTree,
     PlanCommand(crate::plan::Command),
+    Designer,
+    DesignCommand(crate::designer::Command),
     CompareDatabases,
     SchemaCommand(crate::schema_compare::Command),
     QueryStore,
@@ -178,6 +180,7 @@ pub enum Dialog {
     Compare(Box<crate::compare::Panel>),
     Summary(Option<Job<String>>, String),
     Tools(crate::editor::commands::Panel),
+    Designer(Box<crate::designer::Panel>),
     Schema(Box<crate::schema_compare::Panel>),
     Store(Box<crate::store::Panel>),
     Profiler(Box<crate::profiler::Panel>),
@@ -219,6 +222,7 @@ pub struct Tab {
     pub id: uuid::Uuid,
     pub origin: Option<uuid::Uuid>,
     pub query: crate::query::Query,
+    pub designed: bool,
     pub sqlcmd: bool,
     pub name: String,
     pub target: usize,
@@ -244,6 +248,7 @@ impl Tab {
             id: uuid::Uuid::new_v4(),
             origin: None,
             query: Default::default(),
+            designed: false,
             sqlcmd: false,
             name: name.into(),
             target,
@@ -588,6 +593,7 @@ impl App {
             || matches!(&self.dialog, Some(Dialog::Summary(Some(_), _)))
             || matches!(&self.dialog, Some(Dialog::Objects(p)) if p.job.is_some())
             || matches!(self.dialog, Some(Dialog::Quick(_)))
+            || matches!(&self.dialog, Some(Dialog::Designer(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Schema(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Store(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Plan(p)) if p.busy())
@@ -618,6 +624,9 @@ impl App {
     }
     pub fn tick(&mut self) {
         self.poll_profiles();
+        if let Some(Dialog::Designer(p)) = &mut self.dialog {
+            p.tick();
+        }
         if let Some(Dialog::Schema(p)) = &mut self.dialog {
             p.tick();
         }
@@ -678,8 +687,15 @@ impl App {
             {
                 self.notice = message.into();
             }
-            if tab.query.run.is_some() {
-                tab.poll_query(&self.sources[tab.target]);
+            if tab.query.run.is_some() && tab.poll_query(&self.sources[tab.target]) {
+                let source = &mut self.sources[tab.target];
+                source.job = None;
+                source.refresh();
+                if self.target == tab.target && self.databases.is_none() {
+                    self.table = 0;
+                    self.expanded = None;
+                    self.last_click = None;
+                }
             }
             if i != self.current || tab.query.run.is_none() || self.maximized && self.focus != 4 {
                 tab.query.stats = None;
@@ -771,6 +787,12 @@ impl App {
         self.notice.clear();
         if matches!(self.dialog, Some(Dialog::Layout(_))) {
             self.layout_action(a);
+            return;
+        }
+        if matches!(self.dialog, Some(Dialog::Designer(_))) {
+            if let DesignCommand(cmd) = a {
+                self.design_action(cmd);
+            }
             return;
         }
         if let Some(Dialog::Schema(p)) = &mut self.dialog {
@@ -931,6 +953,7 @@ impl App {
                     | Dialog::History(_)
                     | Dialog::Profiler(_)
                     | Dialog::Database(_)
+                    | Dialog::Designer(_)
                     | Dialog::Schema(_)
                     | Dialog::Store(_)
                     | Dialog::Plan(_)
@@ -1077,6 +1100,8 @@ impl App {
             TogglePublishMode | DatabaseField(_) | ScrollActivity(_) | ToggleActivity
             | ToggleDisconnect | ToggleHistoryCleanup | DeleteOptions | AcknowledgeDrop
             | PreviewDrop | DropFocus(_) => {}
+            Designer => self.designer(),
+            DesignCommand(_) => {}
             CompareDatabases => self.compare_databases(),
             SchemaCommand(_) => {}
             QueryStore => self.open_store(),

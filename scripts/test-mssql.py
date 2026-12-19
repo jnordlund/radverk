@@ -444,6 +444,9 @@ def main():
                 check = {"--profiler": check_profiler, "--dacpac": check_dacpac, "--database-changes": check_database_changes, "--backup": check_backup,
                          "--databases": check_databases, "--scripts": check_scripts}[sys.argv[1]]
                 check(path, port, password, sqlcmd)
+                if sys.argv[1:] == ["--scripts"]:
+                    from designer_sql import check_designer
+                    check_designer(path, port, password, sqlcmd)
                 if sys.argv[1:] == ["--dacpac"]:
                     from schema_sql import check_live_schema
                     from publish_sql import check_publish

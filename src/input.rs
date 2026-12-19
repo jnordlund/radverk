@@ -106,6 +106,10 @@ impl App {
                     p.status = "Paste a single line without tabs.".into();
                     return;
                 }
+                if let Some(Dialog::Designer(p)) = &mut self.dialog {
+                    p.paste(&s);
+                    return;
+                }
                 if let Some(Dialog::Schema(p)) = &mut self.dialog {
                     p.paste(&s);
                     return;
@@ -176,6 +180,12 @@ impl App {
         if let Some(dialog) = &mut self.dialog {
             #[cfg(target_os = "linux")]
             if let Dialog::Password(p) = dialog {
+                if let Some(action) = p.key(k) {
+                    self.act(action);
+                }
+                return;
+            }
+            if let Dialog::Designer(p) = dialog {
                 if let Some(action) = p.key(k) {
                     self.act(action);
                 }
@@ -653,6 +663,7 @@ impl App {
                 };
                 Inspect(section, self.table)
             }
+            Char('g') if self.live() && self.focus == 1 && self.databases.is_none() => Designer,
             Char('s') if self.live() && self.focus == 1 && self.databases.is_none() => Scripts,
             Char('c') if self.focus == 1 && self.databases.is_some() => CreateDatabase,
             Char('i') if self.focus == 1 && self.databases.is_some() => ImportBacpac,
@@ -787,6 +798,10 @@ impl App {
                 ScrollDown | ScrollUp if let Some(Dialog::Objects(panel)) = &mut self.dialog => {
                     panel.step(if m.kind == ScrollUp { -1 } else { 1 });
                 }
+                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Designer(_))) => self
+                    .act(DesignCommand(crate::designer::Command::Move(
+                        if m.kind == ScrollUp { -1 } else { 1 },
+                    ))),
                 ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Schema(_))) => self
                     .act(SchemaCommand(crate::schema_compare::Command::Move(
                         if m.kind == ScrollUp { -1 } else { 1 },

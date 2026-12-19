@@ -267,6 +267,18 @@ With a live connection, focus **Objects** and press `d` to open **DBs**.
 
 Press `Enter` to review the details. Check the server, database and file before confirming with `y`. If you cancel an import, check for a partially created database before retrying.
 
+## Design a SQL Server table
+
+With **Objects** focused on a live database, press `g`, click **Design** or choose **Table designer** from `Ctrl+P`. The designer uses the database in Objects, which can differ from the active query tab.
+
+1. Choose `n` for a new table or `e` to load the selected table. For a new table, enter the name and use `Tab` to change the default schema (`dbo`). Enter names without brackets. Radverk quotes them for SQL Server.
+2. Press `a` to add a column or select a row and press `Enter` to edit it. Use `Tab` and `Shift+Tab` to move, `Ctrl+U` to clear text and `Space` to toggle a checkbox. Press `Enter` to save the column in the draft or `Esc` to discard the edit.
+3. Enter a type such as `int`, `nvarchar(80)`, `decimal(12,2)` or `datetime2(3)`. Defaults accept numbers, quoted strings and common functions such as `GETDATE()`. New identity columns use `IDENTITY(1,1)`. Check **Primary key** on multiple columns for a composite key in column order.
+4. Use `t` to change a new table's name or schema. `Delete` removes a draft column or marks an existing column for removal. Press it again to restore a marked column. **!** and **DEL** flag changes that need extra review.
+5. Press `g` to open the generated SQL in a new editable query tab. Nothing runs automatically. Review the script and back up important data before using `F5`. PROD still requires confirmation. After a successful committed run, Radverk reloads the object catalog.
+
+Existing column names, identity settings and primary keys are protected. Tables with other indexes, foreign keys, checks or triggers only allow additions. Unsupported definitions such as computed columns stop loading. For existing tables, the generated script checks the table identity and modification time and uses its own transaction. Reopen the designer if the table has changed. Changes you make directly in the editor can bypass these checks.
+
 ## Find objects and columns
 
 Press `/` or click **Find** in **Objects**. Type an object name, `schema.name`, column or parameter. Matches come from the database selected in the tree. Exact names appear first.
@@ -527,6 +539,8 @@ python3 -u scripts/test-install.py --candidate path/to/build.json
 ```
 
 This rehearses installation using a loopback download and a temporary tap. The test uses a disposable Homebrew prefix, cache, profile and Rex session. It checks the downloaded archive against the record, verifies the installed executable and license files, runs `brew test`, exercises the demo, then uninstalls Radverk and checks that the synthetic profile survived. Homebrew downloads the pinned Microsoft resources and can download Ruby dependencies for its tests. The installed demo checks F7 and F8 with an empty home directory.
+
+After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --scripts` on macOS with Docker Desktop and Rex to test object scripting and the table designer against a disposable database.
 
 To test DACPAC export, comparison, publishing and live schema comparisons on macOS, use Docker Desktop, Rex and the .NET 10 SDK. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --dacpac`. This builds the client and helper and checks that comparisons leave the synthetic databases unchanged. It also creates and updates a disposable target, repeats the deployment and checks cancellation, stale reviews and blocked destructive changes.
 

@@ -1,6 +1,7 @@
 //! SQL Server adapter. A preview is always generated from an object, never from editor text.
 mod batches;
 pub mod browse;
+pub mod designer;
 pub mod edit;
 pub mod execution;
 pub mod live;

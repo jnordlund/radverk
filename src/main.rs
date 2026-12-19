@@ -6,6 +6,7 @@ mod columns;
 mod compare;
 mod connections;
 mod demo;
+mod designer;
 mod document;
 mod editor;
 mod files;

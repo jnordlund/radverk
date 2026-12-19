@@ -582,14 +582,26 @@ impl Tab {
             }
         }
     }
-    pub fn poll_query(&mut self, source: &Source) {
+    // Only refresh committed changes. A rollback, failed query or plan estimate
+    // must not replace the object tree.
+    pub fn poll_query(&mut self, source: &Source) -> bool {
+        let mut refresh = false;
         for _ in 0..8 {
             let Some(run) = &mut self.query.run else {
                 break;
             };
             self.ms = self.start.elapsed().as_millis();
             match run.events.try_recv() {
-                Ok(event) => self.apply_event(event),
+                Ok(event) => {
+                    if let Event::Finished(result) = &event {
+                        refresh = self.designed
+                            && result.outcome == Outcome::Complete
+                            && !result.transaction
+                            && self.query.mode == Mode::Run
+                            && matches!(self.query.control, None | Some(Transaction::Commit));
+                    }
+                    self.apply_event(event);
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.session_lost("Session lost · Outcome unknown. Open a new tab.\n");
@@ -599,5 +611,6 @@ impl Tab {
                 self.sync_catalog(source)
             }
         }
+        refresh
     }
 }

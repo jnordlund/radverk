@@ -1,6 +1,7 @@
 mod activity;
 mod columns;
 mod compare;
+mod designer;
 mod drop_database;
 mod editor_tools;
 mod help;
@@ -1757,18 +1758,21 @@ impl Canvas<'_, '_> {
             ],
             1 if app.live() && object_kind.is_none() => &[
                 ("Enter", "Expand", Table(app.table)),
+                ("g", "Design", Designer),
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
             ],
             1 if matches!(object_kind, Some(Kind::Procedure | Kind::Function)) => &[
                 ("s", "Script as", Scripts),
                 ("Enter", "Expand", Table(app.table)),
+                ("g", "Design", Designer),
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
             ],
             1 if object_kind == Some(Kind::Table) => &[
                 ("v", "Preview", Preview(app.table)),
                 ("s", "Script as", Scripts),
+                ("g", "Design", Designer),
                 ("/", "Find", FindObject),
                 ("k", "Keys", Inspect(Section::Keys, app.table)),
                 ("r", "Refresh", Refresh),
@@ -1776,6 +1780,7 @@ impl Canvas<'_, '_> {
             1 if app.live() => &[
                 ("v", "Preview", Preview(app.table)),
                 ("s", "Script as", Scripts),
+                ("g", "Design", Designer),
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
                 ("Enter", "Expand", Table(app.table)),
@@ -2798,6 +2803,12 @@ impl Canvas<'_, '_> {
                 (" Selection summary ", text.clone(), " Enter Close ", MINT)
             }
             Dialog::Palette(panel) => return self.palette(app, panel, r),
+            Dialog::Designer(_) => {
+                if let Some(Dialog::Designer(p)) = &mut app.dialog {
+                    self.designer(p, r);
+                }
+                return;
+            }
             Dialog::Schema(_) => {
                 if let Some(Dialog::Schema(p)) = &mut app.dialog {
                     self.schema_compare(p, r);

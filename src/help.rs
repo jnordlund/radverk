@@ -114,6 +114,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Objects, "i", "Show indexes").sql(),
     entry(Objects, "t", "Show triggers").sql(),
     entry(Objects, "Type", "Filter open metadata details").sql(),
+    entry(Objects, "g", "Table designer · New or edit").sql(),
     entry(Objects, "s", "Script as…").sql(),
     entry(
         Objects,
