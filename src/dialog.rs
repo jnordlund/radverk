@@ -1,3 +1,4 @@
+mod dispatch;
 pub(crate) mod input;
 
 use crate::workspace::{Job, poll};

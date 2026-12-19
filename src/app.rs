@@ -245,7 +245,7 @@ impl App {
             crate::history::finish(&mut self.history, tab);
         }
     }
-    fn close(&mut self, quit: bool) {
+    pub(crate) fn close(&mut self, quit: bool) {
         if quit {
             for i in 0..self.tabs.len() {
                 self.stop_demo(i);

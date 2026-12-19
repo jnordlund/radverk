@@ -74,3 +74,11 @@ fn panel_commands_keep_their_own_confirm_and_dismiss_rules() {
     assert!(app.dialog.is_none() && app.editing);
     assert_eq!(app.tab().name, "untitled");
 }
+
+#[test]
+fn a_stale_confirm_does_not_close_the_agent_panel() {
+    let mut app = App::new();
+    app.act(Agents);
+    app.act(Confirm);
+    assert!(matches!(app.dialog, Some(Dialog::Agents)));
+}

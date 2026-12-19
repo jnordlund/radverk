@@ -10,245 +10,7 @@ impl App {
         let a = action.into();
         use Action::*;
         self.notice.clear();
-        if matches!(self.dialog, Some(Dialog::ChangePassword(_))) {
-            self.change_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Layout(_))) {
-            self.layout_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Docker(_))) {
-            if let DockerCommand(cmd) = a {
-                self.docker_action(cmd);
-            }
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Project)) {
-            if let ProjectCommand(cmd) = a {
-                self.project_action(cmd);
-            }
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::NewCsv(_))) {
-            if let CsvCommand(cmd) = a {
-                self.csv_action(cmd);
-            }
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Designer(_))) {
-            if let DesignCommand(cmd) = a {
-                self.design_action(cmd);
-            }
-            return;
-        }
-        if let Some(Dialog::Schema(p)) = &mut self.dialog {
-            if let SchemaCommand(cmd) = a
-                && p.command(cmd)
-            {
-                self.dialog = None;
-            }
-            return;
-        }
-        if let Some(Dialog::Store(panel)) = &mut self.dialog {
-            if let StoreCommand(cmd) = a
-                && panel.command(cmd)
-            {
-                self.dialog = None;
-            }
-            return;
-        }
-        if let Some(Dialog::Plan(panel)) = &mut self.dialog {
-            if let PlanCommand(cmd) = a
-                && panel.command(cmd, &self.tabs, &self.sources, self.current)
-            {
-                self.dialog = None;
-            }
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Profiles(_))) {
-            self.profile_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Columns(_))) {
-            self.column_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Compare(_))) {
-            self.compare_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::History(_))) {
-            self.history_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Objects(_))) {
-            self.object_search_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Palette(_))) {
-            self.palette_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::QuickMenu(_))) {
-            self.quick_menu_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Library(_))) {
-            self.library_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Profiler(_))) {
-            self.profiler_action(a);
-            return;
-        }
-        if matches!(self.dialog, Some(Dialog::Database(_))) {
-            self.database_action(a);
-            return;
-        }
-        if self.dialog.is_some() {
-            if matches!(
-                a,
-                Open | OpenXel
-                    | Docker
-                    | Project
-                    | Save
-                    | SaveAs
-                    | Quit
-                    | History
-                    | Export
-                    | Library
-                    | Profiles
-            ) && matches!(self.dialog, Some(Dialog::Help(_)))
-            {
-                self.dialog = None;
-                self.act(a);
-                return;
-            }
-            match a {
-                ReviewTransaction(action) if matches!(self.dialog, Some(Dialog::Transactions)) => {
-                    self.review_transaction(action)
-                }
-                EditorCommand(c) if matches!(self.dialog, Some(Dialog::Tools(_))) => {
-                    self.editor_command(c)
-                }
-                Dismiss => self.dialog = None,
-                RelationCommand(command) => self.relation_command(command),
-                Shortcuts(command) if let Some(Dialog::Help(panel)) = &mut self.dialog => {
-                    panel.apply(command);
-                }
-                RuleCommand(command) => self.rule_command(command),
-                Generate(action) => self.generate_script(action),
-                Clear if let Some(Dialog::Metadata(panel)) = &mut self.dialog => {
-                    panel.filter.clear();
-                    panel.top = 0;
-                }
-                ScrollMetadata(delta) => {
-                    if let Some(Dialog::Metadata(panel)) = &mut self.dialog {
-                        panel.top = panel.top.saturating_add_signed(delta);
-                    }
-                }
-                ScrollReview(delta) => {
-                    if let Some(review) = self.dialog.as_mut().and_then(Dialog::review) {
-                        review.top = review.top.saturating_add_signed(delta);
-                    }
-                }
-                // Only a painted SQL page can be approved, including after resize.
-                Confirm
-                    if self
-                        .dialog
-                        .as_mut()
-                        .and_then(Dialog::review)
-                        .is_some_and(|r| !r.can_approve) => {}
-                RowCommand(command) => match &mut self.dialog {
-                    Some(Dialog::Insert(form)) => form.command(command),
-                    Some(Dialog::Cell(draft)) => draft.command(command),
-                    _ => {}
-                },
-                Confirm => match self.dialog.take().unwrap() {
-                    #[cfg(target_os = "linux")]
-                    Dialog::Password(prompt) => self.accept_password(prompt),
-                    Dialog::Agents
-                    | Dialog::Layout(_)
-                    | Dialog::ChangePassword(_)
-                    | Dialog::Columns(_)
-                    | Dialog::Compare(_)
-                    | Dialog::Profiles(_)
-                    | Dialog::History(_)
-                    | Dialog::Profiler(_)
-                    | Dialog::Database(_)
-                    | Dialog::Docker(_)
-                    | Dialog::Project
-                    | Dialog::NewCsv(_)
-                    | Dialog::Designer(_)
-                    | Dialog::Schema(_)
-                    | Dialog::Store(_)
-                    | Dialog::Plan(_)
-                    | Dialog::QuickMenu(_)
-                    | Dialog::Library(_)
-                    | Dialog::Objects(_)
-                    | Dialog::Palette(_) => {
-                        unreachable!()
-                    }
-                    Dialog::Transactions
-                    | Dialog::Summary(..)
-                    | Dialog::Quick(_)
-                    | Dialog::Sqlcmd(_)
-                    | Dialog::Syntax(_)
-                    | Dialog::SqlcmdError(_)
-                    | Dialog::Sql(_)
-                    | Dialog::Tools(_)
-                    | Dialog::Help(_)
-                    | Dialog::Checking(_)
-                    | Dialog::Metadata(_)
-                    | Dialog::Scripts(_) => {}
-                    Dialog::Export(path) => self.check_export(path),
-                    Dialog::Overwrite(dest) => self.save_export(dest),
-                    Dialog::Path(save, path) => {
-                        if path.is_empty() {
-                            self.notice = "A file path is required".into()
-                        } else if save {
-                            self.active().save(path.into(), None);
-                        } else {
-                            self.open(path.into());
-                        }
-                    }
-                    Dialog::FindDatabase(s) => {
-                        let needle = s.to_lowercase();
-                        if let Some(dbs) = &self.databases {
-                            if let Some(row) = dbs
-                                .entries
-                                .iter()
-                                .position(|d| d.name.to_lowercase().contains(&needle))
-                            {
-                                self.table = row;
-                            } else {
-                                self.notice = "No matching database".into();
-                            }
-                        }
-                        self.last_click = None;
-                    }
-                    Dialog::Relations(p) => self.follow(p),
-                    Dialog::Server(d) => self.apply_rule(d, crate::browse::Change::Save),
-                    Dialog::Filter(s) => {
-                        self.active().grid.filter = s;
-                        self.active().grid.refresh()
-                    }
-                    Dialog::PreparingDelete(_) => {}
-                    Dialog::Insert(form) => self.review_insert(form),
-                    Dialog::Csv(form) => self.prepare_csv(form),
-                    Dialog::RowWrite(review) => self.write_row(*review),
-                    Dialog::Cell(draft) => self.review_cell(draft),
-                    Dialog::Write(review) => self.write_cell(*review),
-                    Dialog::Approve(review) => self.approve(*review),
-                    Dialog::Prod(sql) => {
-                        self.active().execute(sql);
-                        self.remember();
-                    }
-                    Dialog::Discard(quit) => self.close(quit),
-                },
-                _ => {}
-            }
+        if self.dispatch_dialog(a) {
             return;
         }
         self.dialog_scroll = 0;
@@ -614,8 +376,7 @@ impl App {
                 } else if tab.target == 3 {
                     self.dialog = Some(Dialog::Prod(sql))
                 } else {
-                    self.active().execute(sql);
-                    self.remember();
+                    self.execute_demo(sql);
                 }
             }
             LiveStats => {
@@ -735,6 +496,37 @@ impl App {
             Resize(_) | Adjust(..) | Divider(_) | Inspector | Dismiss | Confirm
             | ScrollReview(_) => {}
         }
+    }
+
+    pub(crate) fn execute_demo(&mut self, sql: String) {
+        self.active().execute(sql);
+        self.remember();
+    }
+
+    pub(crate) fn submit_path(&mut self, save: bool, path: String) {
+        if path.is_empty() {
+            self.notice = "A file path is required".into()
+        } else if save {
+            self.active().save(path.into(), None);
+        } else {
+            self.open(path.into());
+        }
+    }
+
+    pub(crate) fn find_database(&mut self, name: &str) {
+        let needle = name.to_lowercase();
+        if let Some(dbs) = &self.databases {
+            if let Some(row) = dbs
+                .entries
+                .iter()
+                .position(|d| d.name.to_lowercase().contains(&needle))
+            {
+                self.table = row;
+            } else {
+                self.notice = "No matching database".into();
+            }
+        }
+        self.last_click = None;
     }
 }
 
