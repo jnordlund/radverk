@@ -20,7 +20,7 @@ def check_keychain(path, ui, port, password, sqlcmd):
         account = f"{profile_id[1].decode()}|127.0.0.1|{port}|radverk_probe"
         lookup = ["/usr/bin/security", "find-generic-password", "-s", "radverk.sql-login", "-a", account]
         subprocess.run(lookup, capture_output=True, timeout=10, check=True)
-        command = [ui, "--ignored", "--exact", "tests::keychain_denied", "--nocapture"]
+        command = [ui, "--ignored", "--exact", "tests::connections::keychain_denied", "--nocapture"]
         env = dict(os.environ, RADVERK_CONFIG_DIR=str(settings), RADVERK_TEST_PORT=port)
         probe = subprocess.run(command, env=env, capture_output=True, timeout=30)
         status = re.search(rb"Denied Keychain read: OSStatus -[0-9]+", probe.stderr)

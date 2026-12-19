@@ -1,0 +1,41 @@
+use super::*;
+
+#[test]
+#[ignore = "local latency measurement"]
+fn input_to_buffer_latency() {
+    let mut a = App::new();
+    a.act(Switch(2));
+    a.act(Focus(4));
+    a.act(Run);
+    let mut t = Terminal::new(TestBackend::new(160, 46)).unwrap();
+    let mut samples = vec![];
+    std::thread::sleep(Duration::from_millis(100));
+    for i in 0..70 {
+        let now = Instant::now();
+        key(&mut a, Char(if i % 2 == 0 { '+' } else { '-' }));
+        a.tick();
+        t.draw(|f| ui::draw(f, &mut a)).unwrap();
+        samples.push(now.elapsed());
+    }
+    samples.sort();
+    println!(
+        "Input to TestBackend, 160x46, n=70, p95 {:?}, {} rows received",
+        samples[66],
+        a.tab().grid.rows.len()
+    );
+    key(&mut a, F(6));
+    assert!(!a.busy());
+}
+
+#[test]
+fn double_click_follows_a_table_when_another_branch_collapses() {
+    let mut a = App::new();
+    paint(&mut a, 120, 34);
+    let at = find(&a, Table(3));
+    click(&mut a, Table(3));
+    paint(&mut a, 120, 34);
+    assert_ne!(find(&a, Table(3)).y, at.y);
+    mouse(&mut a, Mouse::Down(L), at.x, at.y);
+    assert_eq!(a.tab().name, "Wide");
+    assert_eq!(a.tab().grid.cols.len(), 50);
+}

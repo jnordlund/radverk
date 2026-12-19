@@ -208,3 +208,156 @@ fn invalid_panel_index_cannot_corrupt_the_previous_workspace() {
     assert!(next.workspace.is_none());
     assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
 }
+
+#[test]
+fn fixed_sizes_keep_target_selection_and_hit_areas() {
+    let mut a = App::new();
+    for (w, h) in [(160, 46), (120, 34), (80, 24), (99, 25), (100, 24)] {
+        a.input(Event::Resize(w, h));
+        let s = paint(&mut a, w, h);
+        assert!(s.contains("DEV / Demo") && s.contains("SIMULATED") && s.contains("Row detail"));
+        assert_eq!(s.contains("Connections"), w >= 100);
+        assert_eq!(a.tab().grid.copy().unwrap(), "Sara");
+        assert!(
+            a.hits
+                .iter()
+                .all(|(r, _)| r.right() <= w && r.bottom() <= h)
+        );
+        for n in 0..5 {
+            key(&mut a, Char((b'1' + n) as char));
+            paint(&mut a, w, h);
+            assert_eq!(a.focus, n as usize);
+            let area = a.panels[n as usize];
+            mouse(&mut a, Mouse::Down(L), area.x + 3, area.y);
+            assert_eq!(a.focus, n as usize);
+        }
+    }
+    assert!(paint(&mut a, 60, 15).contains("Resize"));
+    assert!(a.hits.is_empty());
+    assert!(paint(&mut a, 120, 34).contains("Sara"));
+}
+
+#[test]
+fn resize_preserves_editor_focus_grid_range_and_inspector() {
+    let mut app = App::new();
+    paint(&mut app, 120, 34);
+    let start = find(&app, Cell(0, 1));
+    let end = find(&app, Cell(1, 2));
+    mouse(&mut app, Mouse::Down(L), start.x, start.y);
+    mouse(&mut app, Mouse::Drag(L), end.x, end.y);
+    let range = app.tab().grid.copy().unwrap();
+    assert_eq!(range, "Erik\tEk\nSara\tDahl");
+    app.input(Event::Resize(80, 24));
+    paint(&mut app, 80, 24);
+    // A drag from the old layout must not extend the selection on the new one.
+    let other = find(&app, Cell(2, 1));
+    mouse(&mut app, Mouse::Drag(L), other.x, other.y);
+    mouse(&mut app, Mouse::Up(L), other.x, other.y);
+    assert_eq!(app.tab().grid.copy().unwrap(), range);
+    assert_eq!(app.focus, 4);
+    let editor = find(&app, Editor);
+    mouse(&mut app, Mouse::Down(L), editor.x, editor.y);
+    mouse(&mut app, Mouse::Drag(L), editor.x + 6, editor.y);
+    mouse(&mut app, Mouse::Up(L), editor.x + 6, editor.y);
+    for (w, h) in [(160, 46), (79, 24), (80, 23), (80, 24), (120, 34)] {
+        app.input(Event::Resize(w, h));
+        let screen = paint(&mut app, w, h);
+        if w < 80 || h < 24 {
+            assert!(screen.contains("Resize"));
+            app.input(Event::Paste("invisible".into()));
+            key(&mut app, Char('5'));
+            key(&mut app, F(5));
+            mouse(&mut app, Mouse::ScrollDown, 20, 12);
+        } else {
+            assert!(screen.contains("Run selection F5") && screen.contains("INSERT"));
+        }
+        assert_eq!(app.focus, 3);
+        assert!(app.editing && app.tab().grid.detail);
+        assert_eq!(app.tab().grid.copy().unwrap(), range);
+        assert_eq!(app.tab().editor.selected().as_deref(), Some("SELECT"));
+        assert_eq!(app.tab().editor.text(), demo::SAMPLE);
+        assert_eq!(app.tab().last_sql, demo::SAMPLE);
+    }
+}
+
+#[test]
+fn compact_sidebar_stays_in_place_during_selection() {
+    let mut app = App::new();
+    key(&mut app, Esc);
+    key(&mut app, Char('1'));
+    paint(&mut app, 80, 24);
+    let start = find(&app, Cell(0, 1));
+    let end = find(&app, Cell(1, 2));
+    mouse(&mut app, Mouse::Down(L), start.x, start.y);
+    paint(&mut app, 80, 24);
+    assert_eq!(find(&app, Cell(1, 2)), end);
+    mouse(&mut app, Mouse::Drag(L), end.x, end.y);
+    paint(&mut app, 80, 24);
+    mouse(&mut app, Mouse::Up(L), end.x, end.y);
+    assert!(!paint(&mut app, 80, 24).contains("Connections"));
+    assert_eq!(app.tab().grid.copy().unwrap(), "Erik\tEk\nSara\tDahl");
+
+    key(&mut app, Char('2'));
+    paint(&mut app, 80, 24);
+    let r = find(&app, Editor);
+    mouse(&mut app, Mouse::Down(L), r.x, r.y);
+    paint(&mut app, 80, 24);
+    assert_eq!(find(&app, Editor), r);
+    mouse(&mut app, Mouse::Drag(L), r.x + 6, r.y);
+    mouse(&mut app, Mouse::Up(L), r.x + 6, r.y);
+    assert!(!paint(&mut app, 80, 24).contains("Connections"));
+    assert_eq!(app.tab().editor.selected().as_deref(), Some("SELECT"));
+}
+
+#[test]
+fn undersized_terminal_blocks_hidden_actions_but_allows_cancel_and_clean_exit() {
+    let mut app = App::new();
+    paint(&mut app, 70, 20);
+    key(&mut app, Char('1'));
+    assert_eq!(app.focus, 4);
+    key(&mut app, Char('q'));
+    assert!(app.quit);
+
+    let mut app = App::new();
+    app.act(Switch(2));
+    app.act(Run);
+    assert!(app.tab().job.is_some());
+    paint(&mut app, 80, 20);
+    key(&mut app, F(6));
+    assert!(app.tab().job.is_none());
+    assert!(app.tab().grid.partial);
+
+    let mut app = App::new();
+    app.act(New);
+    app.input(Event::Paste("unsaved".into()));
+    key(&mut app, Esc);
+    key(&mut app, Char('q'));
+    assert!(paint(&mut app, 80, 24).contains("Discard unsaved SQL?"));
+    paint(&mut app, 79, 24);
+    key(&mut app, Char('y'));
+    assert!(!app.quit);
+    assert!(paint(&mut app, 120, 34).contains("Discard unsaved SQL?"));
+    click(&mut app, Dismiss);
+    assert_eq!(app.tab().editor.text(), "unsaved");
+}
+
+#[test]
+fn extreme_splits_keep_controls_inside_the_window() {
+    let mut a = App::new();
+    for w in [80, 100, 120, 160] {
+        for bound in [0, u16::MAX] {
+            a.splits.sidebar = Some(bound);
+            a.splits.query = Some(bound);
+            a.act(Editor);
+            ctrl(&mut a, 'a');
+            a.act(Focus(0));
+            let s = paint(&mut a, w, 24);
+            assert!(s.contains("DEV / Demo") && s.contains("Run selection"));
+            assert!(
+                a.hits
+                    .iter()
+                    .all(|(r, _)| r.right() <= w && r.bottom() <= 24)
+            );
+        }
+    }
+}

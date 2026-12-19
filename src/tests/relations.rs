@@ -1,0 +1,169 @@
+use super::*;
+
+#[test]
+fn self_reference_prioritizes_the_selected_column_and_retries_only_the_related_read() {
+    use radverk::{
+        db::{
+            Kind, Object,
+            schema::{Catalog, Relation},
+        },
+        grid::{Column, Grid, Value},
+    };
+    let mut app = query_fixture("PROD");
+    let obj = Object {
+        schema: "org".into(),
+        name: "Staff".into(),
+        kind: Kind::Table,
+        columns: vec![
+            ("id".into(), "int PK".into()),
+            ("manager".into(), "int FK".into()),
+        ],
+    };
+    let catalog = Catalog {
+        objects: vec![obj.clone()],
+        relations: vec![Relation {
+            parent: 0,
+            referenced: 0,
+            protected: false,
+            columns: vec![("manager".into(), "id".into())],
+        }],
+    };
+    app.sources[0].install(catalog.clone());
+    app.sources[0].login = |_| Err("Synthetic failure");
+    app.focus(4);
+    let tab = app.active();
+    tab.cell.object = Some(obj);
+    tab.preview = true;
+    tab.status = "Table preview";
+    tab.grid = Grid::new(
+        vec![
+            Column::new("id", "int PK", 12),
+            Column::new("manager", "int FK", 12),
+        ],
+        vec![vec![Value::Number(12), Value::Number(7)]],
+    );
+    key(&mut app, Char('l'));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.find("Children").unwrap() < screen.find("Parent").unwrap());
+    assert!(screen.contains("id → manager") && screen.contains("manager → id"));
+    key(&mut app, Down);
+    app.sources[0].install(catalog.clone());
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("Schema changed"));
+    key(&mut app, Esc);
+    let mut masked = catalog.clone();
+    masked.relations[0].protected = true;
+    app.sources[0].install(masked);
+    key(&mut app, Char('l'));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("masked or encrypted key"));
+    key(&mut app, Esc);
+    assert!(!app.busy() && app.tabs.len() == 1);
+    app.sources[0].install(catalog);
+    key(&mut app, Right);
+    key(&mut app, Char('l'));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.find("Parent").unwrap() < screen.find("Children").unwrap());
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(app.tab().cell.read_error, Some("Synthetic failure"));
+    assert!(app.tab().last_sql.contains("WHERE [id] = N'7'"));
+    assert_eq!(app.tab().cell.page.filters[0].value, "7");
+    key(&mut app, Char('r'));
+    settle(&mut app);
+    assert_eq!(app.tab().cell.page.filters.len(), 1);
+    assert_eq!(app.tab().cell.page.filters[0].value, "7");
+    key(&mut app, Char('b'));
+    assert_eq!(app.current, 0);
+    assert_eq!(app.tab().grid.col, 1);
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_relations() {
+    let mut app = isolated_app();
+    app.act(Target(1));
+    settle(&mut app);
+    let i = app.sources[1].fixture_row("linkchild");
+    app.act(Preview(i));
+    settle(&mut app);
+    let original = app.tab().id;
+    app.select_target(0);
+    // Follow the visible row after local sorting, not the same physical offset.
+    app.act(Sort(0));
+    app.act(Sort(0));
+    app.active().grid.row = 0;
+    assert_eq!(
+        app.tab().grid.rows[app.tab().grid.visible[0]][0].raw(),
+        "40"
+    );
+    let count = app.tabs.len();
+    key(&mut app, Char('l'));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("key column is SQL NULL"));
+    assert_eq!(app.tabs.len(), count);
+    assert!(!app.busy());
+    key(&mut app, Esc);
+    key(&mut app, Down);
+    app.active().editor.insert("-- keep this draft\n");
+    let draft = app.tab().editor.text();
+    paint(&mut app, 80, 24);
+    click(&mut app, Relations);
+    assert!(paint(&mut app, 80, 24).contains("owner → tenant, ref → co]de"));
+    click(&mut app, FollowRelation(0));
+    settle(&mut app);
+    assert_eq!(app.tab().target, 1);
+    assert_eq!(app.tab().origin, Some(original));
+    assert_eq!(app.tab().grid.rows.len(), 1);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "1");
+    assert!(
+        app.tab()
+            .last_sql
+            .contains("WHERE [tenant] = N'1'\n  AND [co]]de] = N'Malmö''s'")
+    );
+    assert_eq!(app.tab().editor.text(), app.tab().last_sql);
+    let parent = app.tab().id;
+    key(&mut app, Char('l'));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(app.tab().target, 1);
+    assert_eq!(app.tab().grid.rows.len(), 2);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "10");
+    assert_eq!(app.tab().grid.rows[1][0].raw(), "30");
+    assert_eq!(app.tab().origin, Some(parent));
+    key(&mut app, Char('r'));
+    settle(&mut app);
+    for action in [Edit, DeleteRow, InsertRow, ImportCsv] {
+        app.act(action);
+        assert!(app.dialog.is_none() && !app.busy(), "{action:?}");
+    }
+    key(&mut app, F(5));
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    key(&mut app, Esc);
+    let related = app.current;
+    key(&mut app, Char('b'));
+    assert_eq!(app.tab().id, parent);
+    paint(&mut app, 80, 24);
+    click(&mut app, BackToSource);
+    assert_eq!(app.tab().id, original);
+    assert_eq!(app.tab().editor.text(), draft);
+    assert_eq!(app.tab().grid.row, 1);
+    assert_eq!(app.target, 0);
+    assert!(!app.busy());
+    app.act(Switch(related - 1));
+    app.act(Close);
+    assert_eq!(app.tab().origin, Some(parent));
+    app.act(BackToSource);
+    assert!(app.notice.contains("source tab was closed"));
+    assert_eq!(app.tab().origin, Some(parent));
+
+    let i = app.sources[0].fixture_row("linkmasked");
+    app.act(Preview(i));
+    settle(&mut app);
+    key(&mut app, Down);
+    key(&mut app, Right);
+    key(&mut app, Char('l'));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("masked or encrypted key"));
+    assert!(!app.busy());
+}

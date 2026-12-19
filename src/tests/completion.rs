@@ -198,3 +198,41 @@ fn typing_join_offers_relationships_without_a_manual_trigger() {
     assert!(app.editing && app.tab().query.session.is_none());
     assert!(app.tab().editor.text().ends_with("join "));
 }
+
+#[test]
+fn alias_completion_is_modeless() {
+    let mut a = App::new();
+    a.act(New);
+    a.input(Event::Paste("SELECT u FROM dbo.Users AS u".into()));
+    a.active().editor.click(8, 0, false);
+    key(&mut a, Char('.'));
+    assert!(paint(&mut a, 120, 34).contains("FirstName"));
+    key(&mut a, Down);
+    key(&mut a, Tab);
+    assert_eq!(
+        a.tab().editor.text(),
+        "SELECT u.FirstName FROM dbo.Users AS u"
+    );
+    key(&mut a, Char('q'));
+    assert!(!a.quit);
+}
+
+#[test]
+fn alias_selects_correct_fixture_in_a_join() {
+    for (alias, expected) in [
+        ("a", Some("Account")),
+        ("u", Some("FirstName")),
+        ("unknown", None),
+    ] {
+        let mut editor = crate::editor::Editor::new(&format!(
+            "SELECT {alias}. FROM dbo.Users u JOIN [dbo].[Accounts] AS a ON a.Id=u.Id"
+        ));
+        editor.click(8 + alias.len(), 0, false);
+        editor.suggest();
+        if let Some(name) = expected {
+            assert!(editor.choices.iter().any(|c| c.label == name));
+        } else {
+            assert!(editor.choices.is_empty());
+        }
+    }
+}

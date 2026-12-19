@@ -1,0 +1,286 @@
+use super::*;
+
+#[test]
+fn utf8_open_save_conflict_and_save_as() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("query1.sql");
+    let other = dir.path().join("query2.sql");
+    fs::write(&path, "SELECT N'Malmö';\r\n").unwrap();
+    let mut a = App::new();
+    a.act(Help);
+    paint(&mut a, 80, 24);
+    click(
+        &mut a,
+        Shortcuts(crate::help::Command::Choose(crate::help::Category::Files)),
+    );
+    paint(&mut a, 80, 24);
+    click(&mut a, Open);
+    a.input(Event::Paste(path.to_string_lossy().to_string()));
+    key(&mut a, Enter);
+    settle(&mut a);
+    assert_eq!(a.tab().name, "query1.sql");
+    assert_eq!(a.tab().editor.text(), "SELECT N'Malmö';\n");
+    assert!(!a.tab().editor.dirty());
+    assert!(a.tab().last_sql.is_empty());
+    a.act(Editor);
+    a.input(Event::Paste("-- 12345\n".into()));
+    ctrl(&mut a, 's');
+    settle(&mut a);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "-- 12345\r\nSELECT N'Malmö';\r\n"
+    );
+    assert!(!a.tab().editor.dirty());
+    fs::write(&path, "-- external").unwrap();
+    key(&mut a, Char('X'));
+    ctrl(&mut a, 's');
+    settle(&mut a);
+    assert!(a.tab().editor.dirty());
+    assert!(a.notice.contains("changed"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "-- external");
+    ctrl(&mut a, 'g');
+    a.input(Event::Paste(other.to_string_lossy().into()));
+    key(&mut a, Enter);
+    settle(&mut a);
+    assert!(!a.tab().editor.dirty());
+    assert!(fs::read_to_string(other).unwrap().contains('X'));
+}
+
+#[test]
+fn restore_keeps_file_order_across_missing_files_and_profiles() {
+    use crate::{files, restore::Workspace};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let mut a = query_fixture("DEV");
+    a.sources.push(query_fixture("PROD").sources.remove(0));
+    Workspace::load(path.clone(), &mut a).unwrap();
+    for i in 1..=9 {
+        let file = dir.path().join(format!("tab{i}.sql"));
+        std::fs::write(&file, format!("SELECT {i};")).unwrap();
+        let target = usize::from(i == 2);
+        a.tabs.push(a.file_tab(target, files::load(file).unwrap()));
+    }
+    a.act(Switch(7));
+    a.workspace.as_ref().unwrap().save(&a).unwrap();
+    std::fs::remove_file(dir.path().join("tab3.sql")).unwrap();
+    let mut b = query_fixture("DEV");
+    b.sources[0].profile = a.sources[0].profile.clone();
+    Workspace::load_with(path, &mut b, |path| {
+        assert!(!path.ends_with("tab2.sql"));
+        files::load(path)
+    })
+    .unwrap();
+    assert_eq!((b.current, b.tab_cursor), (6, 6));
+    assert_eq!(b.tab().editor.text(), "SELECT 7;");
+    assert_eq!(b.tabs.len(), 9);
+    assert!(b.tabs[0].file.is_none() && b.tabs[0].missing_file.is_none());
+    assert!(
+        b.tabs[2]
+            .missing_file
+            .as_ref()
+            .unwrap()
+            .ends_with("tab3.sql")
+    );
+    for (index, i) in [(1, 1), (3, 4), (4, 5), (5, 6), (7, 8), (8, 9)] {
+        assert_eq!(b.tabs[index].editor.text(), format!("SELECT {i};"));
+    }
+    assert!(b.notice.contains("Skipped 1 tabs · 1 unavailable files"));
+}
+
+#[test]
+fn stalled_workspace_keeps_local_files_and_protects_edits() {
+    use crate::{files, restore::Workspace};
+    use std::sync::{Arc, Condvar, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = dir.path().join("workspace.json");
+    let share = dir.path().join("share");
+    std::fs::create_dir(&share).unwrap();
+    let mut app = query_fixture("DEV");
+    Workspace::load(snapshot.clone(), &mut app).unwrap();
+    app.tabs.clear();
+    for i in 0..6 {
+        let root = if i == 5 { dir.path() } else { &share };
+        let path = root.join(format!("tab{i}.sql"));
+        std::fs::write(&path, format!("SELECT {i};")).unwrap();
+        app.tabs.push(app.file_tab(0, files::load(path).unwrap()));
+    }
+    app.workspace.as_ref().unwrap().save(&app).unwrap();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let worker = gate.clone();
+    Workspace::load_with(snapshot, &mut app, move |path| {
+        if path.parent().unwrap().ends_with("share") {
+            let (lock, wake) = &*worker;
+            let (_guard, timeout) = wake
+                .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(5), |ready| {
+                    !*ready
+                })
+                .unwrap();
+            assert!(!timeout.timed_out());
+        }
+        files::load(path)
+    })
+    .unwrap();
+    assert!(app.tab().restoring.is_some());
+    assert_eq!(app.tabs[5].editor.text(), "SELECT 5;");
+    app.act(Editor);
+    app.input(Event::Paste("SELECT 999;".into()));
+    key(&mut app, Esc);
+    app.act(Quit);
+    assert!(matches!(app.dialog, Some(Dialog::Discard(true))));
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    assert!(!app.poll_restores());
+    assert!(app.tab().restoring.is_some());
+    key(&mut app, Esc);
+    settle(&mut app);
+    assert_eq!(app.tab().editor.text(), "SELECT 999;");
+    assert!(app.tab().editor.dirty() && app.tab().file.is_none());
+    assert!(
+        app.tab()
+            .missing_file
+            .as_ref()
+            .unwrap()
+            .ends_with("tab0.sql")
+    );
+    assert_eq!(app.tabs[1].editor.text(), "SELECT 1;");
+    app.act(Save);
+    assert!(matches!(app.dialog, Some(Dialog::Path(true, _))));
+}
+
+#[test]
+#[ignore = "local workspace latency measurement"]
+fn large_workspace() {
+    use crate::{files, restore::Workspace};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let mut a = query_fixture("DEV");
+    assert!(!Workspace::load(path.clone(), &mut a).unwrap());
+    a.tabs.clear();
+    for i in 0..100 {
+        let file = dir.path().join(format!("tab{i}.sql"));
+        std::fs::write(&file, format!("SELECT {i};")).unwrap();
+        a.tabs.push(a.file_tab(0, files::load(file).unwrap()));
+    }
+    a.act(Switch(57));
+    a.workspace.as_ref().unwrap().save(&a).unwrap();
+
+    for delay in [0, 10] {
+        let mut b = query_fixture("DEV");
+        b.sources[0].profile = a.sources[0].profile.clone();
+        let start = Instant::now();
+        let restored = Workspace::load_with(path.clone(), &mut b, move |path| {
+            if delay > 0 {
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+            files::load(path)
+        })
+        .unwrap();
+        settle(&mut b);
+        let elapsed = start.elapsed();
+        assert!(restored);
+        assert_eq!(b.tabs.len(), 100);
+        assert_eq!((b.current, b.tab_cursor), (57, 57));
+        for (i, tab) in b.tabs.iter().enumerate() {
+            assert_eq!(tab.editor.text(), format!("SELECT {i};"));
+            assert!(tab.query.session.is_none());
+        }
+        assert!(!b.busy() && b.history.is_empty());
+        assert!(paint(&mut b, 120, 34).contains("SELECT 57;"));
+        eprintln!("100 files, {delay} ms added per read: {elapsed:?}");
+    }
+}
+
+#[test]
+fn restore_uses_ids_and_disk_files_without_sql_or_connections() {
+    use crate::restore::Workspace;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let file = dir.path().canonicalize().unwrap().join("saved.sql");
+    std::fs::write(&file, "SELECT 22;").unwrap();
+    let mut a = query_fixture("DEV");
+    a.sources.push(query_fixture("PROD").sources.remove(0));
+    assert!(!Workspace::load(path.clone(), &mut a).unwrap());
+    a.input(Event::Paste("unsaved secret".into()));
+    a.active().last_sql = "secret history".into();
+    a.active().query.database = Some("other".into());
+    a.select_target(1);
+    a.tabs
+        .push(a.file_tab(1, crate::files::load(file.clone()).unwrap()));
+    a.act(Switch(1));
+    a.act(Editor);
+    a.input(Event::Paste("discard me".into()));
+    a.act(Quit);
+    assert!(matches!(a.dialog, Some(Dialog::Discard(true))));
+    key(&mut a, Esc);
+    assert!(!a.quit);
+    a.act(Quit);
+    key(&mut a, Char('y'));
+    assert!(a.quit);
+    a.workspace.as_ref().unwrap().save(&a).unwrap();
+    let bytes = std::fs::read_to_string(&path).unwrap();
+    for field in [
+        "SELECT",
+        "secret",
+        "discard me",
+        "127.0.0.1",
+        "radverk_probe",
+        "fixture",
+    ] {
+        assert!(!bytes.contains(field));
+    }
+    std::fs::write(&file, "SELECT 33;").unwrap();
+    let mut b = query_fixture("DEV");
+    b.sources = a.sources;
+    b.sources.reverse();
+    assert!(Workspace::load(path.clone(), &mut b).unwrap());
+    assert_eq!(b.tabs.len(), 2);
+    assert_eq!(
+        (b.current, b.tab_cursor, b.target, b.tab().target),
+        (1, 1, 0, 0)
+    );
+    assert_eq!(b.sources[b.tabs[0].target].profile.database, "other");
+    assert_eq!(b.sources[b.tabs[0].target].profile.environment, "DEV");
+    assert!(b.tabs[0].editor.text().is_empty());
+    assert_eq!(b.tab().editor.text(), "SELECT 33;");
+    assert!(!b.tab().editor.dirty());
+    assert!(!b.busy());
+    assert!(b.history.is_empty());
+    assert!(b.tabs.iter().all(|t| t.grid.rows.is_empty()
+        && t.query.session.is_none()
+        && t.last_sql.is_empty()
+        && !t.preview));
+    b.act(Run);
+    assert!(matches!(b.dialog, Some(Dialog::Approve(_))));
+
+    // A missing file remains recoverable. A different profile with the same name is never substituted.
+    std::fs::remove_file(&file).unwrap();
+    let mut c = query_fixture("DEV");
+    c.sources.push(b.sources.remove(0));
+    Workspace::load(path, &mut c).unwrap();
+    assert_eq!(c.tabs.len(), 1);
+    assert_eq!(c.tab().target, 1);
+    assert_eq!(c.tab().missing_file.as_deref(), Some(file.as_path()));
+    assert!(c.notice.contains("Skipped 1"));
+    assert!(c.tab().editor.text().is_empty());
+}
+
+#[test]
+fn concurrent_and_unreadable_workspaces_are_preserved() {
+    use crate::restore::Workspace;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let mut a = query_fixture("DEV");
+    let mut b = query_fixture("DEV");
+    Workspace::load(path.clone(), &mut a).unwrap();
+    Workspace::load(path.clone(), &mut b).unwrap();
+    a.workspace.as_ref().unwrap().save(&a).unwrap();
+    let saved = std::fs::read(&path).unwrap();
+    assert!(b.workspace.as_ref().unwrap().save(&b).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    std::fs::write(&path, "broken").unwrap();
+    let mut c = query_fixture("DEV");
+    assert!(Workspace::load(path.clone(), &mut c).is_err());
+    assert!(c.workspace.is_none());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "broken");
+}

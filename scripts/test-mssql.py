@@ -15,6 +15,22 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
 LINUX = sys.platform.startswith("linux")
 
+CATALOG_TEST = "tests::connections::large_catalog"
+INTERACTIVE_TEST = "tests::connections::interactive_sql"
+ISOLATED_TESTS = (
+    "tests::cell::isolated_cell_reload",
+    "tests::cell::isolated_cell_workflow",
+    "tests::csv_import::isolated_csv",
+    "tests::diagnostics::isolated_diagnostics",
+    "tests::library::isolated_quick_query",
+    "tests::live::isolated_live",
+    "tests::paging::isolated_paging",
+    "tests::relations::isolated_relations",
+    "tests::rows::isolated_rows",
+    "tests::sqlcmd::isolated_sqlcmd",
+    "tests::store::isolated_store",
+)
+
 
 def local_docker():
     # Pin all commands to the inspected Unix socket, including with a custom context.
@@ -43,13 +59,11 @@ def binary(interactive):
     kind, name = ("bin", "radverk") if interactive else ("test", "mssql")
     exe = test_binary(kind, name)
     checks = output(exe, "--ignored", "--list").splitlines()
-    expected = ({"tests::interactive_sql: test", "tests::isolated_cell_workflow: test",
-                 "tests::isolated_cell_reload: test", "tests::isolated_paging: test",
-                 "tests::isolated_relations: test", "tests::isolated_rows: test",
-                 "tests::library::isolated_quick_query: test", "tests::sqlcmd::isolated_sqlcmd: test", "tests::isolated_csv: test", "tests::isolated_diagnostics: test", "tests::store::isolated_store: test", "tests::live::isolated_live: test", "tests::large_catalog: test"} if interactive else
-                {"bounded_stream: test", "microsoft::bounded_stream: test"})
-    if not expected.issubset(checks):
-        raise RuntimeError("SQL Server test binary missing")
+    expected = ((CATALOG_TEST, INTERACTIVE_TEST, *ISOLATED_TESTS) if interactive else
+                ("bounded_stream", "microsoft::bounded_stream"))
+    missing = [test for test in expected if f"{test}: test" not in checks]
+    if missing:
+        raise RuntimeError(f"SQL Server tests missing from {exe}: {', '.join(missing)}")
     return exe
 
 
@@ -487,7 +501,7 @@ def main():
             if catalog:
                 print("Creating 2,000 synthetic tables in 20 schemas", flush=True)
                 populate_catalog(sqlcmd)
-                run(ui, "--ignored", "--nocapture", "--exact", "tests::large_catalog",
+                run(ui, "--ignored", "--nocapture", "--exact", CATALOG_TEST,
                     env=env, timeout=120)
             elif interactive:
                 print("Starting interactive SQL test", flush=True)
@@ -498,7 +512,7 @@ def main():
                     env["PATH"] = str(helper.parent) + os.pathsep + env["PATH"]
                     if shutil.which("pbcopy", path=env["PATH"]) != str(helper):
                         raise RuntimeError("Missing isolated clipboard helper")
-                run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", "tests::interactive_sql",
+                run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", INTERACTIVE_TEST,
                     env=env, timeout=600)
                 if "RADVERK_REX_BOARD" in env:
                     verify_changes(sqlcmd, rex=True)
@@ -507,11 +521,7 @@ def main():
                     "--test-threads=1", env=env, timeout=180)
                 seed_store(sqlcmd)
                 seed_live(sqlcmd, password)
-                run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact",
-                    "tests::store::isolated_store", "tests::live::isolated_live",
-                    "tests::isolated_cell_workflow", "tests::isolated_cell_reload", "tests::isolated_paging",
-                    "tests::isolated_relations", "tests::sqlcmd::isolated_sqlcmd",
-                    "tests::library::isolated_quick_query", "tests::isolated_rows", "tests::isolated_csv", "tests::isolated_diagnostics",
+                run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", *ISOLATED_TESTS,
                     env=env, timeout=90)
                 verify_changes(sqlcmd, rex=False)
 

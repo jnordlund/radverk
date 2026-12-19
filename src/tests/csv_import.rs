@@ -1,0 +1,77 @@
+use super::*;
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_csv() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rows.csv");
+    let mut app = isolated_app();
+    app.act(Target(1));
+    settle(&mut app);
+    let i = app.sources[1].fixture_row("transfer");
+    app.act(Preview(i));
+    settle(&mut app);
+    let original = app.tab().grid.rows.len();
+    let sql = app.tab().editor.text();
+    app.act(Target(0));
+    settle(&mut app);
+    app.focus(4);
+    let review = |app: &mut App| {
+        fs::write(&path, "id,n]ote\r\n10,First\r\n11,Second\r\n").unwrap();
+        paint(app, 80, 24);
+        click(app, ImportCsv);
+        app.input(Event::Paste(path.to_string_lossy().into()));
+        let screen = paint(app, 80, 24);
+        assert!(screen.contains("Import CSV") && screen.contains("PROD"));
+        let review = find(app, Confirm);
+        click(app, Confirm);
+        settle(app);
+        key(app, Char('y'));
+        let screen = paint(app, 80, 24);
+        assert!(
+            screen.contains("Append 2 rows")
+                && screen.contains("PROD · fixture")
+                && screen.contains("First"),
+            "{screen}"
+        );
+        assert!(find(app, Confirm).x >= review.right());
+    };
+    review(&mut app);
+    app.input(Event::Paste("y".into()));
+    key(&mut app, F(5));
+    key(&mut app, Enter);
+    assert!(!app.busy() && app.dialog.is_none());
+    review(&mut app);
+    app.sources[1].profile.database = "other".into();
+    click(&mut app, Confirm);
+    assert!(app.notice.contains("Nothing sent") && !app.busy());
+    app.sources[1].profile.database = "radverk_test".into();
+    review(&mut app);
+    fs::write(&path, "id\n12\n").unwrap();
+    key(&mut app, Char('y'));
+    settle(&mut app);
+    assert!(app.tab().cell.message().contains("CSV changed"));
+    app.act(Reload);
+    settle(&mut app);
+    assert_eq!(app.tab().grid.rows.len(), original);
+    review(&mut app);
+    click(&mut app, Confirm);
+    app.act(Quit);
+    assert!(!app.quit && app.tab().cell.pending.is_some());
+    settle(&mut app);
+    assert_eq!(
+        app.tab().grid.rows.len(),
+        original + 2,
+        "{}",
+        app.tab().cell.message()
+    );
+    assert_eq!(app.tab().editor.text(), sql);
+    assert!(app.history.is_empty());
+    assert_eq!(app.tab().grid.rows.last().unwrap()[1].raw(), "Second");
+    let index = app.sources[0].fixture_row("readonlytest");
+    app.act(Preview(index));
+    settle(&mut app);
+    key(&mut app, Char('c'));
+    assert!(app.dialog.is_none() && app.notice.contains("permission"));
+}

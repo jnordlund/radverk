@@ -1,0 +1,66 @@
+use super::*;
+
+#[test]
+fn inspector_reaches_the_end_of_a_large_value_and_discards_stale_rows() {
+    use radverk::grid::{Column, Grid, Value::Text};
+    let mut app = App::new();
+    let long = format!("START\n{}THE LAST LINE", "東京\n".repeat(70_000));
+    app.active().grid = Grid::new(
+        vec![Column::new("Payload", "nvarchar", 16)],
+        vec![vec![Text(long.clone())], vec![Text("next row".into())]],
+    );
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("Preparing row"));
+    key(&mut app, Down);
+    settle(&mut app);
+    let r = find(&app, Inspector);
+    let screen = paint(&mut app, 80, 24);
+    // One occurrence in the grid and another inside the inspector.
+    assert_eq!(screen.matches("next row").count(), 2);
+    assert!(!screen.contains("Preparing row"));
+    assert_eq!(app.tab().grid.row, 1);
+    key(&mut app, Up);
+    paint(&mut app, 80, 24);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("Payload  nvarchar"));
+    app.input(Event::Key(KeyEvent::new(PageDown, Mods::ALT)));
+    paint(&mut app, 80, 24);
+    assert_eq!(app.tab().grid.scroll, Some(app.page));
+    app.input(Event::Key(KeyEvent::new(Home, Mods::ALT)));
+    assert_eq!(app.tab().grid.scroll, Some(0));
+    app.input(Event::Key(KeyEvent::new(End, Mods::ALT)));
+    assert!(paint(&mut app, 80, 24).contains("THE LAST LINE"));
+    assert!(app.tab().grid.scroll.unwrap() > u16::MAX as usize);
+    mouse(&mut app, Mouse::ScrollUp, r.x + 1, r.y + 4);
+    assert!(!paint(&mut app, 80, 24).contains("THE LAST LINE"));
+    click(&mut app, ScrollDetail(isize::MIN));
+    paint(&mut app, 80, 24);
+    assert_eq!(app.tab().grid.scroll, Some(0));
+    click(&mut app, ScrollDetail(isize::MAX));
+    assert!(paint(&mut app, 80, 24).contains("THE LAST LINE"));
+    key(&mut app, Esc);
+    assert_eq!(app.tab().grid.copy().unwrap(), long);
+    assert_eq!(app.tab().grid.row, 0);
+    assert!(!paint(&mut app, 80, 24).contains("Row detail"));
+}
+
+#[test]
+fn inspector_preserves_viewport_and_selection_and_reveals_selected_field() {
+    let mut app = App::new();
+    app.act(Preview(3));
+    app.active().grid.select(41, 48, false);
+    app.active().grid.select(42, 49, true);
+    paint(&mut app, 120, 34);
+    let position = |a: &App| {
+        let g = &a.tab().grid;
+        (g.top, g.left, g.row, g.col, g.anchor, g.copy())
+    };
+    let before = position(&app);
+    key(&mut app, Enter);
+    let screen = paint(&mut app, 120, 34);
+    assert!(screen.contains("Field50  int"));
+    assert_eq!(position(&app), before);
+    click(&mut app, Detail);
+    assert!(!paint(&mut app, 120, 34).contains("Row detail"));
+    assert_eq!(position(&app), before);
+}
