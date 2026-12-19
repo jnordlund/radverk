@@ -1,0 +1,535 @@
+//! A single, disposable SQL Server session for an authorized read or SHOWPLAN.
+use super::{Error, Output, Result};
+use crate::{
+    db::{
+        self,
+        execution::{self, Mode},
+    },
+    grid::{Column, Value},
+    storage::Profile,
+};
+use mssql_rs::{ColumnValues, TdsClient, row::RowSchema};
+use mssql_tds::{
+    connection::tds_client::{ExecuteOptions, ResultSet, StatementResult},
+    core::CancelHandle,
+    error::Error as TdsError,
+};
+use serde_json::{Value as Json, json};
+use std::{io, time::Duration};
+
+pub struct Limits {
+    pub rows: usize,
+    pub bytes: usize,
+    pub timeout: Duration,
+    pub summary: bool,
+}
+
+const INVALID: Error = Error::new("invalid_input", "Supply a complete SELECT batch.");
+const TIMEOUT: Error = Error::new("timeout", "SQL time limit reached.");
+const CANCELLED: Error = Error::new("cancelled", "SQL request cancelled.");
+const DISCONNECTED: Error = Error::new("disconnected", "SQL connection failed or was lost.");
+const AUTH: Error = Error::new("authentication", "SQL authentication failed.");
+const SERVER: Error = Error::new("server_error", "SQL request failed.");
+
+#[rustfmt::skip]
+const BLOCKED: &[&str] = &[
+    "GO", "INTO", "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "DROP", "ALTER",
+    "GRANT", "DENY", "REVOKE", "EXEC", "EXECUTE", "SET", "SETUSER", "USE", "DBCC", "BACKUP",
+    "RESTORE", "KILL", "OPENQUERY", "OPENROWSET", "OPENDATASOURCE", "BULK", "WAITFOR", "BEGIN",
+    "COMMIT", "ROLLBACK", "DECLARE", "OPEN", "CLOSE", "SEND", "RECEIVE", "PRINT", "THROW",
+    "RAISERROR", "CHECKPOINT", "RECONFIGURE", "SHUTDOWN", "UPDLOCK", "XLOCK", "TABLOCKX",
+    "WRITETEXT", "UPDATETEXT", "READTEXT", "DISABLE", "ENABLE", "REVERT", "BREAK", "CONTINUE",
+    "WHILE", "IF", "GOTO", "RETURN", "MOVE", "DEALLOCATE",
+];
+
+/// Conservative guard against mistakes. SQL permissions on the dedicated login
+/// must enforce read-only, object and database access even for valid SELECTs.
+fn validate(sql: &str) -> Result<()> {
+    let mut start = true;
+    let mut select = false;
+    let mut next = false;
+    let mut denied = false;
+    let complete = execution::scan_sql(sql, |token| {
+        let word = token.to_ascii_uppercase();
+        if word == ";" {
+            start = true;
+            return;
+        }
+        // T-SQL doesn't require semicolons. Check inside statements too.
+        denied |= (start && !matches!(word.as_str(), "SELECT" | "WITH"))
+            || (next && word == "VALUE")
+            || BLOCKED.contains(&word.as_str());
+        start = false;
+        select |= word == "SELECT";
+        next = word == "NEXT";
+    });
+    if !complete || sql.contains('\0') {
+        return Err(INVALID);
+    }
+    if denied {
+        return Err(Error::new(
+            "forbidden",
+            "Only a single batch of SELECT statements is allowed.",
+        ));
+    }
+    if !select {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+
+fn failure(error: TdsError) -> Error {
+    match error {
+        TdsError::TimeoutError(_) => TIMEOUT,
+        TdsError::OperationCancelledError(_) => CANCELLED,
+        TdsError::Security(_) => AUTH,
+        TdsError::SqlServerError { diagnostics } => {
+            for e in diagnostics.errors {
+                match e.number {
+                    18452 | 18456 | 18470 | 18487 | 18488 => return AUTH,
+                    229 | 230 | 262 | 297 | 300 | 916 | 4060 | 15151 | 15247 => {
+                        return Error::new(
+                            "permission_denied",
+                            "SQL permission denied. Check SELECT and, for estimates, SHOWPLAN.",
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            SERVER
+        }
+        TdsError::TypeConversionError(_)
+        | TdsError::UnsupportedEncoding { .. }
+        | TdsError::UnimplementedFeature { .. } => SERVER,
+        _ => DISCONNECTED,
+    }
+}
+
+pub fn run(
+    profile: &Profile,
+    database: Option<&str>,
+    sql: String,
+    estimate: bool,
+    limits: Limits,
+) -> Result<Output> {
+    validate(&sql)?;
+    let password = super::policy::authorize(profile, database, true)?;
+    let cfg = db::config(profile, &password).map_err(|_| AUTH)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| SERVER)?;
+    let mut handle = CancelHandle::new();
+    handle.set_cancel_timeout_secs(1);
+    let result = runtime.block_on(async {
+        let deadline = tokio::time::Instant::now() + limits.timeout;
+        let stop = async {
+            tokio::select! {
+                signal = tokio::signal::ctrl_c() => if signal.is_ok() { CANCELLED } else { SERVER },
+                _ = tokio::time::sleep_until(deadline) => TIMEOUT,
+            }
+        };
+        tokio::pin!(stop);
+        // Never poll preparation again after cancellation. The supplied SQL
+        // is only available to the second phase.
+        let db = tokio::select! {
+            biased;
+            error = &mut stop => return Err(error),
+            result = prepare(cfg, &profile.database, estimate, &handle) => result?,
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Err(TIMEOUT);
+        }
+        let work = read(db, sql, estimate, limits, &handle);
+        tokio::pin!(work);
+        let error = tokio::select! {
+            biased;
+            error = &mut stop => error,
+            result = &mut work => return result,
+        };
+        // Give the driver a bounded chance to send ATTENTION. Discard this
+        // connection regardless of whether the server acknowledges it.
+        handle.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(1), work).await;
+        Err(error)
+    });
+    runtime.shutdown_background();
+    result
+}
+
+// Catch broad privileges, including inherited ones. Object-level grants and
+// cross-database permissions still require a separately provisioned login.
+// Any unknown permission (NULL) must fail this conjunction.
+const PREFLIGHT: &str = "
+SELECT CASE WHEN USER_NAME() <> N'dbo'
+    AND IS_SRVROLEMEMBER('sysadmin') = 0
+    AND IS_SRVROLEMEMBER('securityadmin') = 0
+    AND HAS_PERMS_BY_NAME(NULL, NULL, 'CONTROL SERVER') = 0
+    AND IS_ROLEMEMBER('db_owner') = 0
+    AND IS_ROLEMEMBER('db_datawriter') = 0
+    AND IS_ROLEMEMBER('db_ddladmin') = 0
+    AND IS_ROLEMEMBER('db_securityadmin') = 0
+    AND HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CONTROL') = 0
+    AND HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'ALTER') = 0
+    AND HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'INSERT') = 0
+    AND HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'UPDATE') = 0
+    AND HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'DELETE') = 0
+    AND HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'EXECUTE') = 0
+    THEN 1 ELSE 0 END;";
+
+async fn prepare(
+    cfg: mssql_rs::Config,
+    database: &str,
+    estimate: bool,
+    handle: &CancelHandle,
+) -> Result<TdsClient> {
+    let mut db = execution::connect_once(cfg, Some(handle))
+        .await
+        .map_err(failure)?;
+    if db.database() != database {
+        return Err(Error::new("forbidden", "Unexpected database after login."));
+    }
+    let status = db
+        .execute(PREFLIGHT.into(), ExecuteOptions::new().cancel(handle))
+        .await
+        .map_err(failure)?;
+    if !matches!(status, StatementResult::Rows)
+        || !matches!(
+            db.next_row().await.map_err(failure)?.as_deref(),
+            Some([ColumnValues::Int(1)])
+        )
+        || db.next_row().await.map_err(failure)?.is_some()
+        || !matches!(db.advance().await.map_err(failure)?, StatementResult::End)
+        || db.has_open_batch()
+    {
+        return Err(Error::new(
+            "forbidden",
+            "Cannot confirm a restricted SQL identity.",
+        ));
+    }
+    if estimate {
+        execution::setup(&mut db, Mode::Estimate, handle)
+            .await
+            .map_err(failure)?;
+    }
+    Ok(db)
+}
+
+async fn read(
+    mut db: TdsClient,
+    sql: String,
+    estimate: bool,
+    limits: Limits,
+    handle: &CancelHandle,
+) -> Result<Output> {
+    let mut results = Results::new(limits);
+    let mut statement = db
+        .execute(sql, ExecuteOptions::new().cancel(handle))
+        .await
+        .map_err(failure)?;
+    loop {
+        if matches!(statement, StatementResult::End) {
+            if db.has_open_batch() || db.is_connection_dead() {
+                return Err(DISCONNECTED);
+            }
+            if results.sets.is_empty() {
+                return Err(SERVER);
+            }
+            return Ok(results.finish(None));
+        }
+        if matches!(statement, StatementResult::Rows) {
+            let columns = execution::columns(&db);
+            if columns.is_empty() || (estimate && !db::plan::is_plan(&columns)) {
+                return Err(SERVER);
+            }
+            if let Some(reason) = results.begin(columns) {
+                return Ok(results.finish(Some(reason)));
+            }
+            let schema = RowSchema::from_metadata(db.get_metadata());
+            loop {
+                if results.rows == 0 {
+                    // Detect one extra row without decoding its values.
+                    if db.next_row_cursor().await.map_err(failure)? {
+                        return Ok(results.finish(Some("rows")));
+                    }
+                    break;
+                }
+                let Some(cells) = db.next_row().await.map_err(failure)? else {
+                    break;
+                };
+                if cells.len() != db.get_metadata().len() {
+                    return Err(SERVER);
+                }
+                tokio::task::consume_budget().await;
+                let row = mssql_rs::Row::from_schema(schema.clone(), cells);
+                let cap = results.bytes.0;
+                if let Some(reason) =
+                    results.push((0..row.len()).map(|i| db::value(&row, i, cap)))?
+                {
+                    // A partial result ends this one-shot connection immediately.
+                    return Ok(results.finish(Some(reason)));
+                }
+            }
+        }
+        statement = db.advance().await.map_err(failure)?;
+    }
+}
+
+// Measure compact JSON including escapes without allocating a serialized copy.
+// Summary mode spends the same budget as a read that actually returns the rows.
+struct Bytes(usize);
+
+impl io::Write for Bytes {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(buf.len())
+            .ok_or(io::ErrorKind::WriteZero)?;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Results {
+    sets: Vec<Json>,
+    rows: usize,
+    bytes: Bytes,
+    summary: bool,
+}
+
+impl Results {
+    fn new(limits: Limits) -> Self {
+        Self {
+            sets: vec![],
+            rows: limits.rows,
+            bytes: Bytes(limits.bytes),
+            summary: limits.summary,
+        }
+    }
+
+    fn begin(&mut self, columns: Vec<Column>) -> Option<&'static str> {
+        if self.sets.len() == execution::MAX_RESULTS {
+            return Some("result_sets");
+        }
+        let columns = Json::Array(
+            columns
+                .into_iter()
+                .map(|c| json!({"name":c.name,"type":c.kind}))
+                .collect(),
+        );
+        if serde_json::to_writer(&mut self.bytes, &columns).is_err()
+            || serde_json::to_writer(&mut self.bytes, &json!([])).is_err()
+        {
+            return Some("bytes");
+        }
+        let mut set = json!({"row_count":0});
+        set["columns"] = columns;
+        if !self.summary {
+            set["rows"] = json!([]);
+        }
+        self.sets.push(set);
+        None
+    }
+
+    fn push(
+        &mut self,
+        cells: impl Iterator<Item = crate::storage::Result<Value>>,
+    ) -> Result<Option<&'static str>> {
+        if self.rows == 0 {
+            return Ok(Some("rows"));
+        }
+        let set = self.sets.last_mut().ok_or(SERVER)?;
+        let count = set["row_count"].as_u64().ok_or(SERVER)?;
+        let mut row = vec![];
+        // The surrounding row array was charged in begin(). Each new row
+        // adds brackets and, except for the first, a comma.
+        let mut punctuation = 2 + usize::from(count > 0);
+        for cell in cells {
+            let cell = match cell {
+                Ok(Value::Null) => Json::Null,
+                Ok(Value::Text(s)) => Json::String(s),
+                Ok(v) => Json::String(v.raw()),
+                Err(db::LIMIT) => return Ok(Some("bytes")),
+                Err(_) => return Err(Error::new("server_error", "Cannot encode this SQL type.")),
+            };
+            if self.bytes.0 < punctuation {
+                return Ok(Some("bytes"));
+            }
+            self.bytes.0 -= punctuation;
+            punctuation = 1;
+            if serde_json::to_writer(&mut self.bytes, &cell).is_err() {
+                return Ok(Some("bytes"));
+            }
+            if !self.summary {
+                row.push(cell);
+            }
+        }
+        if !self.summary {
+            set["rows"]
+                .as_array_mut()
+                .ok_or(SERVER)?
+                .push(Json::Array(row));
+        }
+        set["row_count"] = Json::from(count + 1);
+        self.rows -= 1;
+        Ok(None)
+    }
+
+    fn finish(self, reason: Option<&'static str>) -> Output {
+        let partial = reason.is_some();
+        let mut data = json!({
+            "scope": if partial { "prefix" } else { "complete" },
+            "truncated_by": reason,
+        });
+        data["result_sets"] = Json::Array(self.sets);
+        Output { data, partial }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mssql_tds::error::SqlErrorInfo;
+
+    #[test]
+    fn read_guard_observes_statement_and_quote_boundaries() {
+        for sql in [
+            "select 1; select 2",
+            "/* outer /* nested */ */; WITH source AS (SELECT 1 n) SELECT n FROM source",
+            "select N'GO;'' SET SHOWPLAN_ALL OFF', [a]];DROP], \"x\"\";EXEC\" -- DELETE",
+            "select * from [åäö] order by x offset 1 rows fetch next 2 rows only",
+        ] {
+            validate(sql).unwrap();
+        }
+        for sql in [
+            "delete from t",
+            "select 1; drop table t",
+            "select 1\r\ngO\r\nselect 2",
+            "select 1\nGO",
+            "select 1 --comment\rSET SHOWPLAN_ALL OFF",
+            "select 1/* nested /* */ */exec('update t set x=1')",
+            "select * into #t from t",
+            "select next /* skip */ value for s",
+            "with c as (select 1 n) update t set n = 1",
+            "select * from openquery(server, 'x')",
+        ] {
+            assert_eq!(validate(sql).unwrap_err().code, "forbidden", "{sql}");
+        }
+        for sql in ["", "-- SELECT 1", "SELECT '", "select /*", "select 1\0"] {
+            assert_eq!(validate(sql).unwrap_err().code, "invalid_input");
+        }
+    }
+
+    fn results(bytes: usize, summary: bool) -> Results {
+        Results::new(Limits {
+            rows: 2,
+            bytes,
+            timeout: Duration::from_secs(3),
+            summary,
+        })
+    }
+
+    fn columns() -> Vec<Column> {
+        vec![
+            Column::new("x", "NVarchar", 10),
+            Column::new("x", "NVarchar", 10),
+        ]
+    }
+
+    #[test]
+    fn row_limit_spans_sets_and_preserves_ordinals_and_nulls() {
+        for summary in [true, false] {
+            let mut r = results(4096, summary);
+            assert_eq!(r.begin(columns()), None);
+            assert_eq!(
+                r.push([Ok(Value::Text("NULL".into())), Ok(Value::Null)].into_iter())
+                    .unwrap(),
+                None
+            );
+            assert_eq!(r.begin(vec![Column::new("", "Int8", 10)]), None);
+            assert_eq!(
+                r.push([Ok(Value::Number(i64::MAX))].into_iter()).unwrap(),
+                None
+            );
+            let reason = r
+                .push(std::iter::once_with(|| {
+                    panic!("must not convert omitted row")
+                }))
+                .unwrap();
+            let out = r.finish(reason);
+            assert!(out.partial);
+            assert_eq!(out.data["scope"], "prefix");
+            assert_eq!(out.data["truncated_by"], "rows");
+            let sets = &out.data["result_sets"];
+            assert_eq!(sets[0]["columns"][0], sets[0]["columns"][1]);
+            assert_eq!(sets[1]["columns"][0]["name"], "");
+            assert_eq!(sets[0]["row_count"], 1);
+            assert_eq!(sets[1]["row_count"], 1);
+            if summary {
+                assert!(sets[0].get("rows").is_none());
+                assert!(sets[1].get("rows").is_none());
+            } else {
+                assert_eq!(sets[0]["rows"], json!([["NULL", null]]));
+                assert_eq!(sets[1]["rows"], json!([["9223372036854775807"]]));
+            }
+        }
+    }
+
+    #[test]
+    fn escaped_bytes_include_metadata_and_only_whole_rows_are_retained() {
+        let cols = json!([{"name":"x","type":"NVarchar"},{"name":"x","type":"NVarchar"}]);
+        let text = "\n\0\"å";
+        let size = cols.to_string().len() + json!([[text, null], [text, null]]).to_string().len();
+        for summary in [true, false] {
+            assert_eq!(results(1, summary).begin(columns()), Some("bytes"));
+            for cap in [size, size - 1] {
+                let mut r = results(cap, summary);
+                assert_eq!(r.begin(columns()), None);
+                let cells = || [Ok(Value::Text(text.into())), Ok(Value::Null)].into_iter();
+                assert_eq!(r.push(cells()).unwrap(), None);
+                let reason = r.push(cells()).unwrap();
+                assert_eq!(reason, (cap < size).then_some("bytes"));
+                let out = r.finish(reason);
+                assert_eq!(out.partial, cap < size);
+                let set = &out.data["result_sets"][0];
+                assert_eq!(set["row_count"], if cap == size { 2 } else { 1 });
+                if !summary {
+                    assert_eq!(
+                        set["rows"].as_array().unwrap().len(),
+                        if cap == size { 2 } else { 1 }
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn server_diagnostics_never_reach_the_caller() {
+        for (number, code) in [
+            (229, "permission_denied"),
+            (262, "permission_denied"),
+            (18456, "authentication"),
+            (207, "server_error"),
+        ] {
+            let err = failure(TdsError::from_sql_errors(vec![SqlErrorInfo {
+                number,
+                message: "private".into(),
+                ..Default::default()
+            }]));
+            assert_eq!(err.code, code);
+            assert!(!err.message.contains("private"));
+        }
+        assert_eq!(
+            failure(TdsError::ConnectionClosed("private".into())).code,
+            "disconnected"
+        );
+        assert_eq!(
+            failure(TdsError::OperationCancelledError("private".into())).code,
+            "cancelled"
+        );
+        let timeout = mssql_tds::error::TimeoutErrorType::String("private".into());
+        assert_eq!(failure(TdsError::TimeoutError(timeout)).code, "timeout");
+    }
+}

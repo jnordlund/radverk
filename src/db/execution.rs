@@ -8,7 +8,7 @@ use mssql_rs::{TdsClient, row::RowSchema};
 use mssql_tds::{
     connection::tds_client::{ExecuteOptions, ResultSet, StatementResult},
     connection_provider::tds_connection_provider::TdsConnectionProvider,
-    core::CancelHandle,
+    core::{CancelHandle, TdsResult},
     error::Error,
 };
 use std::{sync::mpsc as std_channel, time::Duration};
@@ -31,8 +31,16 @@ impl RowLimit {
     }
 }
 const BYTE_LIMIT: usize = 64 * 1024 * 1024;
-const MAX_RESULTS: usize = 128;
+pub(crate) const MAX_RESULTS: usize = 128;
 const CANCEL_SECS: u32 = 8;
+
+pub(crate) fn scan_sql(sql: &str, mut token: impl FnMut(&str)) -> bool {
+    let mut lexer = batches::Lexer::default();
+    for line in sql.split_inclusive(['\r', '\n']) {
+        lexer.scan(line, &mut token);
+    }
+    lexer.outside_token()
+}
 
 pub enum Event {
     Columns(Vec<Column>),
@@ -165,6 +173,19 @@ pub struct Session {
     tx: std_channel::Sender<Request>,
     id: uuid::Uuid,
 }
+
+// Neither editor nor one-shot requests may be replayed on a new session.
+pub(crate) async fn connect_once(
+    cfg: mssql_rs::Config,
+    handle: Option<&CancelHandle>,
+) -> TdsResult<TdsClient> {
+    let mut context = cfg.to_client_context();
+    context.connect_retry_count = 0;
+    TdsConnectionProvider::new()
+        .create_client(context, &cfg.datasource_string(), handle)
+        .await
+}
+
 impl Session {
     pub fn id(&self) -> uuid::Uuid {
         self.id
@@ -200,13 +221,8 @@ impl Session {
                         // The driver client ID differs from dm_exec_requests.connection_id.
                         // Mark the physical session without injecting SQL into user batches.
                         cfg.application_name(super::live::application(id));
-                        let mut context = cfg.to_client_context();
-                        // A new SQL session would silently lose tab state.
-                        context.connect_retry_count = 0;
-                        let provider = TdsConnectionProvider::new();
-                        let target = cfg.datasource_string();
                         runtime.block_on(async {
-                            let connect = provider.create_client(context, &target, None);
+                            let connect = connect_once(cfg, None);
                             tokio::select! {
                                 biased;
                                 _ = request.stop.cancelled() => Err("Cancelled before sending SQL."),
@@ -383,6 +399,29 @@ async fn execute(db: &mut TdsClient, request: &Request, report: &mut Report) {
     }
 }
 
+/// Settings must succeed in their own batch before any supplied SQL is sent.
+/// Call only on a disposable connection. Never reuse a diagnostic session.
+pub(crate) async fn setup(db: &mut TdsClient, mode: Mode, handle: &CancelHandle) -> TdsResult<()> {
+    let sql = match mode {
+        Mode::Run => return Ok(()),
+        Mode::Estimate => "SET SHOWPLAN_ALL ON",
+        Mode::Profile => "SET STATISTICS IO ON; SET STATISTICS TIME ON; SET STATISTICS PROFILE ON;",
+    };
+    let mut result = db
+        .execute(sql.into(), ExecuteOptions::new().cancel(handle))
+        .await?;
+    while let StatementResult::NoRows { .. } = result {
+        result = db.advance().await?;
+    }
+    if !matches!(result, StatementResult::End) || db.has_open_batch() {
+        return Err(Error::ProtocolError(
+            "Unexpected diagnostics setup result.".into(),
+        ));
+    }
+    db.take_info_messages();
+    Ok(())
+}
+
 async fn script(
     db: &mut TdsClient,
     req: &Request,
@@ -399,32 +438,12 @@ async fn script(
         report.log("Select one batch for an estimated plan. No SQL sent.");
         return Ok(true);
     }
-    let setup = match req.mode {
-        Mode::Run => None,
-        Mode::Estimate => Some("SET SHOWPLAN_ALL ON"),
-        Mode::Profile => {
-            Some("SET STATISTICS IO ON; SET STATISTICS TIME ON; SET STATISTICS PROFILE ON;")
-        }
-    };
-    if let Some(sql) = setup {
-        if req.stop.is_cancelled() {
-            return Ok(false);
-        }
-        // Send the setting as its own batch and fail closed on any error.
-        match batch(db, req, sql, handle, report, &mut budget).await {
-            Ok(true) if budget.results == 0 => {}
-            Ok(false) => return Ok(false),
-            Ok(_) => {
-                report.outcome = Outcome::Failed;
-                report.log("Unexpected setup result. Editor SQL was not sent.");
-                return Ok(true);
-            }
-            Err(e) => {
-                report.log("Cannot enable diagnostics. Editor SQL was not sent.");
-                return Err(e);
-            }
-        }
-        db.take_info_messages();
+    if req.stop.is_cancelled() {
+        return Ok(false);
+    }
+    if let Err(e) = setup(db, req.mode, handle).await {
+        report.log("Cannot enable diagnostics. Editor SQL was not sent.");
+        return Err(e);
     }
     if parts.is_empty() {
         report.log("No SQL batches to run.")
@@ -546,6 +565,16 @@ fn convert(row: &mssql_rs::Row, remaining: &mut usize) -> Result<Row> {
     Ok(values)
 }
 
+pub(crate) fn columns(db: &TdsClient) -> Vec<Column> {
+    db.get_metadata()
+        .iter()
+        .map(|meta| {
+            let c = mssql_rs::Column::from_tds(meta);
+            Column::new(c.name(), &format!("{:?}", c.column_type()), 16)
+        })
+        .collect()
+}
+
 async fn rows(
     db: &mut TdsClient,
     req: &Request,
@@ -556,14 +585,7 @@ async fn rows(
     let schema = RowSchema::from_metadata(db.get_metadata());
     let mut keep = budget.results <= MAX_RESULTS;
     if keep {
-        let mut cols = db
-            .get_metadata()
-            .iter()
-            .map(|meta| {
-                let c = mssql_rs::Column::from_tds(meta);
-                Column::new(c.name(), &format!("{:?}", c.column_type()), 16)
-            })
-            .collect::<Vec<_>>();
+        let mut cols = columns(db);
         // Lead with SQL Server's indented operator tree and row estimates.
         // Keep the server's original values for inspection and export.
         if req.mode != Mode::Run

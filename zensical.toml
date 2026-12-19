@@ -24,6 +24,7 @@ nav = [
     { "Database tools" = "database-tools.md" },
   ] },
   { "Reference" = [
+    { "Agent CLI" = "agents.md" },
     { "Keyboard shortcuts" = "shortcuts.md" },
     { "Troubleshooting" = "troubleshooting.md" },
   ] },

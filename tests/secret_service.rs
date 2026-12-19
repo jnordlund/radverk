@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 //! Run the same test binary on private buses to verify persistence across logins.
+use radverk::agent::policy::{self, Access};
 use radverk::storage::{Profile, Profiles, Secret, vault};
 use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
 use uuid::Uuid;
@@ -108,8 +109,14 @@ fn reload() {
         .unwrap();
     assert!(old.password().is_err());
     assert!(next.password().is_ok_and(|s| *s == *replacement));
+    drop(_lock);
+    policy::set(&next, Access::Metadata).unwrap();
     vault::set(&next.account(), &Secret::new("override".into())).unwrap();
     assert!(next.password().is_ok_and(|s| *s == "override"));
+    assert!(policy::authorize(&next, None, false).is_ok_and(|s| *s == *replacement));
+    policy::set(&next, Access::Off).unwrap();
+    assert!(policy::authorize(&next, None, false).is_err_and(|e| e.code == "forbidden"));
+    policy::set(&next, Access::Metadata).unwrap();
     vault::remove(&next.account()).unwrap();
     assert!(next.password().is_ok_and(|s| *s == *replacement));
 
@@ -121,6 +128,8 @@ fn reload() {
             .success()
     );
     assert!(next.password().is_err_and(|e| e.contains("locked")));
+    assert!(policy::authorize(&next, None, false).is_err_and(|e| e.code == "authentication"));
+    let _lock = Profiles::lock().unwrap();
     assert!(settings.remove(0).is_err());
     assert!(Profiles::load().unwrap().profiles[0] == next);
 }

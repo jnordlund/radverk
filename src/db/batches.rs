@@ -17,6 +17,13 @@ impl Lexer {
                 return true;
             }
         }
+        self.scan(line, |_| {});
+        false
+    }
+
+    // Keep quotes and nested comments consistent for batch and read checks.
+    // Only keywords and statement separators need their original spelling.
+    pub(super) fn scan(&mut self, line: &str, mut token: impl FnMut(&str)) {
         let mut bytes = line.bytes().peekable();
         while let Some(c) = bytes.next() {
             if let Some(end) = self.quote {
@@ -33,9 +40,18 @@ impl Lexer {
                 break;
             } else if matches!(c, b'\'' | b'"' | b'[') {
                 self.quote = Some(if c == b'[' { b']' } else { c });
+                token("?");
+            } else if c.is_ascii_alphabetic() || c == b'_' {
+                let start = line.len() - bytes.len() - 1;
+                while bytes
+                    .next_if(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                    .is_some()
+                {}
+                token(&line[start..line.len() - bytes.len()]);
+            } else if !c.is_ascii_whitespace() {
+                token(if c == b';' { ";" } else { "?" });
             }
         }
-        false
     }
 }
 

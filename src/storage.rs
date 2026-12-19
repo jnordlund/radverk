@@ -200,6 +200,31 @@ impl Profile {
         }
         vault::get(&account)
     }
+    // Agent clients may only use the original saved login. Never consult a
+    // temporary workspace override, request an unlock or fall back to a prompt.
+    pub(crate) fn saved_password(&self) -> Result<Secret> {
+        self.validate()?;
+        const UNAVAILABLE: &str = "Saved SQL password unavailable.";
+        if !self.uses_password() {
+            return Err(UNAVAILABLE);
+        }
+        #[cfg(target_os = "linux")]
+        if self.secret_service {
+            return secret_service::get(&self.account());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use security_framework::os::macos::keychain::SecKeychain;
+            // The interaction flag is process-wide. Serialize lookups so one
+            // guard cannot re-enable prompts during another agent's lookup.
+            static LOOKUP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _lock = LOOKUP.lock().map_err(|_| UNAVAILABLE)?;
+            let _guard = SecKeychain::disable_user_interaction().map_err(|_| UNAVAILABLE)?;
+            vault::get(&self.account())
+        }
+        #[cfg(not(target_os = "macos"))]
+        Err(UNAVAILABLE)
+    }
     fn save_password(&self, password: &Secret) -> Result<()> {
         #[cfg(target_os = "linux")]
         if self.secret_service {

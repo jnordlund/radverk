@@ -1,0 +1,235 @@
+//! Exercise the real binary with closed stdin, isolated profiles and no SQL server.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    process::{Command, Stdio},
+};
+use tempfile::TempDir;
+
+struct Lab(TempDir);
+
+impl Lab {
+    fn new() -> Self {
+        let lab = Self(tempfile::tempdir().unwrap());
+        let mut settings = String::new();
+        for (i, (name, env)) in [("billing", "DEV"), ("private", "PROD")].iter().enumerate() {
+            settings.push_str(&format!(
+                r#"
+[[profiles]]
+id = "20000000-0000-4000-8000-00000000000{i}"
+name = "{name}"
+environment = "{env}"
+database = "Billing"
+host = "private.invalid"
+port = 1433
+user = "private_login"
+group = "private_group"
+"#
+            ));
+        }
+        fs::write(lab.0.path().join("config.toml"), settings).unwrap();
+        lab
+    }
+
+    fn call(&self, args: &[&str], exit: i32) -> Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("RADVERK_CONFIG_DIR", self.0.path())
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(exit), "{args:?} {out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            !stdout.contains("private") && !stdout.contains("marker"),
+            "{stdout}"
+        );
+        let reply: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(reply["version"], 1);
+        assert_eq!(reply["ok"], exit == 0);
+        reply
+    }
+}
+
+#[test]
+fn discovery_hides_private_targets_and_tracks_changes() {
+    let lab = Lab::new();
+    let list = ["profile", "list", "--json"];
+    assert_eq!(lab.call(&list, 0)["data"], json!([]));
+    let search = [
+        "schema",
+        "search",
+        "Customer",
+        "--profile",
+        "billing",
+        "--json",
+    ];
+    assert_eq!(
+        lab.call(&search, 3),
+        lab.call(
+            &[
+                "schema",
+                "search",
+                "Customer",
+                "--profile",
+                "unknown",
+                "--json"
+            ],
+            3
+        )
+    );
+    lab.call(&["profile", "access", "billing", "metadata"], 0);
+    assert_eq!(
+        lab.call(&list, 0)["data"],
+        json!([{"profile":"billing","environment":"DEV","database":"Billing","access":"metadata"}])
+    );
+    let status = lab.call(&["profile", "access", "billing"], 0);
+    assert_eq!(status["target"]["database"], "Billing");
+    assert_eq!(status["data"]["access"], "metadata");
+    assert_eq!(
+        lab.call(
+            &["context", "invoice", "--profile", "billing", "-d", "Other"],
+            3
+        )["error"]["code"],
+        "forbidden"
+    );
+    lab.call(&["profile", "access", "billing", "off"], 0);
+    assert_eq!(lab.call(&list, 0)["data"], json!([]));
+    lab.call(&search, 3);
+}
+
+#[test]
+fn reads_require_a_separate_grant_and_never_log_sql() {
+    let lab = Lab::new();
+    lab.call(&["profile", "access", "billing", "read"], 2);
+    lab.call(
+        &["profile", "access", "private", "read", "--dedicated-reader"],
+        3,
+    );
+    lab.call(&["profile", "access", "billing", "metadata"], 0);
+    for cmd in ["query", "explain"] {
+        assert_eq!(
+            lab.call(&[cmd, "--profile", "billing", "--stdin"], 3)["error"]["code"],
+            "forbidden"
+        );
+    }
+    lab.call(
+        &["profile", "access", "billing", "read", "--dedicated-reader"],
+        0,
+    );
+    lab.call(&["query", "--profile", "billing", "--stdin"], 2);
+    lab.call(
+        &[
+            "query",
+            "--profile",
+            "billing",
+            "--file",
+            "/no/such/radverk.sql",
+        ],
+        2,
+    );
+    let path = lab.0.path().join("read.sql");
+    fs::write(&path, "SELECT 'marker';").unwrap();
+    #[cfg(target_os = "linux")]
+    for cmd in [
+        vec!["describe", "dbo.Test"],
+        vec!["relations", "dbo.Test"],
+        vec!["context", "--between", "A", "B", "--budget", "2"],
+        vec![
+            "query",
+            "--file",
+            path.to_str().unwrap(),
+            "--limit",
+            "1",
+            "--timeout",
+            "3",
+            "--summary",
+        ],
+        vec!["explain", "SELECT 'marker'"],
+    ] {
+        let args = [cmd.as_slice(), &["--profile", "billing", "--json"]].concat();
+        assert_eq!(lab.call(&args, 3)["error"]["code"], "authentication");
+    }
+    let log = fs::read_to_string(lab.0.path().join("agent-audit.jsonl")).unwrap();
+    assert!(
+        !log.contains("marker")
+            && !log.contains("private_login")
+            && !log.contains("private.invalid")
+    );
+    assert!(
+        log.lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .any(|v| v["operation"] == "query"
+                && v["outcome"] == "forbidden"
+                && v["database"] == "Billing")
+    );
+}
+
+#[test]
+fn malformed_commands_fail_before_contacting_a_server() {
+    let lab = Lab::new();
+    for args in [
+        &["query", "--stdin", "--json"][..],
+        &[
+            "query",
+            "--profile",
+            "billing",
+            "SELECT 1",
+            "--file",
+            "extra",
+        ],
+        &["query", "--profile", "billing", "--limit", "0", "SELECT 1"],
+        &[
+            "query",
+            "--profile",
+            "billing",
+            "--summary",
+            "--summary",
+            "SELECT 1",
+        ],
+        &[
+            "describe",
+            "dbo.Test",
+            "--profile",
+            "billing",
+            "--profile",
+            "billing",
+        ],
+        &["schema", "search", "--profile", "billing", "--json"],
+        &["relations", "dbo.Test", "--profile", "billing", "--stdin"],
+        &["context", "--between", "dbo.One", "--profile", "billing"],
+        &[
+            "context",
+            "invoice",
+            "--budget",
+            "1",
+            "--profile",
+            "billing",
+        ],
+        &["profile", "list", "--json", "--all"],
+    ] {
+        assert_eq!(lab.call(args, 2)["error"]["code"], "invalid_input");
+    }
+}
+
+#[test]
+fn unavailable_audit_log_blocks_new_grants_but_allows_revocation() {
+    let lab = Lab::new();
+    let log = lab.0.path().join("agent-audit.jsonl");
+    let grant = ["profile", "access", "billing", "metadata"];
+    let list = ["profile", "list", "--json"];
+    fs::create_dir(&log).unwrap();
+    assert_eq!(lab.call(&grant, 1)["error"]["code"], "audit_error");
+    fs::remove_dir(&log).unwrap();
+    assert_eq!(lab.call(&list, 0)["data"], json!([]));
+    lab.call(&grant, 0);
+    fs::remove_file(&log).unwrap();
+    fs::create_dir(&log).unwrap();
+    assert_eq!(
+        lab.call(&["profile", "access", "billing", "off"], 1)["error"]["code"],
+        "audit_error"
+    );
+    fs::remove_dir(&log).unwrap();
+    assert_eq!(lab.call(&list, 0)["data"], json!([]));
+}
