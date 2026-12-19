@@ -53,6 +53,27 @@ fn review(path: &std::path::Path) -> App {
 }
 
 #[test]
+fn csv_create_requires_a_fresh_review_after_validation_or_resize() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("example.csv");
+    let mut app = review(&path);
+    key(&mut app, Enter);
+    key(&mut app, Char('r'));
+    settle(&mut app);
+    std::fs::write(&path, "changed").unwrap();
+    key(&mut app, Char('y'));
+    assert!(!app.busy());
+    assert!(paint(&mut app, 80, 24).contains("y Create table"));
+    app.input(Event::Resize(120, 34));
+    app.act(CsvCommand(C::Create));
+    assert!(!app.busy());
+    paint(&mut app, 120, 34);
+    click(&mut app, CsvCommand(C::Create));
+    settle(&mut app);
+    assert!(paint(&mut app, 120, 34).contains("CSV changed"));
+}
+
+#[test]
 fn csv_create_requires_confirmation_and_rechecks_profile() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = review(&dir.path().join("example.csv"));

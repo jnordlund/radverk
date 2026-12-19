@@ -40,7 +40,9 @@ pub struct ReviewBody {
     pub pending: Option<Job<Document>>,
     pub top: usize,
     pub page: usize,
+    // Frame-local output, consumed by Dialog::finish_frame.
     pub can_approve: bool,
+    pub(crate) approval: crate::dialog::ApprovalPage,
     pub sql_start: usize,
 }
 
@@ -103,6 +105,7 @@ impl Review {
             top: 0,
             page: 0,
             can_approve: false,
+            approval: Default::default(),
             sql_start,
         };
         Ok(Self {
@@ -134,12 +137,18 @@ impl ReviewBody {
             top: 0,
             page: 0,
             can_approve: false,
+            approval: Default::default(),
             sql_start: 0,
         }
     }
 
+    pub(crate) fn allows_approval(&self) -> bool {
+        self.approval.allows(self.top)
+    }
+
     pub fn tick(&mut self) {
         if let Some(result) = poll(&mut self.pending) {
+            self.approval.invalidate();
             self.sql = result.ok();
         }
     }
@@ -322,12 +331,14 @@ impl App {
     }
 
     pub fn approve(&mut self, review: Review) {
+        if !review.body.allows_approval() {
+            self.notice = "Display the SQL before approving.".into();
+            return;
+        }
         let approval = review.snapshot;
         if let Some((index, _)) = approval.proposal {
             self.poll_agents();
-            if !review.body.can_approve
-                || self.proposal_snapshot(index, approval.mode).as_ref() != Some(&approval)
-            {
+            if self.proposal_snapshot(index, approval.mode).as_ref() != Some(&approval) {
                 self.notice = "Proposal, session or target changed. Review again.".into();
                 return;
             }

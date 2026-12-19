@@ -12,6 +12,19 @@ impl App {
             return false;
         };
 
+        // All panels using the SQL review widget share its navigation and
+        // approval rules, even when the panel owns the rest of its actions.
+        if let Some(review) = dialog.review() {
+            match action {
+                ScrollReview(delta) => {
+                    review.top = review.top.saturating_add_signed(delta);
+                    return true;
+                }
+                Confirm if !review.allows_approval() => return true,
+                _ => {}
+            }
+        }
+
         match dialog {
             Dialog::ChangePassword(_) => self.change_action(action),
             Dialog::Layout(_) => self.layout_action(action),
@@ -99,18 +112,8 @@ impl App {
             (Dialog::Metadata(panel), ScrollMetadata(delta)) => {
                 panel.top = panel.top.saturating_add_signed(delta);
             }
-            (dialog, ScrollReview(delta)) => {
-                if let Some(review) = dialog.review() {
-                    review.top = review.top.saturating_add_signed(delta);
-                }
-            }
             (_, Dismiss) => self.dialog = None,
-            (dialog, Confirm) => {
-                // Only a painted SQL page can be approved, including after resize.
-                if dialog.review().is_none_or(|r| r.can_approve) {
-                    self.confirm_dialog();
-                }
-            }
+            (_, Confirm) => self.confirm_dialog(),
             _ => {}
         }
     }

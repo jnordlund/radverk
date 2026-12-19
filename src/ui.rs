@@ -3361,11 +3361,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.hits.clear();
     app.too_small = w < 80 || h < 24;
     if app.too_small {
-        if let Some(Dialog::Database(form)) = &mut app.dialog {
-            form.can_approve = false;
-        }
-        if let Some(review) = app.dialog.as_mut().and_then(Dialog::review) {
-            review.can_approve = false;
+        if let Some(dialog) = &mut app.dialog {
+            dialog.invalidate_approval();
         }
         f.render_widget(
             Paragraph::new("radverk\nResize to 80 × 24 or larger").style(ink(GOLD)),
@@ -3417,5 +3414,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     canvas.footer(app, Rect::new(0, main, w, 3));
     canvas.popup(app, area);
+    if let Some(dialog) = &mut app.dialog {
+        dialog.finish_frame(app.dialog_scroll);
+    }
     app.hits = canvas.hits.0;
 }

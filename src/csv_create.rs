@@ -56,6 +56,7 @@ pub struct Panel {
     pub cell: Option<(usize, usize)>,
     pub scroll: u16,
     pub review: String,
+    pub(crate) approval: crate::dialog::ApprovalPage,
     target: usize,
     job: Option<Job<Outcome>>,
     plan: Option<Import>,
@@ -92,6 +93,7 @@ impl App {
             cell: None,
             scroll: 0,
             review: String::new(),
+            approval: Default::default(),
             job: None,
             plan: None,
         })));
@@ -120,8 +122,10 @@ impl App {
         }
         if cmd == C::Create
             && p.stage == Stage::Review
+            && p.approval.allows(p.scroll)
             && let Some(plan) = p.plan.take()
         {
+            p.approval.invalidate();
             let login = source.login;
             let profile = p.profile.clone();
             p.job = Some(start(move || {
@@ -160,6 +164,7 @@ impl App {
                 );
                 p.plan = Some(plan);
                 p.scroll = 0;
+                p.approval.invalidate();
                 p.stage = Stage::Review;
             }
             Ok(Outcome::Rejected(e)) => {
@@ -341,6 +346,7 @@ impl Panel {
             }
             (stage, C::Back) => {
                 self.error.clear();
+                self.approval.invalidate();
                 self.plan = None;
                 self.field = 0;
                 self.stage = if stage == Stage::Columns {

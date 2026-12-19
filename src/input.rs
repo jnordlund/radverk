@@ -14,6 +14,9 @@ impl App {
         }
         match event {
             Event::Resize(..) => {
+                if let Some(dialog) = &mut self.dialog {
+                    dialog.invalidate_approval();
+                }
                 self.column_offset = 0;
                 self.hits.clear();
                 self.drag = None;

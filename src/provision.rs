@@ -73,7 +73,9 @@ pub struct Form {
     pub profile: Profile,
     pub name: String,
     pub selected: Option<Database>,
+    // Frame-local output, consumed by Dialog::finish_frame.
     pub can_approve: bool,
+    pub(crate) approval: crate::dialog::ApprovalPage,
     pub preparing: bool,
     pub file: String,
     pub script: String,
@@ -141,6 +143,7 @@ impl Form {
             script: String::new(),
             selected,
             can_approve: false,
+            approval: Default::default(),
             preparing: false,
             editing_file: matches!(
                 operation,
@@ -157,6 +160,11 @@ impl Form {
             activity: None,
             show_activity: false,
         }
+    }
+
+    fn transition(&mut self, state: State) {
+        self.approval.invalidate();
+        self.state = state;
     }
 
     pub fn editing_delete(&self) -> bool {
@@ -258,6 +266,7 @@ impl Form {
     }
 
     fn submit(&mut self, source: &Source, selected: Option<&Database>) {
+        self.approval.invalidate();
         let State::Review { plan } = std::mem::replace(
             &mut self.state,
             State::Done(Err("Target changed. Start again.")),
@@ -333,11 +342,11 @@ impl Form {
             }
             .map(|()| Output::Done)
         });
-        self.state = State::Running {
+        self.transition(State::Running {
             job: Some(job),
             stop,
             updates,
-        };
+        });
     }
 }
 
@@ -351,9 +360,9 @@ impl App {
         let mut form = Form::new(source, Operation::Publish, Some(db.clone()));
         form.name = db.name.clone();
         form.file = package.path.to_string_lossy().into_owned();
-        form.state = State::Review {
+        form.transition(State::Review {
             plan: Plan::PreparePublish(package.path.clone()),
-        };
+        });
         form.package = Some(package);
         form.submit(source, Some(&db));
         self.dialog_scroll = 0;
@@ -417,7 +426,7 @@ impl App {
         if let State::Inspecting(job, _) = &mut form.state {
             if let Some(result) = poll(job) {
                 self.dialog_scroll = 0;
-                form.state = match result {
+                let state = match result {
                     Ok(restore) => State::Review {
                         plan: Plan::Restore(restore),
                     },
@@ -426,6 +435,7 @@ impl App {
                         State::Edit
                     }
                 };
+                form.transition(state);
             }
             return;
         }
@@ -441,12 +451,11 @@ impl App {
         }
         if let Some(result) = result {
             if let Ok(Output::Deployment(deployment)) = result {
-                form.state = State::Review {
+                form.transition(State::Review {
                     plan: Plan::Publish(deployment),
-                };
+                });
                 form.show_activity = false;
                 form.activity = None;
-                form.can_approve = false;
                 self.dialog_scroll = 0;
                 return;
             }
@@ -507,13 +516,13 @@ impl App {
                     }
                 }
             }
-            form.state = match result {
+            form.transition(match result {
                 Ok(Output::Deployment(_)) => unreachable!(),
                 Ok(Output::Report(document)) => State::Report(document),
                 Ok(Output::HistoryWarning) => State::Done(Err(HISTORY_WARNING)),
                 Ok(Output::Done) => State::Done(Ok(())),
                 Err(message) => State::Done(Err(message)),
-            };
+            });
             self.dialog_scroll = 0;
             // Retain the selection for a new review. The server checks its
             // identity again even if the roster has since changed.
@@ -557,12 +566,11 @@ impl App {
                 form.editing_file = true;
             }
             (_, Cmd(DeleteOptions)) if form.can_retry_delete() => {
-                form.state = State::Edit;
+                form.transition(State::Edit);
                 form.acknowledged = false;
                 form.drop_focus = 2;
                 form.activity = None;
                 form.show_activity = false;
-                form.can_approve = false;
                 self.dialog_scroll = 0;
             }
             (State::Edit, Cmd(DropFocus(delta))) if form.editing_delete() => {
@@ -573,7 +581,7 @@ impl App {
             (State::Edit, Cmd(choice))
                 if form.editing_delete() && DROP_CHOICES.contains(&choice) =>
             {
-                form.can_approve = false;
+                form.approval.invalidate();
                 form.drop_focus = DROP_CHOICES.iter().position(|&a| a == choice).unwrap();
                 form.acknowledged = choice == AcknowledgeDrop && !form.acknowledged;
                 match choice {
@@ -583,19 +591,20 @@ impl App {
                 }
             }
             (State::Review { .. }, Action::Dismiss) if form.operation == Operation::Delete => {
-                form.state = State::Edit;
-                form.can_approve = false;
+                form.transition(State::Edit);
                 self.dialog_scroll = 0;
             }
             (State::Review { .. }, Action::Confirm) if form.operation == Operation::Delete => {}
             (State::Edit, Action::Confirm | Cmd(PreviewDrop)) if form.editing_delete() => {
-                if action == Action::Confirm && !(form.acknowledged && form.can_approve) {
+                if action == Action::Confirm
+                    && !(form.acknowledged && form.approval.allows(self.dialog_scroll))
+                {
                     return;
                 }
+                form.approval.invalidate();
                 self.dialog_scroll = 0;
-                form.can_approve = false;
                 match form.review(self.sources[self.target].login) {
-                    Ok(review) => form.state = review,
+                    Ok(review) => form.transition(review),
                     Err(error) => {
                         form.error = error;
                         return;
@@ -650,7 +659,7 @@ impl App {
             (State::Edit, Action::Confirm) => match form.review(self.sources[self.target].login) {
                 Ok(review) => {
                     self.dialog_scroll = 0;
-                    form.state = review;
+                    form.transition(review);
                     if form.operation == Operation::Publish {
                         let selected = self
                             .databases
@@ -662,16 +671,7 @@ impl App {
                 Err(error) => form.error = error,
             },
             (State::Review { .. }, Action::Confirm) => {
-                if matches!(
-                    form.operation,
-                    Operation::Compare
-                        | Operation::Publish
-                        | Operation::Extract
-                        | Operation::Rename
-                        | Operation::Backup
-                        | Operation::Restore
-                ) && !form.can_approve
-                {
+                if !form.approval.allows(self.dialog_scroll) {
                     return;
                 }
                 self.dialog_scroll = 0;
