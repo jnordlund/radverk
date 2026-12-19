@@ -1,3 +1,5 @@
+mod lifecycle;
+
 use crate::{
     cli::Launch,
     files::{self, Document},
