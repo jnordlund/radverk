@@ -358,6 +358,7 @@ enum Update {
     Loaded(Profiles),
     Group(GroupEdit, GroupColors),
     Connected,
+    PasswordRequired(Box<Profile>, &'static str),
     Changed(Box<Change>),
 }
 struct Change {
@@ -678,8 +679,12 @@ impl Panel {
                     } else {
                         secret
                     };
-                    db::test_profile(&p, &password)?;
-                    Ok(Update::Connected)
+                    match db::test_profile(&p, &password) {
+                        Err(e) if db::password::required(e) => {
+                            Ok(Update::PasswordRequired(Box::new(p), e))
+                        }
+                        result => result.map(|()| Update::Connected),
+                    }
                 }));
             }
             _ => {}
@@ -773,6 +778,15 @@ impl App {
         }
         match result {
             Err(e) => panel.fail(e),
+            Ok(Update::PasswordRequired(profile, reason)) => {
+                panel.fail(reason);
+                let Some(Dialog::Profiles(parent)) = self.dialog.take() else {
+                    unreachable!()
+                };
+                self.dialog = Some(Dialog::ChangePassword(Box::new(
+                    crate::change_password::Change::new(*profile, reason, Some(parent)),
+                )));
+            }
             Ok(Update::Connected) => {
                 panel.error = false;
                 panel.message = "Connected. Login and database verified.";

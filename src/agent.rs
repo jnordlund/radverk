@@ -50,6 +50,7 @@ pub fn discover(
     )
     .map_err(|message| match message {
         TIMED_OUT => Error::new("timeout", TIMED_OUT),
+        message if crate::db::password::required(message) => Error::new("authentication", message),
         _ => Error::new("connection_failed", "Check the target, TLS and SQL login."),
     })?
 }

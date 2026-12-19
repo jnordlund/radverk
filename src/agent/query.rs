@@ -79,6 +79,9 @@ fn validate(sql: &str) -> Result<()> {
 }
 
 fn failure(error: TdsError) -> Error {
+    if let Some(message) = db::password::reason(&error) {
+        return Error::new("authentication", message);
+    }
     match error {
         TdsError::TimeoutError(_) => TIMEOUT,
         TdsError::OperationCancelledError(_) => CANCELLED,
@@ -86,7 +89,7 @@ fn failure(error: TdsError) -> Error {
         TdsError::SqlServerError { diagnostics } => {
             for e in diagnostics.errors {
                 match e.number {
-                    18452 | 18456 | 18470 | 18487 | 18488 => return AUTH,
+                    18452 | 18456 | 18470 => return AUTH,
                     229 | 230 | 262 | 297 | 300 | 916 | 4060 | 15151 | 15247 => {
                         return Error::new(
                             "permission_denied",
@@ -511,6 +514,8 @@ mod tests {
             (229, "permission_denied"),
             (262, "permission_denied"),
             (18456, "authentication"),
+            (18487, "authentication"),
+            (18488, "authentication"),
             (207, "server_error"),
         ] {
             let err = failure(TdsError::from_sql_errors(vec![SqlErrorInfo {

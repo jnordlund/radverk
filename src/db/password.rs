@@ -1,0 +1,146 @@
+//! SQL Server password changes are LOGIN7 operations, never SQL batches.
+use crate::storage::{Profile, Result, Secret};
+use mssql_tds::{
+    connection_provider::tds_connection_provider::TdsConnectionProvider, error::Error,
+};
+use std::time::Duration;
+
+pub const EXPIRED: &str = "Your SQL password has expired (18487).";
+pub const REQUIRED: &str = "SQL Server requires a password change before sign-in (18488).";
+pub const UNKNOWN: &str = "Password change unconfirmed. Verify the login before trying again.";
+pub const SAVE_FAILED: &str = "Password changed on the server. Update the local password manually.";
+pub const REUSED: &str = "Choose a password different from your current one.";
+pub const POLICY: &str = "SQL Server rejected the new password. Check the password policy.";
+
+pub fn required(reason: &str) -> bool {
+    matches!(reason, EXPIRED | REQUIRED)
+}
+
+pub(crate) fn reason(error: &Error) -> Option<&'static str> {
+    let Error::SqlServerError { diagnostics } = error else {
+        return None;
+    };
+    diagnostics.errors.iter().find_map(|e| match e.number {
+        18487 => Some(EXPIRED),
+        18488 => Some(REQUIRED),
+        _ => None,
+    })
+}
+
+pub fn validate(new: &str, confirm: &str) -> Result<()> {
+    if confirm.is_empty() || new.is_empty() {
+        return Err("Enter the new password twice.");
+    }
+    if new != confirm {
+        return Err("Passwords do not match.");
+    }
+    validate_value(new)
+}
+
+fn validate_value(new: &str) -> Result<()> {
+    if new.is_empty() || new.chars().any(char::is_control) || new.encode_utf16().count() > 128 {
+        return Err("Use at most 128 UTF-16 units without control characters.");
+    }
+    Ok(())
+}
+
+fn rejection(error: &Error) -> &'static str {
+    let Error::SqlServerError { diagnostics } = error else {
+        return UNKNOWN;
+    };
+    for e in &diagnostics.errors {
+        match e.number {
+            15114..=15119 | 18462..=18468 => return POLICY,
+            18471 => return "This login cannot change its password. Contact your administrator.",
+            18456 => return "Login failed. Check the current password.",
+            _ => {}
+        }
+    }
+    UNKNOWN
+}
+
+/// An explicit draft password belongs to the unsaved form. Its caller owns
+/// the replacement too. Otherwise update the credential used by this profile.
+pub fn change(profile: &Profile, draft: Option<&Secret>, new: &Secret) -> Result<()> {
+    validate_value(new)?;
+    let saved;
+    let current = match draft {
+        Some(value) => value,
+        None => {
+            saved = profile.password()?;
+            &saved
+        }
+    };
+    if new == current {
+        return Err(REUSED);
+    }
+    let cfg = super::config(profile, current)?;
+    let mut ctx = cfg.to_client_context();
+    ctx.connect_retry_count = 0;
+    ctx.change_password = new.to_string();
+    let database_matches = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Cannot start SQL worker.")?
+        .block_on(async {
+            let provider = TdsConnectionProvider::new();
+            let address = cfg.datasource_string();
+            let connect = provider.create_client(ctx, &address, None);
+            let client = tokio::time::timeout(Duration::from_secs(20), connect)
+                .await
+                .map_err(|_| UNKNOWN)?
+                .map_err(|e| rejection(&e))?;
+            Ok::<_, &'static str>(client.database().eq_ignore_ascii_case(&profile.database))
+        })?;
+    if draft.is_none() {
+        profile.replace_password(new).map_err(|_| SAVE_FAILED)?;
+    }
+    if !database_matches {
+        return Err("Password changed. Unexpected database after login.");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mssql_tds::error::SqlErrorInfo;
+
+    fn error(numbers: &[u32]) -> Error {
+        Error::from_sql_errors(
+            numbers
+                .iter()
+                .map(|&number| SqlErrorInfo {
+                    number,
+                    message: "private login detail".into(),
+                    ..Default::default()
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn password_diagnostics_are_numeric_and_redacted() {
+        assert_eq!(reason(&error(&[18487])), Some(EXPIRED));
+        assert_eq!(reason(&error(&[18456, 18488])), Some(REQUIRED));
+        assert_eq!(reason(&error(&[18456])), None);
+        assert_eq!(reason(&Error::UsageError("18487".into())), None);
+        assert_eq!(rejection(&error(&[18466])), POLICY);
+        assert_eq!(rejection(&error(&[15116])), POLICY);
+        assert_eq!(
+            rejection(&Error::ConnectionClosed("private".into())),
+            UNKNOWN
+        );
+        assert_eq!(rejection(&error(&[4060])), UNKNOWN);
+        assert!(!rejection(&error(&[18471])).contains("private"));
+    }
+
+    #[test]
+    fn password_confirmation_preserves_spaces_and_unicode() {
+        assert!(validate(" Å🦀 ", " Å🦀 ").is_ok());
+        assert!(validate("a ", "a").is_err());
+        assert!(validate("", "").is_err());
+        assert!(validate("\n", "\n").is_err());
+        assert!(validate_value(&"🦀".repeat(65)).is_err());
+    }
+}

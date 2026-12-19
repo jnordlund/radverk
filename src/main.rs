@@ -2,6 +2,7 @@ mod agent_cli;
 mod app;
 mod browse;
 mod cell;
+mod change_password;
 mod cli;
 mod columns;
 mod compare;

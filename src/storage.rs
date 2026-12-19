@@ -225,6 +225,15 @@ impl Profile {
         #[cfg(not(target_os = "macos"))]
         Err(UNAVAILABLE)
     }
+    // A session override must never overwrite a desktop keyring entry.
+    pub(crate) fn replace_password(&self, password: &Secret) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        if self.secret_service && !vault::contains(&self.account()) {
+            return secret_service::replace(&self.account(), password);
+        }
+        vault::set(&self.account(), password)
+    }
+
     fn save_password(&self, password: &Secret) -> Result<()> {
         #[cfg(target_os = "linux")]
         if self.secret_service {
@@ -647,6 +656,39 @@ mod tests {
     use super::*;
     fn imported(input: &str) -> Result<(Profile, Secret)> {
         Profile::import("fixture".into(), "DEV".into(), "Test".into(), input)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn changed_session_password_does_not_replace_a_persistent_credential() {
+        let (mut p, original) =
+            imported("Server=localhost;Database=One;UID=test;Pwd=original").unwrap();
+        p.secret_service = true;
+        let account = p.account();
+        vault::set(&account, &original).unwrap();
+        let new = Secret::new("changed".into());
+        p.replace_password(&new).unwrap();
+        assert!(vault::get(&account).is_ok_and(|value| value == new));
+        vault::remove(&account).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an unlocked private test keyring"]
+    fn changed_keyring_password_updates_the_original_item() {
+        assert_eq!(
+            std::env::var("RADVERK_PRIVATE_KEYRING_TEST").as_deref(),
+            Ok("replace")
+        );
+        let (mut p, original) =
+            imported("Server=localhost;Database=One;UID=test;Pwd=original").unwrap();
+        p.secret_service = true;
+        let new = Secret::new("changed".into());
+        p.save_password(&original).unwrap();
+        p.replace_password(&new).unwrap();
+        assert!(!vault::contains(&p.account()));
+        assert!(p.password().is_ok_and(|value| value == new));
+        p.remove_password().unwrap();
     }
 
     #[test]

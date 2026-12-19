@@ -228,7 +228,12 @@ impl Session {
                                 _ = request.stop.cancelled() => Err("Cancelled before sending SQL."),
                                 result = timeout(Duration::from_secs(20), connect) =>
                                     result.map_err(|_| "Connection timed out.")?
-                                        .map_err(|e| super::kerberos::tds_error(profile.kerberos,&e,"Cannot connect. Check login, TLS and database.")),
+                                        .map_err(|e| {
+                                            if profile.uses_password() && let Some(message) = super::password::reason(&e) {
+                                                return message;
+                                            }
+                                            super::kerberos::tds_error(profile.kerberos, &e, "Cannot connect. Check login, TLS and database.")
+                                        }),
                             }
                         })
                     });

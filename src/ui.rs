@@ -2779,6 +2779,10 @@ impl Canvas<'_, '_> {
         };
         self.hits.clear();
         let (title, body, action, color) = match dialog {
+            Dialog::ChangePassword(change) => {
+                self.change_password(change, r);
+                return;
+            }
             #[cfg(target_os = "linux")]
             Dialog::Password(p) => (
                 " SQL password · This session only ",

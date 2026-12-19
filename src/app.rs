@@ -21,6 +21,7 @@ use std::{
 pub enum Action {
     #[cfg(target_os = "linux")]
     SessionPassword,
+    PasswordField(usize),
     Profiles,
     ProfileCommand(crate::profiles::Command),
     Focus(usize),
@@ -177,6 +178,7 @@ pub enum Action {
 }
 
 pub enum Dialog {
+    ChangePassword(Box<crate::change_password::Change>),
     #[cfg(target_os = "linux")]
     Password(crate::password::Prompt),
     Layout(crate::layout::Split),
@@ -606,6 +608,7 @@ impl App {
     }
     pub fn busy(&self) -> bool {
         matches!(&self.dialog,Some(Dialog::Docker(p)) if p.busy())
+            || matches!(&self.dialog, Some(Dialog::ChangePassword(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Profiles(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::History(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Compare(p)) if p.busy())
@@ -647,6 +650,7 @@ impl App {
         if let Some(Dialog::Docker(p)) = &mut self.dialog {
             p.tick();
         }
+        self.poll_password_change();
         self.poll_profiles();
         self.project.tick();
         self.poll_csv();
@@ -694,7 +698,21 @@ impl App {
                 }
                 if i == self.target && self.databases.is_none() {
                     self.last_click = None;
-                    self.notice = s.status.into();
+                    if self.notice == crate::change_password::SUCCESS {
+                        self.notice.push(' ');
+                        self.notice.push_str(s.status);
+                    } else {
+                        self.notice = s.status.into();
+                    }
+                    if self.dialog.is_none()
+                        && !s.retired
+                        && s.profile.uses_password()
+                        && db::password::required(s.status)
+                    {
+                        self.dialog = Some(Dialog::ChangePassword(Box::new(
+                            crate::change_password::Change::new(s.profile.clone(), s.status, None),
+                        )));
+                    }
                 }
             }
         }
@@ -816,6 +834,10 @@ impl App {
     pub fn act(&mut self, a: Action) {
         use Action::*;
         self.notice.clear();
+        if matches!(self.dialog, Some(Dialog::ChangePassword(_))) {
+            self.change_action(a);
+            return;
+        }
         if matches!(self.dialog, Some(Dialog::Layout(_))) {
             self.layout_action(a);
             return;
@@ -1005,6 +1027,7 @@ impl App {
                     #[cfg(target_os = "linux")]
                     Dialog::Password(prompt) => self.accept_password(prompt),
                     Dialog::Layout(_)
+                    | Dialog::ChangePassword(_)
                     | Dialog::Columns(_)
                     | Dialog::Compare(_)
                     | Dialog::Profiles(_)
@@ -1121,7 +1144,7 @@ impl App {
                 panel.edit_group = Some(path.clone());
                 self.dialog = Some(Dialog::Profiles(Box::new(panel)));
             }
-            EditGroup | Branch(_) | ProfileCommand(_) => {}
+            EditGroup | Branch(_) | ProfileCommand(_) | PasswordField(_) => {}
             QuickQuery(slot) => {
                 if let Err(e) = self.quick_query(slot) {
                     self.notice = e.into();

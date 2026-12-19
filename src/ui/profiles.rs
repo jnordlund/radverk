@@ -344,4 +344,79 @@ impl Canvas<'_, '_> {
             Rect::new(x, bottom - 3, width, 2),
         );
     }
+
+    pub(super) fn change_password(&mut self, change: &crate::change_password::Change, r: Rect) {
+        let w = (r.width - 4).min(88);
+        let b = Rect::new((r.width - w) / 2, (r.height - 17) / 2, w, 17);
+        self.f.render_widget(Clear, b);
+        self.f.render_widget(
+            Block::bordered()
+                .style(ink(FG))
+                .border_style(ink(MINT))
+                .title(" Change SQL password "),
+            b,
+        );
+        let (x, y, width) = (b.x + 3, b.y + 2, w - 6);
+        let p = &change.profile;
+        self.put(x, y, width, change.reason, ink(GOLD).bold());
+        self.put(
+            x,
+            y + 2,
+            width,
+            &clip(
+                &format!("{} · {} · {}:{}", p.environment, p.name, p.host, p.port),
+                width,
+            ),
+            ink(FG),
+        );
+        self.put(
+            x,
+            y + 3,
+            width,
+            &clip(&format!("Login               {}", p.user), width),
+            ink(FG),
+        );
+        if p.trust_server_certificate {
+            self.put(
+                x,
+                y + 4,
+                width,
+                "TLS · Server certificate NOT verified",
+                ink(GOLD),
+            );
+        }
+        for (i, label) in ["New password", "Confirm password"].iter().enumerate() {
+            let row = Rect::new(x, y + 6 + 2 * i as u16, width, 1);
+            let active = change.field == i && !change.busy();
+            let style = if active { selected() } else { ink(FG).bg(ROW) };
+            self.f.buffer_mut().set_style(row, style);
+            self.put(x, row.y, 20, label, style);
+            self.put(x + 20, row.y, width - 20, change.mask(i), style);
+            if active {
+                self.put(x + 20 + change.mask(i).width() as u16, row.y, 1, "▏", style);
+            }
+            self.hits.push((row, PasswordField(i)));
+        }
+        if change.busy() {
+            self.put(x, y + 12, width, "Changing password…", ink(CYAN));
+            return;
+        }
+        self.put(x, y + 10, width, change.error, ink(RED));
+        self.put(
+            x,
+            y + 11,
+            width,
+            "Tab  Switch field    Ctrl+U  Clear field    Enter  Next / submit",
+            ink(DIM),
+        );
+        self.button(x, y + 13, " Esc  Cancel ", ink(FG), Dismiss);
+        let ok = " Change password and sign in ";
+        self.button(
+            x + width - ok.width() as u16,
+            y + 13,
+            ok,
+            selected(),
+            Confirm,
+        );
+    }
 }

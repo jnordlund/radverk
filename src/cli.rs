@@ -137,8 +137,14 @@ Use --session-only on launch or profile test for a temporary override."
     }))
 }
 
+fn hidden(text: &str) -> Result<Secret> {
+    rpassword::prompt_password(text)
+        .map(Secret::new)
+        .map_err(|_| "Cannot read hidden input.")
+}
+
 fn prompt(text: &str) -> Result<Secret> {
-    let s = Secret::new(rpassword::prompt_password(text).map_err(|_| "Cannot read hidden input.")?);
+    let s = hidden(text)?;
     if s.is_empty() {
         return Err("Empty input.");
     }
@@ -160,6 +166,44 @@ fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
         p.environment, p.name, p.user, p.host, p.port
     ))?;
     radverk::storage::vault::set(&p.account(), &password)
+}
+
+fn change_password(p: &Profile, reason: &str) -> Result<()> {
+    use db::password;
+    eprintln!(
+        "{reason}\n{} · {} · {}@{}:{}",
+        p.environment, p.name, p.user, p.host, p.port
+    );
+    if p.trust_server_certificate {
+        eprintln!("TLS · Server certificate NOT verified");
+    }
+    loop {
+        let new = hidden("New password (empty to cancel): ")?;
+        if new.is_empty() {
+            return Err("Password change cancelled.");
+        }
+        let confirm = hidden("Confirm new password: ")?;
+        if let Err(message) = password::validate(&new, &confirm) {
+            eprintln!("{message}");
+            continue;
+        }
+        eprint!("Change password and sign in? [y/N] ");
+        let mut answer = String::new();
+        io::stdin()
+            .read_line(&mut answer)
+            .map_err(|_| "Cannot read confirmation.")?;
+        if !answer.trim().eq_ignore_ascii_case("y") {
+            return Err("Password change cancelled.");
+        }
+        match password::change(p, None, &new) {
+            Err(message @ (password::POLICY | password::REUSED)) => eprintln!("{message}"),
+            Err(message) => return Err(message),
+            Ok(()) => {
+                eprintln!("Password changed. Testing connection…");
+                return Ok(());
+            }
+        }
+    }
 }
 
 fn prepare_identity(p: &Profile) -> Result<()> {
@@ -240,7 +284,18 @@ fn profile(args: &[String]) -> Result<()> {
         prepare_identity(p)?;
         #[cfg(target_os = "linux")]
         sign_in(p, args.len() == 3)?;
-        let count = db::read(p, db::catalog)?.len();
+        let count = match db::read(p, db::catalog) {
+            Err(reason)
+                if p.uses_password()
+                    && db::password::required(reason)
+                    && io::stdin().is_terminal()
+                    && io::stderr().is_terminal() =>
+            {
+                change_password(p, reason)?;
+                db::read(p, db::catalog)?.len()
+            }
+            result => result?.len(),
+        };
         println!(
             "Connected · {} / {} · {count} visible objects",
             p.environment, p.database
