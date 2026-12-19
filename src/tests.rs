@@ -1055,7 +1055,27 @@ fn isolated_diagnostics() {
     assert!(s.contains("Clustered Index Insert") && s.contains("Statement 1/1"));
     key(&mut app, End);
     assert!(paint(&mut app, 80, 24).contains("[Transfer]"));
-    key(&mut app, Esc);
+    // Compare the captured estimate against the actual insert. The independent
+    // count below proves that inspecting either side never submits the SQL again.
+    key(&mut app, Char('c'));
+    settle(&mut app);
+    key(&mut app, Home);
+    key(&mut app, Enter);
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    for text in [
+        "A  Tab 2 · Estimated",
+        "B  Tab 3 · Actual",
+        "Actual rows",
+        "Changed",
+    ] {
+        assert!(screen.contains(text), "{screen}");
+    }
+    for _ in 0..4 {
+        key(&mut app, Esc);
+    }
+    assert!(app.dialog.is_none());
     assert_eq!(app.history.len(), 1);
     app.act(New);
     app.input(Event::Paste(

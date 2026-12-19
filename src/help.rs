@@ -179,7 +179,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Results, "5", "Focus Results in navigation mode"),
     entry(Results, "Arrows", "Move between cells"),
     entry(Results, "u", "Toggle live query statistics while running").sql(),
-    entry(Results, "t", "Explore execution plan tree after F9 or F10").sql(),
+    entry(Results, "t", "Explore F9/F10 plan tree · c compares plans").sql(),
     entry(Results, "← →", "Plan tree · Collapse or expand branch").sql(),
     entry(Results, "[ ]", "Plan tree · Previous or next statement").sql(),
     entry(Results, "Enter", "Plan tree · Operator details").sql(),

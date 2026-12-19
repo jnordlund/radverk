@@ -166,6 +166,16 @@ Use `F9` for an estimated plan of one batch. **`F10` runs the SQL after confirma
 | `~` | At least a tenfold row difference, including zero versus a positive count |
 | `—` | Metric unavailable |
 
+### Compare two captured plans
+
+1. Keep the plan tabs open. In **Results**, open **Tree** with `t`, then click **Compare** or press `c`. Comparing reads captured rows locally and never runs either query.
+2. Select baseline **A** and press `Enter`. Repeat for comparison **B**. Each choice shows the tab, plan type, result number (R), statement number (S), connection and database. Check the SQL preview before confirming. You can compare statements within one tab or across tabs, including estimated and actual plans.
+3. Browse differences with `↑`, `↓`, the wheel or a click. Press `Enter` for the original operator fields and ordered inputs. Switch between available sides with `←` and `→`. Use `Esc` to step back through the selections to the tree.
+
+**Changed** includes different inputs, join types, access methods, indexes and metrics. **Removed** appears only in A and **Added** only in B. Matching uses operator names and objects, then table or join role. A `?` flags multiple possible matches paired in tree order. Check the details before drawing conclusions, especially with partial captures.
+
+**Δ B − A** is an absolute difference in optimizer cost units, rows or executions. A zero baseline is valid. Missing measurements and differences that require them show `—`.
+
 ### Check T-SQL syntax while editing
 
 With the matching [SQL helper](tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. The helper from releases 0.1.1 and 0.1.2 predates live checks. For a source build, build the helper from the same checkout.

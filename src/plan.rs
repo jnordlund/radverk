@@ -1,10 +1,12 @@
 //! A read-only navigator over the completed result sets in one diagnostics tab.
+pub mod comparison;
 use crate::{
     app::{Action, Tab},
     document::Document,
     grid::Grid,
     workspace::{Job, poll, start},
 };
+use comparison::Comparison;
 use crossterm::event::KeyCode;
 use radverk::db::{
     execution::Mode,
@@ -27,6 +29,16 @@ impl Tab {
             .filter(|(_, g)| !g.rows.is_empty() && plan::is_plan(&g.cols))
     }
 
+    fn captures(&self) -> Vec<Capture> {
+        self.plans()
+            .map(|(result, g)| Capture {
+                result,
+                partial: g.partial,
+                names: g.cols.iter().map(|c| c.name.clone()).collect(),
+                rows: g.rows.clone(),
+            })
+            .collect()
+    }
     pub fn has_plan(&self) -> bool {
         self.query.mode != Mode::Run && self.query.run.is_none() && self.plans().next().is_some()
     }
@@ -41,6 +53,7 @@ pub enum Command {
     Toggle,
     Statement(isize),
     Details,
+    Compare,
     Back,
 }
 
@@ -48,6 +61,7 @@ pub const DETAIL_WIDTH: u16 = 70;
 
 #[derive(Default)]
 pub struct Panel {
+    pub comparison: Option<Comparison>,
     pub statements: Vec<Statement>,
     pub current: usize,
     pub visible: Vec<usize>,
@@ -64,15 +78,7 @@ pub struct Panel {
 
 impl Panel {
     pub fn open(tab: &Tab) -> Self {
-        let plans: Vec<_> = tab
-            .plans()
-            .map(|(result, g)| Capture {
-                result,
-                partial: g.partial,
-                names: g.cols.iter().map(|c| c.name.clone()).collect(),
-                rows: g.rows.clone(),
-            })
-            .collect();
+        let plans = tab.captures();
         Self {
             initial_result: tab.query.current,
             message: "Reading captured plans…",
@@ -83,10 +89,15 @@ impl Panel {
         }
     }
     pub fn busy(&self) -> bool {
-        self.loading.is_some() || self.preparing.is_some()
+        self.loading.is_some()
+            || self.preparing.is_some()
+            || self.comparison.as_ref().is_some_and(Comparison::busy)
     }
 
     pub fn tick(&mut self) {
+        if let Some(c) = &mut self.comparison {
+            c.tick();
+        }
         if let Some(result) = poll(&mut self.loading) {
             match result {
                 Ok(statements) if !statements.is_empty() => {
@@ -142,13 +153,27 @@ impl Panel {
             Char('[') => C::Statement(-1),
             Char(']') => C::Statement(1),
             Enter => C::Details,
+            Char('c') => C::Compare,
             _ => return None,
         }))
     }
 
     // True closes the overlay. The underlying result selection never changes.
-    pub fn command(&mut self, cmd: Command, tab: &Tab) -> bool {
+    pub fn command(
+        &mut self,
+        cmd: Command,
+        tabs: &[Tab],
+        sources: &[crate::workspace::Source],
+        current: usize,
+    ) -> bool {
         use Command as C;
+        if let Some(c) = &mut self.comparison {
+            if c.command(cmd, tabs, self.page) {
+                self.comparison = None;
+            }
+            return false;
+        }
+        let tab = &tabs[current];
         if cmd == C::Back {
             if self.detail.take().is_some() || self.preparing.take().is_some() {
                 self.scroll = 0;
@@ -217,6 +242,9 @@ impl Panel {
             C::Branch(true) if op.branch => self.selected += 1,
             C::Branch(false) if let Some(p) = op.parent => {
                 self.selected = self.visible.binary_search(&p).unwrap();
+            }
+            C::Compare => {
+                self.comparison = Some(Comparison::open(tabs, sources, current, self.current))
             }
             C::Details => {
                 let grid = tab.result_grid(stmt.result);

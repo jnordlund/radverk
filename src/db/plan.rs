@@ -1,4 +1,5 @@
 //! Read captured SHOWPLAN_ALL / STATISTICS PROFILE rows without touching a session.
+pub mod diff;
 use crate::grid::{Column, Row, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -14,6 +15,9 @@ pub struct Operator {
     pub branch: bool,
     pub name: String,
     pub object: String,
+    pub logical: String,
+    pub executes: Option<f64>,
+    argument: String,
     pub estimate: Option<f64>,
     pub actual: Option<f64>,
     pub cost: Option<f64>,
@@ -106,6 +110,9 @@ impl Fields<'_> {
             branch: false,
             name: name.into(),
             object: object.into(),
+            logical: self.text("LogicalOp").into(),
+            executes: self.number("Executes"),
+            argument: self.text("Argument").into(),
             estimate,
             actual,
             cost,

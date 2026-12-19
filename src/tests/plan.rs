@@ -20,6 +20,7 @@ fn grid(rows: Vec<Row>) -> Grid {
             "EstimateIO",
             "TotalSubtreeCost",
             "EstimateExecutions",
+            "Executes",
         ]
         .into_iter()
         .map(|name| Column::new(name, "", 14))
@@ -205,5 +206,118 @@ fn ordinary_queries_and_empty_plans_never_offer_a_tree() {
 #[test]
 #[ignore = "Rex replay with captured synthetic plan rows"]
 fn interactive_plan() {
-    crate::run_ui(fixture()).unwrap();
+    crate::run_ui(pair()).unwrap();
+}
+
+fn pair() -> App {
+    use Value::{Float as F, Null as N, Number as I, Text as T};
+    let mut app = fixture();
+    let mut other = fixture().tabs.remove(0);
+    app.sources[0].profile.name = "Sales".into();
+    app.sources[0].profile.database = "Shop".into();
+    let before = &mut app.active().query.sets[1];
+    let row = std::sync::Arc::get_mut(&mut before.rows[2]).unwrap();
+    row[4] = T("Index Scan".into());
+    row[5] = T("OBJECT:([Shop].[dbo].[Orders].[PK_Orders])".into());
+    row[6] = I(25000);
+    row[7] = I(26000);
+    row[8] = F(0.5);
+    row[9] = F(0.4);
+    row[10] = F(0.9);
+    row.push(I(1));
+    let after = &mut other.query.sets[1];
+    let row = std::sync::Arc::get_mut(&mut after.rows[2]).unwrap();
+    row[5] = T("OBJECT:([Shop].[dbo].[Orders].[IX_Orders_Date])".into());
+    row.push(I(1));
+    let row = std::sync::Arc::get_mut(&mut after.rows[1]).unwrap();
+    row[4] = T("Hash Match".into());
+    row[8] = F(0.);
+    let row = std::sync::Arc::get_mut(&mut after.rows[3]).unwrap();
+    row[6] = I(65);
+    after
+        .rows
+        .insert(4, vec![I(1), I(5), I(2), N, T("Filter".into())].into());
+    app.tabs.push(other);
+    app
+}
+
+#[test]
+fn compare_across_tabs_inspects_each_side_and_preserves_the_original_tree() {
+    let mut app = pair();
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    key(&mut app, End);
+    paint(&mut app, 80, 24);
+    click(&mut app, PlanCommand(C::Compare));
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Choose baseline A") && screen.contains("Tab 2 · Actual · R2 S2"));
+    key(&mut app, Enter);
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    for text in [
+        "Nested Loops",
+        "Hash Match",
+        "Added",
+        "Changed",
+        "Δ B − A",
+        "−0.01",
+    ] {
+        assert!(screen.contains(text), "{screen}");
+    }
+    mouse(&mut app, Mouse::ScrollDown, 10, 10);
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("IX_Orders_Date") && screen.contains("−25990"),
+        "{screen}"
+    );
+    click(&mut app, PlanCommand(C::Details));
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("PK_Orders"));
+    key(&mut app, Right);
+    settle(&mut app);
+    assert!(paint(&mut app, 120, 34).contains("IX_Orders_Date"));
+    key(&mut app, Esc);
+    key(&mut app, End);
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("B · Filter"));
+    key(&mut app, F(10));
+    for _ in 0..4 {
+        key(&mut app, Esc);
+    }
+    assert_eq!(panel(&app).selected, 3);
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none() && app.history.is_empty());
+    assert_eq!(app.current, 0);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "1");
+}
+
+#[test]
+fn compare_identical_statements_and_zero_or_missing_metrics() {
+    let mut app = pair();
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    key(&mut app, Char(']'));
+    key(&mut app, Char('c'));
+    settle(&mut app);
+    key(&mut app, Enter);
+    key(&mut app, End);
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("No operator differences"));
+    key(&mut app, Esc);
+    key(&mut app, Esc);
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    key(&mut app, Home);
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("+0.01") && !screen.contains('%'),
+        "{screen}"
+    );
+    assert!(screen.contains("Executions"));
 }

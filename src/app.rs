@@ -774,7 +774,7 @@ impl App {
         }
         if let Some(Dialog::Plan(panel)) = &mut self.dialog {
             if let PlanCommand(cmd) = a
-                && panel.command(cmd, &self.tabs[self.current])
+                && panel.command(cmd, &self.tabs, &self.sources, self.current)
             {
                 self.dialog = None;
             }

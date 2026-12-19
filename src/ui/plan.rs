@@ -1,3 +1,4 @@
+mod comparison;
 use super::*;
 use crate::plan::{Command as C, Panel};
 
@@ -23,6 +24,10 @@ impl Canvas<'_, '_> {
         let y = b.y + 1;
         let bottom = b.bottom() - 2;
         let width = w - 4;
+        if let Some(c) = &mut panel.comparison {
+            self.compare_plans(c, b, &mut panel.page);
+            return;
+        }
         let title = if mode == Mode::Estimate {
             " Estimated plan · Tree "
         } else {
@@ -248,7 +253,13 @@ impl Canvas<'_, '_> {
             ink(CYAN),
             PlanCommand(C::Branch(true)),
         );
-        self.put(x + 35, bottom, 12, "↑ ↓ Move", ink(DIM));
+        self.button(
+            x + 34,
+            bottom,
+            " c Compare ",
+            ink(CYAN).bold(),
+            PlanCommand(C::Compare),
+        );
         self.button(
             b.right() - 19,
             bottom,
