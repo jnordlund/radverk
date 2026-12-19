@@ -50,6 +50,10 @@ Use a trusted certificate matching the server name whenever possible. For a loca
 
 On Linux, run the [online installer](getting-started.md#linux) without `--minimal` to add both tools. On macOS, [upgrade with Homebrew](getting-started.md#update-or-uninstall). For source builds and manual installs, see the [optional tool setup](https://github.com/jnordlund/radverk#manual-installation-and-development).
 
+## Agent tools or profiles are missing
+
+See [Agent troubleshooting](agent-troubleshooting.md) for client setup, saved credentials, profile grants, pairing and uncertain proposal outcomes.
+
 ## Still stuck?
 
 [Open an issue](https://github.com/jnordlund/radverk/issues) with your version, operating system, terminal, steps and expected result. Reproduce with synthetic data. Remove credentials, private hostnames and query results before sharing logs.

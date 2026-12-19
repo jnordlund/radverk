@@ -1,0 +1,107 @@
+# Connect an MCP client
+
+Your client starts `radverk mcp` as a local process and talks to it over [standard input and output](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Radverk opens no listening port. You can leave the terminal UI closed while you explore a database.
+
+## Before you connect
+
+Follow the [quick start](agents.md) to enable metadata access on a test profile. Run these checks as the desktop user who will run the client.
+
+```sh
+command -v radverk
+radverk --version
+radverk profile list --json
+```
+
+Check that the first command prints an absolute path, the version is 0.4.0 or later and the list contains the expected profile, database and environment. Use the same binary in your client. If the list is empty, check [profile permissions](agent-permissions.md) first.
+
+Keep passwords, connection strings and pairing codes out of client settings. The operator grants and revokes access outside MCP. To open a profile named `mcp` interactively, run `radverk --profile mcp`.
+
+## Codex
+
+Register the server for your user account and check the saved entry.
+
+```sh
+codex mcp add radverk -- "$(command -v radverk)" mcp
+codex mcp list
+```
+
+Look for **enabled**. The **Auth** column may say **Unsupported** for this local server. Radverk handles SQL sign-in through the desktop credential store. Open a new Codex session and enter `/mcp` to see active servers. The [Codex MCP guide](https://developers.openai.com/codex/mcp/) also describes project settings and tool approval options. The [Radverk skill](agent-skill.md) adds instructions for using the tools.
+
+## Claude Code
+
+Run these commands from the project directory. [Local scope](https://code.claude.com/docs/en/mcp#local-scope) keeps the registration private to you in this project.
+
+```sh
+claude mcp add --transport stdio --scope local radverk -- "$(command -v radverk)" mcp
+claude mcp get radverk
+```
+
+Look for **Connected**. You can also use `/mcp` in Claude Code to [check server status](https://code.claude.com/docs/en/mcp#server-status).
+
+## Cursor
+
+Use `.cursor/mcp.json` in the project or `~/.cursor/mcp.json` for all your projects. Replace the example path with the output of `command -v radverk`. If you already have an `mcpServers` object, add just the `radverk` entry. See the [Cursor MCP configuration guide](https://cursor.com/docs/context/mcp).
+
+```json
+{
+  "mcpServers": {
+    "radverk": {
+      "type": "stdio",
+      "command": "/absolute/path/to/radverk",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Save the file and check that Radverk is enabled in the client's MCP settings. Keep machine-specific paths out of shared project files.
+
+## Verify the connection
+
+Try this prompt in your client.
+
+> Call Radverk's `list_profiles` and show the enabled targets. Stop there.
+
+Compare the result with `radverk profile list --json`. A successful call with an empty list means the client reached Radverk but sees no enabled profiles. For a database check, replace the example names with an approved target.
+
+> Use Radverk's `get_context` on profile `billing`, database `Billing`, with terms `customer invoice` and a budget of 2,000 bytes. Show the visible joins and flag any partial result. Use metadata only.
+
+The client sends these arguments to `get_context`.
+
+```json
+{"profile":"billing","database":"Billing","terms":"customer invoice","budget":2000}
+```
+
+If you see `authentication`, verify the saved SQL login, unlock Keychain or Secret Service and check that the client can reach your desktop session. For `forbidden`, check the grant and exact database name. See [troubleshooting](agent-troubleshooting.md) for missing tools and profiles.
+
+## Tool reference
+
+Pass the exact `profile` to each database tool. The optional `database` argument checks that the saved database matches your request. The MCP tools cannot unlock credentials, read a local SQL file or modify permissions.
+
+| Goal | Tools and inputs |
+| --- | --- |
+| Check enabled targets | `list_profiles()` |
+| Find objects | `search_schema(term)`, `describe_object(name)`, `relations(name)` |
+| Plan a join | `get_context(terms)`, `find_join_path(from, to)` |
+| Inspect several objects | `describe_objects(names, fields, budget)` |
+| Trace code | `search_modules(term, snippets)`, `get_definition(name)`, `dependencies(name)` |
+| Compare environments | `compare_schema(profile, target)` |
+| Run a bounded read or estimate | `query(sql)`, `explain(sql)` with optional `limit`, `timeout` in seconds, `max_bytes` and `summary` |
+| [Pair and read shared context](agent-tui.md) | `pair_tui(code, origin)`, `get_shared_context()` |
+| [Propose SQL for review](agent-review.md) | `propose_change(profile, id, explanation, sql)`, `proposal_status(id)` |
+
+For MCP client developers, `tools/list` supplies JSON schemas and defaults. Read the version 1 response in `structuredContent`. The text block contains the same JSON. Check `isError`, `ok`, `target` and `partial`. Tool failures have a stable `error.code`. Invalid protocol requests use JSON-RPC errors. Radverk accepts up to four concurrent calls and 2 MiB per input line. Cancel a request with `notifications/cancelled`. Closing stdin ends the session.
+
+## Reuse metadata and request less data
+
+The six discovery tools for finding objects, planning joins and inspecting several objects share up to four in-memory catalogs of at most 16 MiB each for 60 seconds. Calls using the cache run one at a time. Radverk checks the saved profile, grants and credential each time. It resets a reused SQL session and checks the database, principal, visible objects and permissions. Custom SQL, plans, module source and comparisons use separate connections.
+
+Read `cache.hit`, `cache.age_ms` and `cache.ttl_ms` on discovery responses. Use `refresh: true` to discard the saved session and load a fresh catalog, especially after schema changes. For `stale_metadata` or `disconnected`, confirm the target and request fresh metadata. Radverk never automatically replays submitted SQL.
+
+For example, call `describe_objects` to fetch only the fields needed for a join.
+
+```json
+{"profile":"billing","names":["dbo.Customers","dbo.Invoices"],"fields":["columns","foreign_keys"],"budget":4096}
+```
+
+The batch accepts 1–16 names in order. Omitting `fields` or passing an empty list selects all fields, including `indexes` and `row_count`. Look for an error on each item. A short budget can omit trailing items or return `budget_exceeded` for a large object. The batch budget defaults to 16,384 bytes and accepts 2–65,536. MCP schema search defaults to 16,384 bytes. [CLI schema search](agent-cli.md) keeps all matches unless you supply `--budget`.

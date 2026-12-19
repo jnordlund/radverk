@@ -2,7 +2,7 @@
 
 Radverk is a terminal workspace for Microsoft SQL Server on macOS and Linux, inspired by Lazygit and SQL Server Management Studio (SSMS). Browse tables, run queries and inspect results side by side using your keyboard or mouse.
 
-[**Read the manual**](https://jnordlund.github.io/radverk/docs/) · [Keyboard shortcuts](https://jnordlund.github.io/radverk/docs/shortcuts/) · [Releases](https://github.com/jnordlund/radverk/releases)
+[**Read the manual**](https://jnordlund.github.io/radverk/docs/) · [Agentic use](#agentic-use) · [Keyboard shortcuts](https://jnordlund.github.io/radverk/docs/shortcuts/) · [Releases](https://github.com/jnordlund/radverk/releases)
 
 ![Radverk demo. Press 2 to focus Objects, v to preview dbo.Users, Down to select another row and Enter to inspect it.](assets/radverk-demo.gif)
 
@@ -54,11 +54,31 @@ Start with the [interactive tour](https://jnordlund.github.io/radverk/docs/). Pr
 
 Check `radverk --version` against the [changelog](CHANGELOG.md) and [published releases](https://github.com/jnordlund/radverk/releases). Save your SQL before quitting. Restored tabs exclude unsaved text and result rows.
 
-## Use Radverk with a coding agent
+## Agentic use
 
-Radverk 0.4.0 adds a [non-interactive CLI and MCP server](docs/manual/agents.md). The repository includes a [Radverk skill](.agents/skills/radverk/SKILL.md). Configure your MCP client to launch `radverk mcp` over stdio. Run `radverk profile list --json` to see enabled targets. All profiles start private. After an operator grants metadata access, try `radverk context "customer invoice" --profile billing --budget 2000 --json`. Custom reads require a separate grant and a dedicated, restricted SQL login.
+With Radverk 0.4.0 or later, a coding agent can trace foreign keys, investigate a failed delivery or propose SQL for your review. Use the [JSON CLI](docs/manual/agent-cli.md) or [connect Codex, Claude Code or Cursor](docs/manual/agent-mcp.md) to `radverk mcp` over stdio. You can also [install the Radverk skill](docs/manual/agent-skill.md).
 
-In the TUI, press **Ctrl+P** and choose **Agents** to [pair a local MCP client](docs/manual/agents.md#pair-a-local-agent-with-the-tui), share selected context, inspect activity or review proposed SQL before execution.
+**Start with metadata.** Profiles are private by default. [Set up a test profile](docs/manual/agents.md) with a saved SQL login. Replace `billing` with its name and grant access yourself.
+
+```sh
+radverk profile access billing metadata
+radverk profile list --json
+```
+
+Check the profile, environment and database in the listing. This next command connects to that SQL Server and finds related tables without reading customer rows.
+
+```sh
+radverk context "customer invoice" --profile billing --budget 2000 --json
+```
+
+Look for join predicates in `data.joins` and check `partial` before drawing conclusions. Try these prompts with your agent.
+
+- **Metadata** — “On `billing`, how do invoices relate to customers? Show the foreign keys.”
+- **Schema comparison** — “Compare the `dev` and `stage` profiles. What would need to change in `stage` to match `dev`?”
+- **[Read access](docs/manual/agent-permissions.md)** — “On `billing`, investigate invoice 501. Report the delivery attempts and last error.”
+- **[Paired MCP client](docs/manual/agent-tui.md)** — “Review the slow query I shared and propose an index for me to inspect in Radverk.”
+
+Custom reads require a separate grant and a dedicated, restricted SQL login. In the TUI, press **Ctrl+P** and choose **Agents** to pair a client and [review proposed SQL](docs/manual/agent-review.md) before deciding whether to run it. Revoke future agent access with `radverk profile access billing off`.
 
 ## Build the manual
 

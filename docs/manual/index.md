@@ -30,6 +30,10 @@ Press `z` to maximize a panel and again to restore the split. Use `F1` to adjust
 
 [Run your first query](editor.md#run-your-first-query) once you have [connected to a test database](connections.md).
 
+## Work with a coding agent
+
+[Enable a test profile](agents.md) and ask an agent to follow foreign keys without reading customer rows. Use the [CLI](agent-cli.md) or [connect an MCP client](agent-mcp.md).
+
 ## Interactive guides
 
 Choose a task to watch it step by step. Click any key below a recording to jump to that step, or tap the terminal to open a full-size image. All examples use synthetic data.
@@ -42,6 +46,7 @@ Choose a task to watch it step by step. Click any key below a recording to jump 
 | Reuse SQL | [Assign a shortcut](quick-queries.md#assign-a-shortcut-and-run-it) · [Review a Quick Query](quick-queries.md#review-a-quick-query-on-prod) |
 | Inspect results | [Filter rows](results.md#filter-loaded-rows) · [Sum a range](results.md#sum-a-range) · [Hide a column](results.md#hide-a-column-before-export) |
 | Diagnose performance | [Inspect an operator](performance.md#explore-an-execution-plan) · [Compare plans](performance.md#compare-two-captured-plans) · [Read Query Store](performance.md#compare-query-store-performance) |
+| Work with an agent | [Share a masked query](agent-tui.md#walk-through-a-masked-share) · [Reject a proposed index](agent-review.md#reject-a-proposal-without-running-it) |
 | Get help | [Search shortcuts](shortcuts.md) · [Troubleshoot a problem](troubleshooting.md) |
 
 ## Which version am I using?

@@ -23,8 +23,17 @@ nav = [
     { "Performance" = "performance.md" },
     { "Database tools" = "database-tools.md" },
   ] },
+  { "Agentic use" = [
+    { "Getting started" = "agents.md" },
+    { "CLI for agents" = "agent-cli.md" },
+    { "MCP clients" = "agent-mcp.md" },
+    { "Install the skill" = "agent-skill.md" },
+    { "Permissions and security" = "agent-permissions.md" },
+    { "Pair and share" = "agent-tui.md" },
+    { "Review SQL proposals" = "agent-review.md" },
+    { "Agent troubleshooting" = "agent-troubleshooting.md" },
+  ] },
   { "Reference" = [
-    { "Agent CLI" = "agents.md" },
     { "Keyboard shortcuts" = "shortcuts.md" },
     { "Troubleshooting" = "troubleshooting.md" },
   ] },
