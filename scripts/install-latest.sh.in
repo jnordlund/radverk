@@ -2,7 +2,18 @@
 # Parse the complete download before running any commands.
 {
     set -eu
-    [ "$(uname -sm)" = "Linux x86_64" ] || { echo 'This build requires x86-64 Linux.' >&2; exit 1; }
+    case "$(uname -sm)" in
+        'Linux x86_64')
+            installer='@INSTALLER_x86_64@'
+            expected='@SHA256_x86_64@'
+            ;;
+        'Linux aarch64')
+            installer='@INSTALLER_aarch64@'
+            expected='@SHA256_aarch64@'
+            [ -n "$expected" ] || { echo 'Radverk @TAG@ has no ARM64 installer.' >&2; exit 1; }
+            ;;
+        *) echo 'Radverk requires x86-64 or ARM64 Linux.' >&2; exit 1 ;;
+    esac
     case "${HOME-}" in
         /*) ;;
         *) echo 'Set HOME to your home directory.' >&2; exit 1 ;;
@@ -11,9 +22,8 @@
     trap 'rm -rf -- "$tmp"' EXIT
     trap 'exit 1' HUP INT TERM
     echo 'Downloading Radverk @TAG@ ...'
-    curl -fsSL --proto '=https' --retry 2 -o "$tmp/installer" \
-        'https://github.com/jnordlund/radverk/releases/download/@TAG@/radverk-linux.sh'
-    (cd "$tmp" && printf '%s  installer\n' '@SHA256@' | sha256sum -c --status) || {
+    curl -fsSL --proto '=https' --retry 2 -o "$tmp/installer" "$installer"
+    (cd "$tmp" && printf '%s  installer\n' "$expected" | sha256sum -c --status) || {
         echo 'Installer checksum mismatch. Nothing was installed.' >&2
         exit 1
     }

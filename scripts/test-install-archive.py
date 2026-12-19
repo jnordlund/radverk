@@ -200,6 +200,16 @@ class ArchiveTests(unittest.TestCase):
         self.write_archive()
         Package.read(self.archive, build_paths=paths)
 
+    def test_short_container_build_directory(self):
+        self.files["radverk"] = b"src/workspace.rs\0xl/workbook.xml"
+        self.write_archive()
+        Package.read(self.archive, build_paths=["/work"])
+        for path in (b"/work/src/main.rs", b"/work\0more", b"/work"):
+            self.files["radverk"] = path
+            self.write_archive()
+            with self.assertRaisesRegex(ValueError, "Local build path"):
+                Package.read(self.archive, build_paths=["/work"])
+
     def test_package_flags_keep_spaces_and_specific_mappings(self):
         with patch.dict(os.environ, {"HOME": "/Users/test", "CARGO_HOME": "local cache",
                                      "RUSTFLAGS": "-C debuginfo=1"}, clear=True):

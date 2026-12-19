@@ -84,7 +84,7 @@ Use two approved profiles and the [DacFx helper](agent-cli.md#trace-a-procedure-
 
 ## Reproduce the billing example
 
-On x86-64 Linux, use a local Docker Engine, stable Rust, OpenSSL development files, Python with `pexpect`, `dbus-run-session`, GNOME Keyring and `secret-tool` (Ubuntu package `libsecret-tools`). Each command starts a fresh SQL Server 2022 Developer container on loopback and removes it after the test. Run these commands only if you accept Microsoft's SQL Server Developer license terms.
+On Linux, use a local Docker Engine with `linux/amd64` support (emulation on ARM64), stable Rust, OpenSSL development files, Python with `pexpect`, `dbus-run-session`, GNOME Keyring and `secret-tool` (Ubuntu package `libsecret-tools`). Each command starts a fresh SQL Server 2022 Developer container on loopback and removes it after the test. Run these commands only if you accept Microsoft's SQL Server Developer license terms.
 
 ```sh
 docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2022-latest

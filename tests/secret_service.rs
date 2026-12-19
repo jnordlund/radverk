@@ -2,11 +2,12 @@
 //! Run the same test binary on private buses to verify persistence across logins.
 use radverk::agent::policy::{self, Access};
 use radverk::storage::{Profile, Profiles, Secret, vault};
+use secret_service::{EncryptionType, blocking::SecretService};
 use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
 use uuid::Uuid;
 
 #[test]
-#[ignore = "requires dbus-run-session, gnome-keyring-daemon and secret-tool"]
+#[ignore = "requires dbus-run-session and gnome-keyring-daemon"]
 fn desktop_credentials() {
     match env::var("RADVERK_PRIVATE_KEYRING_TEST").as_deref() {
         Ok("save") => return save(),
@@ -121,13 +122,11 @@ fn reload() {
     vault::remove(&next.account()).unwrap();
     assert!(next.password().is_ok_and(|s| *s == *replacement));
 
-    assert!(
-        Command::new("secret-tool")
-            .args(["lock", "--collection=login"])
-            .status()
-            .unwrap()
-            .success()
-    );
+    // Lock the collection used by Radverk. Debian 12's secret-tool can crash on lock.
+    let service = SecretService::connect(EncryptionType::Dh).unwrap();
+    let collection = service.get_default_collection().unwrap();
+    collection.lock().unwrap();
+    assert!(collection.is_locked().unwrap());
     assert!(next.password().is_err_and(|e| e.contains("locked")));
     assert!(policy::authorize(&next, None, false).is_err_and(|e| e.code == "authentication"));
     let _lock = Profiles::lock().unwrap();

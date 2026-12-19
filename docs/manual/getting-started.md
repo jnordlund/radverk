@@ -14,13 +14,15 @@ Homebrew includes the SQL formatting and BACPAC/DACPAC tools and downloads their
 
 ## Linux
 
-On x86-64 Linux with glibc 2.34 or newer, run
+On x86-64 or ARM64 Linux with glibc 2.34 or newer, run
 
 ```sh
 curl -fsSL https://jnordlund.github.io/radverk/install | sh
 ```
 
-This installs the latest stable Linux release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU and either unzip or Python 3.
+The installer detects `x86_64` or `aarch64` and installs the matching stable release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU, OpenSSL and either unzip or Python 3.
+
+**ARM64 availability** — Choose a [release](https://github.com/jnordlund/radverk/releases) that includes `radverk-linux-aarch64.sh`. Until a channel publishes its first ARM64 build, its installer stops on ARM64. The Linux files in v0.4.1 are for x86-64 only.
 
 If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 
@@ -52,7 +54,14 @@ Press `z` again to restore the panels. Press `Esc` then `q` to quit.
 
 ## Download size and minimal installation
 
-The installer downloads a private .NET 10 runtime and [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) from Microsoft, plus XELite and System.IO.Hashing for offline event files. It checks all four downloads and tests both tools before installation. Allow about 116 MiB of extra downloads and 260 MiB of disk space. No system .NET SDK is required. Minimal systems may need the ICU runtime package (`libicu70` on Ubuntu 22.04, `libicu72` on Debian 12, `libicu` on Fedora 45 and Rocky Linux 9, or `icu` on Arch).
+The installer downloads a private .NET 10 runtime for your processor and [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) from Microsoft, plus XELite and System.IO.Hashing for offline event files. It checks all four downloads and tests both tools before installation. Allow about 116 MiB of extra downloads and 260 MiB of disk space. No system .NET SDK is required. On minimal systems, install the C++ runtime, zlib and the distribution's ICU and OpenSSL libraries.
+
+| Distribution | ICU | OpenSSL |
+| --- | --- | --- |
+| Ubuntu 22.04 | `libicu70` | `libssl3` |
+| Debian 12 | `libicu72` | `libssl3` |
+| Fedora 45 and Rocky Linux 9 | `libicu` | `openssl-libs` |
+| Arch Linux and Arch Linux ARM | `icu` | `openssl` |
 
 To skip the extra downloads and leave existing tools in place, run
 
@@ -64,17 +73,27 @@ For [offline installation](https://github.com/jnordlund/radverk#manual-installat
 
 ## Verify the installer before running it
 
-GitHub Actions signs a Sigstore attestation for the Linux release files. The [Pages workflow](https://github.com/jnordlund/radverk/blob/main/.github/workflows/linux-pages.yml) verifies the installer before deployment. The one-line command trusts the script served by GitHub Pages and checks the installer's SHA-256 locally.
+GitHub Actions signs a Sigstore attestation covering the Linux release files. Before deployment the [Pages workflow](https://github.com/jnordlund/radverk/blob/main/.github/workflows/linux-pages.yml) checks the checksum and build provenance of each installer against the workflow, tag and source commit. The one-line command trusts the script served by GitHub Pages and checks the installer's SHA-256 locally.
 
-To verify the build independently, use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in an empty directory. This example checks the repository, workflow and tag for Linux 0.4.1. The release notes also pin the exact source commit.
+To verify the build independently, use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in an empty directory. The following commands select the latest stable release and check its workflow, tag and source commit. To check a specific release or preview, set `tag` to its exact tag instead.
 
 ```sh
-tag=v0.4.1
-gh release download "$tag" --repo jnordlund/radverk --pattern radverk-linux.sh &&
-gh attestation verify radverk-linux.sh --repo jnordlund/radverk \
-  --signer-workflow jnordlund/radverk/.github/workflows/linux-package.yml \
-  --source-ref "refs/tags/$tag" --deny-self-hosted-runners &&
-sh radverk-linux.sh --with-tools
+(
+  set -e
+  case "$(uname -sm)" in
+    'Linux x86_64') installer=radverk-linux.sh ;;
+    'Linux aarch64') installer=radverk-linux-aarch64.sh ;;
+    *) echo 'Unsupported platform' >&2; exit 1 ;;
+  esac
+  repo=jnordlund/radverk
+  tag=$(gh release view --repo "$repo" --json tagName --jq .tagName)
+  commit=$(gh api "repos/$repo/commits/refs%2Ftags%2F$tag" --jq .sha)
+  gh release download "$tag" --repo "$repo" --pattern "$installer"
+  gh attestation verify "$installer" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/linux-package.yml" \
+    --source-ref "refs/tags/$tag" --source-digest "$commit" --deny-self-hosted-runners
+  sh "$installer" --with-tools
+)
 ```
 
 Omit `--with-tools` for the CLI alone. The installer pins a separate checksum for each tool download.
@@ -112,6 +131,10 @@ Both uninstall methods keep your profiles and saved passwords. To delete a profi
 
 ## Compatibility and requirements
 
-[Radverk 0.4.1](https://github.com/jnordlund/radverk/releases/tag/v0.4.1) is available for **Apple Silicon (arm64)** and **x86-64 Linux**. The Linux build requires x86-64, glibc 2.34 or newer, the GCC runtime and system CA certificates. The installer uses curl, gzip and coreutils. There are no release packages for Intel Macs or Windows.
+Linux builds target **x86-64** and **ARM64** on Ubuntu 22.04+, Debian 12+, Fedora 45+, Rocky Linux 9+ and Arch Linux (including Arch Linux ARM). Both builds require glibc 2.34 or newer, the GCC runtime and system CA certificates. The CLI links OpenSSL statically. The installer uses curl, gzip and GNU coreutils. Alpine and other musl systems are unsupported.
+
+For [clipboard access](troubleshooting.md#copy-and-paste-on-linux), install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Saving passwords requires an unlocked [Secret Service keyring](connections.md#save-a-linux-password-or-connect-over-ssh). [Local SQL Server containers](connections.md#run-sql-server-locally-with-docker) require Docker with Linux amd64 emulation on ARM64. Connecting to a remote SQL Server needs no emulation.
+
+macOS packages require **Apple Silicon**. There are no release packages for Intel Macs or Windows.
 
 On Omarchy, use the [Linux command](#linux). In Foot, press `y` to copy a result cell or selection and `Super+V` to paste into the SQL editor.

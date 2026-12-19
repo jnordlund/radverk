@@ -34,10 +34,12 @@ class DraftTests(unittest.TestCase):
         self.addCleanup(fake.stop)
 
     def package(self):
-        (self.folder / "PKGBUILD").write_text("recipe")
-        for name in ("radverk-linux.sh", f"radverk-{self.tag[1:]}-x86_64-unknown-linux-gnu.tar.gz"):
-            (self.folder / name).write_bytes(b"package")
-            (self.folder / (name + ".sha256")).write_text(f"{sha256(b'package').hexdigest()}  {name}\n")
+        for arch, suffix in (("x86_64", ""), ("aarch64", "-aarch64")):
+            (self.folder / f"PKGBUILD{suffix}").write_text(arch)
+            for name in (f"radverk-linux{suffix}.sh", f"radverk-{self.tag[1:]}-{arch}-unknown-linux-gnu.tar.gz"):
+                data = name.encode()
+                (self.folder / name).write_bytes(data)
+                (self.folder / (name + ".sha256")).write_text(f"{sha256(data).hexdigest()}  {name}\n")
 
     def github(self, *args):
         if args[0] == "api":
@@ -74,26 +76,50 @@ class DraftTests(unittest.TestCase):
     def test_require_provenance_for_every_file_before_draft(self):
         self.package()
         self.run_draft()
-        self.assertEqual(self.verify.call_count, 5)
+        self.assertEqual(self.verify.call_count, 10)
         for file in self.folder.iterdir():
             self.verify.assert_any_call(
                 ["gh", "attestation", "verify", str(file), "--repo", "owner/repo",
                  "--signer-workflow", "owner/repo/.github/workflows/linux-package.yml",
                  "--source-ref", "refs/tags/" + self.tag, "--source-digest", self.commit,
                  "--deny-self-hosted-runners"], check=True)
-        self.assertIn("gh attestation verify radverk-linux.sh", self.created[0])
-        self.assertIn("--source-ref refs/tags/" + self.tag, self.created[0])
-        self.assertIn("--source-digest " + self.commit, self.created[0])
+        for installer in ("radverk-linux.sh", "radverk-linux-aarch64.sh"):
+            self.assertIn(f"gh attestation verify {installer}", self.created[0])
+            self.assertIn(f"sh {installer} --with-tools", self.created[0])
+            digest = sha256((self.folder / installer).read_bytes()).hexdigest()
+            self.assertIn(f"SHA-256 of `{installer}` is `{digest}`", self.created[0])
+        self.assertEqual(self.created[0].count("--source-ref refs/tags/" + self.tag), 2)
+        self.assertEqual(self.created[0].count("--source-digest " + self.commit), 2)
+
+    def test_require_complete_arm64_package_before_verification_or_upload(self):
+        self.package()
+        for path in sorted(self.folder.glob("*aarch64*")):
+            with self.subTest(path=path):
+                data = path.read_bytes()
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, "Missing or invalid package file"):
+                    self.run_draft()
+                path.write_bytes(data)
+        for name in ("radverk-linux-aarch64.sh", f"radverk-{self.tag[1:]}-aarch64-unknown-linux-gnu.tar.gz"):
+            with self.subTest(name=name):
+                path = self.folder / name
+                data = path.read_bytes()
+                path.write_bytes(b"damaged")
+                with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+                    self.run_draft()
+                path.write_bytes(data)
+        self.verify.assert_not_called()
+        self.assertFalse(self.created or self.uploads)
 
     def test_retry_attestation_lookup_and_stop_on_failure(self):
         self.package()
         failure = subprocess.CalledProcessError(1, ["gh", "attestation", "verify"])
-        self.verify.side_effect = [None] * 4 + [failure] * 5
+        self.verify.side_effect = [None] * 9 + [failure] * 5
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_draft()
         self.assertEqual(self.sleep.call_args_list, [call(1), call(2), call(4), call(8)])
         self.assertFalse(self.created or self.uploads)
-        self.verify.side_effect = [failure] + [None] * 5
+        self.verify.side_effect = [failure] + [None] * 10
         self.run_draft()
         self.assertEqual(len(self.created), 1)
 
@@ -121,7 +147,7 @@ class DraftTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incomplete Linux upload"):
             self.run_draft()
         self.assertEqual(self.sleep.call_count, 5)
-        self.assertEqual(len(self.uploads), 5)
+        self.assertEqual(len(self.uploads), 10)
 
     def test_refuse_tag_moved_while_waiting_for_draft(self):
         self.package()
@@ -138,28 +164,32 @@ class DraftTests(unittest.TestCase):
         def update_metadata(delay):
             asset = self.release["assets"][0]
             asset["state"] = "new" if delay == 1 else "uploaded"
-            asset["digest"] = None if delay <= 2 else "sha256:" + sha256(b"package").hexdigest()
+            digest = sha256((self.folder / asset["name"]).read_bytes()).hexdigest()
+            asset["digest"] = None if delay <= 2 else "sha256:" + digest
 
         self.sleep.side_effect = update_metadata
         self.run_draft()
         self.assertEqual(self.sleep.call_args_list, [call(1), call(2), call(4)])
-        self.assertEqual(len(self.uploads), 5)
+        self.assertEqual(len(self.uploads), 10)
         self.release["assets"][0]["digest"] = None
         with self.assertRaisesRegex(ValueError, "unverified"):
             self.run_draft()
-        self.assertEqual(len(self.uploads), 5)
+        self.assertEqual(len(self.uploads), 10)
 
     def test_preview_and_idempotent_retry(self):
         self.package()
         self.run_draft()
         self.assertTrue(self.release["prerelease"])
         self.assertIn("/preview | sh", self.created[0])
-        self.assertEqual(len(self.uploads), 5)
+        self.assertEqual(len(self.uploads), 10)
         self.run_draft()
-        self.assertEqual(len(self.uploads), 5)
-        self.release["assets"].pop()
+        self.assertEqual(len(self.uploads), 10)
+        self.release["assets"] = [asset for asset in self.release["assets"] if "aarch64" not in asset["name"]]
         self.run_draft()
-        self.assertEqual(self.uploads[5:], ["radverk-linux.sh"])
+        self.assertCountEqual(self.uploads[10:], [path.name for path in self.folder.glob("*aarch64*")])
+        self.release["assets"] = [asset for asset in self.release["assets"] if asset["name"] != "radverk-linux.sh"]
+        self.run_draft()
+        self.assertEqual(self.uploads[15:], ["radverk-linux.sh"])
 
     def test_stable_and_shared_macos_draft(self):
         self.tag = "v1.2.3"
@@ -171,11 +201,13 @@ class DraftTests(unittest.TestCase):
         self.run_draft()
         self.assertEqual(len(self.created), 1)
         self.assertEqual(self.release["assets"][0]["name"], "macos.tar.gz")
+        self.assertCountEqual(self.uploads[10:], [path.name for path in self.folder.iterdir()])
 
     def test_refuse_published_wrong_channel_or_conflicting_assets(self):
         self.package()
         for change in (dict(draft=False), dict(prerelease=False),
-                       dict(assets=[dict(name="radverk-linux.sh", state="uploaded", digest="sha256:bad")])):
+                       dict(assets=[dict(name="radverk-linux.sh", state="uploaded", digest="sha256:bad")]),
+                       dict(assets=[dict(name="radverk-linux-aarch64.sh", state="uploaded", digest="sha256:bad")])):
             self.release = dict(tag_name=self.tag, draft=True, prerelease=True, assets=[])
             self.release.update(change)
             with self.assertRaises(ValueError):
