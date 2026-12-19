@@ -3,7 +3,7 @@ use crate::{
     editor::Editor,
     files::{self, Document},
     grid::{Grid, Row},
-    workspace::{Job, start},
+    workspace::{Job, poll, start},
 };
 use std::{
     path::PathBuf,
@@ -66,8 +66,7 @@ impl Tab {
         }
     }
     pub fn can_arrange(&self) -> bool {
-        self.query.run.is_none()
-            && self.job.is_none()
+        !self.query_running()
             && self.read.is_none()
             && self.cell.pending.is_none()
             && !self.grid.messages
@@ -141,7 +140,29 @@ impl Tab {
         }
         self.ms = self.start.elapsed().as_millis();
     }
-    pub(super) fn tick(&mut self) {
+
+    pub(super) fn query_running(&self) -> bool {
+        self.job.is_some() || self.query.run.is_some()
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.query_running()
+            || self.read.is_some()
+            || self.cell.pending.is_some()
+            || self.saving.is_some()
+    }
+
+    pub(super) fn poll_save(&mut self) -> Option<String> {
+        Some(match poll(&mut self.saving)? {
+            Ok(doc) => {
+                self.document(doc);
+                format!("Saved {}", self.name)
+            }
+            Err(e) => e.into(),
+        })
+    }
+
+    pub(super) fn tick_demo(&mut self) {
         if let Some(rx) = &self.job {
             match rx.try_recv() {
                 Ok(rows) => self.grid.append(rows),

@@ -1,4 +1,4 @@
-use crate::workspace::Job;
+use crate::workspace::{Job, poll};
 
 pub enum Dialog {
     Agents,
@@ -61,6 +61,124 @@ impl Dialog {
             Self::Approve(r) => Some(&mut r.body),
             Self::RowWrite(r) => Some(&mut r.body),
             _ => None,
+        }
+    }
+
+    // A new dialog must account for both waking the event loop and polling its jobs.
+    pub fn busy(&self) -> bool {
+        match self {
+            Self::ChangePassword(p) => p.busy(),
+            Self::Docker(p) => p.busy(),
+            Self::Profiles(p) => p.busy(),
+            Self::Compare(p) => p.busy(),
+            Self::Summary(job, _) => job.is_some(),
+            Self::NewCsv(p) => p.busy(),
+            Self::Designer(p) => p.busy(),
+            Self::Schema(p) => p.busy(),
+            Self::Store(p) => p.busy(),
+            Self::Profiler(p) => p.running(),
+            Self::Scripts(menu) => menu.job.is_some(),
+            Self::Database(form) => form.running(),
+            Self::Csv(form) => form.job.is_some(),
+            Self::RowWrite(review) => review.body.pending.is_some(),
+            Self::Library(p) => p.busy(),
+            Self::Plan(p) => p.busy(),
+            Self::History(p) => p.busy(),
+            Self::Approve(review) => review.body.pending.is_some(),
+            Self::Objects(p) => p.job.is_some(),
+            Self::Metadata(p) => p.job.is_some(),
+            Self::Sql(_)
+            | Self::Sqlcmd(_)
+            | Self::PreparingDelete(_)
+            | Self::Quick(_)
+            | Self::Checking(_) => true,
+            #[cfg(target_os = "linux")]
+            Self::Password(_) => false,
+            Self::Agents
+            | Self::Layout(_)
+            | Self::Transactions
+            | Self::Columns(_)
+            | Self::Tools(_)
+            | Self::Project
+            | Self::SqlcmdError(_)
+            | Self::Syntax(_)
+            | Self::Cell(_)
+            | Self::Insert(_)
+            | Self::Write(_)
+            | Self::Palette(_)
+            | Self::QuickMenu(_)
+            | Self::Help(_)
+            | Self::Export(_)
+            | Self::Overwrite(_)
+            | Self::Prod(_)
+            | Self::Filter(_)
+            | Self::Relations(_)
+            | Self::Server(_)
+            | Self::FindDatabase(_)
+            | Self::Path(..)
+            | Self::Discard(_) => false,
+        }
+    }
+
+    pub fn tick(&mut self) {
+        match self {
+            Self::Docker(p) => p.tick(),
+            Self::Compare(p) => p.tick(),
+            Self::Summary(job, text) => {
+                if let Some(result) = poll(job) {
+                    *text = result.unwrap_or_else(String::from);
+                }
+            }
+            Self::Designer(p) => p.tick(),
+            Self::Schema(p) => p.tick(),
+            Self::Store(p) => p.tick(),
+            Self::Profiler(p) => p.tick(),
+            Self::Plan(p) => p.tick(),
+            Self::History(p) => p.tick(),
+            Self::Metadata(p) => p.tick(),
+            // These dialogs can contain a review prepared by a worker.
+            Self::Profiles(_) | Self::RowWrite(_) | Self::Approve(_) => {}
+            // App polls jobs which can replace the dialog or modify the workspace.
+            Self::ChangePassword(_)
+            | Self::NewCsv(_)
+            | Self::Sql(_)
+            | Self::Sqlcmd(_)
+            | Self::Scripts(_)
+            | Self::Database(_)
+            | Self::Csv(_)
+            | Self::PreparingDelete(_)
+            | Self::Library(_)
+            | Self::Quick(_)
+            | Self::Checking(_)
+            | Self::Objects(_) => return,
+            #[cfg(target_os = "linux")]
+            Self::Password(_) => return,
+            Self::Agents
+            | Self::Layout(_)
+            | Self::Transactions
+            | Self::Columns(_)
+            | Self::Tools(_)
+            | Self::Project
+            | Self::SqlcmdError(_)
+            | Self::Syntax(_)
+            | Self::Cell(_)
+            | Self::Insert(_)
+            | Self::Write(_)
+            | Self::Palette(_)
+            | Self::QuickMenu(_)
+            | Self::Help(_)
+            | Self::Export(_)
+            | Self::Overwrite(_)
+            | Self::Prod(_)
+            | Self::Filter(_)
+            | Self::Relations(_)
+            | Self::Server(_)
+            | Self::FindDatabase(_)
+            | Self::Path(..)
+            | Self::Discard(_) => return,
+        }
+        if let Some(review) = self.review() {
+            review.tick();
         }
     }
 }
