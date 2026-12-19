@@ -9,6 +9,26 @@ fn with_text(sql: &str) -> App {
 }
 
 #[test]
+fn find_rejects_multiline_paste_and_keeps_unhandled_keys_out_of_the_editor() {
+    let mut app = with_text("SELECT 1;");
+    ctrl(&mut app, 'f');
+    app.input(Event::Paste("Å".into()));
+    app.input(Event::Paste("bad\tpath\n".into()));
+    key(&mut app, F(5));
+    ctrl(&mut app, 'w');
+    assert!(matches!(&app.dialog, Some(Dialog::Tools(p))
+        if p.find == "Å" && p.status == "Paste a single line without tabs."));
+    key(&mut app, Tab);
+    app.input(Event::Paste("世界".into()));
+    key(&mut app, Backspace);
+    assert!(matches!(&app.dialog, Some(Dialog::Tools(p))
+        if p.replacement == "世" && p.status.is_empty()));
+    key(&mut app, Esc);
+    assert!(app.editing && app.dialog.is_none());
+    assert_eq!(app.tab().editor.text(), "SELECT 1;");
+}
+
+#[test]
 fn editor_find_wraps_preserves_unicode_and_replaces_in_one_undo() {
     let original = "SELECT N'Åäö1', N'åäö1';\nSELECT N'Åäö1';";
     let mut app = with_text(original);
