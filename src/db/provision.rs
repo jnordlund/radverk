@@ -243,6 +243,33 @@ fn execute(mut profile: Profile, login: Login, sql: String, creating: bool) -> R
 
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
+struct Endpoint<'a> {
+    host: &'a str,
+    // Serialize null explicitly so older helpers with a required integer fail closed.
+    port: Option<u16>,
+    instance: Option<&'a str>,
+    database: &'a str,
+    user: &'a str,
+    password: &'a str,
+    trust: bool,
+}
+
+impl<'a> Endpoint<'a> {
+    fn new(p: &'a Profile, database: &'a str, password: &'a str) -> Self {
+        Self {
+            host: server_host(p),
+            port: p.port,
+            instance: p.instance.as_deref(),
+            database,
+            user: &p.user,
+            password,
+            trust: p.trust_server_certificate,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
 struct Request<'a> {
     path: Option<&'a Path>,
     export_path: Option<&'a Path>,
@@ -250,12 +277,8 @@ struct Request<'a> {
     compare_path: Option<&'a Path>,
     script_path: Option<&'a Path>,
     publication: Option<publish::Publication<'a>>,
-    database: &'a str,
-    host: &'a str,
-    port: u16,
-    user: &'a str,
-    password: &'a str,
-    trust: bool,
+    #[serde(flatten)]
+    endpoint: Endpoint<'a>,
 }
 
 pub fn import(
@@ -433,12 +456,7 @@ fn run_helper(
         compare_path: None,
         script_path: None,
         publication: None,
-        database: name,
-        host: server_host(profile),
-        port: profile.port,
-        user: &profile.user,
-        password: &password,
-        trust: profile.trust_server_certificate,
+        endpoint: Endpoint::new(profile, name, &password),
     };
     match package {
         Package::Publish(req) => request.publication = Some(req),

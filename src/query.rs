@@ -191,10 +191,7 @@ impl App {
         let t = self.tab();
         let p = &self.sources[t.target].profile;
         let db = t.query.database.as_ref().unwrap_or(&p.database);
-        format!(
-            "{} · {} · {}:{} / {}",
-            p.environment, p.name, p.host, p.port, db
-        )
+        format!("{} · {} · {} / {}", p.environment, p.name, p.endpoint(), db)
     }
     fn snapshot(&self, mode: Mode, limit: RowLimit, control: Option<Transaction>) -> Approval {
         let t = self.tab();

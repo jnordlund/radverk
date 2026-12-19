@@ -49,7 +49,10 @@ pub struct Profile {
     pub color: Option<ProfileColor>,
     pub group: String,
     pub host: String,
-    pub port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
     pub database: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub user: String,
@@ -66,7 +69,74 @@ pub struct Profile {
     pub secret_service: bool,
 }
 
+fn fqdn(host: &str) -> bool {
+    host.len() <= 253
+        && host.contains('.')
+        && host.parse::<IpAddr>().is_err()
+        && host
+            .rsplit('.')
+            .next()
+            .is_some_and(|label| label.bytes().any(|b| b.is_ascii_alphabetic()))
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+}
+
 impl Profile {
+    pub fn parse_server(
+        server: &str,
+        port: Option<&str>,
+    ) -> Result<(String, Option<u16>, Option<String>)> {
+        let (server, port) = match server.split_once(',') {
+            Some(_) if port.is_some() => return Err("Specify the TCP port only once."),
+            Some((host, value)) => (host.trim(), Some(value.trim())),
+            None => (server, port),
+        };
+        if let Some((host, instance)) = server.split_once('\\') {
+            if port.is_some() {
+                return Err(
+                    "Specify either an instance or a TCP port. Clear Port for a named instance.",
+                );
+            }
+            Ok((host.into(), None, Some(instance.into())))
+        } else {
+            let port = port
+                .unwrap_or("1433")
+                .parse()
+                .map_err(|_| "Enter a port from 1 to 65535.")?;
+            Ok((server.into(), Some(port), None))
+        }
+    }
+
+    pub fn server(&self) -> String {
+        match &self.instance {
+            Some(name) => format!(r"{}\{name}", self.host),
+            None => self.host.clone(),
+        }
+    }
+
+    pub fn endpoint(&self) -> String {
+        match self.port {
+            Some(port) => format!("{}:{port}", self.host),
+            None => self.server(),
+        }
+    }
+
+    pub fn same_server(&self, other: &Self) -> bool {
+        self.host.eq_ignore_ascii_case(&other.host)
+            && self.port == other.port
+            && match (&self.instance, &other.instance) {
+                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     pub fn uses_password(&self) -> bool {
         !self.kerberos && self.entra.is_none()
     }
@@ -89,6 +159,7 @@ impl Profile {
         self.environment == other.environment
             && self.host == other.host
             && self.port == other.port
+            && self.instance == other.instance
             && self.database == other.database
             && self.user == other.user
             && self.kerberos == other.kerberos
@@ -100,7 +171,8 @@ impl Profile {
 
     pub fn validate(&self) -> Result<()> {
         if Uuid::parse_str(&self.id).is_err()
-            || self.port == 0
+            || self.port == Some(0)
+            || self.port.is_some() == self.instance.is_some()
             || !matches!(
                 self.environment.as_str(),
                 "LOCAL" | "DEV" | "STAGE" | "PROD"
@@ -124,6 +196,21 @@ impl Profile {
         {
             return Err("Invalid profile. Check name, environment, host, port, database and user.");
         }
+        if let Some(name) = &self.instance {
+            if self.entra.is_some() || crate::entra::Cloud::for_host(&self.host).is_some() {
+                return Err("Entra and Azure SQL require a TCP port instead of an instance name.");
+            }
+            if name.len() > 16
+                || !name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                || name.ends_with('_')
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+                || (self.host.contains(':') && self.host.parse::<IpAddr>().is_err())
+            {
+                return Err("Invalid SQL Server host or instance name.");
+            }
+        }
         if self.kerberos {
             if !cfg!(any(target_os = "macos", target_os = "linux")) {
                 return Err("Kerberos profiles require macOS or Linux.");
@@ -135,35 +222,14 @@ impl Profile {
             {
                 return Err("Kerberos requires verified TLS and the current ticket only.");
             }
-            if !self.host.contains('.')
-                || self.host.parse::<IpAddr>().is_ok()
-                || self.host.split('.').any(|label| {
-                    label.is_empty()
-                        || label.len() > 63
-                        || label.starts_with('-')
-                        || label.ends_with('-')
-                        || !label
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                })
-            {
+            if !fqdn(&self.host) {
                 return Err("Use the fully qualified SQL Server DNS name for Kerberos and TLS.");
             }
         }
         if let Some(auth) = &self.entra {
-            if self.trust_server_certificate
-                || self.uses_secret_service()
-                || !self
-                    .host
-                    .to_ascii_lowercase()
-                    .strip_suffix(".database.windows.net")
-                    .is_some_and(|name| {
-                        !name.is_empty()
-                            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    })
-            {
+            if self.trust_server_certificate || self.uses_secret_service() || !fqdn(&self.host) {
                 return Err(
-                    "Entra requires verified TLS and a public Azure SQL server name ending in .database.windows.net.",
+                    "Entra requires verified TLS and a fully qualified SQL Server DNS name.",
                 );
             }
             if Uuid::parse_str(&auth.tenant).is_err()
@@ -194,7 +260,11 @@ impl Profile {
     }
     // Changing the destination in a config file must never redirect a stored password.
     pub fn account(&self) -> String {
-        let key = format!("{}|{}|{}|{}", self.id, self.host, self.port, self.user);
+        let destination = match &self.instance {
+            Some(name) => format!("instance={name}"),
+            None => self.port.unwrap_or_default().to_string(),
+        };
+        let key = format!("{}|{}|{}|{}", self.id, self.host, destination, self.user);
         // Keep macOS Keychain identifiers stable. On Linux a change in TLS
         // verification must also require fresh session credentials.
         #[cfg(target_os = "linux")]
@@ -315,7 +385,8 @@ impl Profile {
             group,
             id: Uuid::new_v4().to_string(),
             host: String::new(),
-            port: 1433,
+            port: None,
+            instance: None,
             database: String::new(),
             user: String::new(),
             kerberos: false,
@@ -334,12 +405,14 @@ impl Profile {
                         .get(..4)
                         .filter(|s| s.eq_ignore_ascii_case("tcp:"))
                         .map_or(value.as_str(), |_| &value[4..]);
-                    let (host, port) = host.split_once(',').unwrap_or((host, "1433"));
                     if !profile.host.is_empty() {
                         return Err(INVALID);
                     }
-                    profile.host = host.trim().into();
-                    profile.port = port.trim().parse().map_err(|_| INVALID)?;
+                    (profile.host, profile.port, profile.instance) =
+                        Self::parse_server(host.trim(), None)?;
+                    if profile.host.is_empty() {
+                        return Err(INVALID);
+                    }
                     continue;
                 }
                 "initial catalog" | "database" => &mut profile.database,
@@ -721,6 +794,128 @@ mod tests {
     }
 
     #[test]
+    fn named_instances_round_trip_without_a_port_or_shared_credentials() {
+        for prefix in ["", "tcp:", "TCP:"] {
+            let (p, secret) = imported(&format!(
+                r"Server={prefix}sql.example.test\SQLEXPRESS;Database=One;UID=test;Pwd=discard"
+            ))
+            .unwrap();
+            assert_eq!(p.host, "sql.example.test");
+            assert_eq!(p.port, None);
+            assert_eq!(p.instance.as_deref(), Some("SQLEXPRESS"));
+            assert_eq!(p.endpoint(), r"sql.example.test\SQLEXPRESS");
+            let cfg = crate::db::config(&p, &secret).unwrap();
+            assert_eq!(cfg.datasource_string(), r"tcp:sql.example.test\SQLEXPRESS");
+            let tls = cfg.to_client_context().encryption_options;
+            assert!(matches!(
+                tls.mode,
+                mssql_tds::core::EncryptionSetting::Required
+            ));
+            assert!(!tls.trust_server_certificate);
+            let text = toml::to_string(&p).unwrap();
+            assert!(!text.contains("port") && !text.contains("discard"));
+            let mut other: Profile = toml::from_str(&text).unwrap();
+            assert!(p == other && other.validate().is_ok());
+            other.instance = Some("Warehouse_2".into());
+            assert!(other.validate().is_ok());
+            assert!(!p.same_server(&other) && !p.same_connection(&other));
+            assert_ne!(p.account(), other.account());
+            other.port = Some(1433);
+            assert!(other.validate().is_err());
+            other.instance = None;
+            assert!(other.validate().is_ok());
+            assert_ne!(p.account(), other.account());
+            assert!(other.account().ends_with("|sql.example.test|1433|test"));
+            assert!(!toml::to_string(&other).unwrap().contains("instance"));
+            other.port = None;
+            assert!(other.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn named_instances_reject_malformed_or_ambiguous_destinations() {
+        for server in [
+            r"db\",
+            r"\EXPRESS",
+            r"db\\EXPRESS",
+            r"db\A\B",
+            r"db\EXPRESS,1433",
+            r"db,1433\EXPRESS",
+            r"db\A:1433",
+            r"db:1433\A",
+            r"db\A B",
+            r"db\123",
+            r"db\_A",
+            r"db\A_",
+            r"db\A-B",
+            r"db\ABCDEFGHIJKLMNOPQ",
+            r"db\ámber",
+            r"db.database.windows.net\SQL",
+            r"db.database.usgovcloudapi.net\SQL",
+        ] {
+            assert!(
+                imported(&format!(
+                    "Server={server};Database=One;UID=test;Pwd=discard"
+                ))
+                .is_err(),
+                "{server}"
+            );
+        }
+        let (p, secret) =
+            imported(r"Server=localhost\DEV;Database=One;UID=a;Pwd=x;TrustServerCertificate=True")
+                .unwrap();
+        assert_eq!(
+            crate::db::config(&p, &secret).unwrap().datasource_string(),
+            r"tcp:127.0.0.1\DEV"
+        );
+    }
+
+    #[test]
+    fn entra_requires_verified_dns_for_managed_instances_and_custom_endpoints() {
+        let (mut p, _) = imported("Server=db;Database=One;UID=dev@example.test;Pwd=x").unwrap();
+        p.entra = Some(crate::entra::Entra {
+            method: crate::entra::Method::DeviceCode,
+            tenant: p.id.clone(),
+        });
+        for host in [
+            "mi.zone.database.windows.net",
+            "mi.public.zone.database.windows.net",
+            "db.database.usgovcloudapi.net",
+            "db.database.chinacloudapi.cn",
+            "db.privatelink.database.windows.net",
+            "sql-01.corp.example",
+        ] {
+            p.host = host.into();
+            assert!(p.validate().is_ok(), "{host}");
+            p.trust_server_certificate = true;
+            assert!(p.validate().is_err());
+            p.trust_server_certificate = false;
+        }
+        p.port = None;
+        p.instance = Some("SQL".into());
+        assert!(p.validate().is_err());
+        p.port = Some(1433);
+        p.instance = None;
+        for host in [
+            "127.0.0.1",
+            "::1",
+            "127.1",
+            "localhost",
+            ".sql.example",
+            "sql.example.",
+            "-sql.database.windows.net",
+            "sql-.example",
+            "db..example",
+            "a_b.example",
+            &format!("{}.example", "a".repeat(64)),
+            &vec!["a".repeat(63); 4].join("."),
+        ] {
+            p.host = host.into();
+            assert!(p.validate().is_err(), "{host}");
+        }
+    }
+
+    #[test]
     fn local_trust_is_explicit_and_survives_reload() {
         let token = Uuid::new_v4().to_string();
         let base = format!(
@@ -835,7 +1030,7 @@ mod tests {
         );
         let (mut p, password) = imported(&conn).unwrap();
         assert!(*password == *value);
-        assert_eq!(p.port, 1500);
+        assert_eq!(p.port, Some(1500));
         assert_eq!(p.database, "Å");
         let text = toml::to_string(&p).unwrap();
         assert!(!text.contains(&token));
@@ -871,7 +1066,7 @@ mod tests {
         let changes: [fn(&mut Profile); 5] = [
             |p| p.id = Uuid::new_v4().to_string(),
             |p| p.host = "other.invalid".into(),
-            |p| p.port += 1,
+            |p| p.port = Some(1444),
             |p| p.user = "other".into(),
             |p| p.trust_server_certificate = true,
         ];

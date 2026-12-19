@@ -29,11 +29,10 @@ impl Prompt {
             "••••••••"
         };
         format!(
-            "{} · {} · {}:{} / {}\nSQL user   {}\n{tls}\n\nPassword   {mask}▏\n{}\nCtrl+U clears input. Password stays in memory until exit.",
+            "{} · {} · {} / {}\nSQL user   {}\n{tls}\n\nPassword   {mask}▏\n{}\nCtrl+U clears input. Password stays in memory until exit.",
             profile.environment,
             profile.name,
-            profile.host,
-            profile.port,
+            profile.endpoint(),
             profile.database,
             profile.user,
             self.error

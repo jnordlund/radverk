@@ -94,6 +94,35 @@ fn linux_cli_manages_settings_without_a_terminal_or_keyring() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn named_instances_are_listed_and_ambiguous_edits_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("RADVERK_CONFIG_DIR", dir.path())
+            .arg("profile")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (command, host) in [("add", r"db\SQLEXPRESS"), ("edit", r"db\ANALYTICS")] {
+        assert!(
+            cli(&[command, "lab", "DEV", host, "db", "tester"])
+                .status
+                .success()
+        );
+        let listed = cli(&["list"]);
+        assert!(String::from_utf8_lossy(&listed.stdout).contains(&format!("{host} / db")));
+    }
+    assert!(
+        !cli(&["edit", "lab", "DEV", r"db\OTHER,1433", "db", "tester"])
+            .status
+            .success()
+    );
+    assert!(String::from_utf8_lossy(&cli(&["list"]).stdout).contains(r"db\ANALYTICS"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn unavailable_secret_service_preserves_the_saved_profile() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
@@ -240,7 +269,7 @@ fn kerberos_profiles_round_trip_without_sql_credentials_or_a_domain() {
         profile.kerberos
             && profile.user.is_empty()
             && profile.group == "Team"
-            && profile.port == 1444
+            && profile.port == Some(1444)
     );
     assert!(!saved.contains("user") && !saved.contains("password") && !saved.contains("entra"));
     assert!(String::from_utf8_lossy(&cli(&["list"]).stdout).contains("[Kerberos]"));

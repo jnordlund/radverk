@@ -8,9 +8,9 @@ try:
 except ImportError:
     sys.exit(12)
 
-tenant, client = sys.argv[1:]
-app = msal.PublicClientApplication(client, authority="https://login.microsoftonline.com/" + tenant)
-flow = app.initiate_device_flow(scopes=["https://database.windows.net/.default"])
+tenant, client, authority, resource = sys.argv[1:]
+app = msal.PublicClientApplication(client, authority=authority + "/" + tenant)
+flow = app.initiate_device_flow(scopes=[resource + ".default"])
 if "user_code" not in flow:
     sys.exit(1)
 print("CODE " + flow["user_code"], flush=True)

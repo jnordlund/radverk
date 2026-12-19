@@ -153,11 +153,10 @@ impl App {
             Ok(Outcome::Validated(plan)) => {
                 let profile = &p.profile;
                 p.review = format!(
-                    "{} · {}\n{}:{} / {}\nFile  {}\n\n{}",
+                    "{} · {}\n{} / {}\nFile  {}\n\n{}",
                     profile.environment,
                     profile.name,
-                    profile.host,
-                    profile.port,
+                    profile.endpoint(),
                     profile.database,
                     p.fields[0],
                     plan.definition()

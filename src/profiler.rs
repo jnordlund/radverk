@@ -221,8 +221,11 @@ impl Panel {
             .as_ref()
             .map(|(p, d)| {
                 format!(
-                    "{} · {} · {}:{} / {}",
-                    p.environment, p.name, p.host, p.port, d.name
+                    "{} · {} · {} / {}",
+                    p.environment,
+                    p.name,
+                    p.endpoint(),
+                    d.name
                 )
             })
             .unwrap_or("Offline XEL".into());

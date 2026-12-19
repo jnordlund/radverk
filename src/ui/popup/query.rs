@@ -55,11 +55,10 @@ impl Message {
                 .unwrap_or("Open in a new query tab without running SQL.")
         };
         let body = format!(
-            "{} · {} · {}:{} / {}\n{}\n\n{hint}",
+            "{} · {} · {} / {}\n{}\n\n{hint}",
             p.environment,
             p.name,
-            p.host,
-            p.port,
+            p.endpoint(),
             p.database,
             menu.object.label()
         );

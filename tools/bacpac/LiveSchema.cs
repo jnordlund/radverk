@@ -8,11 +8,11 @@ using System.Text.Json;
 // Keep the original result alive so exclusions always refer to the reviewed model.
 internal static class LiveSchema
 {
-    record Endpoint(string Host, int Port, string Database, string User, string Password, bool Trust)
+    record Endpoint(string Host, int? Port, string? Instance, string Database, string User, string Password, bool Trust)
     {
         public string Connection => new SqlConnectionStringBuilder
         {
-            DataSource = $"tcp:{Host},{Port}", InitialCatalog = Database, UserID = User,
+            DataSource = SqlTarget.DataSource(Host, Port, Instance), InitialCatalog = Database, UserID = User,
             Password = Password, Encrypt = SqlConnectionEncryptOption.Mandatory,
             TrustServerCertificate = Trust, Pooling = false, ApplicationName = "Radverk Schema Compare"
         }.ConnectionString;

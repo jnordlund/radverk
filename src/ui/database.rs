@@ -94,11 +94,10 @@ impl Canvas<'_, '_> {
             b,
         );
         let target = format!(
-            "{} · {} · {}:{} · {}",
+            "{} · {} · {} · {}",
             p.environment,
             p.name,
-            p.host,
-            p.port,
+            p.endpoint(),
             p.login_label()
         );
         self.put(x, y, width, &clip(&target, width), ink(color).bold());

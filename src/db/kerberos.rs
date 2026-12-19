@@ -204,6 +204,20 @@ kerberos=true
     }
 
     #[test]
+    fn named_instance_uses_the_fqdn_and_no_explicit_port() {
+        let mut p = fixture();
+        p.port = None;
+        p.instance = Some("ANALYTICS".into());
+        let cfg = config(&p, || Ok(())).unwrap();
+        assert_eq!(cfg.datasource_string(), r"tcp:sql.example.test\ANALYTICS");
+        assert!(
+            !cfg.to_client_context()
+                .encryption_options
+                .trust_server_certificate
+        );
+    }
+
+    #[test]
     fn driver_errors_have_fixed_guidance_and_do_not_disclose_names() {
         use SecurityError::*;
         for (error, expected) in [

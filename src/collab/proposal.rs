@@ -179,8 +179,11 @@ impl Proposal {
     pub fn target(&self) -> String {
         let p = &self.profile;
         format!(
-            "{} · {} · {}:{} / {}",
-            p.environment, p.name, p.host, p.port, p.database
+            "{} · {} · {} / {}",
+            p.environment,
+            p.name,
+            p.endpoint(),
+            p.database
         )
     }
     pub fn matches(&self, app: &App) -> bool {

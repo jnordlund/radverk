@@ -43,11 +43,24 @@ radverk profile test lab
 
 For SQL login imports, you can instead include `ServerCertificate=/path/to/server.pem` in the ADO.NET string. Specify the certificate only once. Never import trust settings from an unverified source.
 
-Radverk saves the path and SHA-256 fingerprint. Each new connection checks the file and its validity dates, then requires the server to present the exact certificate. This replaces the usual issuer and hostname checks. A CA certificate cannot authorize other certificates. The driver treats pinning and `HostNameInCertificate` as mutually exclusive. Radverk does not expose a hostname override. Kerberos still needs the correct DNS name for the SPN. Entra still requires a public Azure SQL hostname. Prefer system trust for servers that rotate certificates automatically.
+Radverk saves the path and SHA-256 fingerprint. Each new connection checks the file and its validity dates, then requires the server to present the exact certificate. This replaces the usual issuer and hostname checks. A CA certificate cannot authorize other certificates. The driver treats pinning and `HostNameInCertificate` as mutually exclusive. Radverk does not expose a hostname override. Kerberos still needs the correct DNS name for the SPN. Entra still requires a fully qualified DNS name and [explicit approval for custom hosts](#private-link-and-custom-dns). Prefer system trust for servers that rotate certificates automatically.
 
 **Rotation.** Verify the replacement independently. In **Pin certificate**, clear the field with `Ctrl+U` and enter the path again, even if it is unchanged. Review the new fingerprint before saving. In the CLI, repeat the full `profile edit` command with the replacement path. Omitting the flag on a full edit restores system verification. Changing the pin creates a new connection identity. Re-enter SQL credentials and review any agent permissions.
 
 **DacFx.** BACPAC, DACPAC and live schema comparison operations stop before connecting if either profile has a pin. The helper cannot enforce this verification mode.
+
+## Connect to a named SQL Server instance
+
+For SQL password or Kerberos authentication, enter `HOST\INSTANCE` in **Server** and leave **Port** blank. When editing a profile, use `Ctrl+U` to clear an existing port. Quote the server argument in your shell to preserve the backslash.
+
+```sh
+radverk profile add express DEV 'sql.example.test\SQLEXPRESS' Sample reader
+radverk profile edit express DEV 'sql.example.test\REPORTS' Sample reader
+```
+
+ADO.NET import accepts both `Server=sql.example.test\SQLEXPRESS` and `Server=tcp:sql.example.test\SQLEXPRESS`. Use either an instance name or a port. A bare host defaults to TCP 1433. Radverk supports [instance names](https://learn.microsoft.com/en-us/sql/sql-server/install/instance-configuration) of up to 16 ASCII characters. Start with a letter, then use letters, digits, `$` or underscores. The last character cannot be an underscore.
+
+Enable TCP/IP on the instance and make sure [SQL Server Browser](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/sql-server-browser-service-database-engine-and-ssas) advertises it. The client must reach Browser on UDP 1434 and the instance on its advertised TCP port. If discovery is blocked or the instance is hidden, ask for a fixed port and use `host,port`. By default, TLS verifies the host portion of the name. For Kerberos, use the full DNS name and register the SPN for the actual TCP port. Changing the instance requires fresh login credentials and new agent grants.
 
 ## Change an expired SQL password
 
@@ -89,7 +102,7 @@ Use integrated authentication with the domain identity in your current Kerberos 
 
 - On macOS, use the system Kerberos tools and GSSAPI. On Linux, install the MIT Kerberos client tools and GSSAPI library (for example `krb5-user` and `libgssapi-krb5-2` on Debian or Ubuntu).
 - Check `klist` in the same terminal. Verify the default principal and ticket lifetime. If needed, use your organization's sign-in process or `kinit`. Radverk checks the cache before each new connection with `klist -t` on macOS or [`klist -s`](https://web.mit.edu/kerberos/krb5-latest/doc/user/user_commands/klist.html) on Linux. It does not renew or destroy tickets.
-- Use the fully qualified server DNS name and TCP port. Use a trusted certificate matching the name or [pin the server certificate](#pin-a-server-certificate). If the driver reports an SPN error, check DNS, the realm and the clock. Ask your administrator to check the [service principal name](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/register-a-service-principal-name-for-kerberos-connections) for the canonical host and port, for example `MSSQLSvc/sql.example.test:1433`, and the account's database permissions.
+- Use the fully qualified server DNS name with a TCP port or [named instance](#connect-to-a-named-sql-server-instance). Use a trusted certificate matching the name or [pin the server certificate](#pin-a-server-certificate). If the driver reports an SPN error, check DNS, the realm and the clock. Ask your administrator to check the [service principal name](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/register-a-service-principal-name-for-kerberos-connections) for the canonical host and port, for example `MSSQLSvc/sql.example.test:1433`, and the account's database permissions.
 
 ### Create or edit a profile
 
@@ -126,9 +139,33 @@ Use `profile edit` with the same arguments to edit the profile. The profile stor
 
 ## Sign in with Microsoft Entra ID
 
-Use a public Azure SQL server name such as `sample.database.windows.net` with a verified TLS certificate. Your organization must grant the selected account access to the target database. Use the actual database name, even if your account has no access to `master`.
+Use a fully qualified DNS name and either a trusted certificate matching that name or a [pinned server certificate](#pin-a-server-certificate). Entra profiles reject IP addresses, named SQL Server instances and disabled certificate verification. Your organization must grant the selected account access to the target database. Use the actual database name, even if your account has no access to `master`.
 
 In **Connections** (`1`), press `p` and choose **Add** or **Edit**. Click **Authentication** or focus it and press `Space`. Choose a method, enter your account (`name@domain`) and tenant ID (GUID), then press `Ctrl+T` to test. Press `Ctrl+S` to review and `y` to save. Save open SQL first. Changing authentication replaces the workspace and switching away from a SQL login removes its saved password.
+
+### Azure SQL endpoints and clouds
+
+For Azure SQL Database, use `sample.database.windows.net`. For [Azure SQL Managed Instance](https://learn.microsoft.com/en-us/azure/azure-sql/managed-instance/connectivity-architecture-overview), use the DNS name supplied by Azure. A VNet-local endpoint such as `orders.zone.database.windows.net` uses TCP 1433. For an enabled public endpoint, specify `orders.public.zone.database.windows.net,3342` on the command line or enter `3342` in **Port**.
+
+Radverk selects the cloud from the DNS suffix. Both sign-in methods use the corresponding SQL resource. Device sign-in requests its `.default` scope and requires an app registration in the [same cloud](https://learn.microsoft.com/en-us/entra/identity-platform/authentication-national-cloud).
+
+| DNS suffix | Azure CLI cloud | SQL resource |
+| --- | --- | --- |
+| `.database.windows.net` | `AzureCloud` | `https://database.windows.net/` |
+| `.database.usgovcloudapi.net` | `AzureUSGovernment` | `https://database.usgovcloudapi.net/` |
+| `.database.chinacloudapi.cn` | `AzureChinaCloud` | `https://database.chinacloudapi.cn/` |
+
+### Private Link and custom DNS
+
+For Private Link, prefer the normal Azure SQL server name and configure private DNS so it resolves to the private endpoint. Check network access and certificate coverage before using an alias.
+
+**Approve only hosts your organization trusts to receive a bearer token.** A valid certificate proves control of a DNS name. The token grants access to the cloud's SQL resource and could be reused by an untrusted server. For a custom name outside the listed suffixes, confirm ownership with your administrator and map the exact host to its cloud in the environment where you launch Radverk.
+
+```sh
+export RADVERK_ENTRA_HOSTS='sql.corp.example=AzureCloud,reports.corp.example=AzureUSGovernment'
+```
+
+Separate entries with commas. Wildcards and duplicate mappings cannot authorize a host. You can save the profile without a mapping, but sign-in requires one. The mapping cannot override a recognized Azure suffix. Radverk keeps cached tokens separate by profile, host, port, cloud, tenant, account, sign-in method and certificate pin.
 
 ### Entra MFA
 
@@ -146,7 +183,7 @@ Open the displayed Microsoft device sign-in page in a trusted browser on any dev
 
 ### Azure CLI
 
-Install [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/account#az-account-get-access-token) 2.54 or later on PATH. Use a user session with an active subscription in the intended tenant. Check `az account show`. For a terminal without a local browser, use [az login --use-device-code](https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively). Radverk checks the active account and tenant before and after requesting an Azure SQL token for that subscription. It never switches subscriptions.
+Install [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/account#az-account-get-access-token) 2.54 or later on PATH. Use a user session with an active subscription in the intended tenant. Check `az cloud show` and `az account show`. If needed, select the correct [Azure CLI cloud](https://learn.microsoft.com/en-us/cli/azure/azure-cli-endpoints) before signing in, for example `az cloud set --name AzureUSGovernment` followed by `az login`. For a terminal without a local browser, use [az login --use-device-code](https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively). Radverk checks the active cloud, account and tenant before and after requesting an Azure SQL token for that subscription. It never switches subscriptions.
 
 ```sh
 radverk profile add lab-cli DEV sample.database.windows.net Sample dev@example.test --azure-cli 11111111-2222-4333-8444-555555555555

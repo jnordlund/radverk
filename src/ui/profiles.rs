@@ -1,6 +1,7 @@
 use super::*;
 use crate::profiles::{
-    AUTH, COLOR, Command as C, ENV, GROUP, LABELS, PAGE, PASSWORD, PIN, Panel, STORAGE, TRUST, USER,
+    AUTH, COLOR, Command as C, ENV, GROUP, HOST, LABELS, PAGE, PASSWORD, PIN, PORT, Panel, STORAGE,
+    TRUST, USER,
 };
 
 impl Canvas<'_, '_> {
@@ -79,6 +80,13 @@ impl Canvas<'_, '_> {
                     ProfileCommand(C::Field(i)),
                 );
                 let value = match i {
+                    HOST if f.fields[i].is_empty() && !active && !f.entra() => {
+                        r"HOST or HOST\INSTANCE"
+                    }
+                    PORT if f.fields[i].is_empty() && !active && f.fields[HOST].contains('\\') => {
+                        "SQL Browser"
+                    }
+                    PORT if f.fields[i].is_empty() && !active => "1433 (default)",
                     PASSWORD if !f.secret.is_empty() => "••••••••",
                     PASSWORD if f.import => "Paste here · hidden",
                     PASSWORD if f.original.is_some() && cfg!(target_os = "linux") => {
@@ -262,14 +270,13 @@ impl Canvas<'_, '_> {
             }
             if let Some(profile) = p.profiles.get(p.selected) {
                 let text = format!(
-                    "{}{}:{} / {} · {}",
+                    "{}{} / {} · {}",
                     if profile.uses_secret_service() {
                         "Secret Service · "
                     } else {
                         ""
                     },
-                    profile.host,
-                    profile.port,
+                    profile.endpoint(),
                     profile.database,
                     profile.login_label()
                 );
@@ -336,19 +343,19 @@ impl Canvas<'_, '_> {
             && !flow.stop.is_cancelled()
         {
             self.button(x, bottom, " Esc Cancel ", ink(GOLD), Dismiss);
-            if let Some(code) = flow.code() {
+            if let Some(challenge) = flow.challenge() {
                 self.put(
                     x,
                     bottom - 3,
                     width,
-                    "Visit https://microsoft.com/devicelogin on a trusted device",
+                    &format!("Visit {}", challenge.url),
                     ink(CYAN),
                 );
                 self.put(
                     x,
                     bottom - 2,
                     width,
-                    &format!("Enter code   {}", code.as_str()),
+                    &format!("Enter code   {}", challenge.code.as_str()),
                     ink(MINT).bold(),
                 );
                 return;
@@ -381,7 +388,7 @@ impl Canvas<'_, '_> {
             y + 2,
             width,
             &clip(
-                &format!("{} · {} · {}:{}", p.environment, p.name, p.host, p.port),
+                &format!("{} · {} · {}", p.environment, p.name, p.endpoint()),
                 width,
             ),
             ink(FG),

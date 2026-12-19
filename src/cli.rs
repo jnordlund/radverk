@@ -41,6 +41,7 @@ to pin one verified server certificate (PEM or DER) for any login method.
 --local-history reads and saves submitted SQL in plain text for the launch
 profile or demo only. Without it, query history stays in memory.
 
+SQL and Kerberos also accept 'HOST\\INSTANCE' instead of HOST[,PORT].
 ENV is LOCAL, DEV, STAGE or PROD. SQL passwords and ADO.NET strings are
 prompted without echo. TLS is required. Only LOCAL and DEV loopback profiles
 can skip certificate verification with TrustServerCertificate=True or the flag.";
@@ -169,8 +170,11 @@ fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
         ""
     };
     let password = prompt(&format!(
-        "{} · {} · {}@{}:{}{tls}\nSQL password (this session only): ",
-        p.environment, p.name, p.user, p.host, p.port
+        "{} · {} · {}@{}{tls}\nSQL password (this session only): ",
+        p.environment,
+        p.name,
+        p.user,
+        p.endpoint()
     ))?;
     radverk::storage::vault::set(&p.account(), &password)
 }
@@ -178,8 +182,11 @@ fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
 fn change_password(p: &Profile, reason: &str) -> Result<()> {
     use db::password;
     eprintln!(
-        "{reason}\n{} · {} · {}@{}:{}",
-        p.environment, p.name, p.user, p.host, p.port
+        "{reason}\n{} · {} · {}@{}",
+        p.environment,
+        p.name,
+        p.user,
+        p.endpoint()
     );
     if p.trust_server_certificate {
         eprintln!("TLS · Server certificate NOT verified");
@@ -219,8 +226,8 @@ fn prepare_identity(p: &Profile) -> Result<()> {
     }
     if p.kerberos {
         eprintln!(
-            "Kerberos · {}:{} · Use trusted servers only. The driver requests ticket delegation.",
-            p.host, p.port
+            "Kerberos · {} · Use trusted servers only. The driver requests ticket delegation.",
+            p.endpoint()
         );
         return Ok(());
     }
@@ -233,10 +240,14 @@ fn prepare_identity(p: &Profile) -> Result<()> {
         a.method.label(),
         p.user,
         a.tenant,
-        p.host
+        p.endpoint()
     );
-    SignIn::default().authenticate(p, |code| {
-        eprintln!("Visit https://microsoft.com/devicelogin and enter {code} · Ctrl+C cancels.");
+    SignIn::default().authenticate(p, |challenge| {
+        eprintln!(
+            "Visit {} and enter {} · Ctrl+C cancels.",
+            challenge.url,
+            challenge.code.as_str()
+        );
     })
 }
 fn profile(args: &[String]) -> Result<()> {
@@ -251,12 +262,11 @@ fn profile(args: &[String]) -> Result<()> {
                 });
             if let Some(a) = &p.entra {
                 println!(
-                    "{}  {}  {}  {}:{} / {}  {} · {} · tenant {}{pin}",
+                    "{}  {}  {}  {} / {}  {} · {} · tenant {}{pin}",
                     p.name,
                     p.environment,
                     p.group,
-                    p.host,
-                    p.port,
+                    p.endpoint(),
                     p.database,
                     a.method.label(),
                     p.user,
@@ -265,12 +275,11 @@ fn profile(args: &[String]) -> Result<()> {
                 continue;
             }
             println!(
-                "{}  {}  {}  {}:{} / {}{}{}{}{pin}",
+                "{}  {}  {}  {} / {}{}{}{}{pin}",
                 p.name,
                 p.environment,
                 p.group,
-                p.host,
-                p.port,
+                p.endpoint(),
                 p.database,
                 p.color
                     .map_or_else(String::new, |c| format!("  {}", String::from(c))),
@@ -446,8 +455,9 @@ fn profile(args: &[String]) -> Result<()> {
             profile.id = Uuid::new_v4().to_string();
             profile.secret_service = persistent;
             eprintln!(
-                "Editing starts a new workspace for {} on {}:{}.",
-                profile.name, profile.host, profile.port
+                "Editing starts a new workspace for {} on {}.",
+                profile.name,
+                profile.endpoint()
             );
             let password = if persistent {
                 Some(prompt("SQL password (save in Secret Service): ")?)
@@ -457,15 +467,16 @@ fn profile(args: &[String]) -> Result<()> {
             (profile, password)
         }
         "add" | "edit" if (group_index..=group_index + 1).contains(&args.len()) => {
-            let (host, port) = args[3].split_once(',').unwrap_or((&args[3], "1433"));
+            let (host, port, instance) = Profile::parse_server(&args[3], None)?;
             let profile = Profile {
                 id: Uuid::new_v4().to_string(),
                 name: name.clone(),
                 environment: env.ok_or(HELP)?,
                 color: existing.and_then(|i| settings.profiles[i].color),
                 group: args.get(group_index).cloned().unwrap_or_default(),
-                host: host.into(),
-                port: port.parse().map_err(|_| "Invalid port.")?,
+                host,
+                port,
+                instance,
                 database: args[4].clone(),
                 user: if kerberos {
                     String::new()
