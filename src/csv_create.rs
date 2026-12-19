@@ -1,0 +1,355 @@
+//! Create from CSV is separate from appending rows to a fixed preview.
+use crate::{
+    app::{Action, App, Dialog},
+    workspace::{Job, poll, start},
+};
+use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers};
+use radverk::{
+    db::{
+        designer::{Column, Table},
+        edit::create::{self, Import, Snapshot},
+    },
+    storage::Profile,
+};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Back,
+    Accept,
+    Move(isize),
+    Field(usize),
+    Select(usize),
+    Review,
+    Create,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    File,
+    Columns,
+    Edit,
+    Review,
+    Done,
+}
+
+enum Outcome {
+    Loaded(Arc<Snapshot>, Table),
+    Validated(Import),
+    Saved,
+    Invalid(String),
+    Rejected(create::ValidationError),
+}
+
+pub struct Panel {
+    pub stage: Stage,
+    pub profile: Profile,
+    pub fields: [String; 3],
+    pub delimiter: usize,
+    pub header: bool,
+    pub field: usize,
+    pub snapshot: Option<Arc<Snapshot>>,
+    pub table: Table,
+    pub selected: usize,
+    pub column: Column,
+    pub error: String,
+    pub cell: Option<(usize, usize)>,
+    pub scroll: u16,
+    pub review: String,
+    target: usize,
+    job: Option<Job<Outcome>>,
+    plan: Option<Import>,
+}
+pub const DELIMITERS: [(char, &str); 4] = [
+    (',', "Comma (,)"),
+    (';', "Semicolon (;)"),
+    ('\t', "Tab"),
+    ('|', "Pipe (|)"),
+];
+
+impl App {
+    pub fn new_csv(&mut self) {
+        let Some(source) = self
+            .sources
+            .get(self.target)
+            .filter(|s| !s.retired && self.databases.is_none())
+        else {
+            return;
+        };
+        self.dialog = Some(Dialog::NewCsv(Box::new(Panel {
+            stage: Stage::File,
+            profile: source.profile.clone(),
+            target: self.target,
+            fields: [String::new(), "dbo".into(), String::new()],
+            delimiter: 0,
+            header: true,
+            field: 0,
+            snapshot: None,
+            table: Table::default(),
+            selected: 0,
+            column: Column::default(),
+            error: String::new(),
+            cell: None,
+            scroll: 0,
+            review: String::new(),
+            job: None,
+            plan: None,
+        })));
+        self.last_click = None;
+    }
+    pub fn csv_action(&mut self, cmd: Command) {
+        use Command as C;
+        let Some(Dialog::NewCsv(p)) = &mut self.dialog else {
+            return;
+        };
+        if p.busy() && (p.stage == Stage::Review || cmd != C::Back) {
+            return;
+        }
+        let Some(source) = self
+            .sources
+            .get(p.target)
+            .filter(|s| !s.retired && s.profile == p.profile)
+        else {
+            self.dialog = None;
+            self.notice = "Profile changed. Reopen CSV import.".into();
+            return;
+        };
+        if cmd == C::Back && (p.busy() || matches!(p.stage, Stage::File | Stage::Done)) {
+            self.dialog = None;
+            return;
+        }
+        if cmd == C::Create
+            && p.stage == Stage::Review
+            && let Some(plan) = p.plan.take()
+        {
+            let login = source.login;
+            let profile = p.profile.clone();
+            p.job = Some(start(move || {
+                plan.save(&profile, login).map(|_| Outcome::Saved)
+            }));
+        } else {
+            p.command(cmd);
+        }
+    }
+
+    pub fn poll_csv(&mut self) {
+        let Some(Dialog::NewCsv(p)) = &mut self.dialog else {
+            return;
+        };
+        let Some(result) = poll(&mut p.job) else {
+            return;
+        };
+        match result {
+            Ok(Outcome::Loaded(snapshot, table)) => {
+                p.snapshot = Some(snapshot);
+                p.table = table;
+                p.selected = 0;
+                p.stage = Stage::Columns;
+            }
+            Ok(Outcome::Validated(plan)) => {
+                let profile = &p.profile;
+                p.review = format!(
+                    "{} · {}\n{}:{} / {}\nFile  {}\n\n{}",
+                    profile.environment,
+                    profile.name,
+                    profile.host,
+                    profile.port,
+                    profile.database,
+                    p.fields[0],
+                    plan.definition()
+                );
+                p.plan = Some(plan);
+                p.scroll = 0;
+                p.stage = Stage::Review;
+            }
+            Ok(Outcome::Rejected(e)) => {
+                p.cell = e.cell;
+                if let Some((_, column)) = p.cell {
+                    p.selected = column;
+                }
+                p.error = e.message;
+            }
+            Ok(Outcome::Invalid(e)) => p.error = e,
+            Ok(Outcome::Saved) => {
+                p.stage = Stage::Done;
+                let source = &mut self.sources[p.target];
+                if source.profile == p.profile {
+                    source.job = None;
+                    source.refresh();
+                    if self.target == p.target {
+                        self.table = 0;
+                        self.expanded = None;
+                        self.last_click = None;
+                    }
+                }
+            }
+            Err(e) => {
+                p.error = e.into();
+                if p.stage == Stage::Review {
+                    p.stage = Stage::File;
+                    p.field = 0;
+                }
+            }
+        }
+    }
+}
+
+impl Panel {
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+    pub fn count(&self) -> usize {
+        self.snapshot.as_ref().map_or(0, |s| s.count())
+    }
+    fn text(&mut self) -> Option<&mut String> {
+        match (self.stage, self.field) {
+            (Stage::File, i) => self.fields.get_mut(i),
+            (Stage::Edit, 0) => Some(&mut self.column.name),
+            (Stage::Edit, 1) => Some(&mut self.column.datatype),
+            _ => None,
+        }
+    }
+    pub fn paste(&mut self, s: &str) {
+        if !self.busy()
+            && let Some(text) = self.text()
+        {
+            if s.chars().any(char::is_control) || s.len() + text.len() > 4096 {
+                self.error = "Use a single line of up to 4,096 bytes.".into();
+            } else {
+                text.push_str(s);
+                self.error.clear();
+            }
+        }
+    }
+    pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
+        use Command as C;
+        let cmd = match k.code {
+            Esc => C::Back,
+            _ if self.busy() => return None,
+            Tab | Down => C::Move(1),
+            BackTab | Up => C::Move(-1),
+            Enter if matches!(self.stage, Stage::Review | Stage::Done) => C::Back,
+            Enter => C::Accept,
+            Char(' ') if self.text().is_none() => C::Field(self.field),
+            _ if matches!(self.stage, Stage::File | Stage::Edit) => {
+                match k.code {
+                    Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                        if let Some(s) = self.text() {
+                            s.clear();
+                            self.error.clear();
+                        }
+                    }
+                    Backspace => {
+                        if let Some(s) = self.text() {
+                            s.pop();
+                            self.error.clear();
+                        }
+                    }
+                    Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
+                        self.paste(&c.to_string())
+                    }
+                    _ => {}
+                }
+                return None;
+            }
+            PageDown => C::Move(8),
+            PageUp => C::Move(-8),
+            Home => C::Move(isize::MIN),
+            End => C::Move(isize::MAX),
+            Char('r') => C::Review,
+            Char('y') if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => C::Create,
+            _ => return None,
+        };
+        Some(Action::CsvCommand(cmd))
+    }
+
+    fn command(&mut self, cmd: Command) {
+        use Command as C;
+        if matches!(cmd, C::Accept | C::Back | C::Review) {
+            self.cell = None;
+        }
+        match (self.stage, cmd) {
+            (Stage::File | Stage::Edit, C::Move(step)) => {
+                let n = if self.stage == Stage::File { 5 } else { 3 };
+                self.field = (self.field as isize + step.signum()).rem_euclid(n) as usize;
+            }
+            (Stage::File | Stage::Edit, C::Field(i)) => {
+                self.field = i;
+                match (self.stage, i) {
+                    (Stage::File, 3) => self.delimiter = (self.delimiter + 1) % DELIMITERS.len(),
+                    (Stage::File, 4) => self.header = !self.header,
+                    (Stage::Edit, 2) => self.column.nullable = !self.column.nullable,
+                    _ => {}
+                }
+            }
+            (Stage::File, C::Accept) => {
+                self.error.clear();
+                let [path, schema, name] = self.fields.clone();
+                let delim = DELIMITERS[self.delimiter].0;
+                let header = self.header;
+                self.job = Some(start(move || {
+                    Ok(
+                        match Snapshot::load(path.into(), delim, header, schema, name) {
+                            Ok((s, t)) => Outcome::Loaded(s, t),
+                            Err(e) => Outcome::Invalid(e),
+                        },
+                    )
+                }));
+            }
+            (Stage::Columns, C::Move(step)) => {
+                self.selected = self
+                    .selected
+                    .saturating_add_signed(step)
+                    .min(self.table.columns.len() - 1)
+            }
+            (Stage::Columns, C::Select(i)) if i < self.table.columns.len() => self.selected = i,
+            (Stage::Columns, C::Accept) => {
+                self.column = self.table.columns[self.selected].clone();
+                self.field = 0;
+                self.error.clear();
+                self.stage = Stage::Edit;
+            }
+            (Stage::Edit, C::Accept) => {
+                match create::store(&mut self.table, self.selected, self.column.clone()) {
+                    Ok(()) => {
+                        self.error.clear();
+                        self.stage = Stage::Columns;
+                    }
+                    Err(e) => self.error = e.into(),
+                }
+            }
+            (Stage::Columns, C::Review) => {
+                let Some(snapshot) = self.snapshot.clone() else {
+                    return;
+                };
+                let mut draft = Table::default();
+                draft.schema = self.table.schema.clone();
+                draft.name = self.table.name.clone();
+                draft.columns = self.table.columns.clone();
+                self.error.clear();
+                self.job = Some(start(move || {
+                    Ok(match snapshot.validate(&draft) {
+                        Ok(plan) => Outcome::Validated(plan),
+                        Err(e) => Outcome::Rejected(e),
+                    })
+                }));
+            }
+            (Stage::Review, C::Move(step)) => {
+                self.scroll = (self.scroll as usize)
+                    .saturating_add_signed(step)
+                    .min(u16::MAX as usize) as u16
+            }
+            (stage, C::Back) => {
+                self.error.clear();
+                self.plan = None;
+                self.field = 0;
+                self.stage = if stage == Stage::Columns {
+                    Stage::File
+                } else {
+                    Stage::Columns
+                };
+            }
+            _ => {}
+        }
+    }
+}

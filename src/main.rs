@@ -5,6 +5,7 @@ mod cli;
 mod columns;
 mod compare;
 mod connections;
+mod csv_create;
 mod demo;
 mod designer;
 mod document;

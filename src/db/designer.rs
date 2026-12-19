@@ -45,7 +45,7 @@ fn identifier(s: &str) -> Result<()> {
     Ok(())
 }
 
-fn datatype(text: &str) -> Result<String> {
+pub(super) fn datatype(text: &str) -> Result<String> {
     let lower = text.trim().to_ascii_lowercase();
     let (base, args) = if let Some((base, args)) = lower.split_once('(') {
         (base.trim_end(), args.strip_suffix(')').ok_or(TYPE)?.trim())

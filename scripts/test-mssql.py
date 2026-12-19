@@ -447,6 +447,8 @@ def main():
                 if sys.argv[1:] == ["--scripts"]:
                     from designer_sql import check_designer
                     check_designer(path, port, password, sqlcmd)
+                    from csv_create_sql import check_csv_create
+                    check_csv_create(path, port, password, sqlcmd)
                 if sys.argv[1:] == ["--dacpac"]:
                     from schema_sql import check_live_schema
                     from publish_sql import check_publish

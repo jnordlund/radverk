@@ -106,6 +106,10 @@ impl App {
                     p.status = "Paste a single line without tabs.".into();
                     return;
                 }
+                if let Some(Dialog::NewCsv(p)) = &mut self.dialog {
+                    p.paste(&s);
+                    return;
+                }
                 if let Some(Dialog::Designer(p)) = &mut self.dialog {
                     p.paste(&s);
                     return;
@@ -182,6 +186,12 @@ impl App {
             if let Dialog::Password(p) = dialog {
                 if let Some(action) = p.key(k) {
                     self.act(action);
+                }
+                return;
+            }
+            if let Dialog::NewCsv(p) = dialog {
+                if let Some(a) = p.key(k) {
+                    self.act(a);
                 }
                 return;
             }
@@ -663,6 +673,7 @@ impl App {
                 };
                 Inspect(section, self.table)
             }
+            Char('c') if self.live() && self.focus == 1 && self.databases.is_none() => NewCsv,
             Char('g') if self.live() && self.focus == 1 && self.databases.is_none() => Designer,
             Char('s') if self.live() && self.focus == 1 && self.databases.is_none() => Scripts,
             Char('c') if self.focus == 1 && self.databases.is_some() => CreateDatabase,
@@ -798,6 +809,10 @@ impl App {
                 ScrollDown | ScrollUp if let Some(Dialog::Objects(panel)) = &mut self.dialog => {
                     panel.step(if m.kind == ScrollUp { -1 } else { 1 });
                 }
+                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::NewCsv(_))) => self
+                    .act(CsvCommand(crate::csv_create::Command::Move(
+                        if m.kind == ScrollUp { -1 } else { 1 },
+                    ))),
                 ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Designer(_))) => self
                     .act(DesignCommand(crate::designer::Command::Move(
                         if m.kind == ScrollUp { -1 } else { 1 },

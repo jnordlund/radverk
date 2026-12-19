@@ -237,6 +237,7 @@ impl Commands {
                 }
             } else {
                 if app.focus == 1 {
+                    self.add(Objects, "c", "Create a new table from CSV", NewCsv);
                     self.add(Objects, "g", "Table designer · New or edit", Designer);
                     self.add(Objects, "/", "Find an object", FindObject);
                 }

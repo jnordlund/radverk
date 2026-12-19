@@ -1,5 +1,6 @@
 //! Build one parameterized, all-or-nothing insert from a bounded CSV snapshot.
 use super::*;
+pub mod create;
 use std::{
     fmt::Write,
     fs,
@@ -32,19 +33,25 @@ fn read(path: &Path) -> Result<String> {
 }
 
 // Preserve quoting: the CSV writer emits SQL NULL unquoted and text "NULL" quoted.
-// Pick the first separator outside quotes in the header, then enforce it.
-fn record(input: &mut &str, delimiter: &mut Option<char>) -> Result<Vec<Option<String>>> {
+// Append detects the separator in the header. Create supplies it explicitly.
+fn record(
+    input: &mut &str,
+    delimiter: &mut Option<char>,
+    empty_null: bool,
+) -> std::result::Result<Vec<Option<String>>, String> {
     let mut values = Vec::new();
     loop {
         if values.len() >= MAX_COLUMNS {
-            return Err("Too many CSV columns.");
+            return Err("Too many CSV columns.".into());
         }
         let quoted = input.starts_with('"');
         let value = if quoted {
             *input = &input[1..];
             let mut value = String::new();
             loop {
-                let (part, rest) = input.split_once('"').ok_or(CSV_ERROR)?;
+                let (part, rest) = input
+                    .split_once('"')
+                    .ok_or_else(|| format!("column {}: {CSV_ERROR}", values.len() + 1))?;
                 value.push_str(part);
                 *input = rest;
                 if !rest.starts_with('"') {
@@ -65,15 +72,20 @@ fn record(input: &mut &str, delimiter: &mut Option<char>) -> Result<Vec<Option<S
             *input = rest;
             value.to_owned()
         };
-        values.push((quoted || value != "NULL").then_some(value));
+        values.push(
+            (quoted || (value != "NULL" && (!empty_null || !value.is_empty()))).then_some(value),
+        );
         match input.chars().next() {
             None => break,
             Some('\r' | '\n') => {
                 *input = input.strip_prefix("\r\n").unwrap_or(&input[1..]);
                 break;
             }
-            Some(c @ (',' | ';')) if *delimiter.get_or_insert(c) == c => *input = &input[1..],
-            _ => return Err(CSV_ERROR),
+            Some(c) if *delimiter == Some(c) || (delimiter.is_none() && matches!(c, ',' | ';')) => {
+                *delimiter = Some(c);
+                *input = &input[c.len_utf8()..];
+            }
+            _ => return Err(format!("column {}: {CSV_ERROR}", values.len())),
         }
     }
     Ok(values)
@@ -116,7 +128,7 @@ impl Table {
         let source = read(&path)?;
         let mut input = source.strip_prefix('\u{feff}').unwrap_or(&source);
         let mut delimiter = None;
-        let header = record(&mut input, &mut delimiter)?;
+        let header = record(&mut input, &mut delimiter, false)?;
         let mut seen = std::collections::HashSet::new();
         let mut fields = vec![];
         let mut names = vec![];
@@ -156,8 +168,8 @@ impl Table {
                 return Err("CSV exceeds 10,000 rows or 250,000 cells.".into());
             }
             count += 1;
-            let mut row =
-                record(&mut input, &mut delimiter).map_err(|e| format!("Data row {count}: {e}"))?;
+            let mut row = record(&mut input, &mut delimiter, false)
+                .map_err(|e| format!("Data row {count}: {e}"))?;
             if row.len() != fields.len() {
                 return Err(format!(
                     "Data row {count}: expected {} fields, found {}.",
@@ -208,20 +220,7 @@ impl Table {
         }
         payload.push(']');
         let columns = names.join(", ");
-        let aliases = (0..fields.len())
-            .map(|i| format!("[c{i}]"))
-            .collect::<Vec<_>>();
-        let schema = aliases
-            .iter()
-            .enumerate()
-            .map(|(i, a)| format!("{a} nvarchar(max) 'strict $[{i}]'"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let statement = format!(
-            "INSERT INTO {} ({columns})\nOUTPUT 1 AS changed\nSELECT {} FROM OPENJSON(@P1) WITH ({schema});",
-            self.name,
-            aliases.join(", ")
-        );
+        let statement = insert_statement(&self.name, &columns, fields.len(), "OUTPUT 1 AS changed");
         let defaults = if omitted.is_empty() {
             String::new()
         } else {
@@ -246,4 +245,18 @@ impl Table {
             },
         })
     }
+}
+
+fn insert_statement(table: &str, columns: &str, count: usize, output: &str) -> String {
+    let aliases = (0..count).map(|i| format!("[c{i}]")).collect::<Vec<_>>();
+    let schema = aliases
+        .iter()
+        .enumerate()
+        .map(|(i, a)| format!("{a} nvarchar(max) 'strict $[{i}]'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "INSERT INTO {table} ({columns})\n{output}\nSELECT {} FROM OPENJSON(@P1) WITH ({schema});",
+        aliases.join(", ")
+    )
 }

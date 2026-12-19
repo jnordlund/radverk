@@ -1,7 +1,7 @@
 //! A grid write is derived only from metadata and rows read by a fixed preview.
 mod csv;
 mod rows;
-pub use csv::CsvPlan;
+pub use csv::{CsvPlan, create};
 pub use rows::{Input, InputColumn, RowPlan};
 
 use super::{Login, Object, browse::Page, quote, read_grid};

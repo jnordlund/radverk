@@ -90,6 +90,8 @@ pub enum Action {
     ProfileQuery,
     PlanTree,
     PlanCommand(crate::plan::Command),
+    NewCsv,
+    CsvCommand(crate::csv_create::Command),
     Designer,
     DesignCommand(crate::designer::Command),
     CompareDatabases,
@@ -180,6 +182,7 @@ pub enum Dialog {
     Compare(Box<crate::compare::Panel>),
     Summary(Option<Job<String>>, String),
     Tools(crate::editor::commands::Panel),
+    NewCsv(Box<crate::csv_create::Panel>),
     Designer(Box<crate::designer::Panel>),
     Schema(Box<crate::schema_compare::Panel>),
     Store(Box<crate::store::Panel>),
@@ -593,6 +596,7 @@ impl App {
             || matches!(&self.dialog, Some(Dialog::Summary(Some(_), _)))
             || matches!(&self.dialog, Some(Dialog::Objects(p)) if p.job.is_some())
             || matches!(self.dialog, Some(Dialog::Quick(_)))
+            || matches!(&self.dialog, Some(Dialog::NewCsv(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Designer(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Schema(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Store(p)) if p.busy())
@@ -624,6 +628,7 @@ impl App {
     }
     pub fn tick(&mut self) {
         self.poll_profiles();
+        self.poll_csv();
         if let Some(Dialog::Designer(p)) = &mut self.dialog {
             p.tick();
         }
@@ -787,6 +792,12 @@ impl App {
         self.notice.clear();
         if matches!(self.dialog, Some(Dialog::Layout(_))) {
             self.layout_action(a);
+            return;
+        }
+        if matches!(self.dialog, Some(Dialog::NewCsv(_))) {
+            if let CsvCommand(cmd) = a {
+                self.csv_action(cmd);
+            }
             return;
         }
         if matches!(self.dialog, Some(Dialog::Designer(_))) {
@@ -953,6 +964,7 @@ impl App {
                     | Dialog::History(_)
                     | Dialog::Profiler(_)
                     | Dialog::Database(_)
+                    | Dialog::NewCsv(_)
                     | Dialog::Designer(_)
                     | Dialog::Schema(_)
                     | Dialog::Store(_)
@@ -1100,6 +1112,8 @@ impl App {
             TogglePublishMode | DatabaseField(_) | ScrollActivity(_) | ToggleActivity
             | ToggleDisconnect | ToggleHistoryCleanup | DeleteOptions | AcknowledgeDrop
             | PreviewDrop | DropFocus(_) => {}
+            NewCsv => self.new_csv(),
+            CsvCommand(_) => {}
             Designer => self.designer(),
             DesignCommand(_) => {}
             CompareDatabases => self.compare_databases(),

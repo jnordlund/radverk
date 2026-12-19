@@ -1,6 +1,7 @@
 mod activity;
 mod columns;
 mod compare;
+mod csv_create;
 mod designer;
 mod drop_database;
 mod editor_tools;
@@ -1667,14 +1668,22 @@ impl Canvas<'_, '_> {
                 CompareData,
             );
         }
-        let end = r.right() - 30;
+        // Keep Find and CSV clickable alongside Design at 80 columns.
+        let compact = app.live() && app.focus == 1 && app.databases.is_none() && r.width < 94;
+        let end = r.right() - if compact { 19 } else { 30 };
         self.button(end, y, " ? Help ", ink(CYAN).bold(), Help);
         self.put(
             end + 9,
             y,
             20,
             if app.tab().query.transaction {
-                "OPEN TRANSACTION"
+                if compact {
+                    "TX OPEN"
+                } else {
+                    "OPEN TRANSACTION"
+                }
+            } else if compact {
+                "LIVE SQL"
             } else if app.live() {
                 "radverk · LIVE SQL"
             } else {
@@ -1759,6 +1768,7 @@ impl Canvas<'_, '_> {
             1 if app.live() && object_kind.is_none() => &[
                 ("Enter", "Expand", Table(app.table)),
                 ("g", "Design", Designer),
+                ("c", "CSV", NewCsv),
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
             ],
@@ -1766,6 +1776,7 @@ impl Canvas<'_, '_> {
                 ("s", "Script as", Scripts),
                 ("Enter", "Expand", Table(app.table)),
                 ("g", "Design", Designer),
+                ("c", "CSV", NewCsv),
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
             ],
@@ -1773,6 +1784,7 @@ impl Canvas<'_, '_> {
                 ("v", "Preview", Preview(app.table)),
                 ("s", "Script as", Scripts),
                 ("g", "Design", Designer),
+                ("c", "CSV", NewCsv),
                 ("/", "Find", FindObject),
                 ("k", "Keys", Inspect(Section::Keys, app.table)),
                 ("r", "Refresh", Refresh),
@@ -1781,6 +1793,7 @@ impl Canvas<'_, '_> {
                 ("v", "Preview", Preview(app.table)),
                 ("s", "Script as", Scripts),
                 ("g", "Design", Designer),
+                ("c", "CSV", NewCsv),
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
                 ("Enter", "Expand", Table(app.table)),
@@ -2803,6 +2816,12 @@ impl Canvas<'_, '_> {
                 (" Selection summary ", text.clone(), " Enter Close ", MINT)
             }
             Dialog::Palette(panel) => return self.palette(app, panel, r),
+            Dialog::NewCsv(_) => {
+                if let Some(Dialog::NewCsv(p)) = &mut app.dialog {
+                    self.new_csv(p, r);
+                }
+                return;
+            }
             Dialog::Designer(_) => {
                 if let Some(Dialog::Designer(p)) = &mut app.dialog {
                     self.designer(p, r);

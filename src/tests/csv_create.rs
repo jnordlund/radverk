@@ -1,0 +1,87 @@
+use super::*;
+use crate::csv_create::Command as C;
+
+fn review(path: &std::path::Path) -> App {
+    std::fs::write(path, "001;first\n002;second\n").unwrap();
+    let mut app = query_fixture("PROD");
+    app.sources[0].login = |_| panic!("Unexpected connection");
+    app.focus(1);
+    paint(&mut app, 80, 24);
+    click(&mut app, NewCsv);
+    app.input(Event::Paste(path.to_string_lossy().into()));
+    key(&mut app, Tab);
+    key(&mut app, Tab);
+    app.input(Event::Paste("New]Items".into()));
+    key(&mut app, Tab);
+    key(&mut app, Char(' '));
+    key(&mut app, Tab);
+    key(&mut app, Char(' '));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("Column1") && screen.contains("nvarchar(3)") && screen.contains("001"),
+        "{screen}"
+    );
+    click(&mut app, CsvCommand(C::Select(1)));
+    key(&mut app, Enter);
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("note".into()));
+    key(&mut app, Tab);
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("nvarchar(45)".into()));
+    key(&mut app, Tab);
+    key(&mut app, Char(' '));
+    key(&mut app, Enter);
+    paint(&mut app, 80, 24);
+    let review_button = find(&app, CsvCommand(C::Review));
+    key(&mut app, Char('r'));
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(find(&app, CsvCommand(C::Create)).right() <= review_button.x);
+    for expected in [
+        "PROD",
+        "radverk_test",
+        "2 rows",
+        "[dbo].[New]]Items]",
+        "[note] nvarchar(45) NULL",
+        "y Create table",
+    ] {
+        assert!(screen.contains(expected), "{screen}");
+    }
+    app
+}
+
+#[test]
+fn csv_create_requires_confirmation_and_rechecks_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = review(&dir.path().join("example.csv"));
+    app.input(Event::Paste("y".into()));
+    ctrl(&mut app, 'y');
+    app.input(Event::Key(KeyEvent::new_with_kind(
+        Char('y'),
+        Mods::empty(),
+        crossterm::event::KeyEventKind::Repeat,
+    )));
+    assert!(!app.busy());
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("Validate & review"));
+    key(&mut app, Char('r'));
+    settle(&mut app);
+    app.sources[0].profile.database = "other".into();
+    key(&mut app, Char('y'));
+    assert!(app.dialog.is_none() && !app.busy() && app.notice.contains("Profile changed"));
+}
+
+#[test]
+fn csv_create_rejects_changes_before_connecting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("example.csv");
+    let mut app = review(&path);
+    std::fs::write(path, "changed").unwrap();
+    click(&mut app, CsvCommand(C::Create));
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("CSV changed"));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none());
+}
