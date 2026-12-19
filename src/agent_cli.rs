@@ -2,7 +2,9 @@
 use radverk::{
     agent::{
         self, Error, Output, Result,
+        cache::Cache,
         metadata::Request,
+        modules,
         policy::{self, Access},
         query,
     },
@@ -13,6 +15,7 @@ use std::{
     io::{self, IsTerminal, Read, Write},
     time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 
 const USAGE: Error = Error::new(
     "invalid_input",
@@ -20,10 +23,15 @@ const USAGE: Error = Error::new(
 );
 const MAX_SQL: usize = 1024 * 1024;
 
-enum Operation<'a> {
+pub(crate) enum Operation<'a> {
     List,
     Access(Option<Access>),
     Discover(Request<'a>),
+    Inspect(modules::Request<'a>),
+    Compare {
+        target: &'a str,
+        budget: usize,
+    },
     Sql {
         source: Input<'a>,
         estimate: bool,
@@ -31,7 +39,7 @@ enum Operation<'a> {
     },
 }
 
-enum Input<'a> {
+pub(crate) enum Input<'a> {
     Stdin,
     File(&'a str),
     Inline(&'a str),
@@ -80,11 +88,11 @@ impl Input<'_> {
     }
 }
 
-struct Command<'a> {
-    name: &'static str,
-    profile: Option<&'a str>,
-    database: Option<&'a str>,
-    op: Operation<'a>,
+pub(crate) struct Command<'a> {
+    pub name: &'static str,
+    pub profile: Option<&'a str>,
+    pub database: Option<&'a str>,
+    pub op: Operation<'a>,
 }
 
 fn select(args: &[String]) -> Option<(&'static str, &[String])> {
@@ -114,6 +122,10 @@ fn select(args: &[String]) -> Option<(&'static str, &[String])> {
     Some((
         match cmd.as_str() {
             "schema" => "schema",
+            "modules" => "modules",
+            "definition" => "definition",
+            "dependencies" => "dependencies",
+            "compare-schema" => "compare-schema",
             "describe" => "describe",
             "relations" => "relations",
             "context" => "context",
@@ -130,6 +142,8 @@ fn parse<'a>(name: &'static str, args: &'a [String]) -> Result<Command<'a>> {
     let mut database = None;
     let mut json = false;
     let mut budget = None;
+    let mut target = None;
+    let mut snippets = false;
     let mut between = None;
     let mut rows = None;
     let mut bytes = None;
@@ -161,9 +175,24 @@ fn parse<'a>(name: &'static str, args: &'a [String]) -> Result<Command<'a>> {
             "--between" if name == "context" && between.is_none() => {
                 between = Some((value()?, value()?))
             }
-            "--budget" if name == "context" && budget.is_none() => {
-                budget = Some(number(2, 1_048_576)?)
+            "--budget"
+                if matches!(
+                    name,
+                    "schema"
+                        | "context"
+                        | "definition"
+                        | "dependencies"
+                        | "modules"
+                        | "compare-schema"
+                ) && budget.is_none() =>
+            {
+                budget = Some(number(
+                    if name == "compare-schema" { 64 } else { 2 },
+                    1_048_576,
+                )?)
             }
+            "--snippets" if name == "modules" && !snippets => snippets = true,
+            "--target" if name == "compare-schema" && target.is_none() => target = Some(value()?),
             "--file" if sql && source.is_none() => source = Some(Input::File(value()?)),
             "--stdin" if sql && source.is_none() => source = Some(Input::Stdin),
             "--limit" if sql && rows.is_none() => rows = Some(number(1, 10_000)?),
@@ -196,7 +225,24 @@ fn parse<'a>(name: &'static str, args: &'a [String]) -> Result<Command<'a>> {
                 _ => return Err(USAGE),
             })
         }
-        ("schema", ["search", term]) => Operation::Discover(Request::Search(term)),
+        ("schema", ["search", term]) => Operation::Discover(Request::Search { term, budget }),
+        ("modules", ["search", term]) => Operation::Inspect(modules::Request::Search {
+            term,
+            snippets,
+            budget: budget.unwrap_or(4096),
+        }),
+        ("definition", [object]) => Operation::Inspect(modules::Request::Definition {
+            name: object,
+            budget: budget.unwrap_or(16384),
+        }),
+        ("dependencies", [object]) => Operation::Inspect(modules::Request::Dependencies {
+            name: object,
+            budget: budget.unwrap_or(4096),
+        }),
+        ("compare-schema", []) => Operation::Compare {
+            target: target.ok_or(USAGE)?,
+            budget: budget.unwrap_or(16384),
+        },
         ("describe", [object]) => Operation::Discover(Request::Describe(object)),
         ("relations", [object]) => Operation::Discover(Request::Relations(object)),
         ("context", terms) if terms.len() == 1 || (terms.is_empty() && between.is_some()) => {
@@ -235,7 +281,23 @@ fn target(p: &Profile) -> Value {
     json!({"profile":p.name,"database":p.database,"environment":p.environment})
 }
 
-fn execute(cmd: Command<'_>, profiles: &Profiles, selected: Option<&Profile>) -> Result<Output> {
+#[derive(Default)]
+pub(crate) struct Session<'a> {
+    pub cache: Option<&'a Cache>,
+    pub refresh: bool,
+    pub stop: CancellationToken,
+    pub metrics: Option<Value>,
+}
+
+fn execute(
+    cmd: Command<'_>,
+    profiles: &Profiles,
+    selected: Option<&Profile>,
+    session: &mut Session<'_>,
+) -> Result<Output> {
+    if session.stop.is_cancelled() {
+        return Err(Error::new("cancelled", "Request cancelled."));
+    }
     let complete = |data| {
         Ok(Output {
             data,
@@ -261,7 +323,46 @@ fn execute(cmd: Command<'_>, profiles: &Profiles, selected: Option<&Profile>) ->
         }
         Operation::Discover(request) => {
             let p = selected.ok_or(policy::FORBIDDEN)?;
-            agent::discover(p, cmd.database, request)
+            if let Some(cache) = session.cache {
+                let (out, stats) = cache.discover(
+                    p,
+                    cmd.database,
+                    request,
+                    session.refresh,
+                    session.stop.clone(),
+                )?;
+                session.metrics = Some(stats);
+                Ok(out)
+            } else {
+                agent::discover(p, cmd.database, request)
+            }
+        }
+        Operation::Inspect(request) => agent::inspect(
+            selected.ok_or(policy::FORBIDDEN)?,
+            cmd.database,
+            request,
+            session.stop.clone(),
+        ),
+        Operation::Compare {
+            target: other,
+            budget,
+        } => {
+            let from = selected.ok_or(policy::FORBIDDEN)?;
+            let to = profiles
+                .profiles
+                .iter()
+                .find(|p| p.name == other)
+                .ok_or(policy::FORBIDDEN)?;
+            policy::audit("compare_target", Some(to), "requested")?;
+            let result = agent::compare::run(from, cmd.database, to, budget, &session.stop);
+            policy::audit("compare_target", Some(to), status(&result))?;
+            let out = result?;
+            let mut data = json!({"source":target(from),"target":target(to)});
+            data["difference"] = out.data;
+            Ok(Output {
+                data,
+                partial: out.partial,
+            })
         }
         Operation::Sql {
             source,
@@ -271,12 +372,27 @@ fn execute(cmd: Command<'_>, profiles: &Profiles, selected: Option<&Profile>) ->
             let p = selected.ok_or(policy::FORBIDDEN)?;
             policy::check(p, cmd.database, true)?;
             let sql = source.sql()?;
-            query::run(p, cmd.database, sql, estimate, limits)
+            query::run_cancellable(
+                p,
+                cmd.database,
+                sql,
+                estimate,
+                limits,
+                session.cache.map(|_| session.stop.clone()),
+            )
         }
     }
 }
 
-fn run(cmd: Command<'_>) -> Result<(Option<Value>, Output)> {
+fn status(result: &Result<Output>) -> &'static str {
+    match result {
+        Ok(out) if out.partial => "partial",
+        Ok(_) => "complete",
+        Err(e) => e.code,
+    }
+}
+
+pub(crate) fn run(cmd: Command<'_>, mut session: Session<'_>) -> Result<Value> {
     let profiles = Profiles::load()
         .map_err(|_| Error::new("config_error", "Cannot load Radverk profiles."))?;
     let profile = cmd
@@ -295,17 +411,25 @@ fn run(cmd: Command<'_>) -> Result<(Option<Value>, Output)> {
         Operation::Access(Some(Access::Read | Access::Metadata))
             | Operation::Sql { .. }
             | Operation::Discover(_)
+            | Operation::Inspect(_)
+            | Operation::Compare { .. }
     ) {
         policy::audit(name, profile, "requested")?;
     }
-    let result = execute(cmd, &profiles, profile);
-    let status = match &result {
-        Ok(out) if out.partial => "partial",
-        Ok(_) => "complete",
-        Err(e) => e.code,
-    };
-    policy::audit(name, profile, status)?;
-    Ok((profile.map(target), result?))
+    let result = execute(cmd, &profiles, profile, &mut session);
+    policy::audit(name, profile, status(&result))?;
+    let out = result?;
+    let mut response =
+        json!({"version":1,"ok":true,"target":profile.map(target),"partial":out.partial});
+    response["data"] = out.data;
+    if let Some(metrics) = session.metrics {
+        response["cache"] = metrics;
+    }
+    Ok(response)
+}
+
+pub(crate) fn error_response(error: Error) -> Value {
+    json!({"version":1,"ok":false,"error":error})
 }
 
 fn exit_code(code: &str) -> i32 {
@@ -322,25 +446,24 @@ pub fn dispatch(args: &[String]) -> io::Result<Option<i32>> {
     let Some((name, tail)) = select(args) else {
         return Ok(None);
     };
-    let result = parse(name, tail).and_then(run);
+    let result = parse(name, tail).and_then(|cmd| run(cmd, Session::default()));
     let mut writer = io::stdout().lock();
     let (code, response) = match result {
-        Ok((target, Output { data, partial })) => {
-            if let Value::String(text) = &data
+        Ok(response) => {
+            if let Some(text) = response["data"].as_str()
                 && name == "context"
             {
-                let status = if partial { "partial" } else { "complete" };
-                writeln!(writer, "{} · {status}\n{text}", target.unwrap_or_default())?;
+                let status = if response["partial"] == true {
+                    "partial"
+                } else {
+                    "complete"
+                };
+                writeln!(writer, "{} · {status}\n{text}", response["target"])?;
                 return Ok(Some(0));
             }
-            let mut response = json!({"version":1,"ok":true,"target":target,"partial":partial});
-            response["data"] = data;
             (0, response)
         }
-        Err(error) => (
-            exit_code(error.code),
-            json!({"version":1,"ok":false,"error":error}),
-        ),
+        Err(error) => (exit_code(error.code), error_response(error)),
     };
     let mut buffer = io::BufWriter::new(writer);
     serde_json::to_writer(&mut buffer, &response)?;

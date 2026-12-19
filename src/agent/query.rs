@@ -16,6 +16,7 @@ use mssql_tds::{
 };
 use serde_json::{Value as Json, json};
 use std::{io, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 pub struct Limits {
     pub rows: usize,
@@ -112,6 +113,19 @@ pub fn run(
     estimate: bool,
     limits: Limits,
 ) -> Result<Output> {
+    run_cancellable(profile, database, sql, estimate, limits, None)
+}
+
+/// MCP cancellation is scoped to one request. Only the standalone CLI installs
+/// a process-wide Ctrl+C handler.
+pub fn run_cancellable(
+    profile: &Profile,
+    database: Option<&str>,
+    sql: String,
+    estimate: bool,
+    limits: Limits,
+    cancellation: Option<CancellationToken>,
+) -> Result<Output> {
     validate(&sql)?;
     let password = super::policy::authorize(profile, database, true)?;
     let cfg = db::config(profile, &password).map_err(|_| AUTH)?;
@@ -123,9 +137,24 @@ pub fn run(
     handle.set_cancel_timeout_secs(1);
     let result = runtime.block_on(async {
         let deadline = tokio::time::Instant::now() + limits.timeout;
+        let interrupt = async {
+            match cancellation {
+                Some(token) => {
+                    token.cancelled().await;
+                    CANCELLED
+                }
+                None => {
+                    if tokio::signal::ctrl_c().await.is_ok() {
+                        CANCELLED
+                    } else {
+                        SERVER
+                    }
+                }
+            }
+        };
         let stop = async {
             tokio::select! {
-                signal = tokio::signal::ctrl_c() => if signal.is_ok() { CANCELLED } else { SERVER },
+                reason = interrupt => reason,
                 _ = tokio::time::sleep_until(deadline) => TIMEOUT,
             }
         };

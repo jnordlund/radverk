@@ -114,6 +114,7 @@ fn reload() {
     vault::set(&next.account(), &Secret::new("override".into())).unwrap();
     assert!(next.password().is_ok_and(|s| *s == "override"));
     assert!(policy::authorize(&next, None, false).is_ok_and(|s| *s == *replacement));
+    comparison_report();
     policy::set(&next, Access::Off).unwrap();
     assert!(policy::authorize(&next, None, false).is_err_and(|e| e.code == "forbidden"));
     policy::set(&next, Access::Metadata).unwrap();
@@ -145,4 +146,53 @@ fn remove() {
     assert!(out.status.success());
     assert!(Profiles::load().unwrap().profiles.is_empty());
     assert!(p.password().is_err_and(|e| e.contains("missing")));
+}
+
+// Exercise the real keyring and private helper pipe without a SQL Server.
+// The synthetic helper fails on any attempt to request a script or details.
+fn comparison_report() {
+    let home = tempfile::tempdir().unwrap();
+    let helper = home
+        .path()
+        .join(".local/share/radverk/bacpac/radverk-bacpac");
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    fs::write(&helper, r#"#!/bin/sh
+set -eu
+test "$1" = "--live-schema"
+IFS= read -r endpoints
+case "$endpoints" in
+  *'"Password":"new password"'*'"Password":"new password"'*) ;;
+  *) exit 20 ;;
+esac
+if test "$DENY" = yes; then exit 22; fi
+echo '{"phase":"comparing"}'
+echo '{"changes":[{"action":"Add","kind":"Index","name":"IX_One","selectable":true,"included":true}]}'
+if IFS= read -r command; then touch "$HOME/unexpected"; fi
+"#).unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    for (deny, exit) in [("no", 0), ("yes", 3)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("HOME", home.path())
+            .env("DENY", deny)
+            .args([
+                "compare-schema",
+                "--profile",
+                "lab",
+                "--target",
+                "lab",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(exit));
+        assert!(out.stderr.is_empty());
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("new password"));
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        if exit == 0 {
+            assert_eq!(value["data"]["difference"]["changes"][0]["action"], "add");
+        } else {
+            assert_eq!(value["error"]["code"], "permission_denied");
+        }
+        assert!(!home.path().join("unexpected").exists());
+    }
 }

@@ -16,12 +16,16 @@ radverk [--profile] NAME [-d DATABASE] [--file FILE] [--local-history]
 radverk [--file] FILE.sql       Open without execution in the demo
 radverk [--file] FILE.sqlproj   Browse a SQL project without building
 radverk profile list
+radverk mcp                     Run the MCP server over stdio
 radverk profile list --json     List agent-enabled targets only
 radverk profile access NAME [off|metadata|read --dedicated-reader]
-radverk schema search TERM --profile NAME [--json]
+radverk schema search TERM --profile NAME [--budget BYTES] [--json]
 radverk describe|relations OBJECT --profile NAME [--json]
 radverk context TERM --profile NAME [--budget BYTES] [--json]
 radverk context --between FROM TO --profile NAME [--budget BYTES] [--json]
+radverk definition|dependencies OBJECT --profile NAME [--budget BYTES] [--json]
+radverk modules search TERM --profile NAME [--snippets] [--budget BYTES] [--json]
+radverk compare-schema --profile SOURCE --target TARGET [--budget BYTES] [--json]
 radverk query|explain --profile NAME (--stdin|--file FILE|SQL) [--json]
     [--limit ROWS] [--max-bytes BYTES] [--timeout SECONDS] [--summary]
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE USER [GROUP] [--trust-server-certificate]

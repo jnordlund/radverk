@@ -1,5 +1,8 @@
 //! Shared operations for non-interactive clients.
+pub mod cache;
+pub mod compare;
 pub mod metadata;
+pub mod modules;
 pub mod policy;
 pub mod query;
 
@@ -25,6 +28,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 use crate::storage::Profile;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 /// A fresh, short-lived connection, with the password obtained by policy.
 /// Preserve operation errors separately from the adapter's connection errors.
@@ -33,23 +37,51 @@ pub fn discover(
     database: Option<&str>,
     request: metadata::Request<'_>,
 ) -> Result<Output> {
+    read(
+        profile,
+        database,
+        CancellationToken::new(),
+        async |client| metadata::run(client, request).await,
+    )
+}
+
+pub fn inspect(
+    profile: &Profile,
+    database: Option<&str>,
+    request: modules::Request<'_>,
+    stop: CancellationToken,
+) -> Result<Output> {
+    read(profile, database, stop, async |client| {
+        modules::run(client, request).await
+    })
+}
+
+fn read(
+    profile: &Profile,
+    database: Option<&str>,
+    stop: CancellationToken,
+    action: impl AsyncFnOnce(&mut mssql_rs::Client) -> Result<Output>,
+) -> Result<Output> {
     const TIMED_OUT: &str = "Metadata request timed out.";
     let password = policy::authorize(profile, database, false)?;
-    crate::db::with_connection_until(
+    let output = crate::db::with_connection_until(
         profile,
         |profile| crate::db::config(profile, &password),
-        tokio_util::sync::CancellationToken::new(),
+        stop.clone(),
         Duration::from_secs(20),
         TIMED_OUT,
         async |client| {
             if client.inner_mut().database() != profile.database {
                 return Ok(Err(policy::FORBIDDEN));
             }
-            Ok(metadata::run(client, request).await)
+            Ok(action(client).await)
         },
     )
     .map_err(|message| match message {
+        _ if stop.is_cancelled() => Error::new("cancelled", "Metadata request cancelled."),
         TIMED_OUT => Error::new("timeout", TIMED_OUT),
         _ => Error::new("connection_failed", "Check the target, TLS and SQL login."),
-    })?
+    })??;
+    policy::check(profile, database, false)?;
+    Ok(output)
 }

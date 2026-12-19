@@ -233,3 +233,53 @@ fn unavailable_audit_log_blocks_new_grants_but_allows_revocation() {
     fs::remove_dir(&log).unwrap();
     assert_eq!(lab.call(&list, 0)["data"], json!([]));
 }
+
+#[test]
+fn inspection_requires_access_and_comparison_checks_both_grants_before_credentials() {
+    let lab = Lab::new();
+    for mut args in [
+        vec!["definition", "dbo.marker"],
+        vec!["dependencies", "dbo.marker"],
+        vec!["modules", "search", "marker", "--snippets"],
+        vec!["schema", "search", "marker", "--budget", "128"],
+    ] {
+        args.extend(["--profile", "billing", "--json"]);
+        assert_eq!(lab.call(&args, 3)["error"]["code"], "forbidden");
+    }
+    lab.call(&["profile", "access", "billing", "metadata"], 0);
+    for (source, target) in [
+        ("billing", "private"),
+        ("private", "billing"),
+        ("billing", "missing"),
+    ] {
+        assert_eq!(
+            lab.call(
+                &[
+                    "compare-schema",
+                    "--profile",
+                    source,
+                    "--target",
+                    target,
+                    "--json"
+                ],
+                3
+            )["error"]["code"],
+            "forbidden"
+        );
+    }
+    for mut args in [
+        vec!["compare-schema"],
+        vec!["compare-schema", "--target", "private", "--budget", "63"],
+        vec!["definition", "dbo.marker", "--snippets"],
+        vec!["modules", "marker"],
+        vec!["dependencies", "dbo.marker", "--budget", "0"],
+    ] {
+        args.extend(["--profile", "billing", "--json"]);
+        assert_eq!(lab.call(&args, 2)["error"]["code"], "invalid_input");
+    }
+    assert!(
+        !fs::read_to_string(lab.0.path().join("agent-audit.jsonl"))
+            .unwrap()
+            .contains("marker")
+    );
+}

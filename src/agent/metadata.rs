@@ -1,6 +1,9 @@
 //! Metadata discovery for non-interactive clients. All names resolve against
 //! one visible catalog. Only a resolved, quoted name is sent back to SQL Server.
+mod batch;
 mod context;
+
+pub use batch::{FIELDS, validate as validate_batch};
 
 use super::{Error, Output, Result};
 use crate::db::{
@@ -11,9 +14,17 @@ use mssql_rs::Client;
 use serde_json::{Value, json};
 
 pub enum Request<'a> {
-    Search(&'a str),
+    Search {
+        term: &'a str,
+        budget: Option<usize>,
+    },
     Describe(&'a str),
     Relations(&'a str),
+    Batch {
+        names: &'a [String],
+        fields: &'a [String],
+        budget: usize,
+    },
     Context {
         terms: &'a str,
         between: Option<(&'a str, &'a str)>,
@@ -28,35 +39,114 @@ const READ_ERROR: Error = Error::new(
 );
 const BAD_NAME: Error = Error::new("invalid_input", "Use an object name or schema.object.");
 
-pub(super) async fn run(client: &mut Client, request: Request<'_>) -> Result<Output> {
-    let mut details = Details::default();
-    let catalog = if matches!(request, Request::Search(_)) {
-        Catalog::from(
-            db::catalog_with_details(client, Some(&mut details))
+/// Object indexes in Details, relations and the catalog are meaningful only
+/// together. Keep the pair immutable for every request using this snapshot.
+#[derive(Default)]
+pub(super) struct Snapshot {
+    catalog: Catalog,
+    details: Details,
+}
+
+impl Snapshot {
+    pub(super) async fn load(client: &mut Client, search_only: bool) -> Result<Self> {
+        let mut details = Details::default();
+        let catalog = if search_only {
+            Catalog::from(
+                db::catalog_with_details(client, Some(&mut details))
+                    .await
+                    .map_err(|_| READ_ERROR)?,
+            )
+        } else {
+            schema::load_with_details(client, Some(&mut details))
                 .await
-                .map_err(|_| READ_ERROR)?,
-        )
-    } else {
-        schema::load_with_details(client, Some(&mut details))
-            .await
-            .map_err(|_| READ_ERROR)?
-    };
+                .map_err(|_| READ_ERROR)?
+        };
+        Ok(Self { catalog, details })
+    }
+
+    /// Retained heap allocations, including spare vector and string capacity.
+    pub(super) fn heap_bytes(&self) -> usize {
+        fn storage<T>(v: &Vec<T>) -> usize {
+            v.capacity() * size_of::<T>()
+        }
+        fn pairs(v: &Vec<(String, String)>) -> usize {
+            storage(v)
+                + v.iter()
+                    .map(|(a, b)| a.capacity() + b.capacity())
+                    .sum::<usize>()
+        }
+        let Self { catalog, details } = self;
+        storage(&catalog.objects)
+            + catalog
+                .objects
+                .iter()
+                .map(|o| o.schema.capacity() + o.name.capacity() + pairs(&o.columns))
+                .sum::<usize>()
+            + storage(&catalog.relations)
+            + catalog
+                .relations
+                .iter()
+                .map(|r| pairs(&r.columns))
+                .sum::<usize>()
+            + storage(&details.object_ids)
+            + storage(&details.constraints)
+            + details
+                .constraints
+                .iter()
+                .map(String::capacity)
+                .sum::<usize>()
+            + storage(&details.fields)
+            + details
+                .fields
+                .iter()
+                .map(|fields| {
+                    storage(fields)
+                        + fields
+                            .iter()
+                            .filter_map(|f| f.ty.as_ref())
+                            .map(String::capacity)
+                            .sum::<usize>()
+                })
+                .sum::<usize>()
+    }
+}
+
+pub(super) async fn run(client: &mut Client, request: Request<'_>) -> Result<Output> {
+    let snapshot = Snapshot::load(client, matches!(request, Request::Search { .. })).await?;
+    answer(client, &snapshot, request, &mut Reads::default()).await
+}
+
+#[derive(Default)]
+pub(super) struct Reads {
+    pub round_trips: usize,
+    // A batch can report a failed read as an individual object error. The
+    // session still has to be discarded and must not serve subsequent reads.
+    pub failed: bool,
+}
+
+pub(super) async fn answer(
+    client: &mut Client,
+    snapshot: &Snapshot,
+    request: Request<'_>,
+    reads: &mut Reads,
+) -> Result<Output> {
+    let Snapshot { catalog, details } = snapshot;
     let mut partial = details.partial;
     let data = match request {
-        Request::Search(term) => search(&catalog, &details, term)?,
+        Request::Search { term, budget } => return search(catalog, details, term, budget),
         Request::Describe(name) => {
-            let id = resolve(&catalog, name)?;
-            let obj = &catalog.objects[id];
-            let indexes = if matches!(obj.kind, Kind::Table | Kind::View) {
-                indexes(client, obj, details.object_ids[id], &mut partial).await?
-            } else {
-                vec![]
-            };
-            describe(&catalog, &details, id, indexes)
+            description(client, snapshot, name, &[], reads, &mut partial).await?
+        }
+        Request::Batch {
+            names,
+            fields,
+            budget,
+        } => {
+            return batch::lookup(client, snapshot, names, fields, budget, reads).await;
         }
         Request::Relations(name) => {
-            let id = table(&catalog, name)?;
-            relations(&catalog, &details, id)
+            let id = table(catalog, name)?;
+            relations(catalog, details, id)
         }
         Request::Context {
             terms,
@@ -66,12 +156,12 @@ pub(super) async fn run(client: &mut Client, request: Request<'_>) -> Result<Out
         } => {
             let deps =
                 if between.is_none() && catalog.objects.iter().any(|o| o.kind == Kind::Procedure) {
-                    context::dependencies(client, &details, &mut partial).await?
+                    reads.round_trips += 1;
+                    context::dependencies(client, details, &mut partial).await?
                 } else {
                     vec![]
                 };
-            let mut output =
-                context::build(&catalog, &details, &deps, terms, between, budget, text)?;
+            let mut output = context::build(catalog, details, &deps, terms, between, budget, text)?;
             output.partial |= partial;
             return Ok(output);
         }
@@ -79,11 +169,46 @@ pub(super) async fn run(client: &mut Client, request: Request<'_>) -> Result<Out
     Ok(Output { data, partial })
 }
 
-fn qualified(obj: &Object) -> String {
+async fn description(
+    client: &mut Client,
+    snapshot: &Snapshot,
+    name: &str,
+    fields: &[String],
+    reads: &mut Reads,
+    partial: &mut bool,
+) -> Result<Value> {
+    let Snapshot { catalog, details } = snapshot;
+    let id = resolve(catalog, name)?;
+    let obj = &catalog.objects[id];
+    let mut data = describe(catalog, details, id, fields);
+    if selected(fields, "indexes") && matches!(obj.kind, Kind::Table | Kind::View) {
+        if reads.failed {
+            return Err(READ_ERROR);
+        }
+        reads.round_trips += 1;
+        data["indexes"] = Value::Array(
+            indexes(client, obj, details.object_ids[id], partial)
+                .await
+                .inspect_err(|_| reads.failed = true)?,
+        );
+    }
+    if selected(fields, "row_count") && obj.kind == Kind::Table {
+        if reads.failed {
+            return Err(READ_ERROR);
+        }
+        reads.round_trips += 1;
+        data["row_count"] = super::modules::row_count(client, obj, details.object_ids[id])
+            .await
+            .inspect_err(|_| reads.failed = true)?;
+    }
+    Ok(data)
+}
+
+pub(crate) fn qualified(obj: &Object) -> String {
     format!("{}.{}", quote(&obj.schema), quote(&obj.name))
 }
 
-fn kind(obj: &Object) -> &'static str {
+pub(crate) fn kind(obj: &Object) -> &'static str {
     match obj.kind {
         Kind::Table => "table",
         Kind::View => "view",
@@ -93,7 +218,7 @@ fn kind(obj: &Object) -> &'static str {
 }
 
 // Split at an unquoted dot. SQL Server doubles a closing delimiter to escape it.
-fn identifier(input: &str) -> Result<(Option<String>, String)> {
+pub(crate) fn identifier(input: &str) -> Result<(Option<String>, String)> {
     fn part(input: &str) -> Result<(String, &str)> {
         let input = input.trim_start();
         let mut chars = input.chars();
@@ -138,7 +263,7 @@ fn identifier(input: &str) -> Result<(Option<String>, String)> {
     Ok((Some(first), second))
 }
 
-fn resolve(catalog: &Catalog, input: &str) -> Result<usize> {
+pub(crate) fn resolve(catalog: &Catalog, input: &str) -> Result<usize> {
     let (schema, name) = identifier(input)?;
     let name = name.to_lowercase();
     let schema = schema.map(|s| s.to_lowercase());
@@ -174,7 +299,12 @@ fn column(catalog: &Catalog, details: &Details, id: usize, i: usize) -> Value {
     value
 }
 
-fn search(catalog: &Catalog, details: &Details, term: &str) -> Result<Value> {
+fn search(
+    catalog: &Catalog,
+    details: &Details,
+    term: &str,
+    budget: Option<usize>,
+) -> Result<Output> {
     let term = term.trim();
     if term.is_empty() || term.chars().any(char::is_control) {
         return Err(Error::new("invalid_input", "Expected a search term."));
@@ -187,28 +317,50 @@ fn search(catalog: &Catalog, details: &Details, term: &str) -> Result<Value> {
     } else {
         filter.name = term.into();
     }
-    Ok(filter
-        .search(catalog)
-        .into_iter()
-        .map(|hit| {
-            let obj = &catalog.objects[hit.object];
-            json!({
-                "qualified_name": qualified(obj), "kind": kind(obj),
-                "column": hit.column.map(|i| column(catalog, details, hit.object, i)),
-            })
-        })
-        .collect())
+    let mut partial = details.partial;
+    let mut hits = vec![];
+    let mut space = budget.map(|n| n.saturating_sub(2));
+    for hit in filter.search(catalog) {
+        let obj = &catalog.objects[hit.object];
+        let item = json!({
+            "qualified_name": qualified(obj), "kind": kind(obj),
+            "column": hit.column.map(|i| column(catalog, details, hit.object, i)),
+        });
+        if let Some(remaining) = &mut space {
+            let size = item.to_string().len() + usize::from(!hits.is_empty());
+            if size > *remaining {
+                partial = true;
+                break;
+            }
+            *remaining -= size;
+        }
+        hits.push(item);
+    }
+    Ok(Output {
+        data: Value::Array(hits),
+        partial,
+    })
 }
 
-fn describe(catalog: &Catalog, details: &Details, id: usize, indexes: Vec<Value>) -> Value {
+fn selected(fields: &[String], field: &str) -> bool {
+    fields.is_empty() || fields.iter().any(|name| name == field)
+}
+
+fn describe(catalog: &Catalog, details: &Details, id: usize, fields: &[String]) -> Value {
     let obj = &catalog.objects[id];
-    let fields = (0..obj.columns.len())
-        .map(|i| column(catalog, details, id, i))
-        .collect::<Vec<_>>();
-    json!({
-        "qualified_name": qualified(obj), "kind": kind(obj), "columns": fields,
-        "indexes": indexes, "foreign_keys": relations(catalog, details, id),
-    })
+    let mut data = json!({"qualified_name": qualified(obj), "kind": kind(obj)});
+    if selected(fields, "columns") {
+        data["columns"] = (0..obj.columns.len())
+            .map(|i| column(catalog, details, id, i))
+            .collect();
+    }
+    if selected(fields, "indexes") {
+        data["indexes"] = json!([]);
+    }
+    if selected(fields, "foreign_keys") {
+        data["foreign_keys"] = relations(catalog, details, id);
+    }
+    data
 }
 
 fn relations(catalog: &Catalog, details: &Details, id: usize) -> Value {
@@ -253,7 +405,7 @@ LEFT JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
 WHERE i.object_id=@id AND i.index_id>0 AND i.is_hypothetical=0
 ORDER BY i.index_id, ic.key_ordinal, ic.index_column_id;"#;
 
-async fn indexes(
+pub(crate) async fn indexes(
     client: &mut Client,
     obj: &Object,
     object_id: i32,
