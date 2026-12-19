@@ -3418,6 +3418,7 @@ mod plan;
 mod compare;
 mod history;
 mod layout;
+mod live;
 mod profiles;
 mod results;
 mod sqlcmd;

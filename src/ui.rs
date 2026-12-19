@@ -8,6 +8,7 @@ mod history;
 mod insert;
 mod layout;
 mod library;
+mod live;
 mod object_search;
 mod palette;
 mod plan;
@@ -1132,6 +1133,7 @@ impl Canvas<'_, '_> {
             )
         });
         let t = &mut app.tabs[app.current];
+        let stats = t.query.stats.is_some();
         let editable = t.editable().is_ok();
         let plan = t.has_plan();
         let g = &mut t.grid;
@@ -1142,14 +1144,14 @@ impl Canvas<'_, '_> {
             r.x + 7,
             r.y,
             "Results ",
-            ink(if g.messages { DIM } else { CYAN }).bold(),
+            ink(if g.messages || stats { DIM } else { CYAN }).bold(),
             Results,
         );
         self.button(
             r.x + 15,
             r.y,
             "│ Messages ",
-            ink(if g.messages { CYAN } else { DIM }),
+            ink(if g.messages && !stats { CYAN } else { DIM }),
             Messages,
         );
         let count = if g.filter.is_empty() {
@@ -1191,7 +1193,21 @@ impl Canvas<'_, '_> {
         } else {
             format!("{} · {count}", t.status)
         };
-        let reserved = if plan {
+        let reserved = if t.query.can_monitor() && t.status != "Cancelling" {
+            self.button(
+                r.x + 26,
+                r.y,
+                "│ u Live stats ",
+                ink(if stats { MINT } else { CYAN }).bold(),
+                LiveStats,
+            );
+            if let Some(monitor) = &t.query.stats {
+                app.page = (area.height - 3) as usize;
+                self.live_stats(area, monitor, &mut t.query.stats_top, ms);
+                return;
+            }
+            46
+        } else if plan {
             self.button(r.x + 26, r.y, " t Tree ", ink(MINT).bold(), PlanTree);
             39
         } else if t.origin.is_some() {
@@ -1200,7 +1216,11 @@ impl Canvas<'_, '_> {
         } else {
             31
         };
-        let status = clip(&status, r.width - reserved);
+        let status = if t.query.can_monitor() && r.width < 66 {
+            query_time(ms)
+        } else {
+            clip(&status, r.width - reserved)
+        };
         let sx = r.right() - 4 - status.width() as u16;
         self.put(sx, r.y, r.width - 28, &format!(" {status} "), ink(GOLD));
         if t.query.sets.len() > 1 {
@@ -1598,7 +1618,7 @@ impl Canvas<'_, '_> {
         if app.focus == 3 {
             self.syntax_bar(app, r);
         }
-        if app.focus == 4 && !app.tab().grid.messages {
+        if app.focus == 4 && !app.tab().grid.messages && app.tab().query.stats.is_none() {
             let g = &app.tab().grid;
             let hidden = g.cols.iter().filter(|c| c.hidden).count();
             let label = if hidden > 0 && app.live() && r.width < 90 {
@@ -1791,6 +1811,9 @@ impl Canvas<'_, '_> {
                 ("F5", "Run", Run),
                 ("n", "New", New),
             ],
+            _ if app.tab().query.stats.is_some() => {
+                &[("Esc", "Results", Results), ("F6", "Cancel query", Cancel)]
+            }
             _ if app.tab().grid.messages && app.tab().cell.object.is_some() => {
                 &[("r", "Reload", Reload), ("m", "Results", Results)]
             }

@@ -3,6 +3,7 @@ mod batches;
 pub mod browse;
 pub mod edit;
 pub mod execution;
+pub mod live;
 pub mod metadata;
 pub mod plan;
 pub mod profiler;

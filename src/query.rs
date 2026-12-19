@@ -150,6 +150,8 @@ pub struct Query {
     pub session: Option<Session>,
     pub lost: bool,
     pub run: Option<Run>,
+    pub stats: Option<radverk::db::live::Monitor>,
+    pub stats_top: usize,
     pub transaction: bool,
     control: Option<Transaction>,
     pub database: Option<String>,
@@ -166,6 +168,9 @@ pub struct Query {
 }
 
 impl Query {
+    pub fn can_monitor(&self) -> bool {
+        self.run.is_some() && self.mode != Mode::Estimate && self.control.is_none()
+    }
     pub fn has_output(&self) -> bool {
         self.session.is_some() || self.mode != Mode::Run
     }

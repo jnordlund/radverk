@@ -95,10 +95,15 @@ impl Report {
 }
 
 pub struct Run {
+    session: uuid::Uuid,
     pub events: mpsc::Receiver<Event>,
     stop: CancellationToken,
 }
 impl Run {
+    pub fn monitor(&self, profile: Profile, login: super::Login) -> super::live::Monitor {
+        super::live::start(profile, login, self.session, self.stop.child_token())
+    }
+
     pub fn cancel(&self) {
         self.stop.cancel()
     }
@@ -178,6 +183,7 @@ impl Session {
         login: impl FnOnce(&Profile) -> Result<mssql_rs::Config> + Send + 'static,
     ) -> Self {
         let (tx, rx) = std_channel::channel::<Request>();
+        let id = uuid::Uuid::new_v4();
         std::thread::spawn(move || {
             let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -190,7 +196,10 @@ impl Session {
             for request in rx {
                 let mut report = Report::new(profile.database.clone());
                 if let Some(get) = login.take() {
-                    let connected = get(&profile).and_then(|cfg| {
+                    let connected = get(&profile).and_then(|mut cfg| {
+                        // The driver client ID differs from dm_exec_requests.connection_id.
+                        // Mark the physical session without injecting SQL into user batches.
+                        cfg.application_name(super::live::application(id));
                         let mut context = cfg.to_client_context();
                         // A new SQL session would silently lose tab state.
                         context.connect_retry_count = 0;
@@ -232,16 +241,15 @@ impl Session {
                 }
                 let db = client.as_mut().unwrap();
                 runtime.block_on(execute(db, &request, &mut report));
+                // Stop observers before this connection can accept another submission.
+                request.stop.cancel();
                 let lost = report.outcome == Outcome::Disconnected;
                 if request.tx.blocking_send(Event::Finished(report)).is_err() || lost {
                     break;
                 }
             }
         });
-        Self {
-            tx,
-            id: uuid::Uuid::new_v4(),
-        }
+        Self { tx, id }
     }
 
     pub fn submit(&self, sql: String, first_line: usize, deadline: Duration) -> Result<Run> {
@@ -300,7 +308,11 @@ impl Session {
                 stop: stop.clone(),
             })
             .map_err(|_| "Session closed. Open a new tab.")?;
-        Ok(Run { events, stop })
+        Ok(Run {
+            session: self.id,
+            events,
+            stop,
+        })
     }
 }
 

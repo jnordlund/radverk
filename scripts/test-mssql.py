@@ -46,7 +46,7 @@ def binary(interactive):
     expected = ({"tests::interactive_sql: test", "tests::isolated_cell_workflow: test",
                  "tests::isolated_cell_reload: test", "tests::isolated_paging: test",
                  "tests::isolated_relations: test", "tests::isolated_rows: test",
-                 "tests::library::isolated_quick_query: test", "tests::sqlcmd::isolated_sqlcmd: test", "tests::isolated_csv: test", "tests::isolated_diagnostics: test", "tests::store::isolated_store: test", "tests::large_catalog: test"} if interactive else
+                 "tests::library::isolated_quick_query: test", "tests::sqlcmd::isolated_sqlcmd: test", "tests::isolated_csv: test", "tests::isolated_diagnostics: test", "tests::store::isolated_store: test", "tests::live::isolated_live: test", "tests::large_catalog: test"} if interactive else
                 {"bounded_stream: test", "microsoft::bounded_stream: test"})
     if not expected.issubset(checks):
         raise RuntimeError("SQL Server test binary missing")
@@ -248,6 +248,20 @@ GO
 """
     # Avoid echoing SQL or credentials even on setup failure.
     run(*command, input=sql.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def seed_live(sqlcmd, password):
+    # Keep the regular test login unprivileged to check the fallback path.
+    sql = f"""
+CREATE LOGIN radverk_live WITH PASSWORD = N'{password}';
+GRANT VIEW SERVER PERFORMANCE STATE TO radverk_live;
+GO
+USE radverk_test;
+CREATE USER radverk_live FOR LOGIN radverk_live;
+GRANT VIEW DATABASE PERFORMANCE STATE TO radverk_live;
+GO
+"""
+    run(*sqlcmd, input=sql.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def seed_store(sqlcmd):
@@ -469,8 +483,9 @@ def main():
                 run("/usr/bin/time", "-v" if LINUX else "-l", exe, "--ignored", "--nocapture",
                     "--test-threads=1", env=env, timeout=180)
                 seed_store(sqlcmd)
+                seed_live(sqlcmd, password)
                 run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact",
-                    "tests::store::isolated_store",
+                    "tests::store::isolated_store", "tests::live::isolated_live",
                     "tests::isolated_cell_workflow", "tests::isolated_cell_reload", "tests::isolated_paging",
                     "tests::isolated_relations", "tests::sqlcmd::isolated_sqlcmd",
                     "tests::library::isolated_quick_query", "tests::isolated_rows", "tests::isolated_csv", "tests::isolated_diagnostics",

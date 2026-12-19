@@ -91,6 +91,8 @@ pub enum Action {
     QueryStore,
     StoreCommand(crate::store::Command),
     LiveProfiler,
+    LiveStats,
+    ScrollStats(isize),
     OpenXel,
     ProfilerCommand(crate::profiler::Command),
     FormatSql,
@@ -669,6 +671,11 @@ impl App {
             }
             if tab.query.run.is_some() {
                 tab.poll_query(&self.sources[tab.target]);
+            }
+            if i != self.current || tab.query.run.is_none() || self.maximized && self.focus != 4 {
+                tab.query.stats = None;
+            } else if let Some(stats) = &mut tab.query.stats {
+                stats.poll();
             }
             if running && tab.query.run.is_none() && tab.job.is_none() {
                 crate::history::finish(&mut self.history, tab);
@@ -1329,7 +1336,29 @@ impl App {
                     self.remember();
                 }
             }
+            LiveStats => {
+                if self.tab().query.can_monitor() && self.tab().status != "Cancelling" {
+                    self.focus(4);
+                    let tab = &mut self.tabs[self.current];
+                    let source = &self.sources[tab.target];
+                    let q = &mut tab.query;
+                    if q.stats.take().is_none() {
+                        q.stats_top = 0;
+                        q.stats = Some(
+                            q.run
+                                .as_ref()
+                                .unwrap()
+                                .monitor(source.profile.clone(), source.login),
+                        );
+                    }
+                }
+            }
+            ScrollStats(delta) => {
+                let q = &mut self.active().query;
+                q.stats_top = q.stats_top.saturating_add_signed(delta);
+            }
             Cancel => {
+                self.active().query.stats = None;
                 if let Some(run) = &self.tab().query.run {
                     run.cancel();
                     self.active().status = "Cancelling"
@@ -1359,6 +1388,7 @@ impl App {
                 q.scroll = q.scroll.saturating_add_signed(delta);
             }
             Results | Messages => {
+                self.active().query.stats = None;
                 self.focus(4);
                 self.active().grid.messages = a == Messages
             }

@@ -593,6 +593,22 @@ impl App {
                 }
                 return;
             }
+            Char('u')
+                if self.focus == 4 && k.modifiers.is_empty() && self.tab().query.can_monitor() =>
+            {
+                LiveStats
+            }
+            _ if self.focus == 4 && self.tab().query.stats.is_some() => match k.code {
+                Esc | Enter => Results,
+                Char('m') => Messages,
+                Up => ScrollStats(-1),
+                Down => ScrollStats(1),
+                PageUp => ScrollStats(-(self.page as isize)),
+                PageDown => ScrollStats(self.page as isize),
+                Home => ScrollStats(isize::MIN),
+                End => ScrollStats(isize::MAX),
+                _ => return,
+            },
             Enter => match self.focus {
                 0 if self.connections.group.is_some() => ToggleGroup(None),
                 0 if self.live() => Target(self.target),
@@ -914,7 +930,9 @@ impl App {
                 } else if self.panels[2].contains((x, y).into()) {
                     self.act(ScrollTabs(d))
                 } else if self.panels[4].contains((x, y).into()) {
-                    if self.tab().grid.messages {
+                    if self.tab().query.stats.is_some() {
+                        self.act(ScrollStats(3 * d))
+                    } else if self.tab().grid.messages {
                         self.act(ScrollMessages(3 * d as i16))
                     } else {
                         self.act(Move(0, 3 * d))

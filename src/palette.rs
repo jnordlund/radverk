@@ -148,6 +148,7 @@ fn available(app: &App) -> Vec<Entry> {
             Switch(app.tab_cursor),
         ),
         3 => commands.editor(app),
+        4 if t.query.stats.is_some() => commands.add(Grid, "Esc", "Show results", Results),
         4 => commands.results(app, idle),
         _ => {}
     }
@@ -445,6 +446,18 @@ impl Commands {
         if t.saving.is_none() {
             self.add(Files, "Ctrl+S", "Save SQL file", Save);
             self.add(Files, "Ctrl+G", "Save SQL as a new file", SaveAs);
+        }
+        if t.query.can_monitor() && t.status != "Cancelling" {
+            self.add(
+                Sql,
+                if app.focus == 4 { "u" } else { "" },
+                if t.query.stats.is_some() {
+                    "Close live query statistics"
+                } else {
+                    "Show live query statistics"
+                },
+                LiveStats,
+            );
         }
         if running {
             self.add(Sql, "F6", "Cancel query", Cancel);

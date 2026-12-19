@@ -109,6 +109,7 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 | In Query | Action |
 | --- | --- |
 | `F5` | Run the selected SQL, or the whole script if nothing is selected |
+| `u` in Results | Toggle live query statistics while a statement is running |
 | `F6` | Request cancellation. Earlier writes may still take effect |
 | `F7` | Format the selection or the whole script |
 | `F8` | Run just the statement at the cursor |
@@ -138,6 +139,16 @@ While you're typing SQL or filling in a text field, `Space` inserts a space. Pre
 A Quick Query runs the saved SQL in a new tab with its own session. It uses the same history settings and `F6` cancellation as `F5`. On PROD, review the SQL and press `y` to run or `Esc` to cancel. Other environments run immediately. Opening the file with `Enter` in the library still leaves execution to you.
 
 Bindings persist across restarts. If a file changes, review its contents and save its shortcut again. If you move or rename the file, remove the missing binding and assign the new file.
+
+### Watch a running query
+
+During a query, click **Live stats** in the Results header or choose **Show live query statistics** with `Ctrl+P`. In navigation mode you can also press `5` then `u`. You can keep editing while the view follows the submitted statement.
+
+- The header shows the session, request, status and byte offset of the active statement. **Observed** counts rows produced by each operator. **Δ rows** shows the change since the previous sample, roughly one second apart. **Estimated** shows the optimizer's estimate. Counts can exceed estimates. A dash means unavailable.
+- Use the wheel, arrows, `PgUp`, `PgDn`, `Home` or `End` to scroll. The view shows up to 256 operators. A trailing `+` indicates more.
+- With Results focused, press `Esc` or click **Results** to stop watching. Switching tabs also stops sampling. Reopening the view never reruns SQL. `F6` requests cancellation of the query.
+
+Each editor session has a unique SQL Server application name (`Radverk <UUID>`). Only opening the view starts a separate read connection. SQL Server must expose [request information](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql) and [operator profiles](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-profiles-transact-sql). Profiling must already be active when the statement starts. Missing permissions or unavailable counters leave ordinary results intact. Radverk does not enable profiling or change permissions.
 
 ### Explore an execution plan
 
