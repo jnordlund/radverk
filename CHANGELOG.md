@@ -1,3 +1,15 @@
+# Radverk 0.4.1
+
+## Review and confirmation
+
+- After you resize the terminal or scroll a SQL review, Radverk enables approval only when the current page shows SQL and the confirmation button. If the SQL cannot be displayed, approval stays disabled.
+- Creating a database, importing or exporting a BACPAC and creating a table from CSV now require the review to appear before you can confirm.
+- When a dialog opens, closes or switches to a review step, clicks on controls from the previous screen no longer carry over. This also applies when a background job opens the review.
+
+## Maintenance
+
+The terminal UI now groups rendering, input handling and tests by feature. Existing profiles, keyboard shortcuts, CLI commands and MCP tools work as before. No migration is needed when upgrading from 0.4.0.
+
 # Radverk 0.4.0
 
 ## Work with a coding agent
