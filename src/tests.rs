@@ -5,6 +5,10 @@ use super::{
     },
     demo, ui,
 };
+use crate::{
+    browse::Command::*, history::Command::PickHistory, provision::Command::*,
+    relations::Command::FollowRelation,
+};
 use crossterm::event::{
     Event,
     KeyCode::{self, *},
@@ -46,8 +50,8 @@ fn mouse(app: &mut App, kind: Mouse, x: u16, y: u16) {
         modifiers: Mods::empty(),
     }))
 }
-fn click(app: &mut App, a: Action) {
-    let r = find(app, a);
+fn click(app: &mut App, a: impl Into<Action>) {
+    let r = find(app, a.into());
     mouse(app, Mouse::Down(L), r.x, r.y);
     mouse(app, Mouse::Up(L), r.x, r.y);
 }

@@ -1,6 +1,6 @@
 //! Follow a foreign key from the selected preview row, in either direction.
 use crate::{
-    app::{App, Dialog, Tab},
+    app::{Action, App, Dialog, Tab},
     browse::Purpose,
     workspace::Catalog,
 };
@@ -13,6 +13,18 @@ use radverk::{
     storage::Result,
 };
 use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    SelectRelation(isize),
+    FollowRelation(usize),
+}
+
+impl From<Command> for Action {
+    fn from(command: Command) -> Self {
+        Self::RelationCommand(command)
+    }
+}
 
 pub struct Panel {
     catalog: Catalog,
@@ -178,6 +190,26 @@ impl Panel {
 }
 
 impl App {
+    pub fn relation_command(&mut self, command: Command) {
+        let Some(Dialog::Relations(panel)) = &mut self.dialog else {
+            return;
+        };
+        match command {
+            Command::SelectRelation(delta) => {
+                panel.selected = panel
+                    .selected
+                    .saturating_add_signed(delta)
+                    .min(panel.len() - 1);
+                panel.error = "";
+            }
+            Command::FollowRelation(i) if i < panel.len() => {
+                panel.selected = i;
+                self.act(Action::Confirm);
+            }
+            Command::FollowRelation(_) => {}
+        }
+    }
+
     pub fn relations(&mut self) {
         let tab = self.tab();
         let Some(source) = self.sources.get(tab.target) else {

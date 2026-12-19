@@ -13,6 +13,23 @@ use radverk::db::{
 };
 use std::time::Instant;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    FilterOperator(Operator),
+    SortDirection(bool),
+    PickRule(usize),
+    StepRule(bool),
+    AddFilter,
+    RemoveRule,
+    ClearRules,
+}
+
+impl From<Command> for Action {
+    fn from(command: Command) -> Self {
+        Self::RuleCommand(command)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Purpose {
     Reload,
@@ -30,6 +47,13 @@ pub enum Rule {
     Sort(SortKey),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Save,
+    Remove,
+    Clear,
+}
+
 pub struct Draft {
     pub rule: Rule,
     pub index: Option<usize>,
@@ -40,16 +64,15 @@ impl Draft {
     pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
         use KeyCode::*;
         let ctrl = k.modifiers.contains(Mods::CONTROL);
-        match k.code {
-            Tab | BackTab => {
-                Some(self.cycle(k.code == BackTab || k.modifiers.contains(Mods::SHIFT)))
-            }
-            Char('r') if ctrl => Some(Action::RemoveRule),
-            Char('x') if ctrl => Some(Action::ClearRules),
-            Char('n') if ctrl => Some(Action::AddFilter),
-            Up | Down => Some(Action::StepRule(k.code == Down)),
-            _ => input::text_key(k, scroll, || self.field()),
-        }
+        let command = match k.code {
+            Tab | BackTab => self.cycle(k.code == BackTab || k.modifiers.contains(Mods::SHIFT)),
+            Char('r') if ctrl => Command::RemoveRule,
+            Char('x') if ctrl => Command::ClearRules,
+            Char('n') if ctrl => Command::AddFilter,
+            Up | Down => Command::StepRule(k.code == Down),
+            _ => return input::text_key(k, scroll, || self.field()),
+        };
+        Some(command.into())
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -102,14 +125,14 @@ impl Draft {
         }
     }
 
-    fn cycle(&self, backward: bool) -> Action {
+    fn cycle(&self, backward: bool) -> Command {
         match &self.rule {
-            Rule::Sort(s) => Action::SortDirection(!s.descending),
+            Rule::Sort(s) => Command::SortDirection(!s.descending),
             Rule::Filter(f) => {
                 let ops = Operator::ALL;
                 let current = ops.iter().position(|op| *op == f.op).unwrap();
                 let delta = if backward { ops.len() - 1 } else { 1 };
-                Action::FilterOperator(ops[(current + delta) % ops.len()])
+                Command::FilterOperator(ops[(current + delta) % ops.len()])
             }
         }
     }
@@ -125,35 +148,35 @@ impl Draft {
         }
     }
 
-    fn apply(&mut self, page: &mut Page, action: Action) -> Result<(), &'static str> {
-        fn update<T: Clone>(rules: &mut Vec<T>, index: Option<usize>, rule: &T, action: Action) {
-            match (action, index) {
-                (Action::ClearRules, _) => rules.clear(),
-                (Action::RemoveRule, Some(i)) => {
+    fn apply(&mut self, page: &mut Page, change: Change) -> Result<(), &'static str> {
+        fn update<T: Clone>(rules: &mut Vec<T>, index: Option<usize>, rule: &T, change: Change) {
+            match (change, index) {
+                (Change::Clear, _) => rules.clear(),
+                (Change::Remove, Some(i)) => {
                     rules.remove(i);
                 }
-                (Action::Confirm, Some(i)) => rules[i] = rule.clone(),
-                (Action::Confirm, None) => rules.push(rule.clone()),
+                (Change::Save, Some(i)) => rules[i] = rule.clone(),
+                (Change::Save, None) => rules.push(rule.clone()),
                 _ => unreachable!(),
             }
         }
-        if action == Action::RemoveRule && self.index.is_none() {
+        if change == Change::Remove && self.index.is_none() {
             return Err("Select a rule to remove.");
         }
-        if action == Action::ClearRules && self.count(page) == 0 {
+        if change == Change::Clear && self.count(page) == 0 {
             return Err("No rules to clear.");
         }
         match &mut self.rule {
             Rule::Filter(f) => {
-                if action == Action::Confirm {
+                if change == Change::Save {
                     f.validate()?;
                     if !f.op.needs_value() {
                         f.value.clear();
                     }
                 }
-                update(&mut page.filters, self.index, f, action);
+                update(&mut page.filters, self.index, f, change);
             }
-            Rule::Sort(s) => update(&mut page.sorts, self.index, s, action),
+            Rule::Sort(s) => update(&mut page.sorts, self.index, s, change),
         }
         page.offset = 0;
         Ok(())
@@ -319,28 +342,39 @@ impl App {
         self.focus(4);
     }
 
-    pub fn edit_rule(&mut self, action: Action) {
+    pub fn rule_command(&mut self, command: Command) {
         let Some(Dialog::Server(d)) = &mut self.dialog else {
             return;
         };
         let tab = &self.tabs[self.current];
         let page = &tab.cell.page;
         let count = d.count(page);
-        let index = match action {
-            Action::PickRule(i) if i < count => Some(i),
-            Action::StepRule(forward) if count > 0 => Some(match (d.index, forward) {
+        let index = match command {
+            Command::RemoveRule | Command::ClearRules => {
+                let change = if command == Command::RemoveRule {
+                    Change::Remove
+                } else {
+                    Change::Clear
+                };
+                if let Some(Dialog::Server(draft)) = self.dialog.take() {
+                    self.apply_rule(draft, change);
+                }
+                return;
+            }
+            Command::PickRule(i) if i < count => Some(i),
+            Command::StepRule(forward) if count > 0 => Some(match (d.index, forward) {
                 (None, true) => 0,
                 (None, false) => count - 1,
                 (Some(i), true) => (i + 1) % count,
                 (Some(i), false) => (i + count - 1) % count,
             }),
-            Action::AddFilter if !d.sorting() => None,
-            Action::FilterOperator(op) if let Rule::Filter(f) = &mut d.rule => {
+            Command::AddFilter if !d.sorting() => None,
+            Command::FilterOperator(op) if let Rule::Filter(f) = &mut d.rule => {
                 f.op = op;
                 d.error = "";
                 return;
             }
-            Action::SortDirection(desc) if let Rule::Sort(s) = &mut d.rule => {
+            Command::SortDirection(desc) if let Rule::Sort(s) = &mut d.rule => {
                 s.descending = desc;
                 return;
             }
@@ -349,10 +383,10 @@ impl App {
         **d = Draft::select(page, &tab.grid.cols[tab.grid.col].name, d.sorting(), index);
     }
 
-    pub fn apply_rule(&mut self, mut draft: Box<Draft>, action: Action) {
+    pub fn apply_rule(&mut self, mut draft: Box<Draft>, change: Change) {
         let tab = &mut self.tabs[self.current];
         let mut page = tab.cell.page.clone();
-        if let Err(error) = draft.apply(&mut page, action) {
+        if let Err(error) = draft.apply(&mut page, change) {
             draft.error = error;
             self.dialog = Some(Dialog::Server(draft));
             return;

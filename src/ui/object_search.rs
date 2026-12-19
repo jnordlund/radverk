@@ -1,4 +1,5 @@
 use super::*;
+use crate::object_search::Command::*;
 use crate::object_search::{PAGE, Panel};
 use radverk::db::Kind;
 

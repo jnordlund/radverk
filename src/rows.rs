@@ -17,6 +17,20 @@ use radverk::{
 };
 use std::{sync::Arc, time::Instant};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    RowField(isize),
+    DefaultValue,
+    ToggleNull,
+    ClearValue,
+}
+
+impl From<Command> for Action {
+    fn from(command: Command) -> Self {
+        Self::RowCommand(command)
+    }
+}
+
 #[derive(Clone)]
 pub struct Target {
     profile: Profile,
@@ -57,15 +71,24 @@ pub struct Form {
 }
 
 impl Form {
+    pub fn command(&mut self, command: Command) {
+        match command {
+            Command::RowField(delta) => self.select(delta),
+            Command::ToggleNull => self.set(Input::Null),
+            Command::ClearValue => self.set(Input::Text(String::new())),
+            Command::DefaultValue => self.set(Input::Default),
+        }
+    }
+
     pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
         let ctrl = k.modifiers.contains(Mods::CONTROL);
         match k.code {
             Up | Down | Tab | BackTab => {
                 let back = matches!(k.code, Up | BackTab) || k.modifiers.contains(Mods::SHIFT);
-                Some(Action::RowField(if back { -1 } else { 1 }))
+                Some(Command::RowField(if back { -1 } else { 1 }).into())
             }
-            Char('d') if ctrl => Some(Action::DefaultValue),
-            Char('n') if ctrl => Some(Action::ToggleNull),
+            Char('d') if ctrl => Some(Command::DefaultValue.into()),
+            Char('n') if ctrl => Some(Command::ToggleNull.into()),
             _ => input::text_key(k, scroll, || self.text()),
         }
     }
@@ -78,7 +101,7 @@ impl Form {
         }
     }
 
-    pub fn select(&mut self, delta: isize) {
+    fn select(&mut self, delta: isize) {
         if !self.fields.is_empty() {
             self.index =
                 (self.index as isize + delta).rem_euclid(self.fields.len() as isize) as usize;
@@ -86,7 +109,7 @@ impl Form {
         }
     }
 
-    pub fn set(&mut self, value: Input) {
+    fn set(&mut self, value: Input) {
         let Some(f) = self.fields.get_mut(self.index) else {
             return;
         };

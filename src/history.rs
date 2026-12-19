@@ -16,6 +16,18 @@ use std::{collections::VecDeque, sync::Arc};
 pub use store::Store;
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    PickHistory(usize),
+    ClearHistory,
+}
+
+impl From<Command> for Action {
+    fn from(command: Command) -> Self {
+        Self::HistoryCommand(command)
+    }
+}
+
 const LIMIT: usize = 8 * 1024 * 1024;
 const COUNT: usize = 100;
 pub const PAGE: usize = 6;
@@ -142,8 +154,12 @@ impl App {
                 panel.query.clear();
                 panel.filter();
             }
-            ClearHistory if !self.history.is_empty() => panel.clearing = true,
-            PickHistory(i) if panel.matches.iter().any(|hit| hit.index == i) => {
+            HistoryCommand(Command::ClearHistory) if !self.history.is_empty() => {
+                panel.clearing = true
+            }
+            HistoryCommand(Command::PickHistory(i))
+                if panel.matches.iter().any(|hit| hit.index == i) =>
+            {
                 self.dialog = None;
                 self.recall(i);
             }
@@ -324,10 +340,10 @@ impl Panel {
                 return self
                     .matches
                     .get(self.selected)
-                    .map(|hit| PickHistory(hit.index));
+                    .map(|hit| Command::PickHistory(hit.index).into());
             }
             Char('u') if k.modifiers == Mods::CONTROL => return Some(Clear),
-            Char('x') if k.modifiers == Mods::CONTROL => return Some(ClearHistory),
+            Char('x') if k.modifiers == Mods::CONTROL => return Some(Command::ClearHistory.into()),
             Up => self.step(-1),
             Down => self.step(1),
             PageUp => self.step(-(PAGE as isize)),

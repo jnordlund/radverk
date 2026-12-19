@@ -9,6 +9,7 @@ use crate::{
     help::Category::{
         self, Connections, Databases, Editor as Sql, Files, General, Objects, Results as Grid, Rows,
     },
+    syntax::Command::*,
 };
 use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
 use radverk::db::metadata::Section;
@@ -171,12 +172,18 @@ fn available(app: &App) -> Vec<Entry> {
 struct Commands(Vec<Entry>);
 
 impl Commands {
-    fn add(&mut self, category: Category, key: &'static str, label: &'static str, action: Action) {
+    fn add(
+        &mut self,
+        category: Category,
+        key: &'static str,
+        label: &'static str,
+        action: impl Into<Action>,
+    ) {
         self.0.push(Entry {
             category,
             key,
             label: label.into(),
-            action,
+            action: action.into(),
         });
     }
 

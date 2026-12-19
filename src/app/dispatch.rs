@@ -6,7 +6,8 @@ use crate::{
 use radverk::db;
 
 impl App {
-    pub fn act(&mut self, a: Action) {
+    pub fn act(&mut self, action: impl Into<Action>) {
+        let a = action.into();
         use Action::*;
         self.notice.clear();
         if matches!(self.dialog, Some(Dialog::ChangePassword(_))) {
@@ -132,28 +133,11 @@ impl App {
                     self.editor_command(c)
                 }
                 Dismiss => self.dialog = None,
-                SelectRelation(delta) if let Some(Dialog::Relations(p)) = &mut self.dialog => {
-                    p.selected = p.selected.saturating_add_signed(delta).min(p.len() - 1);
-                    p.error = "";
-                }
-                FollowRelation(i)
-                    if let Some(Dialog::Relations(p)) = &mut self.dialog
-                        && i < p.len() =>
-                {
-                    p.selected = i;
-                    self.act(Confirm);
-                }
+                RelationCommand(command) => self.relation_command(command),
                 Shortcuts(command) if let Some(Dialog::Help(panel)) = &mut self.dialog => {
                     panel.apply(command);
                 }
-                FilterOperator(_) | SortDirection(_) | PickRule(_) | StepRule(_) | AddFilter => {
-                    self.edit_rule(a)
-                }
-                RemoveRule | ClearRules if matches!(self.dialog, Some(Dialog::Server(_))) => {
-                    if let Some(Dialog::Server(d)) = self.dialog.take() {
-                        self.apply_rule(d, a);
-                    }
-                }
+                RuleCommand(command) => self.rule_command(command),
                 Generate(action) => self.generate_script(action),
                 Clear if let Some(Dialog::Metadata(panel)) = &mut self.dialog => {
                     panel.filter.clear();
@@ -176,28 +160,11 @@ impl App {
                         .as_mut()
                         .and_then(Dialog::review)
                         .is_some_and(|r| !r.can_approve) => {}
-                RowField(delta) if let Some(Dialog::Insert(form)) = &mut self.dialog => {
-                    form.select(delta)
-                }
-                ToggleNull | ClearValue | DefaultValue
-                    if let Some(Dialog::Insert(form)) = &mut self.dialog =>
-                {
-                    use db::edit::Input;
-                    form.set(match a {
-                        ToggleNull => Input::Null,
-                        ClearValue => Input::Text(String::new()),
-                        _ => Input::Default,
-                    });
-                }
-                ToggleNull | ClearValue => {
-                    if let Some(Dialog::Cell(d)) = &mut self.dialog {
-                        d.error = "";
-                        d.null = a == ToggleNull && !d.null;
-                        if a == ClearValue {
-                            d.text.clear();
-                        }
-                    }
-                }
+                RowCommand(command) => match &mut self.dialog {
+                    Some(Dialog::Insert(form)) => form.command(command),
+                    Some(Dialog::Cell(draft)) => draft.command(command),
+                    _ => {}
+                },
                 Confirm => match self.dialog.take().unwrap() {
                     #[cfg(target_os = "linux")]
                     Dialog::Password(prompt) => self.accept_password(prompt),
@@ -262,7 +229,7 @@ impl App {
                         self.last_click = None;
                     }
                     Dialog::Relations(p) => self.follow(p),
-                    Dialog::Server(d) => self.apply_rule(d, Confirm),
+                    Dialog::Server(d) => self.apply_rule(d, crate::browse::Change::Save),
                     Dialog::Filter(s) => {
                         self.active().grid.filter = s;
                         self.active().grid.refresh()
@@ -332,7 +299,7 @@ impl App {
             )) => self.open_library(true),
             LibraryCommand(_) => {}
             History => self.dialog = Some(Dialog::History(crate::history::Panel::new(self))),
-            PickHistory(_) | ClearHistory => {}
+            HistoryCommand(_) => {}
             Export => self.begin_export(),
             Focus(i) => self.focus(i),
             Open => self.dialog = Some(Dialog::Path(false, String::new())),
@@ -357,9 +324,7 @@ impl App {
             CreateDatabase | PublishDacpac | ImportBacpac | ExportBacpac(_) | ExtractDacpac(_)
             | CompareSchema(_) | BackupDatabase(_) | RestoreDatabase | RenameDatabase(_)
             | DeleteDatabase(_) => self.begin_database(a),
-            TogglePublishMode | DatabaseField(_) | ScrollActivity(_) | ToggleActivity
-            | ToggleDisconnect | ToggleHistoryCleanup | DeleteOptions | AcknowledgeDrop
-            | PreviewDrop | DropFocus(_) => {}
+            DatabaseCommand(_) => {}
             Project => {
                 self.dialog = Some(if self.project.files.is_some() {
                     Dialog::Project
@@ -508,11 +473,10 @@ impl App {
             }
             Relations => self.relations(),
             BackToSource => self.back_to_source(),
-            FollowRelation(_) | SelectRelation(_) => {}
+            RelationCommand(_) => {}
             Reload => self.reload_preview(),
             Page(_) | ServerFilter | ServerSort => self.browse(a),
-            FilterOperator(_) | SortDirection(_) | PickRule(_) | StepRule(_) | AddFilter
-            | RemoveRule | ClearRules => {}
+            RuleCommand(_) => {}
             Preview(i) => {
                 if i >= self.table_count() {
                     return;
@@ -594,7 +558,7 @@ impl App {
                 crossterm::event::KeyCode::Char(if a == Undo { 'z' } else { 'y' }),
                 crossterm::event::KeyModifiers::CONTROL,
             )),
-            ToggleSyntax | SyntaxStep(_) | SyntaxJump(_) | SyntaxDetails => self.syntax_action(a),
+            SyntaxCommand(cmd) => self.syntax_action(cmd),
             ToggleSqlcmd => {
                 if self.live() {
                     self.active().sqlcmd = !self.tab().sqlcmd;
@@ -686,7 +650,7 @@ impl App {
             }
             Agents => self.dialog = Some(Dialog::Agents),
             Palette => self.dialog = Some(Dialog::Palette(crate::palette::Panel::new(self))),
-            PickCommand(_) | SearchSchema(_) | SearchType(_) | PickObject(_) => {}
+            PickCommand(_) | SearchCommand(_) => {}
             Help => self.dialog = Some(Dialog::Help(crate::help::Panel::new(self))),
             Shortcuts(_) => {}
             Filter => {
@@ -766,8 +730,7 @@ impl App {
             InsertRow => self.insert_row(),
             ImportCsv => self.import_csv(),
             DeleteRow => self.delete_row(),
-            RowField(_) | DefaultValue => {}
-            ToggleNull | ClearValue => {}
+            RowCommand(_) => {}
             Layout | Maximize | ResetLayout => self.layout_action(a),
             Resize(_) | Adjust(..) | Divider(_) | Inspector | Dismiss | Confirm
             | ScrollReview(_) => {}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::syntax::Command::*;
 use crate::{editor::Editor, syntax::Diagnostic};
 use ratatui::style::Modifier;
 

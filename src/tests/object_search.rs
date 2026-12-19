@@ -1,4 +1,5 @@
 use super::*;
+use crate::object_search::Command::*;
 use crate::object_search::{Hit, Panel};
 use radverk::db::{
     Kind::{Function, Procedure, Table, View},

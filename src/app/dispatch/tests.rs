@@ -1,5 +1,12 @@
 use crate::{
     app::{Action::*, App, Dialog},
+    browse::Command::RemoveRule,
+    history::Command::PickHistory,
+    object_search::Command::SearchType,
+    provision::Command::PreviewDrop,
+    relations::Command::FollowRelation,
+    rows::Command::ToggleNull,
+    syntax::Command::ToggleSyntax,
     tests::query_fixture,
 };
 
@@ -13,13 +20,13 @@ fn commands_from_other_panels_cannot_reach_the_workspace_or_bypass_review() {
 
     // A queued click may still refer to the panel that was just replaced.
     for action in [
-        PreviewDrop,
-        RemoveRule,
-        FollowRelation(0),
-        ToggleNull,
-        PickHistory(0),
-        SearchType(1),
-        ToggleSyntax,
+        PreviewDrop.into(),
+        RemoveRule.into(),
+        FollowRelation(0).into(),
+        ToggleNull.into(),
+        PickHistory(0).into(),
+        SearchType(1).into(),
+        ToggleSyntax.into(),
         New,
         Quit,
         Confirm,

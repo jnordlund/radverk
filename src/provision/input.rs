@@ -1,4 +1,4 @@
-use super::{DROP_CHOICES, Form, Operation, State};
+use super::{Command::*, DROP_CHOICES, Form, Operation, State};
 use crate::{
     app::Action::{self, *},
     dialog::input,
@@ -16,36 +16,37 @@ impl Form {
 
     pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
         let press = k.kind == KeyEventKind::Press;
-        match k.code {
+        let command = match k.code {
             Tab | BackTab if self.editing_delete() => {
                 let back = k.code == BackTab || k.modifiers.contains(Mods::SHIFT);
-                Some(DropFocus(if back { -1 } else { 1 }))
+                DropFocus(if back { -1 } else { 1 })
             }
             Char(' ' | 's') if self.editing_delete() && press && k.modifiers.is_empty() => {
-                Some(if k.code == Char('s') {
+                if k.code == Char('s') {
                     PreviewDrop
                 } else {
                     DROP_CHOICES[self.drop_focus]
-                })
+                }
             }
-            F(3) if press && self.operation == Operation::Publish => Some(TogglePublishMode),
-            F(3) if press => Some(ToggleDisconnect),
-            F(4) if press => Some(ToggleHistoryCleanup),
-            Char('r') if self.can_retry_delete() => Some(DeleteOptions),
-            F(6) => Some(Cancel),
-            Tab | BackTab if matches!(self.state, State::Report(_)) => Some(ToggleActivity),
-            Tab | BackTab => Some(DatabaseField(!self.editing_file)),
+            F(3) if press && self.operation == Operation::Publish => TogglePublishMode,
+            F(3) if press => ToggleDisconnect,
+            F(4) if press => ToggleHistoryCleanup,
+            Char('r') if self.can_retry_delete() => DeleteOptions,
+            F(6) => return Some(Cancel),
+            Tab | BackTab if matches!(self.state, State::Report(_)) => ToggleActivity,
+            Tab | BackTab => DatabaseField(!self.editing_file),
             _ if self.show_activity
                 && let Some(log) = &self.activity
                 && let Some(delta) = input::scroll_delta(k.code, log.page) =>
             {
-                Some(ScrollActivity(delta))
+                ScrollActivity(delta)
             }
             _ if self.editing_delete() || matches!(self.state, State::Review { .. }) => {
-                self.review_key(k, scroll)
+                return self.review_key(k, scroll);
             }
-            _ => input::text_key(k, scroll, || self.field()),
-        }
+            _ => return input::text_key(k, scroll, || self.field()),
+        };
+        Some(command.into())
     }
 
     fn review_key(&self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {

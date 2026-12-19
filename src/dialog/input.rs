@@ -40,7 +40,7 @@ impl Dialog {
             Self::Checking(_) => (k.code == Esc).then_some(Dismiss),
             Self::History(p) => p.key(k),
             Self::Relations(_) => scroll_delta(k.code, 6)
-                .map(SelectRelation)
+                .map(|delta| crate::relations::Command::SelectRelation(delta).into())
                 .or_else(|| message_key(k, scroll)),
             Self::Server(draft) => draft.key(k, scroll),
             Self::Objects(p) => p.key(k),
