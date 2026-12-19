@@ -240,6 +240,12 @@ impl App {
             {
                 return self.act(EditorCommand(command));
             }
+            if let Dialog::QuickMenu(menu) = dialog {
+                if let Some(action) = menu.key(k) {
+                    self.act(action);
+                }
+                return;
+            }
             if let Dialog::Library(p) = dialog {
                 use crate::library::{Command as C, Section, quick};
                 if p.slot.is_some() {
@@ -446,12 +452,6 @@ impl App {
             }
             return;
         }
-        if let Some(slot) = crate::library::quick::slot(k) {
-            if !self.editing && k.kind == KeyEventKind::Press {
-                self.act(QuickQuery(slot));
-            }
-            return;
-        }
         if self.focus == 3 && k.modifiers == Mods::ALT && matches!(k.code, Char('n' | 'p')) {
             return self.act(SyntaxStep(k.code == Char('n')));
         }
@@ -498,7 +498,11 @@ impl App {
         }
         let col = self.tab().grid.col;
         let action = match k.code {
-            Char(c @ '1'..='5') => Focus(c as usize - '1' as usize),
+            Char(' ') if k.modifiers.is_empty() && k.kind == KeyEventKind::Press => {
+                self.open_quick_menu();
+                return;
+            }
+            Char(c @ '1'..='5') if k.modifiers.is_empty() => Focus(c as usize - '1' as usize),
             Tab => Focus((self.focus + 1) % 5),
             BackTab => Focus((self.focus + 4) % 5),
             Char('z') if k.modifiers.is_empty() => Maximize,
@@ -655,6 +659,9 @@ impl App {
                 }
                 ScrollDown | ScrollUp if let Some(Dialog::Objects(panel)) = &mut self.dialog => {
                     panel.step(if m.kind == ScrollUp { -1 } else { 1 });
+                }
+                ScrollDown | ScrollUp if let Some(Dialog::QuickMenu(menu)) = &mut self.dialog => {
+                    menu.step(if m.kind == ScrollUp { -1 } else { 1 });
                 }
                 ScrollDown | ScrollUp if let Some(Dialog::Palette(panel)) = &mut self.dialog => {
                     panel.step(if m.kind == ScrollUp { -1 } else { 1 });

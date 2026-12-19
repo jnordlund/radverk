@@ -176,8 +176,9 @@ fn favorites_are_scoped_and_reveal_the_exact_object_without_reading_rows() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "bad index");
 }
 
-fn alt(app: &mut App, n: char) {
-    app.input(Event::Key(KeyEvent::new(Char(n), Mods::ALT)));
+fn quick(app: &mut App, n: char) {
+    key(app, Char(' '));
+    key(app, Char(n));
 }
 
 fn seed(app: &mut App, name: &str, sql: &str) {
@@ -191,7 +192,7 @@ fn bind(app: &mut App, file: &str, n: char) {
     library(app);
     app.input(Event::Paste(file.into()));
     ctrl(app, 'k');
-    alt(app, n);
+    key(app, Char(n));
     key(app, Enter);
     settle(app);
     assert!(paint(app, 80, 24).contains("Shortcut saved."));
@@ -215,13 +216,14 @@ fn quick_query_restart_palette_prod_cancel_and_removal() {
     app.select_target(1);
     app.active().editor.insert("SELECT 'draft';");
     let original = app.tab().id;
-    alt(&mut app, '1');
+    quick(&mut app, '1');
     assert!(app.dialog.is_none() && app.tab().id == original);
+    assert_eq!(app.tab().editor.text(), "SELECT 'draft'; 1");
     key(&mut app, Esc);
     ctrl(&mut app, 'p');
     app.input(Event::Paste("sessions".into()));
     let screen = paint(&mut app, 80, 24);
-    assert!(screen.contains("Quick Query · Sessions.sql") && screen.contains("Alt+1"));
+    assert!(screen.contains("Quick Query · Sessions.sql") && screen.contains("Space 1"));
     assert!(screen.contains("Run on   PROD · fixture / Operations"));
     key(&mut app, Enter);
     settle(&mut app);
@@ -232,7 +234,7 @@ fn quick_query_restart_palette_prod_cancel_and_removal() {
             && screen.contains("SELECT 26")
     );
     assert_eq!(app.tab().target, 1);
-    assert_eq!(app.tabs[0].editor.text(), "SELECT 'draft';");
+    assert_eq!(app.tabs[0].editor.text(), "SELECT 'draft'; 1");
     key(&mut app, Esc);
     assert!(app.history.is_empty() && app.tab().query.session.is_none());
     app.act(Focus(2));
@@ -245,7 +247,7 @@ fn quick_query_restart_palette_prod_cancel_and_removal() {
     assert!(paint(&mut app, 80, 24).contains("Shortcut removed."));
     key(&mut app, Esc);
     app.load_shortcuts();
-    alt(&mut app, '1');
+    quick(&mut app, '1');
     assert!(app.notice.contains("Unassigned"));
     assert!(dir.path().join("library/queries/Sessions.sql").exists());
 }
@@ -263,7 +265,7 @@ fn quick_query_rejects_conflicts_then_moves_without_replacing_another_file() {
     assert!(paint(&mut app, 80, 24).contains("Reserved"));
     key(&mut app, Enter);
     assert!(!app.busy() && !paint(&mut app, 80, 24).contains("Enter Save"));
-    alt(&mut app, '2');
+    key(&mut app, Char('2'));
     assert!(paint(&mut app, 80, 24).contains("already assigned"));
     key(&mut app, Enter);
     assert!(!app.busy());
@@ -285,20 +287,20 @@ fn quick_query_never_substitutes_a_renamed_or_changed_file_or_profile() {
     bind(&mut app, "A.sql", '1');
     let file = dir.path().join("library/queries/A.sql");
     fs::rename(&file, file.with_file_name("B.sql")).unwrap();
-    alt(&mut app, '1');
+    quick(&mut app, '1');
     settle(&mut app);
     assert!(app.notice.contains("missing or renamed"));
     seed(&mut app, "A.sql", "SELECT 2;");
-    alt(&mut app, '1');
+    quick(&mut app, '1');
     settle(&mut app);
     assert!(app.notice.contains("Query changed"));
     seed(&mut app, "A.sql", "SELECT 1;");
-    alt(&mut app, '1');
+    quick(&mut app, '1');
     app.sources[0].profile.database = "Other".into();
     settle(&mut app);
     assert!(app.notice.contains("live database"));
     app.sources[0].retired = true;
-    alt(&mut app, '1');
+    quick(&mut app, '1');
     assert!(app.notice.contains("live database"));
     assert_eq!(app.tabs.len(), 1);
     assert!(app.dialog.is_none() && app.history.is_empty());
@@ -306,7 +308,7 @@ fn quick_query_never_substitutes_a_renamed_or_changed_file_or_profile() {
     library(&mut app);
     ctrl(&mut app, 'k');
     assert!(paint(&mut app, 80, 24).contains("Missing file"));
-    alt(&mut app, '1');
+    key(&mut app, Char('1'));
     ctrl(&mut app, 'r');
     settle(&mut app);
     assert_eq!(app.quick.as_ref().unwrap().file(0), None);
@@ -322,13 +324,13 @@ fn quick_query_rechecks_the_binding_after_another_instance_changes_it() {
     library(&mut a);
     ctrl(&mut a, 'k');
     bind(&mut b, "A.sql", '2');
-    alt(&mut a, '3');
+    key(&mut a, Char('3'));
     key(&mut a, Enter);
     settle(&mut a);
     assert!(paint(&mut a, 80, 24).contains("Shortcuts changed"));
     key(&mut a, Esc);
     key(&mut a, Esc);
-    alt(&mut a, '1');
+    quick(&mut a, '1');
     settle(&mut a);
     assert!(a.notice.contains("Shortcuts changed") && a.tabs.len() == 1);
 }
@@ -354,14 +356,14 @@ fn isolated_quick_query() {
     app.library_root = Ok(root);
     app.load_shortcuts();
     app.focus(2);
-    alt(&mut app, '3');
+    quick(&mut app, '3');
     settle(&mut app);
     assert_eq!(app.tab().grid.rows[0][0].raw(), "26");
     assert_eq!(app.history.len(), 1);
     assert_eq!(app.history[0].sql, "SELECT 26 AS QuickResult;");
     assert_eq!(app.history[0].environment, "DEV");
     assert!(app.history_store.is_none());
-    alt(&mut app, '4');
+    quick(&mut app, '4');
     let started = Instant::now();
     while app.tab().query.run.is_none() {
         app.tick();
@@ -373,7 +375,7 @@ fn isolated_quick_query() {
     assert_eq!(app.tab().status, "Cancelled");
     let history_len = app.history.len();
     app.select_target(1);
-    alt(&mut app, '3');
+    quick(&mut app, '3');
     settle(&mut app);
     assert!(paint(&mut app, 80, 24).contains("Confirm SQL · PROD"));
     key(&mut app, Esc);
@@ -409,4 +411,82 @@ fn interactive_quick_queries() {
     );
     app.act(Focus(2));
     crate::run_ui(app).unwrap();
+}
+
+#[test]
+fn quick_menu_handles_sparse_numbers_arrows_clicks_and_cancel() {
+    let (mut app, _dir) = fixture();
+    seed(&mut app, "First.sql", "SELECT 1;");
+    seed(&mut app, "Last.sql", "SELECT 9;");
+    bind(&mut app, "Last", '9');
+    bind(&mut app, "First", '1');
+    key(&mut app, Char('2'));
+    assert_eq!(app.focus, 1);
+    key(&mut app, Char(' '));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Run on   PROD · fixture / radverk_test"));
+    assert!(screen.contains("›  1   First.sql") && screen.contains("9   Last.sql"));
+    key(&mut app, Down);
+    assert!(paint(&mut app, 80, 24).contains("›  9   Last.sql"));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none() && app.tabs.len() == 1 && app.focus == 1);
+    key(&mut app, Char(' '));
+    mouse(&mut app, Mouse::ScrollDown, 34, 12);
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("SELECT 9;"));
+    key(&mut app, Esc);
+    key(&mut app, Char(' '));
+    paint(&mut app, 80, 24);
+    click(&mut app, QuickQuery(0));
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("SELECT 1;"));
+    key(&mut app, Esc);
+    quick(&mut app, '9');
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("SELECT 9;"));
+    assert!(app.history.is_empty());
+}
+
+#[test]
+fn space_is_text_in_fields_and_only_opens_the_menu_in_navigation() {
+    let (mut app, _dir) = fixture();
+    app.focus(2);
+    key(&mut app, Char(' '));
+    assert!(paint(&mut app, 80, 24).contains("No shortcuts yet"));
+    key(&mut app, Enter);
+    assert!(matches!(app.dialog, Some(Dialog::QuickMenu(_))));
+    key(&mut app, F(3));
+    settle(&mut app);
+    for c in "Query 1".chars() {
+        key(&mut app, Char(c));
+    }
+    assert!(matches!(&app.dialog,Some(Dialog::Library(p)) if p.search == "Query 1"));
+    key(&mut app, Esc);
+    ctrl(&mut app, 'p');
+    for c in "quick query".chars() {
+        key(&mut app, Char(c));
+    }
+    assert!(matches!(&app.dialog,Some(Dialog::Palette(p)) if p.query == "quick query"));
+    key(&mut app, Esc);
+    app.act(Open);
+    quick(&mut app, '1');
+    assert!(matches!(&app.dialog,Some(Dialog::Path(false, path)) if path==" 1"));
+    key(&mut app, Esc);
+    app.input(Event::Key(KeyEvent::new(Char('1'), Mods::ALT)));
+    assert_eq!(app.focus, 2);
+    assert!(app.dialog.is_none());
+}
+
+#[test]
+fn quick_menu_does_not_dispatch_on_a_different_target() {
+    let (mut app, _dir) = fixture();
+    seed(&mut app, "Query.sql", "SELECT 1;");
+    bind(&mut app, "Query", '1');
+    app.sources.push(query_fixture("DEV").sources.remove(0));
+    key(&mut app, Char(' '));
+    app.select_target(1);
+    key(&mut app, Char('1'));
+    assert!(app.notice.contains("live database"));
+    assert!(app.dialog.is_none() && !app.busy() && app.tabs.len() == 1);
 }

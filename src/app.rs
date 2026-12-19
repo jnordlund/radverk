@@ -178,6 +178,7 @@ pub enum Dialog {
     Write(Box<crate::cell::Review>),
     Palette(crate::palette::Panel),
     Library(Box<crate::library::Panel>),
+    QuickMenu(crate::library::quick::Menu),
     Quick(Box<crate::library::quick::Pending>),
     Help(crate::help::Panel),
     Export(String),
@@ -755,6 +756,10 @@ impl App {
             self.palette_action(a);
             return;
         }
+        if matches!(self.dialog, Some(Dialog::QuickMenu(_))) {
+            self.quick_menu_action(a);
+            return;
+        }
         if matches!(self.dialog, Some(Dialog::Library(_))) {
             self.library_action(a);
             return;
@@ -861,6 +866,7 @@ impl App {
                     | Dialog::History(_)
                     | Dialog::Profiler(_)
                     | Dialog::Database(_)
+                    | Dialog::QuickMenu(_)
                     | Dialog::Library(_)
                     | Dialog::Objects(_)
                     | Dialog::Palette(_) => {

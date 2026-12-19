@@ -2668,6 +2668,7 @@ impl Canvas<'_, '_> {
                 (" Selection summary ", text.clone(), " Enter Close ", MINT)
             }
             Dialog::Palette(panel) => return self.palette(app, panel, r),
+            Dialog::QuickMenu(menu) => return self.quick_menu(app, menu, r),
             Dialog::Library(panel) => return self.library(app, panel, r),
             Dialog::Layout(split) => return self.layout_dialog(app, *split, r),
             Dialog::Tools(panel) => {

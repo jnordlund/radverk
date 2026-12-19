@@ -312,7 +312,7 @@ impl Canvas<'_, '_> {
             x,
             y + 3,
             width,
-            "Choose a shortcut with ↑ ↓ or press Alt+1 to Alt+9.",
+            "Choose 1–9 or ↑ ↓. Run with Space, then the number.",
             ink(DIM),
         );
         self.put(x + 2, y + 5, 10, "Shortcut", ink(CYAN).bold());
@@ -383,6 +383,89 @@ impl Canvas<'_, '_> {
         }
         if can_save {
             self.button(b.right() - 20, y + 18, " Enter Save ", selected(), Confirm);
+        }
+    }
+}
+
+impl Canvas<'_, '_> {
+    pub(super) fn quick_menu(&mut self, app: &App, menu: &crate::library::quick::Menu, r: Rect) {
+        let w = (r.width - 8).min(74);
+        let h = menu.slots.len().max(1) as u16 + 7;
+        let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
+        self.f.render_widget(Clear, b);
+        self.f.render_widget(
+            Block::bordered()
+                .style(ink(FG))
+                .border_style(ink(MINT))
+                .title(" Quick Queries "),
+            b,
+        );
+        let x = b.x + 3;
+        let y = b.y + 1;
+        let width = w - 6;
+        let target = app
+            .sources
+            .get(app.target)
+            .filter(|s| !s.retired && app.databases.is_none());
+        if let Some(source) = target {
+            let p = &source.profile;
+            let label = format!("Run on   {} · {} / {}", p.environment, p.name, p.database);
+            self.put(
+                x,
+                y,
+                width,
+                &clip(&display_text(&label), width),
+                ink(env_color(&p.environment)).bold(),
+            );
+        } else {
+            self.put(
+                x,
+                y,
+                width,
+                "Select a live database in Objects before running.",
+                ink(GOLD),
+            );
+        }
+        if menu.slots.is_empty() {
+            self.put(
+                x,
+                y + 2,
+                width,
+                "No shortcuts yet. Choose a query in F3 and press Ctrl+K.",
+                ink(DIM),
+            );
+        }
+        for (row, &slot) in menu.slots.iter().enumerate() {
+            let active = row == menu.selected;
+            let file = app
+                .quick
+                .as_ref()
+                .ok()
+                .and_then(|q| q.file(slot))
+                .unwrap_or_default();
+            let label = format!(" {}  {}   {file}", if active { "›" } else { " " }, slot + 1);
+            self.item(
+                b,
+                y + 2 + row as u16,
+                &label,
+                if active { selected() } else { ink(FG) },
+                QuickQuery(slot),
+            );
+        }
+        let bottom = b.bottom() - 2;
+        self.button(x, bottom, " Esc Cancel ", ink(CYAN), Dismiss);
+        self.button(x + 15, bottom, " F3 Library ", ink(CYAN), Library);
+        if let Some(&slot) = menu.slots.get(menu.selected)
+            && target.is_some()
+        {
+            self.put(x + 30, bottom, 20, "↑ ↓ Move   1–9 Run", ink(DIM));
+            self.button(
+                b.right() - 15,
+                bottom,
+                " Enter Run ",
+                selected(),
+                QuickQuery(slot),
+            );
         }
     }
 }
