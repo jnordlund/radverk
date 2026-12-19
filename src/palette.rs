@@ -210,6 +210,7 @@ impl Commands {
                     let i = app.table;
                     if let Some(db) = dbs.entries.get(i).filter(|db| db.accessible) {
                         self.add(Databases, "Enter", "Select database", Table(i));
+                        self.add(Databases, "u", "Query Store history", QueryStore);
                         self.add(Databases, "x", "Export BACPAC", ExportBacpac(i));
                         self.add(Databases, "s", "Export DACPAC", ExtractDacpac(i));
                         self.add(Databases, "m", "Compare schema", CompareSchema(i));

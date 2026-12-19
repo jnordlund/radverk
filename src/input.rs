@@ -176,6 +176,12 @@ impl App {
                 }
                 return;
             }
+            if let Dialog::Store(panel) = dialog {
+                if let Some(action) = panel.key(k.code) {
+                    self.act(action);
+                }
+                return;
+            }
             if let Dialog::Plan(panel) = dialog {
                 if let Some(action) = panel.key(k.code) {
                     self.act(action);
@@ -568,6 +574,7 @@ impl App {
             F(2) if self.focus == 1 && self.databases.is_some() => RenameDatabase(self.table),
             Delete if self.focus == 1 && self.databases.is_some() => DeleteDatabase(self.table),
             Char('s') if self.focus == 1 && self.databases.is_some() => ExtractDacpac(self.table),
+            Char('u') if !ctrl && self.focus == 1 && self.databases.is_some() => QueryStore,
             Char('p') if self.focus == 1 && self.databases.is_some() => LiveProfiler,
             #[cfg(target_os = "linux")]
             Char('u') if self.focus == 0 && self.live() && self.connections.group.is_none() => {
@@ -690,6 +697,11 @@ impl App {
                 }
                 ScrollDown | ScrollUp if let Some(Dialog::Objects(panel)) = &mut self.dialog => {
                     panel.step(if m.kind == ScrollUp { -1 } else { 1 });
+                }
+                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Store(_))) => {
+                    self.act(StoreCommand(crate::store::Command::Move(
+                        if m.kind == ScrollUp { -1 } else { 1 },
+                    )))
                 }
                 ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Plan(_))) => {
                     self.act(PlanCommand(crate::plan::Command::Move(

@@ -28,6 +28,7 @@ mod restore;
 mod rows;
 mod scripting;
 mod sql_tools;
+mod store;
 mod syntax;
 mod transfer;
 mod workspace;

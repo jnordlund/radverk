@@ -225,6 +225,36 @@ def check_guards(t):
     print("PASS  Composite key, rowversion, escaped identifiers and Unicode", flush=True)
 
 
+def check_query_store(t):
+    t.send("/radverk_store\r")
+    t.expect("radverk_store", "u Query Store", absent=("Find database",))
+    t.click("u Query Store")
+    t.expect("READ_WRITE", "avg/run", "COUNT_BIG(*) AS Store", "in progress")
+    t.click("COUNT_BIG(*) AS Store")
+    t.expect("Waits · capture ON", "Plan ", "StoreFixture")
+    t.click("Esc Back")
+    t.expect("Tab Rank A/B")
+    t.click("l Reads")
+    t.expect("avg/run · 8 KiB pages")
+    t.send("a")
+    t.expect("total · 8 KiB pages")
+    t.click("Tab Rank A/B")
+    t.expect("No executions in B")
+    t.send("\t")
+    t.expect("Top 50 by A", "← Older")
+    t.click("← Older")
+    t.expect("No executions in A", "→ Newer")
+    t.send(RIGHT)
+    t.expect("in progress", "COUNT_BIG(*) AS Store")
+    t.click("Esc Close")
+    t.expect("u Query Store", absent=("Top 50",))
+    t.send("/radverk_alt\ru")
+    t.expect("Query Store OFF", "radverk_alt")
+    t.send("\x1b")
+    t.expect("u Query Store", absent=("Collection disabled",))
+    print("PASS  Query Store ranking, periods, plan detail and disabled capture at 80x24", flush=True)
+
+
 def check_tree(t):
     t.send("2/summary\r")
     t.expect("P reports.Summary", absent=("Find object",))
@@ -272,6 +302,7 @@ def check_tree(t):
     t.expect("radverk_alt", "× radverk_hidden")
     t.click("radverk_hidden")
     t.expect("No access", "radverk_alt")
+    check_query_store(t)
     with timed("switch to radverk_alt"):
         t.send("/radverk_alt\r\r")
         t.expect("▸ dbo.Probe", "PROD / radverk_test", absent=("Find database", "Databases", "Connecting…"))

@@ -134,6 +134,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Databases, "s", "Export DACPAC").sql(),
     entry(Databases, "m", "Compare schema").sql(),
     entry(Databases, "p", "Live Profiler").sql(),
+    entry(Databases, "u", "Query Store history").sql(),
     entry(Databases, "F3", "Drop dialog · Toggle disconnect").sql(),
     entry(Databases, "F4", "Drop dialog · Toggle history cleanup").sql(),
     entry(Databases, "s", "Drop dialog · Preview SQL").sql(),

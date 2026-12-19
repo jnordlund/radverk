@@ -12,6 +12,7 @@ mod object_search;
 mod palette;
 mod plan;
 mod profiles;
+mod store;
 use crate::{
     app::{
         Action::{self, *},
@@ -300,7 +301,14 @@ impl Canvas<'_, '_> {
                 ink(GOLD),
                 LiveProfiler,
             );
-            let height = height - 3;
+            self.button(
+                b.x + 2,
+                b.bottom() - 5,
+                "u Query Store",
+                ink(CYAN),
+                QueryStore,
+            );
+            let height = height - 4;
             let start = (app.table + 1).saturating_sub(height);
             for (i, db) in dbs.entries.iter().enumerate().skip(start).take(height) {
                 let mark = if !db.accessible {
@@ -2707,6 +2715,12 @@ impl Canvas<'_, '_> {
                 (" Selection summary ", text.clone(), " Enter Close ", MINT)
             }
             Dialog::Palette(panel) => return self.palette(app, panel, r),
+            Dialog::Store(_) => {
+                if let Some(Dialog::Store(panel)) = &mut app.dialog {
+                    self.store(panel, r);
+                }
+                return;
+            }
             Dialog::Plan(_) => {
                 if let Some(Dialog::Plan(panel)) = &mut app.dialog {
                     self.plan_tree(panel, app.tabs[app.current].query.mode, r);

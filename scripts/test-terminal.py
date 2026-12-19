@@ -322,6 +322,25 @@ def run_in_rex(binary, scenario, expected_status=0):
                 raise
 
 
+def check_store_comparison(binary):
+    label = "radverk-store-" + secrets.token_hex(4)
+    with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
+                     "--exact", "tests::store::interactive_store") as (block, child):
+        t = Terminal(block, child)
+        t.resize(80, 24)
+        t.expect("Top 50 by A", "Analytics / Shop", "+200.0%", "-25.0%", "1 / 10")
+        t.send("\x1b[B")
+        t.expect("2 / 10")
+        t.click("Esc Close")
+        t.expect("Ctrl+P Commands", absent=("Top 50 by A",))
+        t.send("\x1b")
+        t.expect("Ctrl+P Commands")
+        t.send("q")
+        if child.wait(timeout=8):
+            raise RuntimeError("Query Store replay failed")
+        print("PASS  Query Store comparison with missing and changing values at 80x24", flush=True)
+
+
 def check_plan_tree(binary):
     label = "radverk-plan-" + secrets.token_hex(4)
     with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
@@ -672,6 +691,7 @@ def main():
         check_quick_queries(runner.parent / "mouse-test")
         check_connection_groups(runner.parent / "mouse-test")
         check_plan_tree(runner.parent / "mouse-test")
+        check_store_comparison(runner.parent / "mouse-test")
 
 
 if __name__ == "__main__":

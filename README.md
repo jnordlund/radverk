@@ -184,6 +184,19 @@ Press `F5` to review the selected text or the whole script. Check the connection
 - **Errors** in Messages link to the source line when SQL Server reports a direct batch location. Click the error or press `F4` to open the reviewed version of an included file. It may differ from the current file on disk.
 - `F9`, `F10` and `F11` also review expanded SQL. Estimated plans require one batch. Formatting and running the current statement (`F7` and `F8`) are unavailable in this mode. SQLCMD runs are omitted from query history to keep included contents and variable values out of local history.
 
+## Compare Query Store performance
+
+With a live connection, press `d` in **Objects**, highlight a database and press `u` or click **Query Store**. The dashboard uses a separate read-only workflow. It never enables collection, changes database settings or executes the SQL shown in the list. Captured SQL may include other users' sensitive data.
+
+The dashboard ranks up to 50 query IDs. **A** is the newer window and **B** is the preceding window. **Δ** is the percentage change from B to A. A dash means there are no measurements or no usable baseline. A window marked **in progress** includes the current interval, so its totals cover less elapsed time.
+
+- Press `d` for duration in ms, `c` for CPU in ms, `l` for logical reads in 8 KiB pages or `e` for execution count. Press `a` to switch between totals and averages per execution. Averages include every execution across all plans. Use `Tab` to rank by the other window.
+- Press `w` to cycle through 24 hours, 7 days, 1 hour and 6 hours. Each window spans at least one configured interval. Windows use interval start times in UTC, including the start and excluding the end. Move by one window with `←` and `→`. Press `r` to return to the latest data.
+- Click a row or press `Enter` for wait totals by category when available, the most recent 100 plan and interval combinations per window, and up to 8,192 characters of SQL. Use the wheel, arrows or page keys to scroll and `End` to reach the SQL. `Esc` goes back or closes the dashboard.
+- Press `F6` to cancel a read. Each request uses a new connection with a 20-second timeout. Your editor transaction and local history stay separate.
+
+Query Store requires SQL Server 2016 or later. Ask the database owner about disabled capture or missing permissions. Microsoft lists [database permissions and capture modes](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-database-query-store-options-transact-sql) and [wait statistics availability](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-query-store-wait-stats-transact-sql).
+
 ## Import or export a BACPAC
 
 With a live connection, focus **Objects** and press `d` to open **DBs**.

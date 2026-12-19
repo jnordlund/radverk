@@ -3421,5 +3421,6 @@ mod layout;
 mod profiles;
 mod results;
 mod sqlcmd;
+mod store;
 mod syntax;
 mod transactions;

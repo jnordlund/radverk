@@ -46,7 +46,7 @@ def binary(interactive):
     expected = ({"tests::interactive_sql: test", "tests::isolated_cell_workflow: test",
                  "tests::isolated_cell_reload: test", "tests::isolated_paging: test",
                  "tests::isolated_relations: test", "tests::isolated_rows: test",
-                 "tests::library::isolated_quick_query: test", "tests::sqlcmd::isolated_sqlcmd: test", "tests::isolated_csv: test", "tests::isolated_diagnostics: test", "tests::large_catalog: test"} if interactive else
+                 "tests::library::isolated_quick_query: test", "tests::sqlcmd::isolated_sqlcmd: test", "tests::isolated_csv: test", "tests::isolated_diagnostics: test", "tests::store::isolated_store: test", "tests::large_catalog: test"} if interactive else
                 {"bounded_stream: test", "microsoft::bounded_stream: test"})
     if not expected.issubset(checks):
         raise RuntimeError("SQL Server test binary missing")
@@ -250,6 +250,46 @@ GO
     run(*command, input=sql.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def seed_store(sqlcmd):
+    # Only the disposable integration instance receives these database options.
+    sql = """
+CREATE DATABASE radverk_store;
+GO
+ALTER DATABASE radverk_store SET QUERY_STORE = ON
+  (OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = ALL, WAIT_STATS_CAPTURE_MODE = ON);
+GO
+ALTER DATABASE radverk_alt SET QUERY_STORE = OFF;
+GO
+USE radverk_alt;
+GRANT VIEW DATABASE STATE TO radverk_probe;
+GO
+USE radverk_store;
+GO
+CREATE USER radverk_probe FOR LOGIN radverk_probe;
+GRANT VIEW DATABASE PERFORMANCE STATE TO radverk_probe;
+CREATE TABLE dbo.StoreFixture(id int PRIMARY KEY);
+INSERT dbo.StoreFixture VALUES(1),(2),(3);
+GO
+DECLARE @tries int = 0;
+WHILE NOT EXISTS (SELECT 1 FROM sys.query_store_query_text WHERE query_sql_text LIKE N'SELECT id AS Warmup%')
+BEGIN
+  IF @tries >= 60 THROW 51001, 'Query Store capture not ready', 1;
+  SET @tries += 1;
+  EXEC sys.sp_executesql N'SELECT id AS Warmup FROM dbo.StoreFixture;';
+  WAITFOR DELAY '00:00:00.250';
+END;
+GO
+DECLARE @stmt nvarchar(max) = N'SELECT COUNT_BIG(*) AS StoreProbe FROM dbo.StoreFixture;';
+EXEC sys.sp_executesql @stmt;
+EXEC sys.sp_executesql @stmt;
+EXEC sys.sp_executesql @stmt;
+GO
+EXEC sys.sp_query_store_flush_db;
+GO
+"""
+    run(*sqlcmd, input=sql.encode(), stdout=subprocess.DEVNULL)
+
+
 def verify_changes(sqlcmd, *, rex):
     # Check committed state from a new connection, independent of the grid.
     # Rex sets Probe to 42. The app paging test replaces the earlier cell edit with 904.
@@ -411,6 +451,7 @@ def main():
             elif interactive:
                 print("Starting interactive SQL test", flush=True)
                 if "RADVERK_REX_BOARD" in env:
+                    seed_store(sqlcmd)
                     # Use the isolated helper unless the Rex runner selected system pbcopy.
                     helper = Path(env["RADVERK_REX_PBCOPY"])
                     env["PATH"] = str(helper.parent) + os.pathsep + env["PATH"]
@@ -423,7 +464,9 @@ def main():
             else:
                 run("/usr/bin/time", "-v" if LINUX else "-l", exe, "--ignored", "--nocapture",
                     "--test-threads=1", env=env, timeout=180)
+                seed_store(sqlcmd)
                 run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact",
+                    "tests::store::isolated_store",
                     "tests::isolated_cell_workflow", "tests::isolated_cell_reload", "tests::isolated_paging",
                     "tests::isolated_relations", "tests::sqlcmd::isolated_sqlcmd",
                     "tests::library::isolated_quick_query", "tests::isolated_rows", "tests::isolated_csv", "tests::isolated_diagnostics",

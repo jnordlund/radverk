@@ -88,6 +88,8 @@ pub enum Action {
     ProfileQuery,
     PlanTree,
     PlanCommand(crate::plan::Command),
+    QueryStore,
+    StoreCommand(crate::store::Command),
     LiveProfiler,
     FormatSql,
     Cancel,
@@ -168,6 +170,7 @@ pub enum Dialog {
     Compare(Box<crate::compare::Panel>),
     Summary(Option<Job<String>>, String),
     Tools(crate::editor::commands::Panel),
+    Store(Box<crate::store::Panel>),
     Profiler(Box<crate::profiler::Panel>),
     Sql(crate::sql_tools::Pending),
     Sqlcmd(Option<Job<Result<crate::query::Review, String>>>),
@@ -576,6 +579,7 @@ impl App {
             || matches!(&self.dialog, Some(Dialog::Summary(Some(_), _)))
             || matches!(&self.dialog, Some(Dialog::Objects(p)) if p.job.is_some())
             || matches!(self.dialog, Some(Dialog::Quick(_)))
+            || matches!(&self.dialog, Some(Dialog::Store(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Plan(p)) if p.busy())
             || self.inspector.busy()
             || matches!(&self.dialog, Some(Dialog::Library(p)) if p.busy())
@@ -604,6 +608,9 @@ impl App {
     }
     pub fn tick(&mut self) {
         self.poll_profiles();
+        if let Some(Dialog::Store(panel)) = &mut self.dialog {
+            panel.tick();
+        }
         if let Some(Dialog::Plan(panel)) = &mut self.dialog {
             panel.tick();
         }
@@ -748,6 +755,14 @@ impl App {
             self.layout_action(a);
             return;
         }
+        if let Some(Dialog::Store(panel)) = &mut self.dialog {
+            if let StoreCommand(cmd) = a
+                && panel.command(cmd)
+            {
+                self.dialog = None;
+            }
+            return;
+        }
         if let Some(Dialog::Plan(panel)) = &mut self.dialog {
             if let PlanCommand(cmd) = a
                 && panel.command(cmd, &self.tabs[self.current])
@@ -890,6 +905,7 @@ impl App {
                     | Dialog::History(_)
                     | Dialog::Profiler(_)
                     | Dialog::Database(_)
+                    | Dialog::Store(_)
                     | Dialog::Plan(_)
                     | Dialog::QuickMenu(_)
                     | Dialog::Library(_)
@@ -1034,6 +1050,8 @@ impl App {
             DatabaseField(_) | ScrollActivity(_) | ToggleActivity | ToggleDisconnect
             | ToggleHistoryCleanup | DeleteOptions | AcknowledgeDrop | PreviewDrop
             | DropFocus(_) => {}
+            QueryStore => self.open_store(),
+            StoreCommand(_) => {}
             LiveProfiler => self.profiler(),
             ListDatabases => {
                 if !self.live() {

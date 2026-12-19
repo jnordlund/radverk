@@ -1,0 +1,193 @@
+use super::*;
+use radverk::db::store::{self, Filter, Metric, Request, Response};
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_store() {
+    let mut source = isolated_sources().sources.remove(0);
+    let filter = Filter {
+        hours: 24,
+        ..Default::default()
+    };
+    for (db, message) in [
+        ("radverk_test", "VIEW DATABASE"),
+        ("radverk_alt", "Query Store OFF"),
+    ] {
+        source.profile.database = db.into();
+        let got = store::fetch(
+            &source.profile,
+            source.login,
+            Default::default(),
+            Request::Rank(filter),
+        )
+        .err()
+        .unwrap();
+        assert!(got.contains(message), "{got}");
+    }
+    source.profile.database = "radverk_store".into();
+    let run =
+        |request| store::fetch(&source.profile, source.login, Default::default(), request).unwrap();
+    let Response::Ranked(board) = run(Request::Rank(filter)) else {
+        panic!()
+    };
+    assert!(board.state.contains("READ_WRITE"));
+    let query = board
+        .queries
+        .iter()
+        .find(|q| q.preview.contains("StoreProbe"))
+        .expect("Missing synthetic statement");
+    assert_eq!(query.periods[0].runs, 3);
+    assert_eq!(query.periods[1].runs, 0);
+    let Response::Details(detail) = run(Request::Inspect(board.windows, query.id)) else {
+        panic!()
+    };
+    assert!(detail.sql.contains("StoreFixture"));
+    assert_eq!(detail.capture, "ON");
+    assert_eq!(
+        detail.intervals.iter().map(|i| i.totals.runs).sum::<i64>(),
+        3
+    );
+    for metric in [Metric::Cpu, Metric::Reads, Metric::Runs] {
+        let Response::Ranked(previous) = run(Request::Rank(Filter {
+            metric,
+            average: true,
+            older: true,
+            ..filter
+        })) else {
+            panic!()
+        };
+        assert!(previous.queries.is_empty());
+    }
+    let stop = tokio_util::sync::CancellationToken::new();
+    stop.cancel();
+    assert_eq!(
+        store::fetch(&source.profile, source.login, stop, Request::Rank(filter)).err(),
+        Some("SQL read cancelled.")
+    );
+
+    // Cancel a blocked read on a real connection, well before its deadline.
+    let stop = tokio_util::sync::CancellationToken::new();
+    let cancel = stop.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        cancel.cancel();
+    });
+    let result = radverk::db::read_cancellable(&source.profile, source.login, stop, async |db| {
+        tx.send(()).unwrap();
+        db.simple_query("WAITFOR DELAY '00:00:10'")
+            .await
+            .map_err(|_| "Wait failed.")?;
+        Ok(())
+    });
+    worker.join().unwrap();
+    assert_eq!(result, Err("SQL read cancelled."));
+
+    // Multiple plans and two active fragments for plan 7, with unequal counts.
+    radverk::db::read_using(&source.profile, source.login, async |db| {
+        let sql = format!(
+            "SELECT {} FROM (VALUES
+          (7,1,1000e0,2000e0,20e0),(7,2,4000e0,1000e0,4e0),(8,7,3000e0,1000e0,6e0))
+          r(plan_id,count_executions,avg_duration,avg_cpu_time,avg_logical_io_reads)",
+            include_str!("../db/store_totals.sql")
+        );
+        let rows = db.simple_query(sql).await.unwrap().into_first_result();
+        let r = &rows[0];
+        assert_eq!(r.get::<i32, _>(0), Some(10));
+        assert_eq!(r.get::<f64, _>(1), Some(30.));
+        assert_eq!(r.get::<f64, _>(2), Some(11.));
+        assert_eq!(r.get::<f64, _>(3), Some(70.));
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn comparison() -> App {
+    use crate::store::Panel;
+    use store::{Board, Query, Totals, Windows};
+    let mut app = query_fixture("DEV");
+    let mut profile = app.sources[0].profile.clone();
+    profile.name = "Analytics".into();
+    profile.database = "Shop".into();
+    let mut panel = Panel::new(profile, |_| Err("Offline fixture"));
+    let windows = Windows {
+        start: "2026-12-16T12:00:00Z".parse().unwrap(),
+        split: "2026-12-17T12:00:00Z".parse().unwrap(),
+        end: "2026-12-18T12:00:00Z".parse().unwrap(),
+        partial: false,
+    };
+    let rows = [
+        (417, "SELECT SUM(Total) FROM Orders", 184.5, 61.5),
+        (106, "EXEC dbo.MonthlyReport @year", 96., 80.),
+        (208, "SELECT * FROM Shipments", 68., 0.),
+        (312, "UPDATE Stock SET Qty = @qty", 42., 56.),
+        (195, "SELECT Id FROM Products", 35., 35.),
+        (371, "EXEC dbo.FindCustomer @id", 22.2, 24.),
+        (93, "SELECT COUNT(*) FROM Orders", 16.8, 12.),
+        (426, "SELECT Code FROM Regions", 9.5, 19.),
+        (511, "SELECT Name FROM Categories", 6., 4.),
+        (549, "SELECT Id FROM Warehouses", 3.5, 5.),
+    ];
+    panel.board = Some(Board {
+        windows,
+        interval_minutes: 60,
+        state: "READ_WRITE · Capture AUTO".into(),
+        queries: rows
+            .into_iter()
+            .map(|(id, sql, a, b)| Query {
+                id,
+                preview: sql.into(),
+                periods: [
+                    Totals {
+                        runs: 10,
+                        duration: a * 10.,
+                        ..Default::default()
+                    },
+                    Totals {
+                        runs: if b > 0. { 2 } else { 0 },
+                        duration: b * 2.,
+                        ..Default::default()
+                    },
+                ],
+            })
+            .collect(),
+    });
+    app.dialog = Some(Dialog::Store(Box::new(panel)));
+    app
+}
+
+#[test]
+fn comparison_supports_mouse_paging_and_cancels_without_changing_the_editor() {
+    use crate::store::Command as C;
+    let mut app = comparison();
+    let text = paint(&mut app, 80, 24);
+    for label in [
+        "Analytics / Shop",
+        "184.50",
+        "+200.0%",
+        "-25.0%",
+        "—",
+        "1 / 10",
+    ] {
+        assert!(text.contains(label), "{label}");
+    }
+    mouse(&mut app, Mouse::ScrollDown, 10, 10);
+    assert!(paint(&mut app, 80, 24).contains("2 / 10"));
+    key(&mut app, End);
+    assert!(paint(&mut app, 80, 24).contains("10 / 10"));
+    click(&mut app, StoreCommand(C::Open(9)));
+    assert!(paint(&mut app, 80, 24).contains("F6 Cancel"));
+    key(&mut app, F(6));
+    assert!(paint(&mut app, 80, 24).contains("Read cancelled."));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.sources[0].profile.database, "radverk_test");
+    assert!(app.tab().query.run.is_none());
+}
+
+#[test]
+#[ignore = "Rex replay with synthetic Query Store statistics"]
+fn interactive_store() {
+    crate::run_ui(comparison()).unwrap();
+}

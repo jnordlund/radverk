@@ -10,6 +10,7 @@ pub mod provision;
 pub mod schema;
 pub mod script;
 pub mod sqlcmd;
+pub mod store;
 use crate::{
     grid::{Column, Grid, Value},
     storage::{Profile, Result, Secret},
@@ -17,6 +18,7 @@ use crate::{
 use futures_util::TryStreamExt;
 use mssql_rs::{AuthMethod, Client, ColumnValues as Cell, Config, EncryptionLevel, QueryItem};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug)]
 pub struct Object {
@@ -389,9 +391,19 @@ pub fn read_using<T>(
     login: Login,
     action: impl AsyncFnOnce(&mut Client) -> Result<T>,
 ) -> Result<T> {
-    with_connection(
+    read_cancellable(profile, login, CancellationToken::new(), action)
+}
+
+pub fn read_cancellable<T>(
+    profile: &Profile,
+    login: Login,
+    stop: CancellationToken,
+    action: impl AsyncFnOnce(&mut Client) -> Result<T>,
+) -> Result<T> {
+    with_connection_until(
         profile,
         login,
+        stop,
         Duration::from_secs(20),
         "SQL read timed out. Connection discarded.",
         action,
@@ -415,13 +427,34 @@ fn with_connection<T>(
     timeout: &'static str,
     action: impl AsyncFnOnce(&mut Client) -> Result<T>,
 ) -> Result<T> {
+    with_connection_until(
+        profile,
+        login,
+        CancellationToken::new(),
+        limit,
+        timeout,
+        action,
+    )
+}
+
+fn with_connection_until<T>(
+    profile: &Profile,
+    login: impl FnOnce(&Profile) -> Result<Config>,
+    stop: CancellationToken,
+    limit: Duration,
+    timeout: &'static str,
+    action: impl AsyncFnOnce(&mut Client) -> Result<T>,
+) -> Result<T> {
+    if stop.is_cancelled() {
+        return Err("SQL read cancelled.");
+    }
     let cfg = login(profile)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "Cannot start SQL worker.")?
         .block_on(async {
-            tokio::time::timeout(limit, async {
+            let work = async {
                 let mut db = Client::connect(&cfg)
                     .await
                     .map_err(|_| "Connection failed. Check host, TLS, database and login.")?;
@@ -433,8 +466,11 @@ fn with_connection<T>(
                     return Err("Unexpected database after login.");
                 }
                 action(&mut db).await
-            })
-            .await
-            .map_err(|_| timeout)?
+            };
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => Err("SQL read cancelled."),
+                result = tokio::time::timeout(limit, work) => result.map_err(|_|timeout)?,
+            }
         })
 }
