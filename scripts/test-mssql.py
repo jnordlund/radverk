@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
 LINUX = sys.platform.startswith("linux")
 
+LOGIN_TEST = "microsoft::validated_tls_and_login"
 CATALOG_TEST = "tests::connections::large_catalog"
 INTERACTIVE_TEST = "tests::connections::interactive_sql"
 ISOLATED_TESTS = (
@@ -60,7 +61,8 @@ def binary(interactive):
     exe = test_binary(kind, name)
     checks = output(exe, "--ignored", "--list").splitlines()
     expected = ((CATALOG_TEST, INTERACTIVE_TEST, *ISOLATED_TESTS) if interactive else
-                ("bounded_stream", "microsoft::bounded_stream"))
+                (LOGIN_TEST, "microsoft::reject_unknown_issuer_and_wrong_pin",
+                 "microsoft::bounded_stream", "microsoft::cancel_mid_stream"))
     missing = [test for test in expected if f"{test}: test" not in checks]
     if missing:
         raise RuntimeError(f"SQL Server tests missing from {exe}: {', '.join(missing)}")
@@ -517,8 +519,16 @@ def main():
                 if "RADVERK_REX_BOARD" in env:
                     verify_changes(sqlcmd, rex=True)
             else:
+                # Keep the temporary CA out of the unknown-issuer test and the host trust store.
+                skip = []
+                if LINUX:
+                    run(exe, "--ignored", "--nocapture", "--exact", LOGIN_TEST,
+                        env=dict(env, SSL_CERT_FILE=str(ca)), timeout=30)
+                    skip = ["--skip", LOGIN_TEST]
+                else:
+                    check_certificate(path, ca)
                 run("/usr/bin/time", "-v" if LINUX else "-l", exe, "--ignored", "--nocapture",
-                    "--test-threads=1", env=env, timeout=180)
+                    "--test-threads=1", *skip, env=env, timeout=180)
                 seed_store(sqlcmd)
                 seed_live(sqlcmd, password)
                 run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", *ISOLATED_TESTS,

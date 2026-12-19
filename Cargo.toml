@@ -30,7 +30,7 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal
 futures-util = "0.3"
 mssql-rs = "0.5.0"
 mssql-tds = "0.5.0"
-tokio-util = { version = "0.7", features = ["compat", "rt"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 rpassword = "7"
 rust_xlsxwriter = { version = "0.106.0", features = ["constant_memory"] }
 roxmltree = "0.21"
@@ -43,5 +43,4 @@ security-framework = "3"
 secret-service = { version = "6.0.0", features = ["crypto-openssl"] }
 
 [dev-dependencies]
-tiberius = { version = "0.13.0", default-features = false, features = ["rustls", "tds80"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
