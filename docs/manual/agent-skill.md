@@ -1,31 +1,34 @@
 # Install the Radverk skill
 
-The [Radverk skill](https://github.com/jnordlund/radverk/tree/main/.agents/skills/radverk) teaches Codex to check the target, start with a small metadata request and stop on denied access. It can use [MCP](agent-mcp.md#codex) or the [CLI](agent-cli.md). Installing the skill leaves database permissions unchanged.
+The [Radverk skill](https://github.com/jnordlund/radverk/tree/main/.agents/skills/radverk) gives an AI agent instructions for investigating SQL Server. It tells the agent to verify the target, start with a small metadata request and stop if access is denied. Installing the skill leaves database permissions unchanged.
+
+To run Radverk, your agent needs access to the [local MCP server](agent-mcp.md) or the [Radverk CLI](agent-cli.md).
 
 ## Add it to one project
 
-If you are working inside the Radverk repository, the skill is already in `.agents/skills/radverk`. For another project, get the Radverk source that matches your binary and review the skill before copying it.
+The Radverk repository includes the skill at `.agents/skills/radverk/SKILL.md`. Check where your agent harness looks for project skills. If it searches `.agents/skills/` and you are working in the Radverk repository, skip to [Verify discovery](#verify-discovery).
 
-Run the following from the root of your project. Replace the first path with the location of your Radverk checkout. The command leaves an existing installation untouched.
+To use the skill in another project, get the Radverk source that matches your installed version and review the skill. Set `source_dir` to the skill in your Radverk checkout and `skills_dir` to the directory your harness searches. Run these commands from your project root. They leave an existing installation untouched.
 
 ```sh
 source_dir=/path/to/radverk/.agents/skills/radverk
-destination=.agents/skills/radverk
+skills_dir=.agents/skills
+destination="$skills_dir/radverk"
 test -f "$source_dir/SKILL.md" &&
-  mkdir -p .agents/skills &&
+  mkdir -p "$skills_dir" &&
   mkdir "$destination" &&
   cp -R "$source_dir/." "$destination/"
 ```
 
-Check that the directory contains `SKILL.md` and `agents/openai.yaml`. For a personal installation across projects, use `$HOME/.agents/skills/radverk` instead. See [where Codex loads skills](https://developers.openai.com/codex/skills/).
+For a personal installation across projects, set `skills_dir` to the user-level skills directory supported by your harness. If it cannot load skills, give the agent the reviewed instructions from [SKILL.md](https://github.com/jnordlund/radverk/blob/main/.agents/skills/radverk/SKILL.md) as project context.
 
 ## Verify discovery
 
-1. [Enable a test profile](agents.md#set-up-a-target) yourself. Check that `radverk --version` reports 0.4.0 or later in the environment where the agent runs.
-2. Open Codex CLI in the project. Type `$` and select `radverk`. If it is missing, check the directory above and restart Codex.
-3. Try a question with the exact profile, database and environment you approved.
+1. Check that `radverk/SKILL.md` exists in the skills directory. Reload skills or start a new session in the project.
+2. If your harness lists available skills, look for `radverk` and select it. Otherwise, ask the agent to load the Radverk skill and summarize its instructions before making any database calls.
+3. [Enable a test profile](agents.md#set-up-a-target) yourself. Check that `radverk --version` reports 0.4.0 or later where the agent runs. Try the following prompt using the profile, database and environment you approved.
 
-> Use $radverk to find the join path between dbo.Customers and dbo.InvoiceQueue in the Billing database on the billing DEV profile. Use metadata only. Stop if the target is missing or the path is ambiguous.
+> Use the Radverk skill to find the join path between dbo.Customers and dbo.InvoiceQueue in the Billing database on the billing DEV profile. Use metadata only. Stop if the target is missing or the path is ambiguous.
 
 In the [billing example](agents.md#reproduce-the-billing-example), the path goes through `dbo.Invoices`. Ask the agent to show both foreign keys. A request to unlock a keyring or grant access belongs to the operator. Keep passwords out of the conversation.
 

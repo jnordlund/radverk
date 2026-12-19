@@ -6,7 +6,7 @@ Explore databases, investigate issues and optimize queries together or independe
 
 Inspired by Lazygit and SQL Server Management Studio (SSMS), Radverk puts tables, queries and results side by side in your terminal on macOS and Linux.
 
-[**Read the manual**](https://jnordlund.github.io/radverk/docs/) · [Agentic use](#agentic-use) · [Keyboard shortcuts](https://jnordlund.github.io/radverk/docs/shortcuts/) · [Releases](https://github.com/jnordlund/radverk/releases)
+[**Read the manual**](https://jnordlund.github.io/radverk/docs/) · [Agentic use](https://jnordlund.github.io/radverk/docs/agents/) · [Keyboard shortcuts](https://jnordlund.github.io/radverk/docs/shortcuts/) · [Releases](https://github.com/jnordlund/radverk/releases)
 
 ![Radverk demo. Press 2 to focus Objects, v to preview dbo.Users, Down to select another row and Enter to inspect it.](assets/radverk-demo.gif)
 
@@ -52,7 +52,7 @@ Start with the [interactive tour](https://jnordlund.github.io/radverk/docs/). Pr
 - [Use your Kerberos ticket](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-kerberos) on macOS or Linux. Press `1`, then `p`, choose **Kerberos** under **Authentication** and test with `Ctrl+T`. The CLI accepts `radverk profile add lab DEV sql.example.test Sample --kerberos`. Use a trusted server because the driver requests delegation.
 - [Sign in to Azure SQL with Microsoft Entra ID](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-microsoft-entra-id). Press `1`, then `p`. Add or edit a profile, select **Entra MFA** or **Azure CLI** under **Authentication** and press `Ctrl+T` to test.
 - [Run SQL Server locally with Docker](https://jnordlund.github.io/radverk/docs/connections/#run-sql-server-locally-with-docker). Press `Ctrl+P`, search for Docker, then use `n` to create a server and `p` to review its LOCAL profile once ready.
-- [Connect to SQL Server](https://jnordlund.github.io/radverk/docs/connections/), [change an expired SQL password](docs/manual/connections.md#change-an-expired-sql-password) and [browse objects](https://jnordlund.github.io/radverk/docs/objects/).
+- [Connect to SQL Server](https://jnordlund.github.io/radverk/docs/connections/), [change an expired SQL password](https://jnordlund.github.io/radverk/docs/connections/#change-an-expired-sql-password) and [browse objects](https://jnordlund.github.io/radverk/docs/objects/).
 - [Run SQL](https://jnordlund.github.io/radverk/docs/editor/), [work with results](https://jnordlund.github.io/radverk/docs/results/) and [set up Quick Queries](https://jnordlund.github.io/radverk/docs/quick-queries/).
 - [Investigate performance](https://jnordlund.github.io/radverk/docs/performance/) and [manage databases and SQL projects](https://jnordlund.github.io/radverk/docs/database-tools/).
 
@@ -60,9 +60,9 @@ Check `radverk --version` against the [changelog](CHANGELOG.md) and [published r
 
 ## Agentic use
 
-With Radverk 0.4.0 or later, a coding agent can trace foreign keys, investigate a failed delivery or propose SQL for your review. Use the [JSON CLI](docs/manual/agent-cli.md) or [connect Codex, Claude Code or Cursor](docs/manual/agent-mcp.md) to `radverk mcp` over stdio. You can also [install the Radverk skill](docs/manual/agent-skill.md).
+With Radverk 0.4.0 or later, an AI agent can trace foreign keys, investigate a failed delivery or propose SQL for your review. Use the [JSON CLI](https://jnordlund.github.io/radverk/docs/agent-cli/) or [connect your agent](https://jnordlund.github.io/radverk/docs/agent-mcp/) to the local MCP server over stdio. You can also [install the Radverk skill](https://jnordlund.github.io/radverk/docs/agent-skill/).
 
-**Start with metadata.** Profiles are private by default. [Set up a test profile](docs/manual/agents.md) with a saved SQL login. Replace `billing` with its name and grant access yourself.
+**Start with metadata.** Profiles are private by default. [Set up a test profile](https://jnordlund.github.io/radverk/docs/agents/#set-up-a-target) with a saved SQL login. Replace `billing` with its name and grant access yourself.
 
 ```sh
 radverk profile access billing metadata
@@ -79,14 +79,14 @@ Look for join predicates in `data.joins` and check `partial` before drawing conc
 
 - **Metadata** — “On `billing`, how do invoices relate to customers? Show the foreign keys.”
 - **Schema comparison** — “Compare the `dev` and `stage` profiles. What would need to change in `stage` to match `dev`?”
-- **[Read access](docs/manual/agent-permissions.md)** — “On `billing`, investigate invoice 501. Report the delivery attempts and last error.”
-- **[Paired MCP client](docs/manual/agent-tui.md)** — “Review the slow query I shared and propose an index for me to inspect in Radverk.”
+- **[Read access](https://jnordlund.github.io/radverk/docs/agent-permissions/)** — “On `billing`, investigate invoice 501. Report the delivery attempts and last error.”
+- **[Paired MCP client](https://jnordlund.github.io/radverk/docs/agent-tui/)** — “Review the slow query I shared and propose an index for me to inspect in Radverk.”
 
-Custom reads require a separate grant and a dedicated, restricted SQL login. In the TUI, press **Ctrl+P** and choose **Agents** to pair a client and [review proposed SQL](docs/manual/agent-review.md) before deciding whether to run it. Revoke future agent access with `radverk profile access billing off`.
+Custom reads require a separate grant and a dedicated, restricted SQL login. In the TUI, press **Ctrl+P** and choose **Agents** to pair a client and [review proposed SQL](https://jnordlund.github.io/radverk/docs/agent-review/) before deciding whether to run it. Revoke future agent access with `radverk profile access billing off`.
 
 ## Build the manual
 
-Edit the English Markdown in [docs/manual](docs/manual). With Python 3.11 or newer, run
+Edit the English Markdown files in `docs/manual`. With Python 3.11 or newer, run
 
 ```sh
 python3 -m venv target/docs-env
@@ -183,7 +183,7 @@ python3 scripts/test-install.py
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
 - **Workspace** — On macOS with Rex, run `python3 -B scripts/test-workspace.py`. The test mounts a temporary read-only WebDAV share on loopback, checks a disconnected volume, then pauses its own server with the volume still mounted. It checks local file access, unsaved edits and recovery, and verifies that no database connection was opened.
 - **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. Use Docker Desktop's `desktop-linux` context on macOS or a local Docker Engine Unix socket on Linux. It creates a disposable server on loopback, runs synthetic tests and removes the container.
-- **Agent integration** — [GitHub Actions](.github/workflows/agent-integration.yml) runs the CLI, MCP and TUI suites on pull requests, pushes to `main` and manual dispatch. Each suite uses a fresh SQL Server 2022 Developer container and private Linux keyring. See the [local commands and prerequisites](docs/manual/agents.md#reproduce-the-billing-example).
+- **Agent integration** — [GitHub Actions](.github/workflows/agent-integration.yml) runs the CLI, MCP and TUI suites on pull requests, pushes to `main` and manual dispatch. Each suite uses a fresh SQL Server 2022 Developer container and private Linux keyring. See the [local commands and prerequisites](https://jnordlund.github.io/radverk/docs/agents/#reproduce-the-billing-example).
 
 For repeatable SQL regression tests on macOS, run the driver and app tests first, then the Rex suite. The second command also needs Rex and Swift. Both suites create their own temporary SQL Server and use synthetic data. Rex uses a separate test clipboard. Run these commands only if you accept Microsoft's SQL Server Developer license terms.
 
@@ -236,9 +236,9 @@ This rehearses installation using a loopback download and a temporary tap. The t
 
 After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --scripts` on macOS with Docker Desktop and Rex to test object scripting and the table designer against a disposable database.
 
-To test Kerberos without a domain, run `cargo build --locked` and `python3 -B scripts/test-kerberos.py target/debug/radverk` with Rex and the system Kerberos tools. The test uses an empty cache for its own processes. See the [domain test](docs/manual/connections.md#verify-the-domain-identity) for a live login.
+To test Kerberos without a domain, run `cargo build --locked` and `python3 -B scripts/test-kerberos.py target/debug/radverk` with Rex and the system Kerberos tools. The test uses an empty cache for its own processes. See the [domain test](https://jnordlund.github.io/radverk/docs/connections/#verify-the-domain-identity) for a live login.
 
-To test Entra sign-in offline, run `cargo build --locked` and `python3 -B scripts/test-entra.py target/debug/radverk` with Rex. This uses simulated providers. See the [Azure SQL smoke test](docs/manual/connections.md#verify-both-methods-on-a-test-database) for live verification.
+To test Entra sign-in offline, run `cargo build --locked` and `python3 -B scripts/test-entra.py target/debug/radverk` with Rex. This uses simulated providers. See the [Azure SQL smoke test](https://jnordlund.github.io/radverk/docs/connections/#verify-both-methods-on-a-test-database) for live verification.
 
 To test local containers, run `cargo build --locked` and, after accepting the SQL Server Developer license, `ACCEPT_EULA=Y python3 -B scripts/test-docker.py target/debug/radverk`. Use Rex and a local test daemon with no Radverk containers. The [lifecycle test](scripts/test-docker.py) exercises both images, checks SQL logins and data after restart, cancels removal and verifies both volume choices. It removes its fixtures, including the retained test volume.
 

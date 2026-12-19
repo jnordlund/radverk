@@ -1,6 +1,6 @@
 # Agentic use
 
-Ask a coding agent how two tables relate, trace a failed invoice or review a proposed index in Radverk. Start with **metadata**. The agent can follow foreign keys without reading customer rows.
+Ask an AI agent how two tables relate, trace a failed invoice or review a proposed index in Radverk. Start with **metadata**. The agent can follow foreign keys without reading customer rows.
 
 You need [Radverk 0.4.0 or later](getting-started.md) and a real SQL Server test database. The interactive demo returns fixed sample rows. Agent commands connect to the database in the selected profile.
 
@@ -56,8 +56,8 @@ In the [synthetic example](#reproduce-the-billing-example), `data.joins` connect
 | I want to… | Start here |
 | --- | --- |
 | Run a command from a shell or script | [CLI commands and JSON responses](agent-cli.md) |
-| Connect Codex, Claude Code or Cursor | [Configure the local MCP server](agent-mcp.md) |
-| Give Codex a repeatable investigation workflow | [Install the Radverk skill](agent-skill.md) |
+| Connect an AI agent that supports MCP | [Configure the local MCP server](agent-mcp.md) |
+| Give my agent a repeatable investigation workflow | [Install the Radverk skill](agent-skill.md) |
 | Allow a limited read or withdraw access | [Permissions and security](agent-permissions.md) |
 | Share a selection or monitor a client | [Pair a local agent with the TUI](agent-tui.md) |
 | Inspect, edit or reject SQL from a paired agent | [Review a proposed change](agent-review.md) |
