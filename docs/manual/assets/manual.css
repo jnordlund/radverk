@@ -87,3 +87,9 @@
   .md-typeset .walkthrough:has(.screen) ol { gap: .18rem; }
   .playback button { min-width: 3rem; padding: .4rem; }
 }
+@media (min-width: 22.5rem) and (max-width: 32rem) {
+  .md-typeset .walkthrough:has(.screen) ol:has(li:nth-child(7)) {
+    display: grid;
+    grid-template-columns: repeat(4, max-content);
+  }
+}

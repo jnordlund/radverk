@@ -8,6 +8,22 @@ On Linux try `~/.local/bin/radverk --version` and add `~/.local/bin` to your she
 
 Close any open dialog or suggestion list with `Esc`. Leave text input before using `1`–`5` to focus a panel. Press `?` for commands available in this context. On a keyboard with media controls, try holding `Fn` with a function key. You can also click **Commands**.
 
+## Find a command by name
+
+If your keyboard intercepts `F1`, open **Commands** with `Ctrl+P` or a click. Search for `layout` to resize the editor.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/palette-1.webp"><kbd>Ctrl+P</kbd> Open the command palette</a></li>
+  <li><a href="assets/palette-2.webp"><kbd>layout</kbd> Find layout actions</a></li>
+  <li><a href="assets/palette-3.webp"><kbd>Enter</kbd> Choose Adjust panel layout</a></li>
+  <li><a href="assets/palette-4.webp"><kbd>↓</kbd> Select Query height</a></li>
+  <li><a href="assets/palette-5.webp"><kbd>→</kbd> Give the editor one more row</a></li>
+</ol>
+</div>
+
+Press `Esc` to return to the workspace. Use `r` inside the layout dialog to restore the default sizes.
+
 ## A feature is missing
 
 Check [your version](index.md#which-version-am-i-using). If **SIMULATED** appears, [open a profile](connections.md). Demo results use fixed sample data. For an empty or partial result on a live connection, check **Messages** with `5` then `m`, the active tab's database and any [filters](results.md).
@@ -16,7 +32,7 @@ Check [your version](index.md#which-version-am-i-using). If **SIMULATED** appear
 
 **Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. Unsaved text and result rows are excluded.
 
-**In Radverk 0.3.0**, files on an unresponsive network drive show **Loading** during workspace restoration. You can switch tabs and open local files while you wait. When the drive responds, untouched tabs load automatically. If you edited a waiting tab, Radverk keeps your changes as a **Draft** and asks for a path when you save. An unmounted drive normally produces **Missing** tabs. Remount the drive and reopen the workspace to retry.
+Files on an unresponsive network drive show **Loading** during workspace restoration. You can switch tabs and open local files while you wait. When the drive responds, untouched tabs load automatically. If you edited a waiting tab, Radverk keeps your changes as a **Draft** and asks for a path when you save. An unmounted drive normally produces **Missing** tabs. Remount the drive and reopen the workspace to retry.
 
 ## Linux asks for my password again
 
@@ -32,7 +48,7 @@ Use a trusted certificate matching the server name whenever possible. For a loca
 
 ## SQL formatting or BACPAC tools are missing
 
-On Linux, run the [online installer](getting-started.md#linux) without `--minimal` to add both tools. On macOS, [upgrade with Homebrew](getting-started.md#update-or-uninstall) to 0.1.1 or later. For source builds and manual installs, see the [optional tool setup](https://github.com/jnordlund/radverk#manual-installation-and-development).
+On Linux, run the [online installer](getting-started.md#linux) without `--minimal` to add both tools. On macOS, [upgrade with Homebrew](getting-started.md#update-or-uninstall). For source builds and manual installs, see the [optional tool setup](https://github.com/jnordlund/radverk#manual-installation-and-development).
 
 ## Still stuck?
 

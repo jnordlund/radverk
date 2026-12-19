@@ -27,9 +27,35 @@ To explore a relationship, [open related rows](results.md#follow-a-relationship)
 
 ## Find objects and columns
 
-**Requires Radverk 0.3.0 or later.**
-
 Press `/` or click **Find** in **Objects**. Type an object name, `schema.name`, column or parameter. Matches come from the database selected in the tree. Exact names appear first.
+
+### Choose the right schema
+
+This sample catalog contains both a table and a view named `Accounts`. Filter by schema to select the view without scrolling through the object tree.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/find-1.webp"><kbd>/</kbd> Open Find in Objects</a></li>
+  <li><a href="assets/find-2.webp"><kbd>accounts</kbd> Find both objects named Accounts</a></li>
+  <li><a href="assets/find-3.webp"><kbd>Tab</kbd> Focus the schema filter</a></li>
+  <li><a href="assets/find-4.webp"><kbd>report</kbd> Keep only the report schema</a></li>
+  <li><a href="assets/find-5.webp"><kbd>Enter</kbd> Reveal the report.Accounts view</a></li>
+</ol>
+</div>
+
+### Jump to a column
+
+If you know a column name, search for it directly. Here `Field23` is outside the first page of columns. Radverk opens the right page and marks the matching field.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/find-1.webp"><kbd>/</kbd> Search the catalog</a></li>
+  <li><a href="assets/column-2.webp"><kbd>field23</kbd> Find Field23 in dbo.Accounts</a></li>
+  <li><a href="assets/column-3.webp"><kbd>Enter</kbd> Reveal the column in the table</a></li>
+</ol>
+</div>
+
+### Refine the search
 
 - Press `Tab` to switch between the search and an exact schema filter. Use `←` and `→` to cycle through object types. You can also click either field or the arrows beside **Type**. `Ctrl+U` clears all filters.
 - Move with `↑`, `↓`, the mouse wheel, `PgUp`, `PgDn`, `Home` or `End`. Press `Enter` or click a match to reveal it. For columns and parameters, Radverk opens the right page and marks the field.

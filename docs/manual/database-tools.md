@@ -25,9 +25,7 @@ Select the target in **DBs**, press `m` and choose a trusted local schema packag
 
 ## Compare two live database schemas
 
-**Requires Radverk 0.3.0 or later.**
-
-In **Objects**, press `d` to open **DBs**. Highlight the source database and press `l` (lowercase L), click **Diff** or choose **Compare two live database schemas** from `Ctrl+P`. To compare a trusted DACPAC with a database, use `m` as before.
+In **Objects**, press `d` to open **DBs**. Highlight the source database and press `l` (lowercase L), click **Diff** or choose **Compare two live database schemas** from `Ctrl+P`. To compare a trusted DACPAC with a database, use `m`.
 
 1. Press `b` for **Target**. Choose a saved profile, then a database. Type to filter either list and press `Enter` to choose. You can use the same profile for both sides. Press `a` to change **Source**.
 2. Check both environments, servers and databases. Press `w` to swap them. Press `Enter` to compare or `F6` to cancel a running comparison.
@@ -39,9 +37,7 @@ This requires the matching [DacFx helper](https://github.com/jnordlund/radverk/t
 
 ## Publish a DACPAC
 
-**Requires Radverk 0.3.0 or later.**
-
-Use a trusted local schema package and the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac) from this checkout. Publishing can change a SQL Server database. Back up the target first and avoid concurrent schema changes.
+Use a trusted local schema package and the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac). Publishing can change a SQL Server database. Back up the target first and avoid concurrent schema changes.
 
 1. Select the destination profile in **Connections**. Press `d` in **Objects** to open **DBs**. For an update, highlight the database first. Press `a`, click **Publish** or choose **Publish a trusted DACPAC** from `Ctrl+P`.
 2. Enter the path to the `.dacpac` file. **Create new database** is the default. Press `Tab` and enter an unused name. To update the highlighted user database instead, press `F3` or click **Update selected**. The update target is read-only.
@@ -53,9 +49,22 @@ Data loss protection stays on. Deployment alerts and reported drops, deletes or 
 
 ## Work with a SQL database project
 
-**Requires Radverk 0.3.0 or later.**
-
 Open an SDK-style `.sqlproj` with `Ctrl+O` or run `radverk path/to/Store.sqlproj`. Use `radverk dev path/to/Store.sqlproj` with a saved development profile. Opening the project reads XML and lists local scripts. It does not evaluate MSBuild, restore packages, build or deploy.
+
+This example opens a local project named `Store` and reads the definition of `dbo.Products`. You can inspect scripts without connecting to a server.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/project-1.webp"><kbd>Ctrl+O</kbd> Open a file</a></li>
+  <li><a href="assets/project-2.webp"><kbd>Type</kbd> Enter Store/Store.sqlproj</a></li>
+  <li><a href="assets/project-3.webp"><kbd>Enter</kbd> Browse the two project scripts</a></li>
+  <li><a href="assets/project-4.webp"><kbd>↓</kbd> Select Products.sql</a></li>
+  <li><a href="assets/project-5.webp"><kbd>Enter</kbd> Read the table definition in Query</a></li>
+  <li><a href="assets/project-6.webp"><kbd>Ctrl+B</kbd> Return to the project</a></li>
+</ol>
+</div>
+
+### Build and review a deployment
 
 1. Select a script with the arrows or mouse and press `Enter` to open it in a query tab. Use the usual editor controls and `Ctrl+S` to save. `Ctrl+B` opens or returns to the project. You can also search for **SQL project** in `Ctrl+P`.
 2. **Only build trusted projects.** MSBuild can execute project code and restore dependencies. Press `b` to build or `a` to build with [SQL code analysis](https://learn.microsoft.com/en-us/sql/tools/sql-database-projects/concepts/sql-code-analysis/sql-code-analysis). Both use the saved files on disk and treat T-SQL warnings as errors. `F6` or `Esc` cancels a running build.
@@ -68,8 +77,6 @@ Building requires a compatible .NET SDK on `PATH` and access to the project's Nu
 
 ## Design a SQL Server table
 
-**Requires Radverk 0.3.0 or later.**
-
 With **Objects** focused on a live database, press `g`, click **Design** or choose **Table designer** from `Ctrl+P`. The designer uses the database in Objects, which can differ from the active query tab.
 
 1. Choose `n` for a new table or `e` to load the selected table. For a new table, enter the name and use `Tab` to change the default schema (`dbo`). Enter names without brackets. Radverk quotes them for SQL Server.
@@ -81,8 +88,6 @@ With **Objects** focused on a live database, press `g`, click **Design** or choo
 Existing column names, identity settings and primary keys are protected. Tables with other indexes, foreign keys, checks or triggers only allow additions. Unsupported definitions such as computed columns stop loading. For existing tables, the generated script checks the table identity and modification time and uses its own transaction. Reopen the designer if the table has changed. Changes you make directly in the editor can bypass these checks.
 
 ## Create a table from CSV
-
-**Requires Radverk 0.3.0 or later.**
 
 In **Objects** on a live connection, press `c`, click **CSV** or choose **Create a new table from CSV** from `Ctrl+P`. The destination is the database shown in Objects. To append to an **existing** table instead, open its fixed preview and use `c` in **Results**. That flow requires an exact header match for the columns you supply.
 

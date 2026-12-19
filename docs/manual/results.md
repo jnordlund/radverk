@@ -22,6 +22,37 @@ Move with the arrow keys or click a cell. Press `Enter` to see the row with type
 
 Drag across cells or use `Shift+Arrows` and press `y` to copy as tab-separated text. Use `=` to sum selected numbers. Pin a column with `p`, fit it with `a` or use `v` to hide and reorder columns.
 
+## Sum a range
+
+Start with the [Accounts preview](objects.md#preview-a-table) open and the first **Id** cell selected. The first three balances are 53, 106 and 159. Check their total without writing another query.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/sum-4.webp"><kbd>→</kbd> Move from Id to Account</a></li>
+  <li><a href="assets/sum-5.webp"><kbd>→</kbd> Select the first Balance value</a></li>
+  <li><a href="assets/sum-6.webp"><kbd>Shift+↓</kbd> Include the second balance</a></li>
+  <li><a href="assets/sum-7.webp"><kbd>Shift+↓</kbd> Include the third balance</a></li>
+  <li><a href="assets/sum-8.webp"><kbd>=</kbd> Check the total of 318</a></li>
+</ol>
+</div>
+
+The summary counts numeric cells and shows how many NULL and non-numeric values it skipped. Press `Esc` to close it.
+
+## Hide a column before export
+
+In the demo, close **Row detail** with `Esc`. With **Results** focused, `v` opens **Columns**. Hiding a column removes it from the grid and the export. It leaves the database unchanged.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/columns-2.webp"><kbd>v</kbd> Open Columns in Results</a></li>
+  <li><a href="assets/columns-3.webp"><kbd>↓</kbd> Select LastName</a></li>
+  <li><a href="assets/columns-4.webp"><kbd>Space</kbd> Hide LastName</a></li>
+  <li><a href="assets/columns-5.webp"><kbd>Esc</kbd> Check the three visible columns</a></li>
+</ol>
+</div>
+
+To restore the column, open **Columns** again and toggle its checkbox. Press `r` in that dialog to reset both visibility and order.
+
 ## Follow a relationship
 
 In a live table preview, press `l` and choose a relationship to open matching rows in another tab. Press `b` to return to the source. To compare loaded results, press `d`, select the second result and choose key columns. The comparison uses visible columns and filtered rows on the current pages.

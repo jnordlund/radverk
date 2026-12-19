@@ -4,7 +4,10 @@
 
 Use `F9` for an estimated plan of a single batch. **`F10` executes the SQL after confirmation and can commit writes.** Both open a diagnostics tab. Start with an estimate if execution could change data.
 
-Radverk 0.3.0 adds the interactive tree, plan comparisons, live statistics, Query Store dashboard and extended capture controls described below. macOS 0.1.1 and Linux 0.1.2 include basic Live Profiler.
+- **A query is still running.** [Watch live row counts](#watch-a-running-query) without submitting it again.
+- **Two runs behave differently.** [Compare captured plans](#compare-two-captured-plans) to spot a different join or index.
+- **The slowdown happened yesterday.** [Compare Query Store windows](#compare-query-store-performance) to find which statements took longer.
+- **You need a trace.** [Capture events or open an XEL file](#capture-and-inspect-extended-events).
 
 ## Watch a running query
 
@@ -18,7 +21,18 @@ Each editor session has a unique SQL Server application name (`Radverk <UUID>`).
 
 ## Explore an execution plan
 
-Use `F9` for an estimated plan of one batch. **`F10` runs the SQL after confirmation and can commit writes.** Both open a separate diagnostics tab. After capture, click **Tree** in the Results header or focus **Results** with `5` and press `t`. The tree reads the captured plan without running SQL again.
+After capturing a plan, click **Tree** in the Results header or focus **Results** with `5` and press `t`. The tree reads the captured plan without running SQL again.
+
+In this sample plan, the Orders scan produced 26,000 rows against an estimate of 25,000. Open the operator to inspect its captured fields.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/plan-1.webp"><kbd>t</kbd> Open the tree in Results</a></li>
+  <li><a href="assets/plan-2.webp"><kbd>↓</kbd> Select Nested Loops</a></li>
+  <li><a href="assets/plan-3.webp"><kbd>↓</kbd> Inspect the Orders index scan</a></li>
+  <li><a href="assets/plan-4.webp"><kbd>Enter</kbd> Open the operator details</a></li>
+</ol>
+</div>
 
 - Use `↑` and `↓` or the wheel to select an operator. Use `←` and `→` to fold, expand or move between parent and child. Click a triangle or press `Space` to toggle a branch.
 - Press `Enter` for the original operator fields. Scroll with the arrows or `PgUp` and `PgDn`. Press `Esc` to return to the tree, then `Esc` to return to the unchanged grid.
@@ -34,6 +48,20 @@ Use `F9` for an estimated plan of one batch. **`F10` runs the SQL after confirma
 
 ## Compare two captured plans
 
+This example compares the first statement in two captured plans. The Orders operation changes from an index scan to an index seek. Its actual row count falls from 26,000 to 10. Check the SQL and inputs before attributing the difference to the index.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/plan-1.webp"><kbd>t</kbd> Open the first plan tree</a></li>
+  <li><a href="assets/compare-2.webp"><kbd>c</kbd> Choose a baseline</a></li>
+  <li><a href="assets/compare-3.webp"><kbd>Enter</kbd> Use the first tab as A</a></li>
+  <li><a href="assets/compare-4.webp"><kbd>Enter</kbd> Compare against the second tab as B</a></li>
+  <li><a href="assets/compare-5.webp"><kbd>↓</kbd> Check the change from scan to seek</a></li>
+  <li><a href="assets/compare-6.webp"><kbd>Enter</kbd> Inspect the original index scan</a></li>
+  <li><a href="assets/compare-7.webp"><kbd>→</kbd> Inspect the index seek in B</a></li>
+</ol>
+</div>
+
 1. Keep the plan tabs open. In **Results**, open **Tree** with `t`, then click **Compare** or press `c`. Comparing reads captured rows locally and never runs either query.
 2. Select baseline **A** and press `Enter`. Repeat for comparison **B**. Each choice shows the tab, plan type, result number (R), statement number (S), connection and database. Check the SQL preview before confirming. You can compare statements within one tab or across tabs, including estimated and actual plans.
 3. Browse differences with `↑`, `↓`, the wheel or a click. Press `Enter` for the original operator fields and ordered inputs. Switch between available sides with `←` and `→`. Use `Esc` to step back through the selections to the tree.
@@ -47,6 +75,17 @@ Use `F9` for an estimated plan of one batch. **`F10` runs the SQL after confirma
 With a live connection, press `d` in **Objects**, highlight a database and press `u` or click **Query Store**. The dashboard uses a separate read-only workflow. It never enables collection, changes database settings or executes the SQL shown in the list. Captured SQL may include other users' sensitive data.
 
 The dashboard ranks up to 50 query IDs. **A** is the newer window and **B** is the preceding window. **Δ** is the percentage change from B to A. A dash means there are no measurements or no usable baseline. A window marked **in progress** includes the current interval, so its totals cover less elapsed time.
+
+In this example, Query Store ranks statements by average duration per run. A positive percentage means the query took longer in the newer window. The numbers below are sample measurements.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/store-0.webp"><kbd>u</kbd> Query 417 took three times as long</a></li>
+  <li><a href="assets/store-1.webp"><kbd>↓</kbd> Query 106 rose from 80 to 96 ms</a></li>
+  <li><a href="assets/store-2.webp"><kbd>↓</kbd> Query 208 has no baseline for comparison</a></li>
+  <li><a href="assets/store-3.webp"><kbd>↓</kbd> Query 312 took 25% less time</a></li>
+</ol>
+</div>
 
 - Press `d` for duration in ms, `c` for CPU in ms, `l` for logical reads in 8 KiB pages or `e` for execution count. Press `a` to switch between totals and averages per execution. Averages include every execution across all plans. Use `Tab` to rank by the other window.
 - Press `w` to cycle through 24 hours, 7 days, 1 hour and 6 hours. Each window spans at least one configured interval. Windows use interval start times in UTC, including the start and excluding the end. Move by one window with `←` and `→`. Press `r` to return to the latest data.

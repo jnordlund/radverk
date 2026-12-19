@@ -3,6 +3,7 @@ function walkthrough(container) {
   const links = [...container.querySelectorAll("li a")];
   const frames = links.map(link => {
     const image = new Image(1248, 824);
+    image.loading = "lazy";
     image.src = link.href;
     image.alt = link.textContent.trim();
     image.hidden = true;
@@ -33,8 +34,10 @@ function walkthrough(container) {
 
   let index = 0;
   let timer;
+  let started = false;
   function show(step, playing = false) {
     clearTimeout(timer);
+    timer = null;
     index = step;
     const last = index === frames.length - 1;
     frames.forEach((frame, i) => {
@@ -48,7 +51,20 @@ function walkthrough(container) {
     next.disabled = last;
     count.textContent = (index + 1) + " / " + frames.length;
     play.textContent = playing && !last ? "Pause" : last ? "Replay" : "Play";
-    timer = playing && !last ? setTimeout(() => show(index + 1, true), 2300) : null;
+    if (playing && !last) {
+      const nextFrame = frames[index + 1];
+      nextFrame.loading = "eager";
+      // On a slow connection, keep the current frame visible until the next is ready.
+      timer = setTimeout(async () => {
+        const scheduled = timer;
+        try {
+          await nextFrame.decode();
+          if (scheduled === timer) show(step + 1, true);
+        } catch {
+          if (scheduled === timer) show(step);
+        }
+      }, 2300);
+    }
   }
 
   play.onclick = () => show(index === frames.length - 1 ? 0 : index, !timer);
@@ -64,7 +80,18 @@ function walkthrough(container) {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) show(index);
   });
-  show(0, !matchMedia("(prefers-reduced-motion: reduce)").matches && !document.hidden);
+  show(0);
+  // Start each tour once when the reader reaches it. Never resume a manual pause.
+  container.addEventListener("click", () => { started = true; }, { once: true });
+  const observer = new IntersectionObserver(([entry]) => {
+    if (entry.intersectionRatio >= 0.6 && !started && !document.hidden) {
+      started = true;
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) show(0, true);
+    } else if (!entry.isIntersecting && timer) {
+      show(index);
+    }
+  }, { threshold: [0, 0.6] });
+  observer.observe(container);
 }
 
 function shortcutFilter(container) {

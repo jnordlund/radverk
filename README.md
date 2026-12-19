@@ -45,14 +45,14 @@ The demo uses sample rows even if you change the SQL. Profile changes and connec
 Start with the [interactive tour](https://jnordlund.github.io/radverk/docs/). Press `Esc` to leave text input, `1`–`5` to focus a panel, `?` for shortcuts or `Ctrl+P` to search commands.
 
 - [Install, verify, update or uninstall](https://jnordlund.github.io/radverk/docs/getting-started/) and [troubleshoot](https://jnordlund.github.io/radverk/docs/troubleshooting/).
-- [Use your Kerberos ticket](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-kerberos) on macOS or Linux with Radverk 0.3.0 or later. Press `1`, then `p`, choose **Kerberos** under **Authentication** and test with `Ctrl+T`. The CLI accepts `radverk profile add lab DEV sql.example.test Sample --kerberos`. Use a trusted server because the driver requests delegation.
-- [Sign in to Azure SQL with Microsoft Entra ID](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-microsoft-entra-id) with Radverk 0.3.0 or later. Press `1`, then `p`. Add or edit a profile, select **Entra MFA** or **Azure CLI** under **Authentication** and press `Ctrl+T` to test.
-- [Run SQL Server locally with Docker](https://jnordlund.github.io/radverk/docs/connections/#run-sql-server-locally-with-docker) with Radverk 0.3.0 or later. Press `Ctrl+P`, search for Docker, then use `n` to create a server and `p` to review its LOCAL profile once ready.
+- [Use your Kerberos ticket](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-kerberos) on macOS or Linux. Press `1`, then `p`, choose **Kerberos** under **Authentication** and test with `Ctrl+T`. The CLI accepts `radverk profile add lab DEV sql.example.test Sample --kerberos`. Use a trusted server because the driver requests delegation.
+- [Sign in to Azure SQL with Microsoft Entra ID](https://jnordlund.github.io/radverk/docs/connections/#sign-in-with-microsoft-entra-id). Press `1`, then `p`. Add or edit a profile, select **Entra MFA** or **Azure CLI** under **Authentication** and press `Ctrl+T` to test.
+- [Run SQL Server locally with Docker](https://jnordlund.github.io/radverk/docs/connections/#run-sql-server-locally-with-docker). Press `Ctrl+P`, search for Docker, then use `n` to create a server and `p` to review its LOCAL profile once ready.
 - [Connect to SQL Server](https://jnordlund.github.io/radverk/docs/connections/) and [browse objects](https://jnordlund.github.io/radverk/docs/objects/).
 - [Run SQL](https://jnordlund.github.io/radverk/docs/editor/), [work with results](https://jnordlund.github.io/radverk/docs/results/) and [set up Quick Queries](https://jnordlund.github.io/radverk/docs/quick-queries/).
 - [Investigate performance](https://jnordlund.github.io/radverk/docs/performance/) and [manage databases and SQL projects](https://jnordlund.github.io/radverk/docs/database-tools/).
 
-Check `radverk --version` before using features marked **0.3.0**. See [what changed in 0.3.0](CHANGELOG.md) and [published releases](https://github.com/jnordlund/radverk/releases). Save your SQL before quitting. Restored tabs exclude unsaved text and result rows.
+Check `radverk --version` against the [changelog](CHANGELOG.md) and [published releases](https://github.com/jnordlund/radverk/releases). Save your SQL before quitting. Restored tabs exclude unsaved text and result rows.
 
 ## Build the manual
 
@@ -92,7 +92,7 @@ git clone --branch "$tag" --depth 1 https://github.com/jnordlund/radverk.git rad
 cd radverk-source
 ```
 
-**[SQL tools](tools/sql)** use Microsoft ScriptDom locally. Radverk 0.3.0 also uses this helper for live syntax checks. `F7` formats SQL. `F8` selects and executes the statement at the cursor.
+**[SQL tools](tools/sql)** use Microsoft ScriptDom locally. The helper checks syntax as you type. `F7` formats SQL. `F8` selects and executes the statement at the cursor.
 
 ```sh
 dotnet restore tools/sql --locked-mode

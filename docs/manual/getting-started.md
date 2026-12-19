@@ -34,6 +34,22 @@ The demo uses sample rows even if you change the SQL. Profile changes and connec
 
 When you see **SIMULATED**, try the [five-panel tour](index.md). To work with real data, [create a profile](connections.md) and [run a query](editor.md).
 
+## Switch between query tabs
+
+The demo opens with three SQL files. Select `queue.sql` in **Queries** and give the editor the full terminal. Switching tabs leaves the other files open.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/tabs-1.webp"><kbd>3</kbd> Focus Queries</a></li>
+  <li><a href="assets/tabs-2.webp"><kbd>↓</kbd> Select queue.sql</a></li>
+  <li><a href="assets/tabs-3.webp"><kbd>Enter</kbd> Switch to the Queue tab</a></li>
+  <li><a href="assets/tabs-4.webp"><kbd>4</kbd> Focus the SQL editor</a></li>
+  <li><a href="assets/tabs-5.webp"><kbd>z</kbd> Maximize Query</a></li>
+</ol>
+</div>
+
+Press `z` again to restore the panels. Press `Esc` then `q` to quit.
+
 ## Download size and minimal installation
 
 The installer downloads a private .NET 10 runtime and [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) from Microsoft, plus XELite and System.IO.Hashing for offline event files. It checks all four downloads and tests both tools before installation. Allow about 116 MiB of extra downloads and 260 MiB of disk space. No system .NET SDK is required. Minimal systems may need the ICU runtime package (`libicu70` on Ubuntu 22.04, `libicu72` on Debian 12, `libicu` on Fedora 45 and Rocky Linux 9, or `icu` on Arch).
@@ -48,7 +64,7 @@ For [offline installation](https://github.com/jnordlund/radverk#manual-installat
 
 ## Verify the installer before running it
 
-Starting with Preview 7, GitHub Actions signs a Sigstore attestation for the Linux release files. The [Pages workflow](https://github.com/jnordlund/radverk/blob/main/.github/workflows/linux-pages.yml) verifies the installer before deployment. The one-line command trusts the script served by GitHub Pages and checks the installer's SHA-256 locally.
+GitHub Actions signs a Sigstore attestation for the Linux release files. The [Pages workflow](https://github.com/jnordlund/radverk/blob/main/.github/workflows/linux-pages.yml) verifies the installer before deployment. The one-line command trusts the script served by GitHub Pages and checks the installer's SHA-256 locally.
 
 To verify the build independently, use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in an empty directory. This example checks the repository, workflow and tag for Linux 0.3.0. The release notes also pin the exact source commit.
 
@@ -61,7 +77,7 @@ gh attestation verify radverk-linux.sh --repo jnordlund/radverk \
 sh radverk-linux.sh --with-tools
 ```
 
-Omit `--with-tools` for the CLI alone. The extra .NET runtime and SqlPackage downloads use separate checksums pinned in the installer.
+Omit `--with-tools` for the CLI alone. The installer pins a separate checksum for each tool download.
 
 ## Update or uninstall
 
@@ -71,7 +87,7 @@ Omit `--with-tools` for the CLI alone. The extra .NET runtime and SqlPackage dow
 curl -fsSL https://jnordlund.github.io/radverk/preview | sh
 ```
 
-Check your build with `radverk --version` or `radverk -V`. For example, `radverk 0.1.2` is the first stable Linux release and `radverk 0.1.2-linux.7` is Preview 7. Previews 1 and 2 both report `radverk 0.1.1`.
+Check the installed version with `radverk --version` or `radverk -V`. A preview can be older than the stable release.
 
 If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change the end of the command to `| sh -s -- --replace`. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
 
@@ -98,15 +114,4 @@ Both uninstall methods keep your profiles and saved passwords. To delete a profi
 
 [Radverk 0.3.0](https://github.com/jnordlund/radverk/releases/tag/v0.3.0) is available for **Apple Silicon (arm64)** and **x86-64 Linux**. The Linux build requires x86-64, glibc 2.34 or newer, the GCC runtime and system CA certificates. The installer uses curl, gzip and coreutils. There are no release packages for Intel Macs or Windows.
 
-| Test environment | What we verified |
-| --- | --- |
-| Arch Linux, Fedora 45, Rocky Linux 9.9, Debian 12 and Ubuntu 22.04 on x86-64 | Installation, updates, the interactive demo and SQL Server logins in isolated environments |
-| Omarchy 4.6.1 on x86-64, Hyprland and Foot in a VM | Radverk 0.1.2 candidate demo, Wayland clipboard including Super+V, and GNOME Keyring |
-| Ubuntu 26.04.1 on x86-64 | SQL Server 2022 Developer logins, queries, transactions, cancellation, BACPAC transfers and DACPAC comparison |
-| macOS 27.2.1, Apple Silicon, Rex 1.0.1 | Keyboard and mouse controls, SQL logins, queries, formatting, BACPAC import and export, and DACPAC schema comparison against SQL Server 2022 Developer |
-| macOS 27.2.1, Apple Silicon, Homebrew 7.0.21 | Installation from the public tap, upgrade from 0.1.0 and removal with the saved profile intact |
-| macOS 15.8.3, Apple Silicon, [GitHub Actions](https://github.com/jnordlund/radverk/actions/runs/50218542909) | Build, automated tests, command-line installation and package checks |
-
 On Omarchy, use the [Linux command](#linux). In Foot, press `y` to copy a result cell or selection and `Super+V` to paste into the SQL editor.
-
-We tested the interactive interface in Rex. Homebrew and manual installation tests used isolated directories on an existing Mac. First launch on a fresh macOS installation remains unverified.

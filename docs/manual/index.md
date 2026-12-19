@@ -28,12 +28,22 @@ Press `Esc` to leave text input. In navigation mode, press a number or click a p
 
 Press `z` to maximize a panel and again to restore the split. Use `F1` to adjust the layout. In a narrow terminal, use **Panels** to bring back the sidebar.
 
-## Where to go next
+[Run your first query](editor.md#run-your-first-query) once you have [connected to a test database](connections.md).
 
-- [Connect to a test database](connections.md) and [run your first query](editor.md#run-your-first-query).
-- [Save a reusable query](quick-queries.md), [investigate a slow statement](performance.md) or [move a database](database-tools.md).
-- Search [keyboard shortcuts](shortcuts.md) or [troubleshoot a problem](troubleshooting.md).
+## Interactive guides
+
+Choose a task to watch it step by step. Click any key below a recording to jump to that step, or tap the terminal to open a full-size image. All examples use synthetic data.
+
+| Task | Walkthroughs |
+| --- | --- |
+| Set up the workspace | [Switch tabs](getting-started.md#switch-between-query-tabs) · [Resize panels](troubleshooting.md#find-a-command-by-name) · [Choose authentication](connections.md#choose-an-authentication-method) |
+| Browse a database | [Preview a table](objects.md#preview-a-table) · [Filter by schema](objects.md#choose-the-right-schema) · [Find a column](objects.md#jump-to-a-column) |
+| Write SQL | [Edit a query](editor.md#try-editing-in-the-demo) · [Expand a snippet](editor.md#expand-a-snippet) · [Browse a project](database-tools.md#work-with-a-sql-database-project) |
+| Reuse SQL | [Assign a shortcut](quick-queries.md#assign-a-shortcut-and-run-it) · [Review a Quick Query](quick-queries.md#review-a-quick-query-on-prod) |
+| Inspect results | [Filter rows](results.md#filter-loaded-rows) · [Sum a range](results.md#sum-a-range) · [Hide a column](results.md#hide-a-column-before-export) |
+| Diagnose performance | [Inspect an operator](performance.md#explore-an-execution-plan) · [Compare plans](performance.md#compare-two-captured-plans) · [Read Query Store](performance.md#compare-query-store-performance) |
+| Get help | [Search shortcuts](shortcuts.md) · [Troubleshoot a problem](troubleshooting.md) |
 
 ## Which version am I using?
 
-Run `radverk --version` and check the [published releases](https://github.com/jnordlund/radverk/releases). This guide covers Radverk 0.3.0. If your platform still lists an earlier release, [build from source](https://github.com/jnordlund/radverk#manual-installation-and-development) to try the features marked **0.3.0**. Build the optional tools from the same revision.
+This manual covers [Radverk 0.3.0](https://github.com/jnordlund/radverk/releases/tag/v0.3.0) on macOS and Linux. Run `radverk --version` to check your installation. [Update Radverk](getting-started.md#update-or-uninstall) to keep the application and its SQL tools in sync.

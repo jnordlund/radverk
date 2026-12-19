@@ -13,7 +13,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 
 ## Find a shortcut
 
-**0.3.0+** requires [Radverk 0.3.0 or later](index.md#which-version-am-i-using). **Live** requires a SQL Server connection. Keys can have different meanings in different panels and dialogs.
+**All** applies in both the demo and a connected workspace. **Live** requires a SQL Server connection. Keys can have different meanings in different panels and dialogs.
 
 <div id="shortcut-filter"></div>
 
@@ -35,7 +35,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>h</kbd> | Query history | All |
 | <kbd>?</kbd> | Keyboard shortcuts | All |
 | <kbd>q</kbd> | Quit Radverk | All |
-| <kbd>Space</kbd> | Quick Queries in navigation mode | 0.3.0+ |
+| <kbd>Space</kbd> | Quick Queries in navigation mode | All |
 
 ### Connections
 
@@ -43,21 +43,23 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | --- | --- | --- |
 | <kbd>1</kbd> | Focus Connections in navigation mode | All |
 | <kbd>↑ ↓</kbd> | Select a profile or group | All |
-| <kbd>PgUp PgDn</kbd> | Move one page in Connections | 0.3.0+ · Live |
-| <kbd>Home End</kbd> | First or last visible tree entry | 0.3.0+ · Live |
-| <kbd>← →</kbd> | Collapse, expand or move to parent / child | 0.3.0+ · Live |
-| <kbd>Enter</kbd> | Expand or collapse selected group | 0.3.0+ · Live |
-| <kbd>g</kbd> | Rename or color selected group | 0.3.0+ · Live |
+| <kbd>PgUp PgDn</kbd> | Move one page in Connections | Live |
+| <kbd>Home End</kbd> | First or last visible tree entry | Live |
+| <kbd>← →</kbd> | Collapse, expand or move to parent / child | Live |
+| <kbd>Enter</kbd> | Expand or collapse selected group | Live |
+| <kbd>g</kbd> | Rename or color selected group | Live |
 | <kbd>p</kbd> | Manage connection profiles | All |
-| <kbd>Space</kbd> | Choose SQL password, [Entra](connections.md#sign-in-with-microsoft-entra-id) or [Kerberos](connections.md#sign-in-with-kerberos) | 0.3.0+ · Authentication field |
-| <kbd>Ctrl+T</kbd> / <kbd>t</kbd> | Sign in and test a draft / selected profile | 0.3.0+ · Profiles |
-| <kbd>Esc</kbd> | Cancel Entra sign-in | 0.3.0+ · Profiles |
-| <kbd>Ctrl+P</kbd> Docker | [Manage local SQL Server containers](connections.md#run-sql-server-locally-with-docker) | 0.3.0+ |
-| <kbd>n</kbd> / <kbd>Ctrl+S</kbd> | New container / create and start after license acceptance | 0.3.0+ · Docker |
-| <kbd>r</kbd> / <kbd>p</kbd> | Refresh containers / review LOCAL profile when ready | 0.3.0+ · Docker |
-| <kbd>s</kbd> / <kbd>t</kbd> | Start / stop container | 0.3.0+ · Docker |
-| <kbd>d</kbd> | Review removal of stopped container | 0.3.0+ · Docker |
-| <kbd>Space</kbd> / <kbd>y</kbd> | Toggle volume deletion / confirm removal | 0.3.0+ · Docker review |
+| <kbd>a</kbd> | [Add a profile](connections.md#choose-an-authentication-method) | Profiles |
+| <kbd>e</kbd> | Edit the selected profile | Profiles |
+| <kbd>Space</kbd> | Choose SQL password, [Entra](connections.md#sign-in-with-microsoft-entra-id) or [Kerberos](connections.md#sign-in-with-kerberos) | Authentication field |
+| <kbd>Ctrl+T</kbd> / <kbd>t</kbd> | Sign in and test a draft / selected profile | Profiles |
+| <kbd>Esc</kbd> | Cancel Entra sign-in | Profiles |
+| <kbd>Ctrl+P</kbd> Docker | [Manage local SQL Server containers](connections.md#run-sql-server-locally-with-docker) | All |
+| <kbd>n</kbd> / <kbd>Ctrl+S</kbd> | New container / create and start after license acceptance | Docker |
+| <kbd>r</kbd> / <kbd>p</kbd> | Refresh containers / review LOCAL profile when ready | Docker |
+| <kbd>s</kbd> / <kbd>t</kbd> | Start / stop container | Docker |
+| <kbd>d</kbd> | Review removal of stopped container | Docker |
+| <kbd>Space</kbd> / <kbd>y</kbd> | Toggle volume deletion / confirm removal | Docker review |
 | <kbd>Enter</kbd> | Connect and show objects | Live |
 | <kbd>Enter</kbd> | Focus demo objects | Demo |
 | <kbd>u</kbd> | Re-enter session password and refresh | Live · Linux · SQL password |
@@ -73,7 +75,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>↑ ↓</kbd> | Select an object | All |
 | <kbd>Enter</kbd> | Expand or collapse | All |
 | <kbd>v</kbd> | Preview up to 100 rows in a new tab | All |
-| <kbd>/</kbd> | Find objects (also columns in 0.3.0+) | Live |
+| <kbd>/</kbd> | Find objects and columns | Live |
 | <kbd>d</kbd> | Show databases | Live |
 | <kbd>r</kbd> | Refresh objects | Live |
 | <kbd>PgDn</kbd> | Show more columns | Live |
@@ -82,8 +84,8 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>i</kbd> | Show indexes | Live |
 | <kbd>t</kbd> | Show triggers | Live |
 | <kbd>Type</kbd> | Filter open metadata details | Live |
-| <kbd>c</kbd> | Create a new table from CSV | 0.3.0+ · Live |
-| <kbd>g</kbd> | Table designer · New or edit | 0.3.0+ · Live |
+| <kbd>c</kbd> | Create a new table from CSV | Live |
+| <kbd>g</kbd> | Table designer · New or edit | Live |
 | <kbd>s</kbd> | Script as… | Live |
 | <kbd>c / a / d / e</kbd> | Script as · Create, alter, drop, exec | Live |
 
@@ -103,10 +105,10 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>o</kbd> | Restore database (.bak) | Live |
 | <kbd>s</kbd> | Export DACPAC | Live |
 | <kbd>m</kbd> | Compare schema from DACPAC | Live |
-| <kbd>l</kbd> | Compare two live database schemas | 0.3.0+ · Live |
+| <kbd>l</kbd> | Compare two live database schemas | Live |
 | <kbd>p</kbd> | Live Profiler | Live |
-| <kbd>a</kbd> | Publish a trusted DACPAC | 0.3.0+ · Live |
-| <kbd>u</kbd> | Query Store history | 0.3.0+ · Live |
+| <kbd>a</kbd> | Publish a trusted DACPAC | Live |
+| <kbd>u</kbd> | Query Store history | Live |
 | <kbd>F3</kbd> | Drop dialog · Toggle disconnect | Live |
 | <kbd>F4</kbd> | Drop dialog · Toggle history cleanup | Live |
 | <kbd>s</kbd> | Drop dialog · Preview SQL | Live |
@@ -145,10 +147,10 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>Ctrl+D</kbd> | Duplicate lines | All |
 | <kbd>Alt+↑ / ↓</kbd> | Move lines up or down | All |
 | <kbd>F4</kbd> | Go to first SQL error in Messages | Live |
-| <kbd>Alt+N</kbd> | Next syntax error | 0.3.0+ |
-| <kbd>Alt+P</kbd> | Previous syntax error | 0.3.0+ |
-| <kbd>Ctrl+P</kbd> | Command palette · Enable or disable live syntax checks | 0.3.0+ |
-| <kbd>Ctrl+P</kbd> | Command palette · Toggle SQLCMD mode for this tab | 0.3.0+ · Live |
+| <kbd>Alt+N</kbd> | Next syntax error | All |
+| <kbd>Alt+P</kbd> | Previous syntax error | All |
+| <kbd>Ctrl+P</kbd> | Command palette · Enable or disable live syntax checks | All |
+| <kbd>Ctrl+P</kbd> | Command palette · Toggle SQLCMD mode for this tab | Live |
 | <kbd>JOIN + Space</kbd> | Suggest joins from foreign keys | All |
 | <kbd>↑ / ↓</kbd> | Browse suggestions or use wheel | All |
 | <kbd>Ctrl+Space</kbd> | Snippets · sel, top100, cnt, cte | All |
@@ -160,11 +162,11 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | --- | --- | --- |
 | <kbd>5</kbd> | Focus Results in navigation mode | All |
 | <kbd>Arrows</kbd> | Move between cells | All |
-| <kbd>u</kbd> | Toggle live query statistics while running | 0.3.0+ · Live |
-| <kbd>t</kbd> | Explore F9/F10 plan tree · c compares plans | 0.3.0+ · Live |
-| <kbd>← →</kbd> | Plan tree · Collapse or expand branch | 0.3.0+ · Live |
-| <kbd>[ ]</kbd> | Plan tree · Previous or next statement | 0.3.0+ · Live |
-| <kbd>Enter</kbd> | Plan tree · Operator details | 0.3.0+ · Live |
+| <kbd>u</kbd> | Toggle live query statistics while running | Live |
+| <kbd>t</kbd> | Explore F9/F10 plan tree · c compares plans | Live |
+| <kbd>← →</kbd> | Plan tree · Collapse or expand branch | Live |
+| <kbd>[ ]</kbd> | Plan tree · Previous or next statement | Live |
+| <kbd>Enter</kbd> | Plan tree · Operator details | Live |
 | <kbd>Shift+Arrows</kbd> | Select a range | All |
 | <kbd>PgUp / PgDn</kbd> | Move one page | All |
 | <kbd>Home / End</kbd> | First or last row | All |
@@ -221,9 +223,9 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 
 | Key | Action | Context |
 | --- | --- | --- |
-| <kbd>Ctrl+P xel</kbd> | Open offline XEL event file | 0.3.0+ |
-| <kbd>Ctrl+B</kbd> | SQL project · Open or return | 0.3.0+ |
-| <kbd>Ctrl+O</kbd> | Open SQL file or .sqlproj (project support in 0.3.0+) | All |
+| <kbd>Ctrl+P xel</kbd> | Open offline XEL event file | All |
+| <kbd>Ctrl+B</kbd> | SQL project · Open or return | All |
+| <kbd>Ctrl+O</kbd> | Open SQL file or .sqlproj | All |
 | <kbd>Ctrl+S</kbd> | Save SQL file | All |
 | <kbd>Ctrl+G</kbd> | Save SQL as a new file | All |
 | <kbd>Ctrl+U</kbd> | Clear file path | All |
@@ -232,8 +234,8 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>Ctrl+N</kbd> | Library · Add favorite or save copy | All |
 | <kbd>Ctrl+R</kbd> | Library · Remove favorite | All |
 | <kbd>Ctrl+O</kbd> | Library · Edit snippet as a file | All |
-| <kbd>Ctrl+K</kbd> | Library · Quick Query shortcuts | 0.3.0+ |
-| <kbd>Space then 1–9</kbd> | Run Quick Query in navigation mode | 0.3.0+ · Live |
+| <kbd>Ctrl+K</kbd> | Library · Quick Query shortcuts | All |
+| <kbd>Space then 1–9</kbd> | Run Quick Query in navigation mode | Live |
 
 ### Activity
 

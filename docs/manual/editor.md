@@ -26,7 +26,7 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 | In Query | Action |
 | --- | --- |
 | `F5` | Run the selected SQL, or the whole script if nothing is selected |
-| `u` in Results | Toggle live query statistics while running (0.3.0+) |
+| `u` in Results | Toggle live query statistics while running |
 | `F6` | Request cancellation. Earlier writes may still take effect |
 | `F7` | Format the selection or the whole script |
 | `F8` | Run just the statement at the cursor |
@@ -39,6 +39,23 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 
 Press `Ctrl+Space` after a table alias and a dot to see column suggestions. Move with `↑` and `↓` and accept with `Tab`. After `JOIN`, type a space for suggestions based on foreign keys. Use `Esc` to dismiss the list and again to return to navigation.
 
+### Expand a snippet
+
+Try this in the demo with **Query** in editing mode. `Ctrl+A` selects all text in the editor, so use a scratch tab if you want to keep your SQL.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/query-3.webp"><kbd>Ctrl+A</kbd> Select the sample SQL</a></li>
+  <li><a href="assets/complete-4.webp"><kbd>sel</kbd> Type the snippet name</a></li>
+  <li><a href="assets/complete-5.webp"><kbd>Ctrl+Space</kbd> Show snippets and keywords</a></li>
+  <li><a href="assets/complete-6.webp"><kbd>Tab</kbd> Insert SELECT * FROM</a></li>
+</ol>
+</div>
+
+Type a table name to complete the statement. Inserting a snippet leaves execution up to you.
+
+### Edit and save
+
 Use `Ctrl+F` to find and replace, `Ctrl+K` to comment lines and `Ctrl+Z` to undo. Press `Ctrl+S` to save or `Ctrl+G` to save a copy. Use `h` in navigation mode to reopen a statement from history for review.
 
 ## Manage a transaction
@@ -47,9 +64,7 @@ On a live connection, use `F12` to begin a transaction in the active tab. Run st
 
 ## Check T-SQL syntax while editing
 
-**Requires Radverk 0.3.0 or later.**
-
-With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. The helper from releases 0.1.1 and 0.1.2 predates live checks. For a source build, build the helper from the same checkout.
+With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. For a source build, build the helper from the same checkout.
 
 - Look for a red **!** in the gutter and an underline at the reported column. Focus **Query** to see the error count, line and column. Click **Syntax** for the full ScriptDom message.
 - Click **!** to jump to a line's first error. Use `Alt+N` and `Alt+P` or the **›** and **‹** buttons to move through errors. Server errors remain in **Messages** with their own `F4` shortcut.
@@ -58,8 +73,6 @@ With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/to
 Live checks pause for SQLCMD scripts and documents over 1 MiB. Radverk displays up to 100 diagnostics for the current document.
 
 ## Run a SQLCMD script
-
-**Requires Radverk 0.3.0 or later.**
 
 In a live query tab, click **SQLCMD** or press `Ctrl+P` and choose **Toggle SQLCMD mode**. The button moves below the editor when you select SQL in a narrow panel. Look for **SQLCMD ON** in the header. Each new or restored tab starts with the mode off.
 
