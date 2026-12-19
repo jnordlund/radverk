@@ -2,6 +2,22 @@ use super::*;
 use crate::store::{Command as C, Panel, number};
 use radverk::db::store::Metric::*;
 
+impl Modal for kind::Store {
+    type State = Box<crate::store::Panel>;
+    type Screen = (bool, bool);
+    const SCREEN: ScreenKey<Self> = |p, _| (p.board.is_some(), p.detail.is_some());
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
+    const KEY: Key<Self> = |p, k, _| p.key(k.code);
+    const PASTE: Paste<Self> = |_, _| {};
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(StoreCommand(crate::store::Command::Move(d)));
+    const ACTION: Actions<Self::State> = Actions::Local(|p, action| match action {
+        StoreCommand(cmd) if p.command(cmd) => ModalOutcome::Close,
+        _ => ModalOutcome::Keep,
+    });
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.store(p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn store(&mut self, p: &mut Panel, r: Rect) {
         let w = (r.width - 4).min(120);

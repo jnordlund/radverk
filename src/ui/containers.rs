@@ -1,5 +1,23 @@
 use super::*;
 use crate::containers::{Command as C, IMAGES, Panel};
+
+impl Modal for kind::Docker {
+    type State = Box<crate::containers::Panel>;
+    type Screen = (bool, Option<bool>, usize);
+    const SCREEN: ScreenKey<Self> = |p, _| (p.form.is_some(), p.removal, p.selected);
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(radverk::storage::Secret::new(text));
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(DockerCommand(C::Step(d)));
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let DockerCommand(cmd) = action {
+            app.docker_action(cmd);
+        }
+    });
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.docker(p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn docker(&mut self, p: &Panel, r: Rect) {
         let w = (r.width - 4).min(98);

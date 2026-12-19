@@ -15,6 +15,32 @@ fn metric(value: Option<f64>) -> String {
     }
 }
 
+impl Modal for kind::Plan {
+    type State = Box<crate::plan::Panel>;
+    type Screen = (Option<crate::plan::comparison::Stage>, bool, usize);
+    const SCREEN: ScreenKey<Self> = |p, _| {
+        (
+            p.comparison.as_ref().map(|c| c.stage),
+            p.detail.is_some(),
+            p.current,
+        )
+    };
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
+    const KEY: Key<Self> = |p, k, _| p.key(k.code);
+    const PASTE: Paste<Self> = |_, _| {};
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(PlanCommand(crate::plan::Command::Move(d)));
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let PlanCommand(cmd) = action
+            && let Some(Dialog::Plan(p)) = &mut app.dialog
+            && p.command(cmd, &app.tabs, &app.sources, app.current)
+        {
+            app.dialog = None;
+        }
+    });
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.plan_tree(p, app.tab().query.mode, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn plan_tree(&mut self, panel: &mut Panel, mode: Mode, r: Rect) {
         let w = (r.width - 4).min(120);

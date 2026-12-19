@@ -131,7 +131,7 @@ impl App {
         self.project = Project::default();
         self.project.status = "Reading SQL project…";
         self.project.loading = Some(start(move || build::open(path)));
-        self.dialog = Some(Dialog::Project);
+        self.dialog = Some(Dialog::Project(()));
         self.last_click = None;
     }
     pub fn project_action(&mut self, cmd: Command) {
@@ -150,7 +150,7 @@ impl App {
         }
         match cmd {
             C::Back => self.dialog = None,
-            C::Browse => self.dialog = Some(Dialog::Path(false, String::new())),
+            C::Browse => self.dialog = Some(Dialog::Path((false, String::new()))),
             C::Move(d) => {
                 p.selected = p
                     .selected

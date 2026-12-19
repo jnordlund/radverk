@@ -1,6 +1,19 @@
 use super::*;
 use crate::compare::{Command as C, PAGE, Panel};
 
+impl Modal for kind::Compare {
+    type State = Box<crate::compare::Panel>;
+    type Screen = (bool, bool, bool);
+    const SCREEN: ScreenKey<Self> = |p, _| (p.choosing, p.report.is_some(), p.detail.is_some());
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |_, _| {};
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(CompareCommand(C::Step(d)));
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::compare_action);
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.compare(p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn compare(&mut self, p: &Panel, r: Rect) {
         let w = (r.width - 4).min(116);

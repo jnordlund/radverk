@@ -19,9 +19,9 @@ impl App {
 
     pub(super) fn open_project(&mut self) {
         self.dialog = Some(if self.project.files.is_some() {
-            Dialog::Project
+            Dialog::Project(())
         } else {
-            Dialog::Path(false, String::new())
+            Dialog::Path((false, String::new()))
         });
     }
 
@@ -34,7 +34,7 @@ impl App {
             let original = doc.original.clone();
             self.active().save(path, Some(original))
         } else {
-            self.dialog = Some(Dialog::Path(true, String::new()))
+            self.dialog = Some(Dialog::Path((true, String::new())))
         }
     }
 

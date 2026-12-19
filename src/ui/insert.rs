@@ -2,6 +2,27 @@ use super::*;
 use crate::rows::Form;
 use radverk::db::edit::Input;
 
+impl Modal for kind::Insert {
+    type State = Box<crate::rows::Form>;
+    // Row hit targets are offsets from the active field.
+    type Screen = usize;
+    const SCREEN: ScreenKey<Self> = |p, _| p.index;
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(RowField(d).into());
+    const ACTION: Actions<Self::State> = Actions::Local(|p, action| match action {
+        RowCommand(cmd) => {
+            p.command(cmd);
+            ModalOutcome::Keep
+        }
+        _ => ModalOutcome::prompt(action),
+    });
+    const SUBMIT: fn(&mut App, Self::State) = App::review_insert;
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.insert_form(p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn insert_form(&mut self, form: &Form, r: Rect) {
         let w = 74;

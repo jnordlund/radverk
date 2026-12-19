@@ -1,6 +1,27 @@
 use super::*;
 use crate::csv_create::{Command as C, DELIMITERS, Panel, Stage};
 
+impl Modal for kind::NewCsv {
+    type State = Box<crate::csv_create::Panel>;
+    type Screen = Stage;
+    const SCREEN: ScreenKey<Self> = |p, _| p.stage;
+    const APPROVAL: ApprovalHook<Self> = |p| Approval::Page {
+        approval: &mut p.approval,
+        can_approve: &mut p.can_approve,
+        top: Some(p.scroll),
+    };
+    const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.busy(), App::poll_csv);
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(CsvCommand(C::Move(d)));
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let CsvCommand(cmd) = action {
+            app.csv_action(cmd);
+        }
+    });
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.new_csv(p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn new_csv(&mut self, p: &mut Panel, r: Rect) {
         let w = (r.width - 4).min(106);
@@ -248,7 +269,7 @@ impl Canvas<'_, '_> {
                 let max = body.line_count(width).saturating_sub(area.height as usize) as u16;
                 p.scroll = p.scroll.min(max);
                 self.f.render_widget(body.scroll((p.scroll, 0)), area);
-                p.approval.record(p.scroll, true);
+                p.can_approve = true;
                 if max > 0 {
                     self.put(
                         x,

@@ -2,6 +2,22 @@ use super::*;
 use crate::history::Command::*;
 use crate::history::{PAGE, Panel};
 
+impl Modal for kind::History {
+    type State = crate::history::Panel;
+    type Screen = bool;
+    const SCREEN: ScreenKey<Self> = |p, _| p.clearing;
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |p, d, _, _| {
+        p.step(d);
+        None
+    };
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::history_action);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.history(app, r, p);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn history(&mut self, app: &App, r: Rect, panel: &Panel) {
         let w = (r.width - 4).min(106);

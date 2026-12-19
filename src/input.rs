@@ -1,17 +1,11 @@
 mod keyboard;
 mod mouse;
 
-use crate::app::{Action::*, App, Dialog};
-use crossterm::event::{Event, KeyCode::*, KeyEvent, KeyEventKind};
+use crate::app::{Action::*, App};
+use crossterm::event::{Event, KeyCode::*, KeyEventKind};
 
 impl App {
     pub fn input(&mut self, event: Event) {
-        if matches!(self.dialog, Some(Dialog::Agents)) && !matches!(event, Event::Resize(..)) {
-            if !self.too_small {
-                self.update_dialog(|app| app.agent_input(event));
-            }
-            return;
-        }
         match event {
             Event::Resize(..) => {
                 self.column_offset = 0;
@@ -25,27 +19,17 @@ impl App {
                 _ => {}
             },
             _ if self.too_small => {}
-            Event::Key(k) => self.key(k),
+            // Key, paste and wheel handlers may change the view directly.
+            _ if self.dialog.is_some() => self.update_dialog(|app| app.dialog_input(event)),
+            Event::Key(k) => {
+                self.last_click = None;
+                self.drag = None;
+                self.notice.clear();
+                self.workspace_key(k);
+            }
             Event::Mouse(m) => self.mouse(m),
-            Event::Paste(text) => match &mut self.dialog {
-                Some(dialog) => dialog.paste(text),
-                None if self.editing => self.active().editor.insert(&text),
-                None => {}
-            },
+            Event::Paste(text) if self.editing => self.active().editor.insert(&text),
             _ => {}
         }
-    }
-
-    fn key(&mut self, k: KeyEvent) {
-        self.last_click = None;
-        self.drag = None;
-        self.notice.clear();
-        if let Some(dialog) = &mut self.dialog {
-            if let Some(action) = dialog.key(k, &mut self.dialog_scroll) {
-                self.act(action);
-            }
-            return;
-        }
-        self.workspace_key(k);
     }
 }

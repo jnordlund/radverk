@@ -13,6 +13,23 @@ fn kind_label(kind: Option<Kind>) -> &'static str {
     }
 }
 
+impl Modal for kind::Objects {
+    type State = Box<crate::object_search::Panel>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> =
+        Jobs::AfterSources(|p| p.job.is_some(), App::poll_object_search);
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |p, d, _, _| {
+        p.step(d);
+        None
+    };
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::object_search_action);
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.object_search(p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn object_search(&mut self, panel: &Panel, r: Rect) {
         let w = (r.width - 4).min(116);

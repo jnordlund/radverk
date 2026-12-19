@@ -6,82 +6,32 @@ use super::*;
 use crate::scripting;
 use radverk::db::{execution::Transaction, script::Script};
 
+impl Modal for kind::Agents {
+    type State = ();
+    type Screen = crate::collab::PanelScreen;
+    const SCREEN: ScreenKey<Self> = |_, app| app.agents.screen();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |_, _, _| None;
+    const PASTE: Paste<Self> = |_, _| {};
+    const ACTION: Actions<Self::State> = Actions::Local(|_, action| match action {
+        Dismiss => ModalOutcome::Close,
+        _ => ModalOutcome::Keep,
+    });
+    const INPUT: Option<fn(&mut App, crossterm::event::Event)> = Some(App::agent_input);
+    const DRAW: Draw<Self> = |_, ui, app, r| app.agents.draw(ui.f, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn popup(&mut self, app: &mut App, r: Rect) {
         // Completions share the editor's mouse targets. A modal replaces them all.
-        if app.dialog.is_some() {
-            self.hits.clear();
-        }
-        let message = match app.dialog {
-            None => return self.completions(app, r),
-            Some(Dialog::Agents) => return app.agents.draw(self.f, r),
-            Some(Dialog::ChangePassword(ref p)) => return self.change_password(p, r),
-            #[cfg(target_os = "linux")]
-            Some(Dialog::Password(ref p)) => Message::password(p, &app.sources[p.target].profile),
-            Some(Dialog::Profiles(ref mut p)) => {
-                return self.profiles(p, r, !app.sources.is_empty());
-            }
-            Some(Dialog::Transactions) => Message::transactions(app),
-            Some(Dialog::Compare(ref p)) => return self.compare(p, r),
-            Some(Dialog::Columns(ref p)) => return self.columns(&app.tab().grid, p, r),
-            Some(Dialog::Summary(_, ref text)) => Message::summary(text),
-            Some(Dialog::Palette(ref p)) => return self.palette(app, p, r),
-            Some(Dialog::Docker(ref p)) => return self.docker(p, r),
-            Some(Dialog::Project) => return self.project(app, r),
-            Some(Dialog::NewCsv(ref mut p)) => return self.new_csv(p, r),
-            Some(Dialog::Designer(ref mut p)) => return self.designer(p, r),
-            Some(Dialog::Schema(ref mut p)) => return self.schema_compare(p, r),
-            Some(Dialog::Store(ref mut p)) => return self.store(p, r),
-            Some(Dialog::Plan(ref mut p)) => {
-                return self.plan_tree(p, app.tabs[app.current].query.mode, r);
-            }
-            Some(Dialog::QuickMenu(ref menu)) => return self.quick_menu(app, menu, r),
-            Some(Dialog::Library(ref p)) => return self.library(app, p, r),
-            Some(Dialog::Layout(split)) => return self.layout_dialog(app, split, r),
-            Some(Dialog::Tools(ref panel)) => return self.editor_tools(app, panel, r),
-            Some(Dialog::Database(ref mut form)) => {
-                return self.database(r, form, &mut app.dialog_scroll);
-            }
-            Some(Dialog::Csv(ref form)) => Message::csv(form),
-            Some(Dialog::Insert(ref form)) => return self.insert_form(form, r),
-            Some(Dialog::PreparingDelete(_)) => Message::preparing_delete(),
-            Some(Dialog::RowWrite(ref mut review)) => return self.row_review(review, r),
-            Some(Dialog::Cell(ref draft)) => Message::cell(draft),
-            Some(Dialog::Write(ref change)) => Message::write(change),
-            Some(Dialog::History(ref p)) => return self.history(app, r, p),
-            Some(Dialog::Export(ref path)) => Message::export(app, path),
-            Some(Dialog::Scripts(ref menu)) => {
-                Message::scripts(menu, &app.sources[menu.target].profile)
-            }
-            Some(Dialog::Metadata(ref mut p)) => return self.metadata(p, r),
-            Some(Dialog::Syntax(ref text)) => Message::syntax(text),
-            Some(Dialog::Quick(ref p)) => Message::quick(p),
-            Some(Dialog::Sqlcmd(_)) => Message::sqlcmd(),
-            Some(Dialog::SqlcmdError(ref error)) => Message::sqlcmd_error(error),
-            Some(Dialog::Sql(ref pending)) => Message::sql(pending),
-            Some(Dialog::Checking(_)) => Message::checking(),
-            Some(Dialog::Overwrite(ref dest)) => Message::overwrite(app, dest),
-            Some(Dialog::Profiler(ref mut p)) => return self.profiler(r, p),
-            Some(Dialog::Approve(ref mut review)) if review.snapshot.proposal.is_some() => {
-                let prod = review.snapshot.mode != Mode::Estimate
-                    && app.sources[app.tabs[app.current].target]
-                        .profile
-                        .environment
-                        == "PROD";
-                return self.agent_review(review, r, prod);
-            }
-            Some(Dialog::Approve(ref mut review)) => return self.query_review(review, r),
-            Some(Dialog::Prod(ref sql)) => Message::demo_run(sql),
-            Some(Dialog::Path(save, ref path)) => Message::path(save, path),
-            Some(Dialog::Objects(ref p)) => return self.object_search(p, r),
-            Some(Dialog::FindDatabase(ref name)) => Message::find_database(name),
-            Some(Dialog::Relations(ref p)) => return self.relations(app, p, r),
-            Some(Dialog::Server(ref d)) => return self.server_rules(app, d, r),
-            Some(Dialog::Filter(ref text)) => Message::filter(text),
-            Some(Dialog::Discard(quit)) => Message::discard(app, quit),
-            Some(Dialog::Help(ref mut p)) => return self.help(p, r),
+        let Some(mut dialog) = app.dialog.take() else {
+            return self.completions(app, r);
         };
-        self.message(r, &mut app.dialog_scroll, message);
+        self.hits.clear();
+        dialog.draw(self, app, r);
+        dialog.finish_frame(app.dialog_scroll);
+        app.dialog = Some(dialog);
     }
 }
 

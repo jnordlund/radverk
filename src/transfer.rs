@@ -108,7 +108,7 @@ impl App {
         self.notice = "Exporting…".into()
     }
 
-    pub fn poll_transfer(&mut self) {
+    pub fn poll_destination(&mut self) {
         if let Some(Dialog::Checking(job)) = &mut self.dialog
             && let Some(result) = poll(job)
         {
@@ -119,6 +119,9 @@ impl App {
                 Err(e) => self.notice = e.into(),
             }
         }
+    }
+
+    pub fn poll_transfer(&mut self) {
         if let Some(result) = poll(&mut self.exporting) {
             self.notice = result.unwrap_or_else(String::from);
         }

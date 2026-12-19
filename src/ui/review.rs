@@ -2,6 +2,38 @@ use super::*;
 use crate::{query::Review, rows};
 use radverk::db::execution::{RowLimit, Transaction};
 
+impl Modal for kind::RowWrite {
+    type State = Box<crate::rows::Review>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |p| Approval::Review(&mut p.body);
+    const JOBS: Jobs<Self::State> = Jobs::Review(|p| &p.body);
+    const KEY: Key<Self> = |p, k, _| input::review_key(k, p.body.page);
+    const PASTE: Paste<Self> = |_, _| {};
+    const SUBMIT: fn(&mut App, Self::State) = |app, review| app.write_row(*review);
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.row_review(p, r);
+}
+
+impl Modal for kind::Approve {
+    type State = Box<crate::query::Review>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |p| Approval::Review(&mut p.body);
+    const JOBS: Jobs<Self::State> = Jobs::Review(|p| &p.body);
+    const KEY: Key<Self> = |p, k, _| input::review_key(k, p.body.page);
+    const PASTE: Paste<Self> = |_, _| {};
+    const SUBMIT: fn(&mut App, Self::State) = |app, review| app.approve(*review);
+    const DRAW: Draw<Self> = |review, ui, app, r| {
+        if review.snapshot.proposal.is_some() {
+            let prod = review.snapshot.mode != Mode::Estimate
+                && app.sources[app.tab().target].profile.environment == "PROD";
+            ui.agent_review(review, r, prod);
+        } else {
+            ui.query_review(review, r);
+        }
+    };
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn row_review(&mut self, review: &mut rows::Review, r: Rect) {
         use crate::rows::Change;

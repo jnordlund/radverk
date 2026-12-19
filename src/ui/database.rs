@@ -35,6 +35,37 @@ fn title(form: &Form) -> &'static str {
     }
 }
 
+impl Modal for kind::Database {
+    type State = Box<crate::provision::Form>;
+    type Screen = (std::mem::Discriminant<State>, bool, bool, bool);
+    const SCREEN: ScreenKey<Self> = |p, _| {
+        (
+            std::mem::discriminant(&p.state),
+            p.show_activity,
+            p.selected.is_some(),
+            p.acknowledged,
+        )
+    };
+    const APPROVAL: ApprovalHook<Self> = |p| Approval::Page {
+        approval: &mut p.approval,
+        can_approve: &mut p.can_approve,
+        top: None,
+    };
+    const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.running(), App::poll_database);
+    const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |p, d, _, scroll| {
+        if p.show_activity {
+            Some(ScrollActivity(2 * d).into())
+        } else {
+            *scroll = scroll.saturating_add_signed(2 * d as i16);
+            None
+        }
+    };
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::database_action);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.database(r, p, &mut app.dialog_scroll);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn database(&mut self, r: Rect, form: &mut Form, scroll: &mut u16) {
         let (area, target) = self.database_frame(r, form);

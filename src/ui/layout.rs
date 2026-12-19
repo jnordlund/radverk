@@ -1,6 +1,18 @@
 use super::*;
 use crate::layout::Split;
 
+impl Modal for kind::Layout {
+    type State = crate::layout::Split;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |_, _| {};
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::layout_action);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.layout_dialog(app, *p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn split_handles(&mut self, app: &App) {
         let [connections, _, queries, query, _] = app.panels;

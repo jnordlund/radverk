@@ -34,7 +34,7 @@ fn closing_a_pending_summary_keeps_the_tab_job_running() {
 
     let mut app = App::new();
     let (summary, job) = channel();
-    app.dialog = Some(Dialog::Summary(Some(job), "Summing…".into()));
+    app.dialog = Some(Dialog::Summary((Some(job), "Summing…".into())));
     app.tick();
     assert!(app.busy());
 

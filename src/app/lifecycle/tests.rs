@@ -64,13 +64,13 @@ fn inactive_save_finishes_while_restoration_waits_for_the_dialog_and_editor() {
 fn a_stopped_dialog_worker_leaves_the_result_visible_and_the_loop_idle() {
     let mut app = App::new();
     let (tx, rx) = mpsc::channel();
-    app.dialog = Some(Dialog::Summary(Some(rx), "Summing…".into()));
+    app.dialog = Some(Dialog::Summary((Some(rx), "Summing…".into())));
     app.tick();
     assert!(app.busy());
     drop(tx);
     app.tick();
     assert!(!app.busy());
     assert!(
-        matches!(app.dialog, Some(Dialog::Summary(None, ref text)) if text == "Worker stopped.")
+        matches!(app.dialog, Some(Dialog::Summary((None, ref text))) if text == "Worker stopped.")
     );
 }

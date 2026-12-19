@@ -418,6 +418,38 @@ mod tests {
     }
 
     #[test]
+    fn list_form_and_removal_replace_each_others_click_targets() {
+        use crate::{
+            app::{Action::DockerCommand, App, Dialog},
+            containers::{Command as C, Panel},
+            tests::paint,
+        };
+
+        let mut app = App::new();
+        let server = format!(
+            "{}|{}|/dev-db|{}|exited|127.0.0.1:1433|",
+            "f".repeat(64),
+            Uuid::new_v4(),
+            IMAGES[0]
+        );
+        app.dialog = Some(Dialog::Docker(Box::new(Panel {
+            docker: Some(Docker("unix:///test.sock".into())),
+            rows: vec![Server::parse(&server).unwrap()],
+            ..Default::default()
+        })));
+        for (command, label) in [(C::New, "New SQL Server"), (C::Remove, "Remove SQL Server")] {
+            paint(&mut app, 80, 24);
+            assert!(app.hits.iter().any(|(_, a)| *a == DockerCommand(command)));
+            app.act(DockerCommand(command));
+            assert!(app.hits.is_empty());
+            assert!(paint(&mut app, 80, 24).contains(label));
+            assert!(!app.hits.is_empty());
+            app.act(DockerCommand(C::Back));
+            assert!(app.hits.is_empty() && !app.busy());
+        }
+    }
+
+    #[test]
     fn password_is_never_an_argument_or_diagnostic() {
         let d = Docker("unix:///test.sock".into());
         let form = Form {

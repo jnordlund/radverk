@@ -1,191 +1,188 @@
+//! One registration per dialog. The feature supplies the state and every route
+//! through its Modal implementation. The generated matches use static dispatch.
 mod approval;
-mod dispatch;
 pub(crate) mod input;
 mod transition;
 
-pub(crate) use approval::ApprovalPage;
+use crate::{
+    app::{Action, App},
+    ui::Canvas,
+};
+pub(crate) use approval::{Approval, ApprovalPage};
+use crossterm::event::{Event, KeyEvent};
+use ratatui::layout::Rect;
 
-use crate::workspace::{Job, poll};
-
-pub enum Dialog {
-    Agents,
-    ChangePassword(Box<crate::change_password::Change>),
-    #[cfg(target_os = "linux")]
-    Password(crate::password::Prompt),
-    Layout(crate::layout::Split),
-    Docker(Box<crate::containers::Panel>),
-    Profiles(Box<crate::profiles::Panel>),
-    Transactions,
-    Columns(crate::columns::Panel),
-    Compare(Box<crate::compare::Panel>),
-    Summary(Option<Job<String>>, String),
-    Tools(crate::editor::commands::Panel),
-    Project,
-    NewCsv(Box<crate::csv_create::Panel>),
-    Designer(Box<crate::designer::Panel>),
-    Schema(Box<crate::schema_compare::Panel>),
-    Store(Box<crate::store::Panel>),
-    Profiler(Box<crate::profiler::Panel>),
-    Sql(crate::sql_tools::Pending),
-    Sqlcmd(Option<Job<Result<crate::query::Review, String>>>),
-    SqlcmdError(String),
-    Syntax(String),
-    Scripts(Box<crate::scripting::Menu>),
-    Database(Box<crate::provision::Form>),
-    Cell(Box<crate::cell::Draft>),
-    Insert(Box<crate::rows::Form>),
-    Csv(Box<crate::rows::CsvForm>),
-    PreparingDelete(Option<Job<crate::rows::Review>>),
-    RowWrite(Box<crate::rows::Review>),
-    Write(Box<crate::cell::Review>),
-    Palette(crate::palette::Panel),
-    Library(Box<crate::library::Panel>),
-    QuickMenu(crate::library::quick::Menu),
-    Plan(Box<crate::plan::Panel>),
-    Quick(Box<crate::library::quick::Pending>),
-    Help(crate::help::Panel),
-    Export(String),
-    Checking(Option<Job<radverk::export::Destination>>),
-    Overwrite(radverk::export::Destination),
-    History(crate::history::Panel),
-    Prod(String),
-    Approve(Box<crate::query::Review>),
-    Filter(String),
-    Relations(crate::relations::Panel),
-    Server(Box<crate::browse::Draft>),
-    FindDatabase(String),
-    Objects(Box<crate::object_search::Panel>),
-    Metadata(Box<crate::metadata::Panel>),
-    Path(bool, String),
-    Discard(bool),
+/// Poll local jobs in place. Workspace jobs may replace the active dialog.
+/// Search depends on the refreshed catalog, and SQL tools need the current tab.
+pub(crate) enum Jobs<T> {
+    Idle,
+    Review(fn(&T) -> &crate::query::ReviewBody),
+    Local(fn(&T) -> bool, fn(&mut T)),
+    Workspace(fn(&T) -> bool, fn(&mut App)),
+    AfterSources(fn(&T) -> bool, fn(&mut App)),
+    AfterTabs(fn(&T) -> bool, fn(&mut App)),
 }
 
-impl Dialog {
-    pub fn review(&mut self) -> Option<&mut crate::query::ReviewBody> {
-        match self {
-            Self::Profiles(p) => p.review.as_mut().map(|r| &mut r.body),
-            Self::Profiler(p) if p.form.is_none() => p.review.as_mut(),
-            Self::Approve(r) => Some(&mut r.body),
-            Self::RowWrite(r) => Some(&mut r.body),
-            _ => None,
-        }
-    }
+pub(crate) type ScreenKey<M> = fn(&<M as Modal>::State, &App) -> <M as Modal>::Screen;
+pub(crate) type ApprovalHook<M> = fn(&mut <M as Modal>::State) -> Approval<'_>;
+pub(crate) type Key<M> = fn(&mut <M as Modal>::State, KeyEvent, &mut u16) -> Option<Action>;
+pub(crate) type Paste<M> = fn(&mut <M as Modal>::State, String);
+pub(crate) type Wheel<M> =
+    fn(&mut <M as Modal>::State, isize, Option<Action>, &mut u16) -> Option<Action>;
+pub(crate) type Draw<M> = fn(&mut <M as Modal>::State, &mut Canvas, &mut App, Rect);
 
-    // A new dialog must account for both waking the event loop and polling its jobs.
-    pub fn busy(&self) -> bool {
-        match self {
-            Self::ChangePassword(p) => p.busy(),
-            Self::Docker(p) => p.busy(),
-            Self::Profiles(p) => p.busy(),
-            Self::Compare(p) => p.busy(),
-            Self::Summary(job, _) => job.is_some(),
-            Self::NewCsv(p) => p.busy(),
-            Self::Designer(p) => p.busy(),
-            Self::Schema(p) => p.busy(),
-            Self::Store(p) => p.busy(),
-            Self::Profiler(p) => p.running(),
-            Self::Scripts(menu) => menu.job.is_some(),
-            Self::Database(form) => form.running(),
-            Self::Csv(form) => form.job.is_some(),
-            Self::RowWrite(review) => review.body.pending.is_some(),
-            Self::Library(p) => p.busy(),
-            Self::Plan(p) => p.busy(),
-            Self::History(p) => p.busy(),
-            Self::Approve(review) => review.body.pending.is_some(),
-            Self::Objects(p) => p.job.is_some(),
-            Self::Metadata(p) => p.job.is_some(),
-            Self::Sql(_)
-            | Self::Sqlcmd(_)
-            | Self::PreparingDelete(_)
-            | Self::Quick(_)
-            | Self::Checking(_) => true,
-            #[cfg(target_os = "linux")]
-            Self::Password(_) => false,
-            Self::Agents
-            | Self::Layout(_)
-            | Self::Transactions
-            | Self::Columns(_)
-            | Self::Tools(_)
-            | Self::Project
-            | Self::SqlcmdError(_)
-            | Self::Syntax(_)
-            | Self::Cell(_)
-            | Self::Insert(_)
-            | Self::Write(_)
-            | Self::Palette(_)
-            | Self::QuickMenu(_)
-            | Self::Help(_)
-            | Self::Export(_)
-            | Self::Overwrite(_)
-            | Self::Prod(_)
-            | Self::Filter(_)
-            | Self::Relations(_)
-            | Self::Server(_)
-            | Self::FindDatabase(_)
-            | Self::Path(..)
-            | Self::Discard(_) => false,
-        }
-    }
+pub(crate) trait Modal: Sized {
+    type State;
+    type Screen: Eq;
+    const SCREEN: ScreenKey<Self>;
+    const APPROVAL: ApprovalHook<Self>;
+    const JOBS: Jobs<Self::State>;
+    const KEY: Key<Self>;
+    const PASTE: Paste<Self>;
+    const WHEEL: Wheel<Self> = |_, delta, _, scroll| {
+        *scroll = scroll.saturating_add_signed(2 * delta as i16);
+        None
+    };
+    // A panel with its own editor can consume the complete terminal event.
+    const INPUT: Option<fn(&mut App, Event)> = None;
+    const ACTION: Actions<Self::State> = Actions::Local(|_, action| ModalOutcome::prompt(action));
+    const SUBMIT: fn(&mut App, Self::State) = |_, _| {};
+    const DRAW: Draw<Self>;
+}
 
-    pub fn tick(&mut self) {
-        match self {
-            Self::Docker(p) => p.tick(),
-            Self::Compare(p) => p.tick(),
-            Self::Summary(job, text) => {
-                if let Some(result) = poll(job) {
-                    *text = result.unwrap_or_else(String::from);
+macro_rules! dialogs {
+    ($( $(#[$attr:meta])* $name:ident ),* $(,)?) => {
+        // Distinct marker types let dialogs share a payload type (e.g. String)
+        // without sharing any handlers or storing a vtable in the dialog.
+        pub(crate) mod kind {
+            $( $(#[$attr])* pub(crate) struct $name; )*
+        }
+
+        pub enum Dialog {
+            $( $(#[$attr])* $name(<kind::$name as Modal>::State), )*
+        }
+
+        #[derive(PartialEq, Eq)]
+        enum Screen {
+            $( $(#[$attr])* $name(<kind::$name as Modal>::Screen), )*
+        }
+
+        // Works with borrowed, mutably borrowed and owned payloads.
+        macro_rules! route {
+            ($dialog:expr, |$modal:ident, $state:ident| $body:expr) => {
+                match $dialog {
+                    $( $(#[$attr])* Dialog::$name($state) => {
+                        type $modal = kind::$name;
+                        $body
+                    }, )*
+                }
+            };
+        }
+
+        impl Dialog {
+            fn screen(&self, app: &App) -> Screen {
+                match self {
+                    $( $(#[$attr])* Dialog::$name(p) => Screen::$name((kind::$name::SCREEN)(p, app)), )*
                 }
             }
-            Self::Designer(p) => p.tick(),
-            Self::Schema(p) => p.tick(),
-            Self::Store(p) => p.tick(),
-            Self::Profiler(p) => p.tick(),
-            Self::Plan(p) => p.tick(),
-            Self::History(p) => p.tick(),
-            Self::Metadata(p) => p.tick(),
-            // These dialogs can contain a review prepared by a worker.
-            Self::Profiles(_) | Self::RowWrite(_) | Self::Approve(_) => {}
-            // App polls jobs which can replace the dialog or modify the workspace.
-            Self::ChangePassword(_)
-            | Self::NewCsv(_)
-            | Self::Sql(_)
-            | Self::Sqlcmd(_)
-            | Self::Scripts(_)
-            | Self::Database(_)
-            | Self::Csv(_)
-            | Self::PreparingDelete(_)
-            | Self::Library(_)
-            | Self::Quick(_)
-            | Self::Checking(_)
-            | Self::Objects(_) => return,
-            #[cfg(target_os = "linux")]
-            Self::Password(_) => return,
-            Self::Agents
-            | Self::Layout(_)
-            | Self::Transactions
-            | Self::Columns(_)
-            | Self::Tools(_)
-            | Self::Project
-            | Self::SqlcmdError(_)
-            | Self::Syntax(_)
-            | Self::Cell(_)
-            | Self::Insert(_)
-            | Self::Write(_)
-            | Self::Palette(_)
-            | Self::QuickMenu(_)
-            | Self::Help(_)
-            | Self::Export(_)
-            | Self::Overwrite(_)
-            | Self::Prod(_)
-            | Self::Filter(_)
-            | Self::Relations(_)
-            | Self::Server(_)
-            | Self::FindDatabase(_)
-            | Self::Path(..)
-            | Self::Discard(_) => return,
         }
-        if let Some(review) = self.review() {
+    };
+}
+
+dialogs! {
+    Agents, ChangePassword,
+    #[cfg(target_os = "linux")]
+    Password,
+    Layout, Docker, Profiles, Transactions, Columns, Compare, Summary, Tools, Project,
+    NewCsv, Designer, Schema, Store, Profiler, Sql, Sqlcmd, SqlcmdError, Syntax, Scripts,
+    Database, Cell, Insert, Csv, PreparingDelete, RowWrite, Write, Palette, Library,
+    QuickMenu, Plan, Quick, Help, Export, Checking, Overwrite, History, Prod, Approve,
+    Filter, Relations, Server, FindDatabase, Objects, Metadata, Path, Discard,
+}
+
+mod dispatch;
+pub(crate) use dispatch::{Actions, ModalOutcome};
+
+impl Dialog {
+    fn approval(&mut self) -> Approval<'_> {
+        route!(self, |M, p| (M::APPROVAL)(p))
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        route!(self, |M, p| match M::JOBS {
+            Jobs::Idle => false,
+            Jobs::Review(body) => body(p).pending.is_some(),
+            Jobs::Local(busy, _)
+            | Jobs::Workspace(busy, _)
+            | Jobs::AfterSources(busy, _)
+            | Jobs::AfterTabs(busy, _) => busy(p),
+        })
+    }
+
+    pub(crate) fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        route!(self, |M, p| (M::KEY)(p, k, scroll))
+    }
+
+    pub(crate) fn paste(&mut self, text: String) {
+        route!(self, |M, p| (M::PASTE)(p, text))
+    }
+
+    pub(crate) fn wheel(
+        &mut self,
+        delta: isize,
+        hit: Option<Action>,
+        scroll: &mut u16,
+    ) -> Option<Action> {
+        if self.review().is_some() {
+            return Some(Action::ScrollReview(2 * delta));
+        }
+        route!(self, |M, p| (M::WHEEL)(p, delta, hit, scroll))
+    }
+
+    pub(crate) fn input_handler(&self) -> Option<fn(&mut App, Event)> {
+        route!(self, |M, _p| M::INPUT)
+    }
+
+    fn submit(self, app: &mut App) {
+        route!(self, |M, p| (M::SUBMIT)(app, p))
+    }
+
+    pub(crate) fn draw(&mut self, canvas: &mut Canvas, app: &mut App, area: Rect) {
+        route!(self, |M, p| (M::DRAW)(p, canvas, app, area))
+    }
+}
+
+impl App {
+    pub(crate) fn poll_dialog_jobs(&mut self) {
+        if let Some(dialog) = &mut self.dialog {
+            route!(dialog, |M, p| match M::JOBS {
+                Jobs::Local(_, tick) => tick(p),
+                Jobs::Workspace(_, poll) => poll(self),
+                Jobs::Idle | Jobs::Review(_) | Jobs::AfterSources(..) | Jobs::AfterTabs(..) => {}
+            });
+        }
+        // A completed job can already have a review ready to display.
+        if let Some(review) = self.dialog.as_mut().and_then(Dialog::review) {
             review.tick();
+        }
+    }
+
+    pub(crate) fn dialog_after_sources(&mut self) {
+        if let Some(dialog) = &self.dialog {
+            route!(
+                dialog,
+                |M, _p| if let Jobs::AfterSources(_, poll) = M::JOBS {
+                    poll(self)
+                }
+            );
+        }
+    }
+
+    pub(crate) fn dialog_after_tabs(&mut self) {
+        if let Some(dialog) = &self.dialog {
+            route!(dialog, |M, _p| if let Jobs::AfterTabs(_, poll) = M::JOBS {
+                poll(self)
+            });
         }
     }
 }

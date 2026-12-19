@@ -1,5 +1,29 @@
 use super::*;
 use crate::project::Command as C;
+
+impl Modal for kind::Project {
+    type State = ();
+    type Screen = (bool, bool, bool);
+    const SCREEN: ScreenKey<Self> = |_, app| {
+        (
+            app.project.files.is_some(),
+            app.project.diagnostics,
+            app.project.busy(),
+        )
+    };
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |_, k, _| crate::project::Project::key(k);
+    const PASTE: Paste<Self> = |_, _| {};
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(ProjectCommand(C::Move(d)));
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let ProjectCommand(cmd) = action {
+            app.project_action(cmd);
+        }
+    });
+    const DRAW: Draw<Self> = |_, ui, app, r| ui.project(app, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn project(&mut self, app: &App, r: Rect) {
         let p = &app.project;

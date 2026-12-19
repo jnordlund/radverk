@@ -28,28 +28,11 @@ impl App {
         self.poll_dialog_jobs();
         self.tick_sources();
         // Search needs the newly installed catalog even if no more ticks are due.
-        self.poll_object_search();
+        self.dialog_after_sources();
         self.tick_tabs();
         self.poll_opening();
         self.poll_transfer();
-        self.poll_script();
-        self.poll_sql_tool();
-        self.poll_sqlcmd();
-    }
-
-    fn poll_dialog_jobs(&mut self) {
-        // These jobs can change the active dialog, open a tab or refresh a source.
-        self.poll_password_change();
-        self.poll_profiles();
-        self.poll_csv();
-        self.poll_library();
-        self.poll_quick();
-        self.poll_database();
-        self.poll_row_review();
-        // A completed job can already have a review ready to display.
-        if let Some(dialog) = &mut self.dialog {
-            dialog.tick();
-        }
+        self.dialog_after_tabs();
     }
 
     fn tick_sources(&mut self) {

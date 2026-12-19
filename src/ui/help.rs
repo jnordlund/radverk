@@ -1,6 +1,34 @@
 use super::*;
 use crate::help::{Category, Command::*, Panel};
 
+impl Modal for kind::Help {
+    type State = crate::help::Panel;
+    type Screen = (Category, bool);
+    const SCREEN: ScreenKey<Self> = |p, _| (p.category, p.query.is_some());
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |panel, delta, hit, _| {
+        let category = matches!(hit, Some(Shortcuts(Choose(_)))) && panel.query.is_none();
+        Some(Shortcuts(if category {
+            crate::help::Command::Move(delta)
+        } else {
+            Scroll(2 * delta)
+        }))
+    };
+    const ACTION: Actions<Self::State> = Actions::Local(|panel, action| match action {
+        Shortcuts(cmd) => {
+            panel.apply(cmd);
+            ModalOutcome::Keep
+        }
+        Open | OpenXel | Docker | Project | Save | SaveAs | Quit | History | Export | Library
+        | Profiles => ModalOutcome::Handoff(action),
+        _ => ModalOutcome::prompt(action),
+    });
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.help(p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn help(&mut self, panel: &mut Panel, r: Rect) {
         // Avoid exposing narrow strips of the underlying panels on small screens.

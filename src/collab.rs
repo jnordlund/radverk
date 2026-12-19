@@ -1,6 +1,7 @@
 //! Local, opt-in TUI collaboration. Only this process can open a review.
 //! Messages from MCP are untrusted data and never synthesize UI input.
 mod panel;
+pub(crate) use panel::PanelScreen;
 mod proposal;
 pub(crate) use proposal::clean as valid_proposal_text;
 mod share;
@@ -312,7 +313,7 @@ impl App {
         if new {
             self.notice = "Agent proposal pending · Ctrl+P → Agents".into();
         }
-        new || matches!(self.dialog, Some(crate::app::Dialog::Agents))
+        new || matches!(self.dialog, Some(crate::app::Dialog::Agents(())))
     }
 }
 

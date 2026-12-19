@@ -9,6 +9,50 @@ fn filter_label(f: &radverk::db::browse::Filter) -> String {
     label
 }
 
+impl Modal for kind::Relations {
+    type State = crate::relations::Panel;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |_, k, scroll| {
+        input::scroll_delta(k.code, 6)
+            .map(|d| SelectRelation(d).into())
+            .or_else(|| input::message_key(k, scroll))
+    };
+    const PASTE: Paste<Self> = |_, _| {};
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(SelectRelation(d).into());
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let RelationCommand(cmd) = action {
+            app.relation_command(cmd);
+        } else {
+            app.prompt_action(action);
+        }
+    });
+    const SUBMIT: fn(&mut App, Self::State) = App::follow;
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.relations(app, p, r);
+}
+
+impl Modal for kind::Server {
+    type State = Box<crate::browse::Draft>;
+    type Screen = bool;
+    const SCREEN: ScreenKey<Self> = |p, _| p.sorting();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let RuleCommand(cmd) = action {
+            app.rule_command(cmd);
+        } else {
+            app.prompt_action(action);
+        }
+    });
+    const SUBMIT: fn(&mut App, Self::State) =
+        |app, draft| app.apply_rule(draft, crate::browse::Change::Save);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.server_rules(app, p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn preview_bar(&mut self, t: &crate::app::Tab, area: Rect) {
         let page = &t.cell.page;

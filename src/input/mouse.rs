@@ -1,9 +1,6 @@
 use crate::app::{
     Action::{self, *},
-    App, Dialog,
-};
-use crate::{
-    provision::Command::ScrollActivity, relations::Command::SelectRelation, rows::Command::RowField,
+    App,
 };
 use crossterm::event::{
     KeyCode::{Down, Up},
@@ -25,116 +22,6 @@ impl App {
     pub(super) fn mouse(&mut self, m: MouseEvent) {
         let (x, y) = (m.column, m.row);
         let hit = self.hit(x, y);
-        if self.dialog.is_some() {
-            match m.kind {
-                Press(MouseButton::Left) => {
-                    if let Some((_, a)) = hit {
-                        self.act(a)
-                    }
-                }
-                ScrollDown | ScrollUp if matches!(&self.dialog, Some(Dialog::Profiles(p)) if p.review.is_none()) =>
-                {
-                    self.act(ProfileCommand(crate::profiles::Command::Step(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    )));
-                }
-                ScrollDown | ScrollUp if let Some(Dialog::Objects(panel)) = &mut self.dialog => {
-                    panel.step(if m.kind == ScrollUp { -1 } else { 1 });
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Docker(_))) => self
-                    .act(DockerCommand(crate::containers::Command::Step(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    ))),
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Project)) => {
-                    self.act(ProjectCommand(crate::project::Command::Move(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    )))
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::NewCsv(_))) => self
-                    .act(CsvCommand(crate::csv_create::Command::Move(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    ))),
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Designer(_))) => self
-                    .act(DesignCommand(crate::designer::Command::Move(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    ))),
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Schema(_))) => self
-                    .act(SchemaCommand(crate::schema_compare::Command::Move(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    ))),
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Store(_))) => {
-                    self.act(StoreCommand(crate::store::Command::Move(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    )))
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Plan(_))) => {
-                    self.act(PlanCommand(crate::plan::Command::Move(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    )))
-                }
-                ScrollDown | ScrollUp if let Some(Dialog::QuickMenu(menu)) = &mut self.dialog => {
-                    menu.step(if m.kind == ScrollUp { -1 } else { 1 });
-                }
-                ScrollDown | ScrollUp if let Some(Dialog::Palette(panel)) = &mut self.dialog => {
-                    panel.step(if m.kind == ScrollUp { -1 } else { 1 });
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Help(_))) => {
-                    use crate::help::Command;
-                    let delta = if m.kind == ScrollUp { -1 } else { 1 };
-                    let category = matches!(hit, Some((_, Shortcuts(Command::Choose(_)))))
-                        && matches!(&self.dialog, Some(Dialog::Help(panel)) if panel.query.is_none());
-                    self.act(Shortcuts(if category {
-                        Command::Move(delta)
-                    } else {
-                        Command::Scroll(2 * delta)
-                    }));
-                }
-                ScrollDown | ScrollUp if matches!(&self.dialog, Some(Dialog::Database(f)) if f.show_activity) =>
-                {
-                    self.act(ScrollActivity(if m.kind == ScrollUp { -2 } else { 2 }));
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Metadata(_))) => {
-                    self.act(ScrollMetadata(if m.kind == ScrollUp { -2 } else { 2 }));
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Library(_))) => {
-                    self.act(LibraryCommand(crate::library::Command::Move(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    )));
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Relations(_))) => {
-                    self.act(SelectRelation(if m.kind == ScrollUp { -1 } else { 1 }));
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Compare(_))) => {
-                    self.act(CompareCommand(crate::compare::Command::Step(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    )));
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Columns(_))) => {
-                    self.act(ColumnCommand(crate::columns::Command::Step(
-                        if m.kind == ScrollUp { -1 } else { 1 },
-                    )));
-                }
-                ScrollDown | ScrollUp if let Some(Dialog::History(panel)) = &mut self.dialog => {
-                    panel.step(if m.kind == ScrollUp { -1 } else { 1 });
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Insert(_))) => {
-                    self.act(RowField(if m.kind == ScrollUp { -1 } else { 1 }));
-                }
-                ScrollDown | ScrollUp
-                    if self.dialog.as_mut().and_then(Dialog::review).is_some() =>
-                {
-                    self.act(ScrollReview(if m.kind == ScrollUp { -2 } else { 2 }));
-                }
-                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Profiler(_))) => self
-                    .act(ProfilerCommand(crate::profiler::Command::Scroll(
-                        if m.kind == ScrollUp { -2 } else { 2 },
-                    ))),
-                ScrollDown => self.dialog_scroll = self.dialog_scroll.saturating_add(2),
-                ScrollUp => self.dialog_scroll = self.dialog_scroll.saturating_sub(2),
-                _ => {}
-            }
-            return;
-        }
         match m.kind {
             Press(MouseButton::Left) => {
                 self.drag = None;

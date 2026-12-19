@@ -1,6 +1,22 @@
 use super::*;
 use crate::palette::{PAGE, Panel};
 
+impl Modal for kind::Palette {
+    type State = crate::palette::Panel;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |p, d, _, _| {
+        p.step(d);
+        None
+    };
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::palette_action);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.palette(app, p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn palette(&mut self, app: &App, panel: &Panel, r: Rect) {
         let w = (r.width - 4).min(92);

@@ -145,7 +145,7 @@ fn stalled_workspace_keeps_local_files_and_protects_edits() {
     );
     assert_eq!(app.tabs[1].editor.text(), "SELECT 1;");
     app.act(Save);
-    assert!(matches!(app.dialog, Some(Dialog::Path(true, _))));
+    assert!(matches!(app.dialog, Some(Dialog::Path((true, _)))));
 }
 
 #[test]

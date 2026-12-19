@@ -94,11 +94,14 @@ The client and SQL Server 2022 Developer (16.0.4335.5, 4 GiB server memory limit
 
 ## Change a TUI dialog
 
-Start with the panel that owns the state. Keep its controls in a local `Command` enum. Route keys and paste through [dialog input](src/dialog/input.rs) and send button clicks through the same [action dispatcher](src/dialog/dispatch.rs). An open dialog consumes even the actions it ignores.
+Register the variant once in [`dialogs!`](src/dialog.rs) and implement `Modal` for its generated `kind` in the feature's UI module. [New table from CSV](src/ui/csv_create.rs) shows a staged workflow. [History](src/ui/history.rs) shows a list with a confirmation step. The macro generates the dialog and screen enums and exhaustively routes each operation.
 
-When a panel starts a job, update [`Dialog::busy` and `Dialog::tick`](src/dialog.rs) together. Jobs that can replace the dialog or change the workspace belong in the [app lifecycle](src/app/lifecycle.rs). If a panel changes to a confirmation step without changing its dialog variant, check that [the previous click targets expire](src/dialog/transition.rs).
+- Set `State` to the panel's stored data. Use `Screen = ()` only for a single view. Return the stage or the fields that distinguish controls from `SCREEN`. The [transition check](src/dialog/transition.rs) also tracks busy state and approval scroll position. A change drops the previous click targets, drag and double-click state.
+- Keep feature controls in a local `Command` enum. Route `KEY`, `PASTE` and any custom `WHEEL` behavior through the panel. Use the same `Action` for a key and a button. [Local handlers](src/dialog/dispatch.rs) can keep, close, submit or explicitly hand off to the workspace. Use `Actions::Workspace` when the handler needs the whole app. An open dialog consumes ignored actions.
+- Declare `JOBS` even for idle panels. Pair the busy check with a nonblocking poll. Use `Local` for panel state, `Workspace` for jobs that can change the app, and `AfterSources` or `AfterTabs` when a job depends on that phase of the [app lifecycle](src/app/lifecycle.rs).
+- Set `APPROVAL` to `None`, the active `ReviewBody` via `Review`, or a custom `Page`. Only set `can_approve` when `DRAW` actually shows the required content. [`Dialog::finish_frame`](src/dialog/approval.rs) consumes the flag. Keep the final checks for changed SQL, session and destination in the submit path.
 
-For SQL reviews, expose the active `ReviewBody` through `Dialog::review`. The [approval check](src/dialog/approval.rs) uses the page that was actually drawn. Keep the final checks for changed SQL, session and destination in the submit path. Test confirmation before the first draw, after a resize and after redrawing. The [offline review tests](src/dialog/approval/tests.rs) show how to do this without a database.
+Extend the [offline tests](src/dialog/approval/tests.rs) to check stale clicks across actions and worker completions. Try confirmation before the first draw, after scrolling or resizing, and after repainting.
 
 ## Build the manual
 

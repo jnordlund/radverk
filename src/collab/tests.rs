@@ -316,5 +316,5 @@ fn review_binds_target_and_draft_without_replaying() {
     )
     .unwrap();
     assert!(!audit.contains("IX_") && !audit.contains("test reason"));
-    assert!(matches!(app.dialog, None | Some(Dialog::Agents)));
+    assert!(matches!(app.dialog, None | Some(Dialog::Agents(()))));
 }

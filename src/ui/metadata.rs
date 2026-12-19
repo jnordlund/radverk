@@ -1,5 +1,28 @@
 use super::*;
 
+impl Modal for kind::Metadata {
+    type State = Box<crate::metadata::Panel>;
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.job.is_some(), |p| p.tick());
+    const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
+    const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const WHEEL: Wheel<Self> = |_, d, _, _| Some(ScrollMetadata(2 * d));
+    const ACTION: Actions<Self::State> = Actions::Local(|p, action| {
+        match action {
+            Action::Clear => {
+                p.filter.clear();
+                p.top = 0;
+            }
+            ScrollMetadata(d) => p.top = p.top.saturating_add_signed(d),
+            _ => return ModalOutcome::prompt(action),
+        }
+        ModalOutcome::Keep
+    });
+    const DRAW: Draw<Self> = |p, ui, _, r| ui.metadata(p, r);
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn metadata(&mut self, panel: &mut crate::metadata::Panel, r: Rect) {
         use crate::metadata::WIDTH;

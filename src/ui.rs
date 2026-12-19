@@ -38,6 +38,10 @@ use crate::{
         App, Dialog,
     },
     demo,
+    dialog::{
+        Actions, Approval, ApprovalHook, Draw, Jobs, Key, Modal, ModalOutcome, Paste, ScreenKey,
+        Wheel, input, kind,
+    },
     grid::Grid,
 };
 use radverk::{
@@ -120,7 +124,7 @@ fn clip(s: &str, n: u16) -> String {
     out
 }
 
-struct Canvas<'a, 'b> {
+pub(crate) struct Canvas<'a, 'b> {
     f: &'a mut Frame<'b>,
     hits: HitTargets,
 }
@@ -238,8 +242,5 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     canvas.footer(app, Rect::new(0, main, w, 3));
     canvas.popup(app, area);
-    if let Some(dialog) = &mut app.dialog {
-        dialog.finish_frame(app.dialog_scroll);
-    }
     app.hits = canvas.hits.0;
 }
