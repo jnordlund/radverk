@@ -8,7 +8,7 @@ use crate::{
     query::ReviewBody,
     workspace::{Job, Source, poll, start},
 };
-use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
+use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
 use radverk::{
     db,
     entra::{Entra, Method, SignIn},
@@ -493,19 +493,7 @@ impl Panel {
             return Some(Dismiss);
         }
         if let Some(review) = &self.review {
-            return match k.code {
-                Enter => Some(Dismiss),
-                Char('y') if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => {
-                    Some(Confirm)
-                }
-                Up => Some(ScrollReview(-1)),
-                Down => Some(ScrollReview(1)),
-                PageUp => Some(ScrollReview(-(review.body.page as isize))),
-                PageDown => Some(ScrollReview(review.body.page as isize)),
-                Home => Some(ScrollReview(isize::MIN)),
-                End => Some(ScrollReview(isize::MAX)),
-                _ => None,
-            };
+            return crate::dialog::input::review_key(k, review.body.page);
         }
         if !self.loaded {
             return None;

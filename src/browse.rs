@@ -1,9 +1,11 @@
 //! Navigation is scoped to one preview tab, independent of the selected connection.
 use crate::{
     app::{Action, App, Dialog, Tab},
+    dialog::input,
     editor::Editor,
     workspace::{Job, Source, poll, start},
 };
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers as Mods};
 use radverk::db::{
     self, Object,
     browse::{Filter, Operator, Page, SIZE, SortKey},
@@ -35,6 +37,29 @@ pub struct Draft {
 }
 
 impl Draft {
+    pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        use KeyCode::*;
+        let ctrl = k.modifiers.contains(Mods::CONTROL);
+        match k.code {
+            Tab | BackTab => {
+                Some(self.cycle(k.code == BackTab || k.modifiers.contains(Mods::SHIFT)))
+            }
+            Char('r') if ctrl => Some(Action::RemoveRule),
+            Char('x') if ctrl => Some(Action::ClearRules),
+            Char('n') if ctrl => Some(Action::AddFilter),
+            Up | Down => Some(Action::StepRule(k.code == Down)),
+            _ => input::text_key(k, scroll, || self.field()),
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if !self.sorting() && text.chars().any(char::is_control) {
+            self.error = input::SINGLE_VALUE;
+        } else if let Some(field) = self.field() {
+            field.push_str(text);
+        }
+    }
+
     fn new(page: &Page, column: &str, sorting: bool) -> Self {
         let index = if sorting {
             page.sorts.iter().position(|s| s.column == column)
@@ -77,7 +102,7 @@ impl Draft {
         }
     }
 
-    pub fn cycle(&self, backward: bool) -> Action {
+    fn cycle(&self, backward: bool) -> Action {
         match &self.rule {
             Rule::Sort(s) => Action::SortDirection(!s.descending),
             Rule::Filter(f) => {
@@ -89,7 +114,7 @@ impl Draft {
         }
     }
 
-    pub fn field(&mut self) -> Option<&mut String> {
+    fn field(&mut self) -> Option<&mut String> {
         if let Rule::Filter(f) = &mut self.rule
             && f.op.needs_value()
         {

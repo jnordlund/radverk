@@ -1,7 +1,9 @@
 use crate::{
-    app::{App, Dialog, Tab},
+    app::{Action, App, Dialog, Tab},
+    dialog::input,
     workspace::{Job, poll, start},
 };
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers as Mods};
 use radverk::{
     db::{
         self, Object,
@@ -94,6 +96,27 @@ pub struct Draft {
 }
 
 impl Draft {
+    fn field(&mut self) -> &mut String {
+        self.null = false;
+        self.error = "";
+        &mut self.text
+    }
+
+    pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        if k.code == KeyCode::Char('n') && k.modifiers.contains(Mods::CONTROL) {
+            return Some(Action::ToggleNull);
+        }
+        input::text_key(k, scroll, || Some(self.field()))
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if text.chars().any(char::is_control) {
+            self.error = input::SINGLE_VALUE;
+        } else {
+            self.field().push_str(text);
+        }
+    }
+
     pub fn destination(&self) -> String {
         let p = &self.profile;
         format!(

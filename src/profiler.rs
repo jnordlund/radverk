@@ -1,4 +1,5 @@
 mod files;
+mod input;
 use crate::{
     app::{Action, App, Dialog},
     document::{Document, Format},
@@ -285,7 +286,7 @@ impl Panel {
         }
     }
 
-    pub fn field(&mut self) -> Option<&mut String> {
+    fn field(&mut self) -> Option<&mut String> {
         if self.io() {
             return None;
         }

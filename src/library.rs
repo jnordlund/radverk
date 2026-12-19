@@ -1,4 +1,5 @@
 //! Browse the selected connection's favorites and the shared local SQL library.
+mod input;
 pub mod quick;
 mod store;
 
@@ -88,7 +89,7 @@ impl Panel {
             .collect()
     }
 
-    pub fn field(&mut self) -> Option<&mut String> {
+    fn field(&mut self) -> Option<&mut String> {
         if self.writing || self.slot.is_some() {
             return None;
         }

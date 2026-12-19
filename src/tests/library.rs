@@ -225,6 +225,33 @@ fn bind(app: &mut App, file: &str, n: char) {
 }
 
 #[test]
+fn shortcut_assignment_accepts_repeated_navigation_but_requires_a_fresh_key_to_save() {
+    use crossterm::event::KeyEventKind::Repeat;
+    let (mut app, _dir) = fixture();
+    seed(&mut app, "A.sql", "SELECT 1;");
+    app.act(Editor);
+    library(&mut app);
+    app.input(Event::Paste("A".into()));
+    app.input(Event::Paste("B\nC".into()));
+    assert!(matches!(&app.dialog, Some(Dialog::Library(p))
+        if p.search == "A" && p.message == "Paste a single line."));
+    ctrl(&mut app, 'k');
+    app.input(Event::Paste("8".into()));
+    for code in [Down, Char('9'), Enter, Esc] {
+        app.input(Event::Key(KeyEvent::new_with_kind(
+            code,
+            Mods::NONE,
+            Repeat,
+        )));
+    }
+    assert!(matches!(&app.dialog, Some(Dialog::Library(p)) if p.slot == Some(1)));
+    assert!(!app.busy() && app.tab().editor.text().is_empty());
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(app.quick.as_ref().unwrap().file(1), Some("A.sql"));
+}
+
+#[test]
 fn quick_query_restart_palette_prod_cancel_and_removal() {
     let (mut app, dir) = fixture();
     seed(&mut app, "Sessions.sql", "SELECT 26 AS Sessions;");

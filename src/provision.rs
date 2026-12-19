@@ -1,4 +1,5 @@
 mod activity;
+mod input;
 use crate::{
     app::{Action, App, Dialog},
     workspace::{Databases, Job, Source, poll, start},
@@ -142,7 +143,7 @@ impl Form {
         self.operation == Operation::Delete && matches!(self.state, State::Edit)
     }
 
-    pub fn field(&mut self) -> Option<&mut String> {
+    fn field(&mut self) -> Option<&mut String> {
         if self.operation == Operation::Delete || !matches!(self.state, State::Edit) {
             return None;
         }

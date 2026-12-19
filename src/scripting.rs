@@ -1,8 +1,10 @@
 //! Keep the metadata read and the new query bound to the selected Objects source.
 use crate::{
-    app::{App, Dialog},
+    app::{Action, App, Dialog},
+    dialog::input,
     workspace::{Job, poll, start},
 };
+use crossterm::event::{KeyCode, KeyEvent};
 use radverk::db::{self, Object, script::Script};
 
 pub struct Menu {
@@ -14,6 +16,20 @@ pub struct Menu {
 }
 
 impl Menu {
+    pub fn key(&self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        if let KeyCode::Char(c) = k.code
+            && k.modifiers.is_empty()
+        {
+            return self
+                .choices()
+                .iter()
+                .copied()
+                .find(|&action| Self::shortcut(action) == c)
+                .map(Action::Generate);
+        }
+        input::message_key(k, scroll)
+    }
+
     pub fn shortcut(action: Script) -> char {
         action.label().as_bytes()[0].to_ascii_lowercase() as char
     }

@@ -8,6 +8,35 @@ fn offline_session(app: &App) -> Session {
 }
 
 #[test]
+fn transaction_shortcuts_and_review_require_separate_unmodified_presses() {
+    use crossterm::event::KeyEventKind::{Press, Release, Repeat};
+    let ignored = |app: &mut App, code: char| {
+        app.input(Event::Paste(code.to_string()));
+        for (kind, mods) in [
+            (Repeat, Mods::NONE),
+            (Release, Mods::NONE),
+            (Press, Mods::CONTROL),
+            (Press, Mods::ALT),
+            (Press, Mods::SHIFT),
+        ] {
+            app.input(Event::Key(KeyEvent::new_with_kind(Char(code), mods, kind)));
+        }
+    };
+    let mut app = query_fixture("PROD");
+    app.act(Editor);
+    key(&mut app, F(12));
+    ignored(&mut app, 'b');
+    assert!(matches!(app.dialog, Some(Dialog::Transactions)));
+    key(&mut app, Char('b'));
+    assert!(paint(&mut app, 80, 24).contains("y  Begin"));
+    ignored(&mut app, 'y');
+    assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
+    key(&mut app, Enter);
+    assert!(app.dialog.is_none() && app.tab().query.session.is_none());
+    assert!(app.tab().editor.text().is_empty() && app.history.is_empty());
+}
+
+#[test]
 fn begin_uses_the_editor_tab_and_never_sends_its_selected_text() {
     for env in ["DEV", "PROD"] {
         let mut app = query_fixture(env);

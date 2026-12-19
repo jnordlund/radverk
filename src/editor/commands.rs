@@ -1,4 +1,5 @@
 use super::{Editor, Index2, Lines, index};
+use crate::{app::Action, dialog::input};
 use crossterm::event::{
     KeyCode::{BackTab, Char, Down, Enter, F, Tab, Up},
     KeyEvent, KeyModifiers as Mods,
@@ -58,7 +59,7 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn field(&mut self) -> Option<&mut String> {
+    fn field(&mut self) -> Option<&mut String> {
         self.status.clear();
         match self.mode {
             Find if self.second => Some(&mut self.replacement),
@@ -67,7 +68,22 @@ impl Panel {
         }
     }
 
-    pub fn key(&mut self, k: KeyEvent) -> Option<Command> {
+    pub fn paste(&mut self, text: &str) {
+        if text.chars().any(char::is_control) {
+            self.status = "Paste a single line without tabs.".into();
+        } else if let Some(field) = self.field() {
+            field.push_str(text);
+        }
+    }
+
+    pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        if let Some(command) = self.command(k) {
+            return Some(Action::EditorCommand(command));
+        }
+        input::text_key(k, scroll, || self.field())
+    }
+
+    fn command(&mut self, k: KeyEvent) -> Option<Command> {
         if self.mode == Menu {
             match k.code {
                 Up | BackTab => self.choice = (self.choice + MENU.len() - 1) % MENU.len(),
@@ -94,7 +110,7 @@ impl Panel {
 
 impl crate::app::App {
     pub fn editor_command(&mut self, command: Command) {
-        use crate::app::{Action, Dialog};
+        use crate::app::Dialog;
         match command {
             Field(second) => {
                 if let Some(Dialog::Tools(p)) = &mut self.dialog {
