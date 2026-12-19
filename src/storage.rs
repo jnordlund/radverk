@@ -290,9 +290,13 @@ fn fields(mut input: &str) -> Result<Vec<(String, Secret)>> {
     }
 }
 
+pub type GroupColors = std::collections::BTreeMap<String, ProfileColor>;
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profiles {
+    #[serde(default, skip_serializing_if = "GroupColors::is_empty")]
+    pub group_colors: GroupColors,
     #[serde(default)]
     pub profiles: Vec<Profile>,
 }
@@ -556,7 +560,12 @@ mod tests {
         let (p, _) = imported(&format!("{base};TrustServerCertificate=True")).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        Profiles { profiles: vec![p] }.write_to(&path).unwrap();
+        Profiles {
+            profiles: vec![p],
+            ..Default::default()
+        }
+        .write_to(&path)
+        .unwrap();
         assert!(Profiles::read_from(&path).unwrap().profiles[0].trust_server_certificate);
         let text = fs::read_to_string(&path).unwrap();
         assert!(!text.contains(&token));

@@ -1,10 +1,14 @@
 use super::*;
-use crate::profiles::{COLOR, Command as C, ENV, LABELS, PAGE, PASSWORD, Panel, STORAGE, TRUST};
+use crate::profiles::{
+    COLOR, Command as C, ENV, GROUP, LABELS, PAGE, PASSWORD, Panel, STORAGE, TRUST,
+};
 
 impl Canvas<'_, '_> {
     pub(super) fn profiles(&mut self, p: &mut Panel, r: Rect, live: bool) {
         if let Some(review) = &mut p.review {
-            let (title, submit) = if review.next.is_some() {
+            let (title, submit) = if review.group.is_some() {
+                (" Save connection group ", " y  Save ")
+            } else if review.next.is_some() {
                 (" Save connection profile ", " y  Save ")
             } else {
                 (" Remove connection profile ", " y  Remove ")
@@ -26,6 +30,7 @@ impl Canvas<'_, '_> {
         let width = w - 6;
         let bottom = b.bottom() - 3;
         let title = match &p.form {
+            Some(f) if f.group_path.is_some() => " Edit connection group ",
             Some(f) if f.import => " Import ADO.NET connection ",
             Some(f) if f.original.is_some() => " Edit connection profile ",
             Some(_) => " New connection profile ",
@@ -44,7 +49,11 @@ impl Canvas<'_, '_> {
                 x,
                 y,
                 width,
-                "Tab / ↑ ↓  Field    Ctrl+U  Clear    Space  Change option",
+                if f.group_path.is_some() {
+                    "Tab / ↑ ↓  Field    Ctrl+U  Clear"
+                } else {
+                    "Tab / ↑ ↓  Field    Ctrl+U  Clear    Space  Change option"
+                },
                 ink(DIM),
             );
             for (row, &i) in f.order().iter().enumerate() {
@@ -73,6 +82,7 @@ impl Canvas<'_, '_> {
                         "Blank keeps password for unchanged connection"
                     }
                     PASSWORD => "Required · hidden",
+                    GROUP if f.fields[i].is_empty() && !active => "Optional · Team/Operations",
                     COLOR if f.fields[i].is_empty() => "Optional · RRGGBB",
                     TRUST if f.fields[i] == "true" => {
                         "[x] Skip verification · LOCAL / DEV loopback only"
@@ -101,7 +111,30 @@ impl Canvas<'_, '_> {
                     style.fg(color),
                 );
             }
-            let hint = if f.import {
+            let hint = if let Some(path) = &f.group_path {
+                self.put(
+                    x,
+                    y + 5,
+                    width,
+                    &clip(&format!("Editing   {path}"), width),
+                    ink(CYAN),
+                );
+                self.put(
+                    x,
+                    y + 7,
+                    width,
+                    "Use / for subgroups. Renaming moves all descendants.",
+                    ink(FG),
+                );
+                self.put(
+                    x,
+                    y + 8,
+                    width,
+                    "Clear Color to inherit. A profile color takes priority.",
+                    ink(FG),
+                );
+                "Review the new path and affected profile count before saving."
+            } else if f.import {
                 "Parse first. Review the fields before testing or saving."
             } else if f.persistent() {
                 "TLS required · Save password in your desktop keyring."
@@ -113,7 +146,7 @@ impl Canvas<'_, '_> {
             self.put(x, y + 13, width, hint, ink(DIM));
             if !p.busy() {
                 self.button(x, bottom, " Esc Back ", ink(CYAN), Dismiss);
-                if !f.import {
+                if !f.import && f.group_path.is_none() {
                     self.button(
                         x + 15,
                         bottom,
@@ -172,7 +205,10 @@ impl Canvas<'_, '_> {
                 .enumerate()
             {
                 let active = i == p.selected;
-                let badge = if profile.color.is_some() { "◆" } else { " " };
+                let marker = profile
+                    .color
+                    .or_else(|| crate::connections::color(&p.colors, &profile.group));
+                let badge = if marker.is_some() { "◆" } else { " " };
                 let line = y + 2 + row as u16;
                 let group = if profile.group.is_empty() {
                     String::new()
@@ -194,7 +230,7 @@ impl Canvas<'_, '_> {
                     style.fg(env_color(&profile.environment)),
                     ProfileCommand(C::Select(i)),
                 );
-                self.profile_marker(x + 1, line, profile.color);
+                self.profile_marker(x + 1, line, marker);
             }
             if let Some(profile) = p.profiles.get(p.selected) {
                 let text = format!(

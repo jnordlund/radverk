@@ -42,6 +42,8 @@ struct SavedLayout {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    collapsed: std::collections::BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<SavedLayout>,
     active: usize,
@@ -154,6 +156,7 @@ impl Workspace {
             }
         };
         let snapshot = Snapshot {
+            collapsed: app.connections.collapsed.clone(),
             layout: (app.maximized || app.splits != Default::default()).then_some(SavedLayout {
                 splits: app.splits,
                 maximized: app.maximized.then_some(app.focus),
@@ -262,12 +265,18 @@ impl Snapshot {
         app.target = app
             .database_target(&self.tree.profile, &self.tree.database)
             .unwrap_or(app.tab().target);
+        app.connections.collapsed = self.collapsed;
+        app.connections.group = crate::connections::paths(&app.sources[app.target].profile.group)
+            .find(|path| app.connections.collapsed.contains(*path))
+            .map(str::to_owned);
         let focus = self.layout.as_ref().and_then(|l| l.maximized);
         app.splits = self.layout.map(|l| l.splits).unwrap_or_default();
         app.maximized = focus.is_some();
         app.focus(focus.unwrap_or(0));
         app.notice = if skipped + missing > 0 {
             format!("Skipped {skipped} tabs · {missing} unavailable files")
+        } else if app.connections.group.is_some() {
+            "Restored · Expand the group to choose a profile".into()
         } else if app.maximized && app.focus != 0 {
             "Restored · 1 then Enter to connect".into()
         } else {

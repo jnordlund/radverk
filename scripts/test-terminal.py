@@ -322,6 +322,66 @@ def run_in_rex(binary, scenario, expected_status=0):
                 raise
 
 
+def check_connection_groups(binary):
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="groups-") as home:
+        config = Path(home) / "config.toml"
+        profiles = [("local", "LOCAL", ""), ("orders", "PROD", "West"),
+                    ("archive", "DEV", "West/Archive")]
+        config.write_text("".join(
+            f'[[profiles]]\nid = "cee10975-21db-47b2-baef-dccb35a4ba8{i}"\n'
+            f'name = "{name}"\nenvironment = "{env}"\ngroup = "{group}"\n'
+            'host = "sql.example.test"\nport = 1433\ndatabase = "Shop"\nuser = "reader"\n'
+            for i, (name, env, group) in enumerate(profiles)) + 'color = "A78BFA"\n')
+        for restart in (False, True):
+            label = "radverk-groups-" + secrets.token_hex(4)
+            with rex_session(label, "--shell=none", "--env", f"RADVERK_CONFIG_DIR={home}",
+                             "--", binary, "--nocapture", "--ignored", "--exact",
+                             "tests::profiles::interactive_groups") as (block, child):
+                t = Terminal(block, child)
+                try:
+                    t.resize(80, 24)
+                    t.expect("PROD / Shop", "Connections")
+                    if not restart:
+                        t.expect("LOCAL local", "▾ West", "PROD  orders")
+                        t.click("▾ West")
+                        t.expect("▸ West", "g Edit group", absent=("Unexpected connection",))
+                        t.click("g Edit group")
+                        t.expect("Edit connection group", "Editing   West")
+                        t.send("\x15North\t18BFAA\x13")
+                        t.expect("Save connection group", "North", "2 (including", "y  Save")
+                        t.click("y  Save")
+                        t.expect("Group saved.", "North")
+                        t.send("p")
+                        t.expect("Connection profiles", "e Edit")
+                        t.send("e")
+                        t.expect("Edit connection profile", "North")
+                        t.click("Group")
+                        t.send("/Live\x13")
+                        t.expect("Save connection profile", "North/Live", "y  Save")
+                        t.send("y")
+                        t.expect("Profile saved.", "North/Live")
+                        t.send("\x1b")
+                        t.expect("▾ Live", "PROD / Shop")
+                        t.send("\x1b[D")
+                        t.expect("g Edit group")
+                        t.send("\r")
+                        t.expect("▸ Live")
+                    else:
+                        t.expect("▸ Live", "Restored", absent=("West",))
+                        t.click("▸ Live")
+                        t.send("\x1b[B")
+                        t.expect("PROD  orders", "Enter Connect", absent=("Unexpected connection",))
+                        t.send("z")
+                        t.expect("▾ North", "▾ Archive", "▾ Live", "LOCAL local", "DEV   archive")
+                    t.send("q")
+                    if child.wait(timeout=8):
+                        raise RuntimeError("Connection group replay failed")
+                except BaseException:
+                    print(t.screen, file=sys.stderr)
+                    raise
+        print("PASS  Nested groups, color, rename, profile move, collapse and restart", flush=True)
+
+
 def check_quick_queries(binary):
     label = "radverk-quick-queries-" + secrets.token_hex(4)
     with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
@@ -573,6 +633,7 @@ def main():
         check_shortcuts(runner.parent / "mouse-test")
         check_object_search(runner.parent / "mouse-test")
         check_quick_queries(runner.parent / "mouse-test")
+        check_connection_groups(runner.parent / "mouse-test")
 
 
 if __name__ == "__main__":

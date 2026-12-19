@@ -144,24 +144,53 @@ impl Canvas<'_, '_> {
         }
     }
     fn live_connections(&mut self, app: &App, a: Rect) {
-        let visible = app.sources[..=app.target]
-            .iter()
-            .filter(|s| !s.retired)
-            .count();
-        let start = visible.saturating_sub((a.height - 2) as usize);
-        if visible == 0 {
+        use crate::connections::{self, Row};
+        let (rows, selected_row) = app.connection_rows();
+        let indent_unit = if a.width < 28 { " " } else { "  " };
+        let height = (a.height - 2) as usize;
+        let start = (selected_row + 1).saturating_sub(height);
+        if rows.is_empty() {
             self.button(a.x + 2, a.y + 1, " p Profiles ", ink(CYAN), Profiles);
         }
-        for (row, (i, s)) in app
-            .sources
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !s.retired)
-            .skip(start)
-            .take((a.height - 2) as usize)
-            .enumerate()
-        {
+        for (index, row) in rows.iter().enumerate().skip(start).take(height) {
+            let y = a.y + 1 + (index - start) as u16;
+            let active = index == selected_row;
+            let i = match *row {
+                Row::Source(i) => i,
+                Row::Group(path) => {
+                    let depth = connections::paths(path).count() - 1;
+                    let indent = indent_unit.repeat(depth.min(5));
+                    let arrow = if app.connections.collapsed.contains(path) {
+                        "▸"
+                    } else {
+                        "▾"
+                    };
+                    let label = if depth == 0 {
+                        path
+                    } else {
+                        path.rsplit('/').next().unwrap()
+                    };
+                    let fg = connections::color(&app.connections.colors, path)
+                        .map_or(CYAN, |ProfileColor(r, g, b)| Color::Rgb(r, g, b));
+                    let style = if active {
+                        selected().fg(fg)
+                    } else {
+                        ink(fg).bold()
+                    };
+                    self.item(
+                        a,
+                        y,
+                        &format!("{indent}{arrow} {label}"),
+                        style,
+                        ToggleGroup(Some(index)),
+                    );
+                    continue;
+                }
+            };
+            let s = &app.sources[i];
             let p = &s.profile;
+            let indent = indent_unit.repeat(connections::paths(&p.group).count().min(5));
+            let marker = app.connections.marker(p);
             let color = env_color(&p.environment);
             let mark = if s.job.is_some() {
                 "◌"
@@ -170,9 +199,9 @@ impl Canvas<'_, '_> {
             } else {
                 "○"
             };
-            let badge = if p.color.is_some() { "◆ " } else { "" };
+            let badge = if marker.is_some() { "◆ " } else { "" };
             let mut line = format!(
-                "{mark} {badge}{:<5} {} / {}",
+                "{indent}{mark} {badge}{:<5} {} / {}",
                 p.environment, p.name, p.database
             );
             if line.width() > (a.width - 4) as usize
@@ -182,23 +211,22 @@ impl Canvas<'_, '_> {
                     .any(|other| other.profile.id == p.id && other.profile.database != p.database)
             {
                 line = format!(
-                    "{mark} {badge}{} {} · {}",
+                    "{indent}{mark} {badge}{} {} · {}",
                     p.environment, p.database, p.name
                 );
             }
-            let y = a.y + 1 + row as u16;
             self.item(
                 a,
                 y,
                 &line,
-                if i == app.target {
+                if active {
                     selected().fg(color)
                 } else {
                     ink(color)
                 },
                 Target(i),
             );
-            self.profile_marker(a.x + 4, y, p.color);
+            self.profile_marker(a.x + 4 + indent.len() as u16, y, marker);
         }
     }
     fn live_objects(&mut self, app: &App, b: Rect) {
@@ -547,16 +575,17 @@ impl Canvas<'_, '_> {
     fn query_header(&mut self, app: &App, r: Rect) -> Action {
         let (target, color, marker) = if let Some(source) = app.sources.get(app.tab().target) {
             let p = &source.profile;
+            let marker = app.connections.marker(p);
             (
                 format!(
                     " {}{} / {} · {} ",
-                    if p.color.is_some() { "◆ " } else { "" },
+                    if marker.is_some() { "◆ " } else { "" },
                     p.environment,
                     app.tab().query.database.as_ref().unwrap_or(&p.database),
                     p.name
                 ),
                 env_color(&p.environment),
-                p.color,
+                marker,
             )
         } else {
             (
@@ -1642,6 +1671,11 @@ impl Canvas<'_, '_> {
             0 if app.sources.get(app.target).is_some_and(|s| s.retired) => {
                 &[("p", "Profiles", Profiles)]
             }
+            0 if app.connections.group.is_some() => &[
+                ("Enter", "Toggle", ToggleGroup(None)),
+                ("g", "Edit group", EditGroup),
+                ("p", "Profiles", Profiles),
+            ],
             0 if app.live() => &[
                 ("Enter", "Connect", Target(app.target)),
                 #[cfg(target_os = "linux")]

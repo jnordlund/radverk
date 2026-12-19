@@ -26,6 +26,9 @@ pub enum Action {
     Focus(usize),
     Target(usize),
     Browse(isize),
+    ToggleGroup(Option<usize>),
+    Branch(bool),
+    EditGroup,
     ScrollObjects(isize),
     FindObject,
     SearchSchema(bool),
@@ -348,6 +351,7 @@ pub struct App {
     pub inspector: crate::inspector::Inspector,
     pub workspace: Option<crate::restore::Workspace>,
     pub sources: Vec<Source>,
+    pub connections: crate::connections::Connections,
     pub databases: Option<Databases>,
     pub quick: radverk::storage::Result<crate::library::quick::Bindings>,
     pub library_root: radverk::storage::Result<PathBuf>,
@@ -392,6 +396,7 @@ impl App {
             inspector: Default::default(),
             workspace: None,
             sources: vec![],
+            connections: Default::default(),
             databases: None,
             quick: Ok(Default::default()),
             library_root: radverk::storage::Profiles::path().map(|p| p.with_file_name("library")),
@@ -430,6 +435,7 @@ impl App {
     }
     pub fn launch(launch: Launch) -> Self {
         let mut app = Self::new();
+        app.connections.colors = launch.group_colors;
         app.sources = launch.profiles.into_iter().map(Source::new).collect();
         if app.sources.is_empty() {
             if let Some(path) = launch.file {
@@ -501,6 +507,9 @@ impl App {
             self.table = 0;
             self.expanded = None;
             self.last_click = None;
+        }
+        if let Some(s) = self.sources.get(i) {
+            self.connections.reveal(&s.profile.group);
         }
         self.target = i;
     }
@@ -962,7 +971,14 @@ impl App {
             Profiles => {
                 self.dialog = Some(Dialog::Profiles(Box::new(crate::profiles::Panel::open())))
             }
-            ProfileCommand(_) => {}
+            ToggleGroup(i) => self.toggle_group(i),
+            Branch(expand) if self.live() => self.branch(expand),
+            EditGroup if let Some(path) = &self.connections.group => {
+                let mut panel = crate::profiles::Panel::open();
+                panel.edit_group = Some(path.clone());
+                self.dialog = Some(Dialog::Profiles(Box::new(panel)));
+            }
+            EditGroup | Branch(_) | ProfileCommand(_) => {}
             QuickQuery(slot) => {
                 if let Err(e) = self.quick_query(slot) {
                     self.notice = e.into();
@@ -1056,17 +1072,7 @@ impl App {
             Browse(d) => {
                 self.focus(0);
                 if self.live() {
-                    let indices: Vec<_> = self
-                        .sources
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, s)| (!s.retired).then_some(i))
-                        .collect();
-                    if let Some(pos) = indices.iter().position(|&i| i == self.target) {
-                        self.select_target(
-                            indices[pos.saturating_add_signed(d).min(indices.len() - 1)],
-                        );
-                    }
+                    self.browse_connections(d);
                 } else {
                     self.select_target(
                         self.target

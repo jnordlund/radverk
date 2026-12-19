@@ -39,6 +39,32 @@ def check_profiles(path, binary, port, password):
         cli("test", "r05")
         print("PASS  Saved profile and draft test, group edit, CLI and Keychain reuse", flush=True)
 
+        t.send("\x1b")
+        t.expect("▾ Synthetic", absent=("Connection profiles",))
+        t.send("\x1b[Dg")
+        t.expect("Edit connection group", "Editing   Synthetic")
+        t.send("\x15Team/Orders\t45ACBD\x13")
+        t.expect("Save connection group", "Team/Orders", "y  Save")
+        cli("color", "r05", "C984AA")
+        t.send("y")
+        t.expect("Profiles changed elsewhere")
+        if b"Synthetic" not in cli("list"):
+            raise RuntimeError("Applied a stale group edit")
+        t.send("\x1b")
+        t.expect("▾ Synthetic", absent=("Edit connection group",))
+        t.send("g")
+        t.expect("Edit connection group", "Editing   Synthetic")
+        t.send("\x15Team/Orders\t45ACBD\x13")
+        t.expect("Save connection group", "Team/Orders", "y  Save")
+        t.send("y")
+        t.expect("Group saved.", "▾ Team", "▾ Orders", "DEV / radverk_test")
+        if initial_id not in config.read_bytes() or b"Team/Orders" not in cli("list"):
+            raise RuntimeError("Group edit changed profile identity or lost its path")
+        cli("test", "r05")
+        t.send("p")
+        t.expect("Connection profiles", "Team/Orders")
+        print("PASS  Concurrent group edit rejected, nested rename and Keychain reuse", flush=True)
+
         # This placeholder is never used to log in. The actual SQL password
         # stays in the setup pty and Keychain, never in Rex commands.
         marker = "mask-" + secrets.token_hex(8)

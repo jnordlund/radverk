@@ -4,13 +4,14 @@ use crate::{
         Action::{self, *},
         App, Dialog,
     },
+    connections::{self, Edit as GroupEdit},
     query::ReviewBody,
     workspace::{Job, Source, poll, start},
 };
 use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
 use radverk::{
     db,
-    storage::{Profile, Profiles, Result, Secret},
+    storage::{GroupColors, Profile, Profiles, Result, Secret},
 };
 use uuid::Uuid;
 use zeroize::Zeroize;
@@ -64,6 +65,7 @@ pub struct Form {
     pub secret: Secret,
     pub field: usize,
     pub import: bool,
+    pub group_path: Option<String>,
 }
 
 impl Form {
@@ -99,12 +101,15 @@ impl Form {
             fields,
             secret: Secret::default(),
             field: NAME,
+            group_path: None,
             import,
         }
     }
 
     pub fn order(&self) -> &'static [usize] {
-        if self.import {
+        if self.group_path.is_some() {
+            &[GROUP, COLOR]
+        } else if self.import {
             &[NAME, ENV, GROUP, PASSWORD]
         } else if cfg!(target_os = "linux") {
             &[
@@ -163,6 +168,12 @@ impl Form {
 
     fn profile(&self) -> Result<Profile> {
         let f = &self.fields;
+        if !f[GROUP].is_empty()
+            && !connections::valid(&f[GROUP])
+            && self.original.as_ref().is_none_or(|p| p.group != f[GROUP])
+        {
+            return Err("Use a path like Team/Operations or clear Group to move to the root.");
+        }
         let mut p = Profile {
             name: f[NAME].clone(),
             environment: f[ENV].clone(),
@@ -199,6 +210,7 @@ pub struct Review {
     pub body: ReviewBody,
     old: Option<Profile>,
     pub next: Option<Profile>,
+    pub group: Option<GroupEdit>,
 }
 impl Review {
     fn new(old: Option<Profile>, next: Option<Profile>) -> Self {
@@ -255,6 +267,7 @@ impl Review {
         }
         Self {
             body: ReviewBody::new(&target, &text),
+            group: None,
             old,
             next,
         }
@@ -262,7 +275,8 @@ impl Review {
 }
 
 enum Update {
-    Loaded(Vec<Profile>),
+    Loaded(Profiles),
+    Group(GroupEdit, GroupColors),
     Connected,
     Changed(Box<Change>),
 }
@@ -289,8 +303,28 @@ fn change(old: Option<Profile>, next: Option<Profile>, secret: Option<Secret>) -
     Ok(Update::Changed(Box::new(Change { old, next, message })))
 }
 
+fn change_group(
+    edit: GroupEdit,
+    mut expected: Vec<Profile>,
+    colors: GroupColors,
+) -> Result<Update> {
+    let _lock = Profiles::lock()?;
+    let mut settings = Profiles::load()?;
+    expected.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut actual: Vec<_> = settings.profiles.iter().collect();
+    actual.sort_by(|a, b| a.id.cmp(&b.id));
+    if colors != settings.group_colors || !actual.into_iter().eq(&expected) {
+        return Err(CHANGED);
+    }
+    edit.apply(&mut settings.profiles, &mut settings.group_colors)?;
+    settings.save()?;
+    Ok(Update::Group(edit, settings.group_colors))
+}
+
 #[derive(Default)]
 pub struct Panel {
+    pub colors: GroupColors,
+    pub edit_group: Option<String>,
     pub profiles: Vec<Profile>,
     pub selected: usize,
     pub form: Option<Form>,
@@ -304,7 +338,7 @@ impl Panel {
     pub fn open() -> Self {
         Self {
             message: "Loading profiles…",
-            job: Some(start(|| Ok(Update::Loaded(Profiles::load()?.profiles)))),
+            job: Some(start(|| Profiles::load().map(Update::Loaded))),
             ..Self::default()
         }
     }
@@ -456,7 +490,31 @@ impl Panel {
                 self.review = Some(Review::new(Some(p.clone()), None))
             }
             Save if let Some(f) = &mut self.form => {
-                if f.import {
+                if let Some(from) = &f.group_path {
+                    let edit = GroupEdit {
+                        from: from.clone(),
+                        to: f.fields[GROUP].clone(),
+                        color: match f.fields[COLOR].as_str() {
+                            "" | "default" => None,
+                            _ => Some(f.fields[COLOR].clone().try_into()?),
+                        },
+                    };
+                    let count = edit.validate(&self.profiles, &self.colors)?;
+                    let color = edit
+                        .color
+                        .map(String::from)
+                        .unwrap_or_else(|| "Inherit".into());
+                    let text = format!(
+                        "New path   {}\nColor      {color}\nProfiles   {count} (including subgroups)\n\nKeep logins, databases and open tabs.",
+                        edit.to
+                    );
+                    self.review = Some(Review {
+                        body: ReviewBody::new(from, &text),
+                        old: None,
+                        next: None,
+                        group: Some(edit),
+                    });
+                } else if f.import {
                     f.unpack()?;
                     self.message = "Parsed. Check settings before testing or saving.";
                 } else {
@@ -471,6 +529,7 @@ impl Panel {
                     self.review = Some(Review::new(f.original.clone(), Some(next)));
                 }
             }
+            Test if self.form.as_ref().is_some_and(|f| f.group_path.is_some()) => {}
             Test => {
                 let (p, secret) = if let Some(f) = &self.form {
                     if f.import {
@@ -523,6 +582,13 @@ impl App {
                 ScrollReview(d) => review.body.top = review.body.top.saturating_add_signed(d),
                 Confirm if review.body.can_approve => {
                     let review = panel.review.take().unwrap();
+                    if let Some(edit) = review.group {
+                        let profiles = panel.profiles.clone();
+                        let colors = panel.colors.clone();
+                        panel.message = "Updating group…";
+                        panel.job = Some(start(move || change_group(edit, profiles, colors)));
+                        return;
+                    }
                     if let Some(old) = &review.old
                         && review.next.as_ref().is_none_or(|p| p.id != old.id)
                         && self.tabs.iter().any(|t| {
@@ -551,6 +617,7 @@ impl App {
             return;
         }
         match action {
+            Dismiss if panel.edit_group.is_some() => self.dialog = None,
             Dismiss if panel.form.is_some() => {
                 panel.form = None;
                 panel.message = "";
@@ -578,9 +645,59 @@ impl App {
                 panel.error = false;
                 panel.message = "Connected. Login and database verified.";
             }
-            Ok(Update::Loaded(profiles)) => {
+            Ok(Update::Group(edit, colors)) => {
+                self.connections.colors = colors;
+                self.connections.collapsed = self
+                    .connections
+                    .collapsed
+                    .iter()
+                    .map(|p| edit.renamed(p))
+                    .collect();
+                for s in &mut self.sources {
+                    s.profile.group = edit.renamed(&s.profile.group);
+                }
+                for parent in connections::paths(&edit.to).rev().skip(1) {
+                    self.connections.collapsed.remove(parent);
+                }
+                self.connections.group = Some(edit.to);
+                self.dialog = None;
+                self.notice = "Group saved.".into();
+            }
+            Ok(Update::Loaded(settings)) => {
+                panel.profiles = settings.profiles;
+                panel.colors = settings.group_colors;
+                if let Some(path) = &panel.edit_group {
+                    let matches = |p: &Profile| connections::under(&p.group, path);
+                    if !panel.profiles.iter().any(matches)
+                        || self
+                            .sources
+                            .iter()
+                            .filter(|s| !s.retired && matches(&s.profile))
+                            .any(|s| {
+                                !panel
+                                    .profiles
+                                    .iter()
+                                    .any(|p| p.id == s.profile.id && p.group == s.profile.group)
+                            })
+                    {
+                        panel.fail(
+                            "Group changed elsewhere. Restart Radverk to reload connections.",
+                        );
+                        return;
+                    }
+                    let mut form = Form::new(None, false);
+                    form.field = GROUP;
+                    form.fields[GROUP] = path.clone();
+                    form.fields[COLOR] = panel
+                        .colors
+                        .get(path)
+                        .copied()
+                        .map(String::from)
+                        .unwrap_or_default();
+                    form.group_path = Some(path.clone());
+                    panel.form = Some(form);
+                }
                 panel.loaded = true;
-                panel.profiles = profiles;
                 panel.sort(self.sources.get(self.target).map(|s| s.profile.id.as_str()));
                 panel.message = "";
             }
@@ -596,6 +713,7 @@ impl App {
                     panel.profiles.push(p.clone());
                 }
                 panel.sort(next.as_ref().map(|p| p.id.as_str()));
+                self.connections.colors.clone_from(&panel.colors);
                 self.update_sources(old.as_ref(), next.as_ref());
             }
         }
@@ -608,6 +726,11 @@ impl App {
             return;
         }
         if let Some(old) = old {
+            if let Some(p) = next {
+                self.connections.reveal(&p.group);
+            }
+            self.connections
+                .reveal(&self.sources[self.target].profile.group);
             for (i, s) in self
                 .sources
                 .iter_mut()

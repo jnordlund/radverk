@@ -181,6 +181,16 @@ impl Commands {
 
     fn tree(&mut self, app: &App) {
         if app.live() {
+            if app.focus == 0 && app.connections.group.is_some() {
+                self.add(
+                    Connections,
+                    "Enter",
+                    "Expand or collapse group",
+                    ToggleGroup(None),
+                );
+                self.add(Connections, "g", "Rename or color group", EditGroup);
+                return;
+            }
             if app.focus == 0 {
                 self.add(
                     Connections,

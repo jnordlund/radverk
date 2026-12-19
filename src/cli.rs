@@ -29,6 +29,7 @@ can skip certificate verification with TrustServerCertificate=True or the flag."
 pub struct Launch {
     pub local_history: bool,
     pub profiles: Vec<Profile>,
+    pub group_colors: radverk::storage::GroupColors,
     pub target: usize,
     pub database: Option<String>,
     pub file: Option<PathBuf>,
@@ -113,6 +114,7 @@ Use --session-only on launch or profile test for a temporary override."
     Ok(Some(Launch {
         local_history,
         profiles: settings.profiles,
+        group_colors: settings.group_colors,
         target,
         database: database.cloned(),
         file,

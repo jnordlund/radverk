@@ -511,6 +511,15 @@ impl App {
             Char('h') => History,
             Char('n') => New,
             Esc if self.focus < 3 => Focus(4),
+            Home | End | PageUp | PageDown if self.focus == 0 && self.live() => {
+                let page = self.panels[0].height.saturating_sub(2).max(1) as isize;
+                Browse(match k.code {
+                    Home => isize::MIN,
+                    End => isize::MAX,
+                    PageUp => -page,
+                    _ => page,
+                })
+            }
             Up | Down if self.focus < 3 => {
                 let delta = if k.code == Up { -1 } else { 1 };
                 match self.focus {
@@ -526,6 +535,7 @@ impl App {
                 return;
             }
             Enter => match self.focus {
+                0 if self.connections.group.is_some() => ToggleGroup(None),
                 0 if self.live() => Target(self.target),
                 0 => Focus(1),
                 1 => Table(self.table),
@@ -554,14 +564,28 @@ impl App {
             Char('s') if self.focus == 1 && self.databases.is_some() => ExtractDacpac(self.table),
             Char('p') if self.focus == 1 && self.databases.is_some() => LiveProfiler,
             #[cfg(target_os = "linux")]
-            Char('u') if self.focus == 0 && self.live() => SessionPassword,
+            Char('u') if self.focus == 0 && self.live() && self.connections.group.is_none() => {
+                SessionPassword
+            }
             Char('p') if self.focus == 0 => Profiles,
+            Left | Right if self.focus == 0 && self.live() => Branch(k.code == Right),
+            Char('g') if self.focus == 0 && self.connections.group.is_some() => EditGroup,
             Char('m') if self.focus == 1 && self.databases.is_some() => CompareSchema(self.table),
             Char('x') if self.focus == 1 && self.databases.is_some() => ExportBacpac(self.table),
-            Char('d') if self.live() && self.focus <= 1 => ListDatabases,
+            Char('d')
+                if self.live()
+                    && (self.focus == 1 || self.focus == 0 && self.connections.group.is_none()) =>
+            {
+                ListDatabases
+            }
             Char('/') if self.live() && self.focus == 1 => FindObject,
             PageDown if self.live() && self.focus == 1 => MoreColumns,
-            Char('r') if self.live() && self.focus <= 1 => Refresh,
+            Char('r')
+                if self.live()
+                    && (self.focus == 1 || self.focus == 0 && self.connections.group.is_none()) =>
+            {
+                Refresh
+            }
             Char('v') if self.focus == 1 => Preview(self.table),
             _ if self.focus != 4 => return,
             Char('l') if self.live() && !ctrl && !self.tab().grid.messages => Relations,

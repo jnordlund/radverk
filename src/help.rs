@@ -82,7 +82,17 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(General, "?", "Keyboard shortcuts"),
     entry(General, "q", "Quit Radverk").button("Quit", Action::Quit),
     entry(Connections, "1", "Focus Connections in navigation mode"),
-    entry(Connections, "↑ ↓", "Select a connection"),
+    entry(Connections, "↑ ↓", "Select a profile or group"),
+    entry(Connections, "PgUp PgDn", "Move one page in Connections").sql(),
+    entry(Connections, "Home End", "First or last visible tree entry").sql(),
+    entry(
+        Connections,
+        "← →",
+        "Collapse, expand or move to parent / child",
+    )
+    .sql(),
+    entry(Connections, "Enter", "Expand or collapse selected group").sql(),
+    entry(Connections, "g", "Rename or color selected group").sql(),
     entry(Connections, "p", "Manage connection profiles").button("Profiles", Action::Profiles),
     entry(Connections, "Enter", "Connect and show objects").sql(),
     entry(Connections, "Enter", "Focus demo objects").demo(),

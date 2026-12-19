@@ -266,3 +266,158 @@ fn stored_profiles_skip_the_session_prompt_but_allow_temporary_overrides() {
     let review = panel(&app).review.as_ref().unwrap();
     assert!(review.next.as_ref().unwrap() == &app.sources[0].profile);
 }
+
+#[test]
+fn groups_keep_targets_stable_and_never_connect_on_navigation() {
+    use crate::connections::Row::*;
+    let mut app = query_fixture("PROD");
+    app.sources[0].profile.group = "Team/Orders".into();
+    let mut local = query_fixture("LOCAL").sources.remove(0);
+    local.profile.name = "local".into();
+    app.sources.push(local);
+    app.focus(0);
+    let (rows, pos) = app.connection_rows();
+    assert!(rows == [Source(1), Group("Team"), Group("Team/Orders"), Source(0)]);
+    assert_eq!(pos, 3);
+    key(&mut app, Left);
+    key(&mut app, Enter);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("▸ Orders") && screen.contains("g Edit group"));
+    key(&mut app, Char('r'));
+    key(&mut app, Char('d'));
+    assert!(app.databases.is_none() && !app.busy());
+    click(&mut app, ToggleGroup(Some(1)));
+    assert!(app.connection_rows().0 == [Source(1), Group("Team")]);
+    assert_eq!(app.target, 0);
+    key(&mut app, Right);
+    key(&mut app, Right);
+    assert_eq!(app.connections.group.as_deref(), Some("Team/Orders"));
+    key(&mut app, Right);
+    key(&mut app, Down);
+    assert_eq!(app.target, 0);
+    key(&mut app, Up);
+    key(&mut app, Up);
+    key(&mut app, Up);
+    assert_eq!(app.target, 1);
+    assert_eq!(app.tab().target, 0);
+    assert!(app.connections.group.is_none() && !app.busy() && app.dialog.is_none());
+    key(&mut app, End);
+    assert_eq!(app.target, 0);
+    key(&mut app, PageUp);
+    assert_eq!(app.target, 1);
+    key(&mut app, PageDown);
+    assert_eq!(app.target, 0);
+    key(&mut app, Home);
+    assert_eq!(app.target, 1);
+    assert!(!app.busy());
+}
+
+#[test]
+fn rename_preserves_descendants_colors_logins_and_sibling_prefixes() {
+    use crate::connections::{Connections, Edit};
+    use radverk::storage::ProfileColor;
+    let mut profiles = vec![];
+    for path in ["A", "A/B", "A/B/C", "AB", ""] {
+        let mut p = query_fixture("PROD").sources.remove(0).profile;
+        p.group = path.into();
+        profiles.push(p);
+    }
+    let red = ProfileColor(200, 20, 20);
+    let blue = ProfileColor(0, 10, 200);
+    let green = ProfileColor(20, 200, 30);
+    profiles[2].color = Some(green);
+    let original = profiles.clone();
+    let mut tree = Connections::default();
+    tree.colors.insert("A/B".into(), blue);
+    let mut edit = Edit {
+        from: "A".into(),
+        to: String::new(),
+        color: Some(red),
+    };
+    for invalid in ["", "A/B/C", "AB", "Team//Orders", "/Team", "Team/ "] {
+        edit.to = invalid.into();
+        assert!(edit.apply(&mut profiles, &mut tree.colors).is_err());
+        assert!(profiles == original);
+    }
+    edit.to = "Group/New".into();
+    edit.apply(&mut profiles, &mut tree.colors).unwrap();
+    assert_eq!(profiles[2].group, "Group/New/B/C");
+    assert_eq!(profiles[3].group, "AB");
+    assert!(profiles[4].group.is_empty());
+    assert!(tree.marker(&profiles[0]) == Some(red));
+    assert!(tree.marker(&profiles[1]) == Some(blue));
+    assert!(tree.marker(&profiles[2]) == Some(green));
+    assert!(tree.marker(&profiles[3]).is_none());
+    assert!(!tree.colors.contains_key("A/B"));
+    for (p, old) in profiles.iter().zip(original) {
+        assert_eq!(p.account(), old.account());
+        assert!(p.same_connection(&old));
+    }
+}
+
+#[test]
+fn folded_groups_and_database_tabs_survive_workspace_restart() {
+    use crate::restore::Workspace;
+    let mut app = query_fixture("PROD");
+    app.sources[0].profile.group = "Team/Data".into();
+    let p = app.sources[0].profile.clone();
+    let alt = app.database_target(&p.id, "Reporting").unwrap();
+    app.tabs.push(app.blank(alt, "readonly", ""));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    Workspace::load(path.clone(), &mut app).unwrap();
+    app.focus(0);
+    key(&mut app, Left);
+    key(&mut app, Left);
+    app.workspace.as_ref().unwrap().save(&app).unwrap();
+    let mut next = query_fixture("PROD");
+    next.sources[0].profile = p;
+    assert!(Workspace::load(path, &mut next).unwrap());
+    assert!(paint(&mut next, 80, 24).contains("▸ Data"));
+    key(&mut next, Enter);
+    assert!(paint(&mut next, 80, 24).contains("▾ Data"));
+    assert!(!next.busy());
+    assert_eq!(next.tabs.len(), 2);
+    assert_eq!(
+        next.sources[next.tabs[1].target].profile.database,
+        "Reporting"
+    );
+}
+
+#[test]
+#[ignore = "Rex replay with isolated synthetic profiles"]
+fn interactive_groups() {
+    use radverk::storage::Profiles;
+    let dir = std::env::var_os("RADVERK_CONFIG_DIR").unwrap();
+    let path = std::path::Path::new(&dir).join("groups.json");
+    let settings = Profiles::load().unwrap();
+    let target = settings.find("orders").unwrap();
+    let mut app = query_fixture("PROD");
+    app.sources = settings
+        .profiles
+        .into_iter()
+        .map(crate::workspace::Source::new)
+        .collect();
+    for s in &mut app.sources {
+        s.login = |_| Err("Unexpected connection");
+    }
+    app.connections.colors = settings.group_colors;
+    app.select_target(target);
+    app.tabs = vec![app.blank(target, "untitled", "")];
+    app.focus(0);
+    crate::restore::Workspace::load(path, &mut app).unwrap();
+    let id = app.sources[app.tab().target].profile.id.clone();
+    let account = app.sources[app.tab().target].profile.account();
+    crate::run_ui(app).unwrap();
+    let saved = Profiles::load().unwrap();
+    let updated = &saved.profiles[saved.find("orders").unwrap()];
+    assert_eq!(updated.group, "North/Live");
+    assert!(
+        saved.group_colors.get("North") == Some(&radverk::storage::ProfileColor(0x18, 0xbf, 0xaa))
+    );
+    let archive = &saved.profiles[saved.find("archive").unwrap()];
+    assert_eq!(archive.group, "North/Archive");
+    assert!(archive.color == Some(radverk::storage::ProfileColor(0xa7, 0x8b, 0xfa)));
+    assert_eq!(id, updated.id);
+    assert_eq!(account, updated.account());
+}

@@ -4,6 +4,7 @@ mod cell;
 mod cli;
 mod columns;
 mod compare;
+mod connections;
 mod demo;
 mod document;
 mod editor;
