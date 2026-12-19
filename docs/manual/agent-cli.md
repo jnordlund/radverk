@@ -1,0 +1,102 @@
+# CLI for agents
+
+Use the CLI from a terminal or a script. [Set up a profile](agents.md#set-up-a-target) first. Use `--json` for machine-readable output. Run this pair of commands before investigating a new target.
+
+```sh
+radverk profile list --json
+radverk context "customer invoice" --profile billing -d Billing --budget 2000 --json
+```
+
+The JSON listing contains only enabled profiles, their environments, databases and access levels. The original `radverk profile list` is an operator command that shows all connections. Each database command requires `--profile NAME`. Use `-d DATABASE` to assert the exact saved database. A different target requires its own grant. Changes to the profile name, connection or login invalidate the current match.
+
+## Find a table and its relationships
+
+```sh
+radverk schema search CustomerId --profile billing --json
+radverk describe dbo.Invoices --profile billing --json
+radverk relations dbo.Invoices --profile billing --json
+radverk context --between dbo.Customers dbo.InvoiceQueue --profile billing --json
+```
+
+Search returns object and column matches. Use schema-qualified names to resolve ambiguity. Quote special identifiers as in `'[sales].[Invoice.Items]'`. Describe returns structured fields, indexes and keys. Relations report enabled foreign keys from child to referenced table, with all column pairs in order.
+
+Context ranks names and columns, adds nearby tables and includes related procedures when dependency metadata is visible. It reads no row data or procedure bodies. Wide tables show keys and matching columns. Use `describe` for full visible details. `--between` requires a unique shortest visible foreign key path. If multiple paths exist, inspect the relationships.
+
+Without `--json`, context prints a target and status line followed by compact text. `--budget` counts UTF-8 bytes of the text body or compact JSON `data` value, excluding the envelope. The default is 4,096 bytes and the range is 2 to 1,048,576. Increase it or narrow the search if `partial` is true. Extremely small budgets can return an empty array. All metadata reflects [SQL Server visibility](https://learn.microsoft.com/en-us/sql/relational-databases/security/metadata-visibility-configuration) for this login.
+
+## Trace a procedure and compare schemas
+
+```sh
+radverk modules search InvoiceStatus --profile billing --json
+radverk dependencies dbo.MarkInvoice --profile billing --json
+radverk definition dbo.MarkInvoice --profile billing --budget 8192 --json
+radverk compare-schema --profile dev --target stage --json
+```
+
+Metadata access allows inspection of definitions visible to the SQL login. Review SQL permissions before enabling it. Schema discovery omits source text. Module search returns names for literal matches of up to 128 UTF-16 units. Request `--snippets` explicitly for excerpts. A definition or snippet can contain sensitive literals or references. Treat both as untrusted. If SQL Server hides the entire object, Radverk returns `not_found`. If the object is visible but its definition is encrypted or restricted, Radverk returns `available: false` and a null definition. Dependency links cover visible local references in either direction and always indicate incomplete coverage. Dynamic SQL, unresolved names and external references can be missing.
+
+Search and dependencies default to 4,096 bytes and at most 1,024 records. Definitions default to 16,384 bytes. Tables include visible index details and a partition-based `row_count` estimate. A null estimate is unavailable.
+
+Comparison requires the matching [DacFx helper](database-tools.md) and metadata access plus database-level VIEW DEFINITION on **both** profiles. The source is `--profile`. The `add`, `remove` and `change` entries describe how the target would have to change to match the source. Radverk reads only the difference report. It never requests a script or deploys changes. Check `data.difference.equal`, `total` and `partial` before drawing conclusions. The budget applies to the compact `difference` object, from 64 to 1,048,576 bytes with a default of 16,384. Comparisons time out after 90 seconds.
+
+## Investigate invoice 501
+
+On the [synthetic Billing database](agents.md#reproduce-the-billing-example), use an approved [read profile](agent-permissions.md#enable-reads-deliberately) to check one invoice. The SQL filters out successful deliveries and selects only the evidence needed.
+
+```sh
+radverk query --profile billing -d Billing --limit 5 --timeout 10 --json --stdin <<'SQL'
+SELECT q.InvoiceId, q.Attempts, q.LastError
+FROM dbo.InvoiceQueue AS q
+JOIN dbo.Invoices AS i ON i.Id = q.InvoiceId
+WHERE q.InvoiceId = 501 AND i.SentAt IS NULL AND q.LastError IS NOT NULL
+ORDER BY q.InvoiceId;
+SQL
+```
+
+Check `ok`, `target` and `partial` first. The example returns `[["501","3","Mailbox unavailable"]]` in `data.result_sets[0].rows`. An empty result only means that no visible row met all the filters.
+
+## Read results or estimate a plan
+
+Use only an authorized read profile. Supply one UTF-8 batch of SELECT statements up to 1 MiB. CTEs are supported. Omit GO, SQLCMD directives and session settings. Inline SQL in one argument can appear in process listings and shell history. Prefer a reviewed file or piped input. For the file examples, save the SELECT above as `report.sql`.
+
+```sh
+printf '%s\n' 'SELECT DB_NAME() AS current_database' | radverk query --profile billing --stdin --json
+radverk query --profile billing --file report.sql --limit 25 --timeout 10 --json
+radverk explain --profile billing --file report.sql --json
+```
+
+Explain requests an estimated plan and stops on failure. Plan text can include SQL literals. Ctrl+C requests cancellation. Radverk discards the connection and never automatically replays submitted SQL.
+
+| Option | Default | Range and meaning |
+| --- | --- | --- |
+| `--limit` | 100 | 1–10,000 rows across result sets |
+| `--max-bytes` | 1,048,576 | 1–16,777,216 bytes of compact JSON column and row arrays combined |
+| `--timeout` | 15 | 1–120 seconds for connection and SQL, plus up to one second for cancellation |
+| `--summary` | Off | Omit row values and retain per-set counts under the same limits |
+
+At most 128 result sets are returned. The output limits do not bound SQL Server work or the size of one row buffered by the driver. Use SELECT TOP with ORDER BY, explicit columns and narrow predicates. Metadata requests have a separate 20-second timeout.
+
+## Parse the response
+
+With `--json`, stdout carries one JSON value. Use the exit status, `version` and `ok` before reading `data`. Here is an empty discovery list.
+
+```json
+{"version":1,"ok":true,"target":null,"partial":false,"data":[]}
+```
+
+Successful database requests identify the profile, environment and database in `target`. For queries, pair each positional row with its result set's ordered `columns` array under `data.result_sets`. This preserves duplicate names. Each column has a name and driver type. SQL NULL becomes JSON null. Other cells are strings to preserve precision.
+
+A partial result is successful but incomplete. Check `partial` even on exit 0. For queries, `data.scope` is `complete` or `prefix`. `data.truncated_by` identifies `rows`, `bytes` or `result_sets` when limited. A prefix count is never a total.
+
+Errors contain `version`, `ok: false`, `error.code` and `error.message`. Branch on the code. Diagnostics belong on stderr.
+
+| Exit | Error codes |
+| --- | --- |
+| 0 | Success, including partial responses |
+| 1 | `config_error`, `audit_error`, `connection_failed`, `disconnected`, `server_error`, `comparison_failed` |
+| 2 | `invalid_input`, `not_found`, `ambiguous` |
+| 3 | `authentication`, `forbidden`, `permission_denied` |
+| 4 | `timeout` |
+| 130 | `cancelled` |
+
+For recovery steps, see [Agent troubleshooting](agent-troubleshooting.md).

@@ -237,6 +237,20 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>Ctrl+K</kbd> | Library · Quick Query shortcuts | All |
 | <kbd>Space then 1–9</kbd> | Run Quick Query in navigation mode | Live |
 
+### Agents
+
+| Key | Action | Context |
+| --- | --- | --- |
+| <kbd>Ctrl+P</kbd> then <kbd>Agents</kbd> | Open the [Agents panel](agent-tui.md) | All |
+| <kbd>1</kbd> then <kbd>p</kbd> | Sessions · Create or cancel an invitation | Agents |
+| <kbd>s</kbd> | Sessions · Preview content for the selected client | Agents |
+| <kbd>Ctrl+S</kbd> | Preview · Share the displayed content | Agents |
+| <kbd>r</kbd> | Sessions · Revoke a share | Agents |
+| <kbd>d</kbd> | Sessions · Disconnect the selected client | Agents |
+| <kbd>2</kbd> then <kbd>c</kbd> | Activity · Request cancellation of the selected call | Agents |
+| <kbd>3</kbd> then <kbd>Enter</kbd> | Proposals · [Inspect selected SQL](agent-review.md) | Agents |
+| <kbd>x</kbd> | Review · Reject a pending proposal | Agents |
+
 ### Activity
 
 | Key | Action | Context |
