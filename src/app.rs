@@ -37,6 +37,8 @@ pub enum Action {
     ListDatabases,
     CreateDatabase,
     ImportBacpac,
+    PublishDacpac,
+    TogglePublishMode,
     BackupDatabase(usize),
     RestoreDatabase,
     ExportBacpac(usize),
@@ -1069,12 +1071,12 @@ impl App {
             Generate(_) => {}
             Inspect(section, row) => self.inspect_metadata(section, row),
             ScrollMetadata(_) => {}
-            CreateDatabase | ImportBacpac | ExportBacpac(_) | ExtractDacpac(_)
+            CreateDatabase | PublishDacpac | ImportBacpac | ExportBacpac(_) | ExtractDacpac(_)
             | CompareSchema(_) | BackupDatabase(_) | RestoreDatabase | RenameDatabase(_)
             | DeleteDatabase(_) => self.begin_database(a),
-            DatabaseField(_) | ScrollActivity(_) | ToggleActivity | ToggleDisconnect
-            | ToggleHistoryCleanup | DeleteOptions | AcknowledgeDrop | PreviewDrop
-            | DropFocus(_) => {}
+            TogglePublishMode | DatabaseField(_) | ScrollActivity(_) | ToggleActivity
+            | ToggleDisconnect | ToggleHistoryCleanup | DeleteOptions | AcknowledgeDrop
+            | PreviewDrop | DropFocus(_) => {}
             CompareDatabases => self.compare_databases(),
             SchemaCommand(_) => {}
             QueryStore => self.open_store(),

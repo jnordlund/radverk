@@ -2,6 +2,7 @@
 pub mod backup;
 pub mod compare;
 pub mod progress;
+pub mod publish;
 use super::{CHANGE_KEY, Database, Login, quote, server_host, with_connection};
 use crate::storage::{Profile, Result};
 use progress::Progress;
@@ -239,6 +240,7 @@ struct Request<'a> {
     extract_path: Option<&'a Path>,
     compare_path: Option<&'a Path>,
     script_path: Option<&'a Path>,
+    publication: Option<publish::Publication<'a>>,
     database: &'a str,
     host: &'a str,
     port: u16,
@@ -396,6 +398,7 @@ enum Package<'a> {
     Export(&'a Path),
     Extract(&'a Path),
     Compare(&'a Path, Option<&'a Path>),
+    Publish(publish::Publication<'a>),
 }
 
 fn run_helper(
@@ -408,7 +411,9 @@ fn run_helper(
     let executable = crate::helper::Helper::Bacpac.executable().ok_or(HELPER)?;
     let password = profile.password()?;
     let compare = matches!(package, Package::Compare(..));
-    let dacpac = compare || matches!(package, Package::Extract(_));
+    let publishing = matches!(&package, Package::Publish(req) if req.approval.is_some());
+    let deployment = matches!(package, Package::Publish(_));
+    let dacpac = deployment || compare || matches!(package, Package::Extract(_));
     // Both legacy paths are null for schema-only operations. An old helper
     // must reject the request before it can connect or create a database.
     let mut request = Request {
@@ -417,6 +422,7 @@ fn run_helper(
         extract_path: None,
         compare_path: None,
         script_path: None,
+        publication: None,
         database: name,
         host: server_host(profile),
         port: profile.port,
@@ -425,6 +431,7 @@ fn run_helper(
         trust: profile.trust_server_certificate,
     };
     match package {
+        Package::Publish(req) => request.publication = Some(req),
         Package::Import(file) => request.path = Some(file),
         Package::Export(file) => request.export_path = Some(file),
         Package::Extract(file) => request.extract_path = Some(file),
@@ -473,6 +480,12 @@ fn run_helper(
                 "creating" => "Creating database…",
                 "importing" => "Importing schema and data…",
                 "extracting" => "Extracting schema…",
+                "deployreport" => "Checking deployment report…",
+                "publishing" => "Publishing DACPAC…",
+                line if deployment && line.starts_with("deployment ") => {
+                    report = Some(line[11..].to_owned());
+                    continue;
+                }
                 "comparing" => "Comparing schemas…",
                 "checkschema" => "Checking DACPAC…",
                 "report" => "Collecting schema differences…",
@@ -538,6 +551,28 @@ fn run_helper(
         let _ = child.wait();
     }
     let complete = reader.join().ok().flatten();
+    if deployment {
+        return match status.and_then(|s| s.code()) {
+            Some(0) if complete.is_some() && (publishing || !stop.is_cancelled()) => {
+                Ok(complete.flatten())
+            }
+            _ if stop.is_cancelled() && publishing => {
+                Err("Publish cancelled. Changes may have been applied. Check the target.")
+            }
+            _ if stop.is_cancelled() => Err("Review cancelled. No changes applied."),
+            Some(10) => Err("Update the DacFx helper for DACPAC publishing."),
+            Some(30) => Err("Cannot read DACPAC. Choose a valid package up to 128 MiB."),
+            Some(31) => Err("Packages with scripts or table data are blocked."),
+            Some(32) => Err("Cannot open target. Check database, login, TLS and permissions."),
+            Some(33) => Err("Package or target changed. Check the database and review again."),
+            Some(34) => Err("Cannot generate deployment report. Check package and permissions."),
+            Some(35) => Err("Deployment report too large. No changes applied."),
+            _ if publishing => {
+                Err("Publish failed. Changes may have been applied. Check the target.")
+            }
+            _ => Err("Review failed. No changes applied. Check the DacFx helper."),
+        };
+    }
     if dacpac && stop.is_cancelled() {
         return Err("Schema operation cancelled.");
     }

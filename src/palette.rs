@@ -206,6 +206,7 @@ impl Commands {
                 if app.focus == 1 {
                     self.add(Databases, "/", "Find a database", FindObject);
                     self.add(Databases, "c", "Create database", CreateDatabase);
+                    self.add(Databases, "a", "Publish a trusted DACPAC", PublishDacpac);
                     self.add(Databases, "i", "Import BACPAC", ImportBacpac);
                     self.add(Databases, "o", "Restore database (.bak)", RestoreDatabase);
                     let i = app.table;

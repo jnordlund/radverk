@@ -207,7 +207,7 @@ Press `F5` to review the selected text or the whole script. Check the connection
 
 ## Capture and inspect Extended Events
 
-In **Objects**, press `d`, highlight a user database and press `p` or click **Live Profiler**. Check the target and capture settings before pressing `y`. Creating a server event session requires permission to manage Extended Events and read server performance views. **Other sessions can expose sensitive SQL and literals.** Capture only with permission.
+In **Objects**, press `d`, highlight a user database and press `p` or click **Profiler**. Check the target and capture settings before pressing `y`. Creating a server event session requires permission to manage Extended Events and read server performance views. **Other sessions can expose sensitive SQL and literals.** Capture only with permission.
 
 - Press `t` for completed batches and RPCs, batches only, RPCs only or completed statements. Use `d` for 60, 300, 900 or 10 seconds and `b` for 100, 256, 1,000 or 25 events. Each capture starts with a 1 MiB rolling target. The defaults are 60 seconds and 100 events.
 - Press `n` to review another capture on the same database. Keep up to four captures in the dialog. Click a capture or press `←` or `→` to switch. `F6` or `Esc` stops the selected capture. Stop all live captures before closing with `Enter`. Closing discards the in-memory snapshots.
@@ -245,6 +245,18 @@ In **Objects**, press `d` to open **DBs**. Highlight the source database and pre
 5. Press `g` to review the generated target SQL and `s` to save a new private `.sql` file. Existing files are never replaced. Radverk never applies the script. **!** flags possible data loss. Review all SQL and SQLCMD directives before running a script elsewhere. Definitions and scripts may contain sensitive text.
 
 This requires the matching [DacFx helper](tools/bacpac) and `VIEW DEFINITION` on both databases. For a source build, build the helper from the same checkout. On Linux with session passwords, supply each password in **Connections** with `u` first. The comparison stops if the report exceeds 10,000 changes or a helper response exceeds 32 MiB. A separate master script is unsupported.
+
+## Publish a DACPAC
+
+Use a trusted local schema package and the matching [DacFx helper](tools/bacpac) from this checkout. Publishing can change a SQL Server database. Back up the target first and avoid concurrent schema changes.
+
+1. Select the destination profile in **Connections**. Press `d` in **Objects** to open **DBs**. For an update, highlight the database first. Press `a`, click **Publish** or choose **Publish a trusted DACPAC** from `Ctrl+P`.
+2. Enter the path to the `.dacpac` file. **Create new database** is the default. Press `Tab` and enter an unused name. To update the highlighted user database instead, press `F3` or click **Update selected**. The update target is read-only.
+3. Press `Enter` for a deployment report. Check the environment, server, database, **CREATE** or **UPDATE**, package path and SHA-256. Scroll with the arrows, page keys or mouse wheel. `Enter` or `Esc` at this stage cancels without publishing.
+4. At the end of the report, press `y` or click **Publish DACPAC** to apply the reviewed deployment. Radverk rechecks the package, target and report. Start a new review if anything changed.
+5. Follow **Activity**. `F6` requests cancellation. A failed or interrupted publish may have created a database or applied changes. Check the target before retrying. Radverk refreshes the database list and affected catalogs after publishing.
+
+Data loss protection stays on. Deployment alerts and reported drops, deletes or truncations block publication. Resolve them in the package or target and review again. Packages over 128 MiB, packages with table data or pre-plan, pre-deployment or post-deployment scripts, and reports over 501 lines or 24,000 characters are unsupported. For a read-only comparison with an existing database, use `m`.
 
 ## Import or export a BACPAC
 
@@ -412,7 +424,7 @@ dotnet restore tools/sql --locked-mode
 dotnet publish tools/sql -c Release --no-restore -o "$HOME/.local/share/radverk/sql"
 ```
 
-**[BACPAC and DACPAC operations](tools/bacpac)** use Microsoft DacFx. Open **DBs** to import or export a BACPAC, extract a schema or compare a trusted DACPAC with a database. A cancelled import may leave a partially created database. Check it before retrying.
+**[BACPAC and DACPAC operations](tools/bacpac)** use Microsoft DacFx. Open **DBs** to import or export a BACPAC, extract a schema, compare a trusted DACPAC with a database or review a DACPAC deployment. A cancelled import may leave a partially created database. Check it before retrying.
 
 ```sh
 dotnet restore tools/bacpac --locked-mode
@@ -516,7 +528,7 @@ python3 -u scripts/test-install.py --candidate path/to/build.json
 
 This rehearses installation using a loopback download and a temporary tap. The test uses a disposable Homebrew prefix, cache, profile and Rex session. It checks the downloaded archive against the record, verifies the installed executable and license files, runs `brew test`, exercises the demo, then uninstalls Radverk and checks that the synthetic profile survived. Homebrew downloads the pinned Microsoft resources and can download Ruby dependencies for its tests. The installed demo checks F7 and F8 with an empty home directory.
 
-To test DACPAC and live schema comparisons on macOS, use Docker Desktop, Rex and the .NET 10 SDK. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --dacpac`. This builds the client and helper, checks selection, reversal, cancellation, equal schemas and denied access, then verifies that the synthetic databases are unchanged.
+To test DACPAC export, comparison, publishing and live schema comparisons on macOS, use Docker Desktop, Rex and the .NET 10 SDK. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --dacpac`. This builds the client and helper and checks that comparisons leave the synthetic databases unchanged. It also creates and updates a disposable target, repeats the deployment and checks cancellation, stale reviews and blocked destructive changes.
 
 To exercise BACPAC export and import against a disposable local SQL Server, use Docker Desktop, Rex, the .NET 10 SDK for test fixture creation and an installed 0.1.1 build. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py --databases --binary "$(brew --prefix jnordlund/radverk/radverk)/bin/radverk"`. The test uses a temporary profile and synthetic data.
 

@@ -300,9 +300,16 @@ impl Canvas<'_, '_> {
             self.button(
                 b.x + 2,
                 b.bottom() - 4,
-                "p Live Profiler",
+                "p Profiler",
                 ink(GOLD),
                 LiveProfiler,
+            );
+            self.button(
+                b.right() - 11,
+                b.bottom() - 4,
+                "a Publish",
+                ink(GOLD),
+                PublishDacpac,
             );
             self.button(
                 b.x + 2,
@@ -2086,6 +2093,11 @@ impl Canvas<'_, '_> {
             (State::Review { .. }, Operation::Restore) => " Confirm database restore ",
             (State::Review { .. }, Operation::Extract) => " Confirm DACPAC export ",
             (State::Review { .. }, Operation::Compare) => " Confirm schema comparison ",
+            (State::Review { .. }, Operation::Publish) => " Review DACPAC deployment ",
+            (_, Operation::Publish) if form.selected.is_some() => {
+                " Publish DACPAC · Update existing database "
+            }
+            (_, Operation::Publish) => " Publish DACPAC · Create new database ",
             (_, Operation::Extract) => " Export DACPAC ",
             (_, Operation::Compare) => " Schema Compare ",
             (_, Operation::Backup) => " Back up database ",
@@ -2104,7 +2116,7 @@ impl Canvas<'_, '_> {
         let w = (r.width - 6).min(if form.editing_delete() { 96 } else { 82 });
         let h = (r.height - 2).min(if form.activity.is_some() {
             30
-        } else if operation == Operation::Delete {
+        } else if matches!(operation, Operation::Delete | Operation::Publish) {
             24
         } else {
             19
@@ -2196,6 +2208,36 @@ impl Canvas<'_, '_> {
                         .push((Rect::new(x, row, width, 1), DatabaseField(file)));
                 };
                 let hint = match operation {
+                    Operation::Publish => {
+                        field(y + 3, "DACPAC", &form.file, true);
+                        let update = form.selected.is_some();
+                        if update {
+                            self.put(
+                                x,
+                                y + 5,
+                                width,
+                                &clip(&format!("Update     {}", form.name), width),
+                                ink(GOLD).bold(),
+                            );
+                        } else {
+                            field(y + 5, "New DB", &form.name, false);
+                        }
+                        self.button(
+                            x,
+                            y + 7,
+                            if update {
+                                " F3  Create new "
+                            } else {
+                                " F3  Update selected "
+                            },
+                            ink(CYAN),
+                            TogglePublishMode,
+                        );
+                        if !update {
+                            self.put(x + 24, y + 7, width - 24, "Tab  Switch field", ink(DIM));
+                        }
+                        "Trusted schema packages only. Review does not apply changes."
+                    }
                     Operation::Delete => unreachable!(),
                     Operation::Rename => {
                         field(y + 8, "New name", &form.name, false);
@@ -2323,6 +2365,20 @@ impl Canvas<'_, '_> {
             }
             State::Review { plan } => {
                 let (mut body, approve) = match plan {
+                    Plan::PreparePublish(_) => unreachable!(),
+                    Plan::Publish(plan) => {
+                        let mode = if form.selected.is_some() { "UPDATE" } else { "CREATE" };
+                        let destination = format!("{mode}  {}", form.name);
+                        self.put(x, y + 2, width, &clip(&destination, width), ink(GOLD).bold());
+                        let mut report = format!(
+                            "Package  {}\n{}",
+                            display_text(&plan.path().to_string_lossy()), plan.summary()
+                        );
+                        if destination.width() > width as usize {
+                            report = format!("{destination}\n{report}");
+                        }
+                        (report, " y  Publish DACPAC ")
+                    }
                     Plan::Backup(plan) => (
                         format!(
                             "{}\n\nFull copy-only backup on SQL Server. Verify after writing.\nKeep this file private. It contains database contents.",
@@ -2405,10 +2461,57 @@ impl Canvas<'_, '_> {
                 let para = Paragraph::new(body)
                     .wrap(Wrap { trim: false })
                     .style(ink(FG));
-                let area = Rect::new(x, y + 3, width, bottom - y - 5);
+                let top = if operation == Operation::Publish {
+                    y + 4
+                } else {
+                    y + 3
+                };
+                let area = Rect::new(x, top, width, bottom - top - 2);
                 let max = para.line_count(width).saturating_sub(area.height as usize) as u16;
                 *scroll = (*scroll).min(max);
                 self.f.render_widget(para.scroll((*scroll, 0)), area);
+                if let Plan::Publish(plan) = plan {
+                    if max > 0 {
+                        self.put(
+                            x,
+                            bottom - 1,
+                            width,
+                            &format!("↑ ↓  Scroll report · {} / {}", *scroll + 1, max + 1),
+                            ink(DIM),
+                        );
+                    }
+                    self.button(x, bottom, cancel, selected(), Dismiss);
+                    if plan.blocked() {
+                        self.put(
+                            x,
+                            bottom - 2,
+                            width,
+                            "! Publish blocked · Potential data loss or deployment alert",
+                            ink(RED).bold(),
+                        );
+                        return;
+                    }
+                    self.put(
+                        x,
+                        bottom - 2,
+                        width,
+                        "Data loss protection on · Enter or Esc cancels",
+                        ink(GOLD),
+                    );
+                    if *scroll < max {
+                        self.put(
+                            x + 22,
+                            bottom,
+                            width - 22,
+                            "Scroll to the end to confirm",
+                            ink(GOLD),
+                        );
+                    } else {
+                        form.can_approve = true;
+                        self.button(x + 22, bottom, approve, ink(RED).bold(), Confirm);
+                    }
+                    return;
+                }
                 if operation == Operation::Delete {
                     if max > 0 {
                         self.put(x, bottom - 2, width, "↑ ↓  Scroll SQL preview", ink(GOLD));
@@ -2458,6 +2561,13 @@ impl Canvas<'_, '_> {
                 };
                 self.put(x, y + 5, width, label, ink(MINT).bold());
                 let (hint, button) = match operation {
+                    Operation::Publish if form.preparing => {
+                        ("Read only. No changes applied.", " F6  Cancel review ")
+                    }
+                    Operation::Publish => (
+                        "Cancellation may leave partial changes. Check the target.",
+                        " F6  Cancel publish ",
+                    ),
                     Operation::Create | Operation::Rename | Operation::Delete => return,
                     Operation::Backup => (
                         "Cancellation may leave a partial backup on the server.",
@@ -2551,6 +2661,7 @@ impl Canvas<'_, '_> {
                     Err(crate::provision::HISTORY_WARNING) => {
                         (crate::provision::HISTORY_WARNING, GOLD)
                     }
+                    Ok(()) if operation == Operation::Publish => ("DACPAC published", MINT),
                     Ok(()) if operation == Operation::Extract => ("DACPAC exported", MINT),
                     Ok(()) if operation == Operation::Export => ("BACPAC exported", MINT),
                     Ok(()) if operation == Operation::Import => ("BACPAC imported", MINT),

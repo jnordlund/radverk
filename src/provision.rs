@@ -19,6 +19,7 @@ pub enum Operation {
     Import,
     Export,
     Extract,
+    Publish,
     Compare,
     Backup,
     Restore,
@@ -32,6 +33,7 @@ pub const HISTORY_WARNING: &str =
 pub enum Output {
     Done,
     HistoryWarning,
+    Deployment(Box<provision::publish::Deployment>),
     Report(crate::document::Document),
 }
 
@@ -50,6 +52,7 @@ pub struct Form {
     pub name: String,
     pub selected: Option<Database>,
     pub can_approve: bool,
+    pub preparing: bool,
     pub file: String,
     pub script: String,
     pub editing_file: bool,
@@ -79,6 +82,8 @@ pub enum Plan {
     Import(String, PathBuf),
     Export(PathBuf),
     Extract(PathBuf),
+    PreparePublish(PathBuf),
+    Publish(Box<provision::publish::Deployment>),
     Compare(PathBuf, Option<PathBuf>),
     Change(provision::Change),
     Backup(backup::Backup),
@@ -113,9 +118,11 @@ impl Form {
             script: String::new(),
             selected,
             can_approve: false,
+            preparing: false,
             editing_file: matches!(
                 operation,
                 Operation::Import
+                    | Operation::Publish
                     | Operation::Extract
                     | Operation::Compare
                     | Operation::Export
@@ -159,7 +166,10 @@ impl Form {
     fn review(&self, login: radverk::db::Login) -> Result<State> {
         let file = || {
             let path = radverk::expand_home(self.file.as_str().into())?;
-            let dac = matches!(self.operation, Operation::Extract | Operation::Compare);
+            let dac = matches!(
+                self.operation,
+                Operation::Extract | Operation::Compare | Operation::Publish
+            );
             let ext = if dac { "dacpac" } else { "bacpac" };
             if !path
                 .extension()
@@ -190,6 +200,12 @@ impl Form {
             Operation::Import => Plan::Import(provision::create_sql(&self.name)?, file()?),
             Operation::Export => Plan::Export(file()?),
             Operation::Extract => Plan::Extract(file()?),
+            Operation::Publish => {
+                if self.name.is_empty() {
+                    return Err("Enter a new database name or choose Update selected.");
+                }
+                Plan::PreparePublish(file()?)
+            }
             Operation::Compare => {
                 let script = if self.script.is_empty() {
                     None
@@ -236,7 +252,11 @@ impl Form {
         let p = self.profile.clone();
         let name = self.name.clone();
         let login = source.login;
+        self.preparing = matches!(plan, Plan::PreparePublish(_));
+        let database = self.selected.clone();
         self.activity = Some(Activity::new(match self.operation {
+            Operation::Publish if self.preparing => "Preparing deployment report…",
+            Operation::Publish => "Rechecking package and target…",
             Operation::Create => "Creating database…",
             Operation::Backup => "Connecting for backup…",
             Operation::Restore => "Checking backup and target…",
@@ -252,6 +272,13 @@ impl Form {
         let cancel = stop.clone();
         let job = start(move || {
             match plan {
+                Plan::PreparePublish(file) => {
+                    let deployment = provision::publish::Deployment::review(
+                        p, name, database, file, cancel, tx,
+                    )?;
+                    return Ok(Output::Deployment(Box::new(deployment)));
+                }
+                Plan::Publish(deployment) => deployment.publish(cancel, tx),
                 Plan::Compare(path, script) => {
                     let mut report =
                         provision::compare(&p, script.as_deref(), &name, &path, cancel, tx)?;
@@ -293,6 +320,7 @@ impl App {
         let source = &self.sources[self.target];
         let (operation, selected) = match action {
             Action::CreateDatabase => (Operation::Create, None),
+            Action::PublishDacpac => (Operation::Publish, None),
             Action::ImportBacpac => (Operation::Import, None),
             Action::RestoreDatabase => (Operation::Restore, None),
             Action::BackupDatabase(row)
@@ -367,6 +395,16 @@ impl App {
             activity.push(update);
         }
         if let Some(result) = result {
+            if let Ok(Output::Deployment(deployment)) = result {
+                form.state = State::Review {
+                    plan: Plan::Publish(deployment),
+                };
+                form.show_activity = false;
+                form.activity = None;
+                form.can_approve = false;
+                self.dialog_scroll = 0;
+                return;
+            }
             if matches!(result, Ok(Output::HistoryWarning)) {
                 activity.elapsed = Some(activity.seconds());
                 activity.push(Update::new(Kind::Warning, HISTORY_WARNING));
@@ -412,7 +450,20 @@ impl App {
                     }
                 }
             }
+            if form.operation == Operation::Publish && !form.preparing {
+                for source in &mut self.sources {
+                    let p = &source.profile;
+                    if p.host.eq_ignore_ascii_case(&form.profile.host)
+                        && p.port == form.profile.port
+                        && p.database == form.name
+                    {
+                        source.job = None;
+                        source.refresh();
+                    }
+                }
+            }
             form.state = match result {
+                Ok(Output::Deployment(_)) => unreachable!(),
                 Ok(Output::Report(document)) => State::Report(document),
                 Ok(Output::HistoryWarning) => State::Done(Err(HISTORY_WARNING)),
                 Ok(Output::Done) => State::Done(Ok(())),
@@ -421,7 +472,7 @@ impl App {
             self.dialog_scroll = 0;
             // Retain the selection for a new review. The server checks its
             // identity again even if the roster has since changed.
-            if form.can_retry_delete() {
+            if form.can_retry_delete() || form.preparing {
                 return;
             }
             if !matches!(
@@ -439,6 +490,25 @@ impl App {
             return;
         };
         match (&form.state, action) {
+            (State::Edit, Action::TogglePublishMode) if form.operation == Operation::Publish => {
+                form.error = "";
+                if form.selected.take().is_some() {
+                    form.name.clear();
+                } else {
+                    let Some(db) = self
+                        .databases
+                        .as_ref()
+                        .and_then(|list| list.entries.get(self.table))
+                        .filter(|db| db.accessible && db.change_key.is_some())
+                    else {
+                        form.error = "Select an accessible user database in DBs first.";
+                        return;
+                    };
+                    form.name.clone_from(&db.name);
+                    form.selected = Some(db.clone());
+                }
+                form.editing_file = true;
+            }
             (_, Action::DeleteOptions) if form.can_retry_delete() => {
                 form.state = State::Edit;
                 form.acknowledged = false;
@@ -500,6 +570,7 @@ impl App {
                 if matches!(
                     form.operation,
                     Operation::Import
+                        | Operation::Publish
                         | Operation::Extract
                         | Operation::Compare
                         | Operation::Export
@@ -523,7 +594,7 @@ impl App {
                 if matches!(
                     form.operation,
                     Operation::Import | Operation::Restore | Operation::Compare
-                ) =>
+                ) || form.operation == Operation::Publish && form.selected.is_none() =>
             {
                 form.editing_file = file
             }
@@ -531,6 +602,13 @@ impl App {
                 Ok(review) => {
                     self.dialog_scroll = 0;
                     form.state = review;
+                    if form.operation == Operation::Publish {
+                        let selected = self
+                            .databases
+                            .as_ref()
+                            .and_then(|list| list.entries.get(self.table));
+                        form.submit(&self.sources[self.target], selected);
+                    }
                 }
                 Err(error) => form.error = error,
             },
@@ -538,6 +616,7 @@ impl App {
                 if matches!(
                     form.operation,
                     Operation::Compare
+                        | Operation::Publish
                         | Operation::Extract
                         | Operation::Rename
                         | Operation::Backup

@@ -42,7 +42,7 @@ int failure = 10;
 try
 {
     var request = JsonSerializer.Deserialize<Request>(Console.ReadLine()!);
-    if (request is null || new[] { request.Path, request.ExportPath, request.ExtractPath, request.ComparePath }
+    if (request is null || new[] { request.Path, request.ExportPath, request.ExtractPath, request.ComparePath, request.Publication?.File }
         .Count(path => path != null) != 1) return failure;
     // EOF means cancellation or parent exit. Loading a package itself has no token.
     var cancellation = new Thread(() => { Console.ReadLine(); stop.Cancel(); }) { IsBackground = true };
@@ -59,7 +59,12 @@ try
         Pooling = false,
         ApplicationName = "Radverk BACPAC",
     };
-    if (request.ExtractPath is string output)
+    if (request.Publication is Publication publish)
+    {
+        int outcome = publish.Run(connection, request.Database, token);
+        if (outcome != 0) return outcome;
+    }
+    else if (request.ExtractPath is string output)
     {
         failure = 19;
         Console.WriteLine("extracting");
@@ -172,4 +177,5 @@ catch (Exception) { return failure; }
 
 // An export must never supply an import path, even to an older helper.
 record Request(string? Path, string Database, string Host, int Port, string User, string Password,
-               bool Trust, string? ExportPath, string? ExtractPath, string? ComparePath, string? ScriptPath);
+               bool Trust, string? ExportPath, string? ExtractPath, string? ComparePath, string? ScriptPath,
+               Publication? Publication);

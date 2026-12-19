@@ -384,6 +384,11 @@ impl App {
                     };
                     self.act(action)
                 }
+                F(3) if matches!(dialog, Dialog::Database(f) if f.operation == crate::provision::Operation::Publish)
+                    && k.kind == KeyEventKind::Press =>
+                {
+                    self.act(TogglePublishMode)
+                }
                 F(3) | F(4)
                     if matches!(dialog, Dialog::Database(_)) && k.kind == KeyEventKind::Press =>
                 {
@@ -514,6 +519,15 @@ impl App {
                     if let Some(field) = dialog.text_field() {
                         field.clear()
                     }
+                }
+                Home | End | PageDown | PageUp if matches!(dialog, Dialog::Database(f) if f.operation == crate::provision::Operation::Publish && approval) =>
+                {
+                    self.dialog_scroll = match k.code {
+                        Home => 0,
+                        End => u16::MAX,
+                        PageDown => self.dialog_scroll.saturating_add(5),
+                        _ => self.dialog_scroll.saturating_sub(5),
+                    };
                 }
                 Up | PageUp => self.dialog_scroll = self.dialog_scroll.saturating_sub(1),
                 Down | PageDown => self.dialog_scroll = self.dialog_scroll.saturating_add(1),
@@ -647,6 +661,7 @@ impl App {
             F(2) if self.focus == 1 && self.databases.is_some() => RenameDatabase(self.table),
             Delete if self.focus == 1 && self.databases.is_some() => DeleteDatabase(self.table),
             Char('s') if self.focus == 1 && self.databases.is_some() => ExtractDacpac(self.table),
+            Char('a') if !ctrl && self.focus == 1 && self.databases.is_some() => PublishDacpac,
             Char('l') if !ctrl && self.focus == 1 && self.databases.is_some() => CompareDatabases,
             Char('u') if !ctrl && self.focus == 1 && self.databases.is_some() => QueryStore,
             Char('p') if self.focus == 1 && self.databases.is_some() => LiveProfiler,

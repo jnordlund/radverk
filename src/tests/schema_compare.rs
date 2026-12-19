@@ -67,3 +67,53 @@ fn swap_preserves_endpoints_and_save_navigation_keeps_the_review_selection() {
     p.command(Command::Generate);
     assert_eq!(p.message, "No included changes.");
 }
+
+#[test]
+fn publish_distinguishes_new_from_existing_and_rejects_protected_targets() {
+    let mut app = fixture();
+    click(&mut app, PublishDacpac);
+    assert!(paint(&mut app, 80, 24).contains("Create new database"));
+    key(&mut app, F(3));
+    assert!(paint(&mut app, 80, 24).contains("Select an accessible user database"));
+    key(&mut app, Esc);
+    app.databases.as_mut().unwrap().entries[0].change_key = Some("A".repeat(64));
+    key(&mut app, Char('a'));
+    app.input(Event::Paste("orders.dacpac".into()));
+    key(&mut app, Tab);
+    app.input(Event::Paste("fresh".into()));
+    paint(&mut app, 80, 24);
+    click(&mut app, TogglePublishMode);
+    key(&mut app, Tab);
+    app.input(Event::Paste("2".into()));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Update existing database") && screen.contains("orders.dacpac2"));
+    let Some(Dialog::Database(form)) = &app.dialog else {
+        panic!()
+    };
+    assert_eq!(form.name, "sample");
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("ending in .dacpac"));
+    key(&mut app, F(3));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("Enter a new database name"));
+    assert!(!app.busy());
+}
+
+#[test]
+fn publish_cannot_start_review_for_a_changed_profile_or_database() {
+    for profile_changed in [false, true] {
+        let mut app = fixture();
+        app.databases.as_mut().unwrap().entries[0].change_key = Some("A".repeat(64));
+        key(&mut app, Char('a'));
+        key(&mut app, F(3));
+        app.input(Event::Paste("orders.dacpac".into()));
+        if profile_changed {
+            app.sources[0].profile.environment = "PROD".into();
+        } else {
+            app.databases.as_mut().unwrap().entries[0].change_key = Some("B".repeat(64));
+        }
+        key(&mut app, Enter);
+        assert!(paint(&mut app, 80, 24).contains("Target changed. Start again."));
+        assert!(!app.busy());
+    }
+}

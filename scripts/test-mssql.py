@@ -446,7 +446,9 @@ def main():
                 check(path, port, password, sqlcmd)
                 if sys.argv[1:] == ["--dacpac"]:
                     from schema_sql import check_live_schema
+                    from publish_sql import check_publish
                     check_live_schema(path, port, password, sqlcmd)
+                    check_publish(path, port, password, sqlcmd)
                 return
             if keychain:
                 from keychain_sql import check_keychain

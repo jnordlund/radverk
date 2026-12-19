@@ -579,6 +579,8 @@ def check_shortcuts(binary):
             t.expect("› Databases", "Database backup")
             x, y = t.position("Compare schema")
             t.send(f"\x1b[<65;{x};{y}M")
+            t.expect("Publish a trusted DACPAC", "Query Store history", "↑ ↓  Scroll")
+            t.send(f"\x1b[<65;{x};{y}M")
             t.expect("Toggle disconnect", "↑ ↓  Scroll")
             t.click("SQL Editor")
             t.expect("› SQL Editor", "PROD requires confirmation")
