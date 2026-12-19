@@ -695,11 +695,10 @@ impl App {
             }
             return;
         }
-        if let Some(review) = &mut panel.review {
+        if panel.review.is_some() {
             match action {
                 Dismiss => panel.review = None,
-                ScrollReview(d) => review.body.top = review.body.top.saturating_add_signed(d),
-                Confirm if review.body.can_approve => {
+                Confirm => {
                     let review = panel.review.take().unwrap();
                     if let Some(edit) = review.group {
                         let profiles = panel.profiles.clone();

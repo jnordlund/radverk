@@ -248,6 +248,7 @@ impl Canvas<'_, '_> {
                 let max = body.line_count(width).saturating_sub(area.height as usize) as u16;
                 p.scroll = p.scroll.min(max);
                 self.f.render_widget(body.scroll((p.scroll, 0)), area);
+                p.approval.record(p.scroll, true);
                 if max > 0 {
                     self.put(
                         x,

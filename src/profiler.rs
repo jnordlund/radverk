@@ -381,7 +381,7 @@ impl App {
     }
 
     pub fn profiler_action(&mut self, action: Action) {
-        use Action::{Cancel, Confirm, Dismiss, ProfilerCommand as Cmd, ScrollReview};
+        use Action::{Cancel, Confirm, Dismiss, ProfilerCommand as Cmd};
         use Command as C;
         let Some(Dialog::Profiler(p)) = &mut self.dialog else {
             return;
@@ -410,7 +410,6 @@ impl App {
         }
         if let Some(review) = &mut p.review {
             match action {
-                ScrollReview(d) => review.top = review.top.saturating_add_signed(d),
                 Dismiss => {
                     if p.captures.is_empty() {
                         self.dialog = None;
@@ -419,7 +418,10 @@ impl App {
                         p.trace = None;
                     }
                 }
-                Cmd(C::Filter) => p.form = Some(Form::Filter(p.filter.clone(), 0)),
+                Cmd(C::Filter) => {
+                    review.approval.invalidate();
+                    p.form = Some(Form::Filter(p.filter.clone(), 0));
+                }
                 Cmd(cmd) => {
                     let s = &mut p.settings;
                     match cmd {
@@ -451,7 +453,7 @@ impl App {
                     }
                     p.review();
                 }
-                Confirm if review.can_approve => {
+                Confirm => {
                     let (profile, database) = p.source.as_ref().unwrap();
                     let source = &self.sources[self.target];
                     if source.profile != *profile

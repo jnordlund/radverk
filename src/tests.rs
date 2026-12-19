@@ -61,7 +61,7 @@ use crossterm::event::{
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 use std::time::{Duration, Instant};
 
-fn paint(app: &mut App, w: u16, h: u16) -> String {
+pub(crate) fn paint(app: &mut App, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     term.draw(|f| ui::draw(f, app)).unwrap();
     term.backend()
@@ -71,7 +71,7 @@ fn paint(app: &mut App, w: u16, h: u16) -> String {
         .map(|cell| cell.symbol())
         .collect()
 }
-fn key(app: &mut App, k: KeyCode) {
+pub(crate) fn key(app: &mut App, k: KeyCode) {
     app.input(Event::Key(KeyEvent::new(k, Mods::empty())))
 }
 fn ctrl(app: &mut App, c: char) {

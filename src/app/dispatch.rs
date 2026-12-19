@@ -13,7 +13,10 @@ use radverk::db::execution::Mode;
 
 impl App {
     pub fn act(&mut self, action: impl Into<Action>) {
-        let action = action.into();
+        self.update_dialog(|app| app.dispatch(action.into()));
+    }
+
+    fn dispatch(&mut self, action: Action) {
         self.notice.clear();
         if self.dispatch_dialog(action) {
             return;

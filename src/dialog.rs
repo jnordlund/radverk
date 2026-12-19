@@ -1,5 +1,9 @@
+mod approval;
 mod dispatch;
 pub(crate) mod input;
+mod transition;
+
+pub(crate) use approval::ApprovalPage;
 
 use crate::workspace::{Job, poll};
 

@@ -90,6 +90,10 @@ fn removal_checks_all_tabs_and_databases_for_open_transactions() {
     app.tabs[1].query.transaction = true;
     key(&mut app, Delete);
     assert!(paint(&mut app, 80, 24).contains("y  Remove"));
+    app.input(Event::Resize(100, 34));
+    key(&mut app, Char('y'));
+    assert!(panel(&app).review.is_some() && !app.busy());
+    assert!(paint(&mut app, 100, 34).contains("y  Remove"));
     key(&mut app, Char('y'));
     assert!(panel(&app).message.contains("open transactions"));
     assert!(!app.busy() && !app.sources[0].retired);

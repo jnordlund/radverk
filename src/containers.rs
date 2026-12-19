@@ -222,7 +222,7 @@ impl Panel {
             C::Back
         } else if self.removal.is_some() {
             match k.code {
-                Char('y') if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => C::Confirm,
+                _ if crate::dialog::input::confirms(k) => C::Confirm,
                 Char(' ') if k.kind == KeyEventKind::Press => C::Toggle,
                 Enter => C::Back,
                 _ => return None,

@@ -61,6 +61,14 @@ Wait for both commands to finish before starting another SQL suite. Each suite v
 
 If macOS asks for Keychain access again after a rebuild, use [the local signing script](scripts/build-local.sh) with an Apple Development identity. Run `./scripts/build-local.sh` and use `./target/local/radverk` consistently for profile commands and interactive sessions.
 
+## Change a TUI dialog
+
+Start with the panel that owns the state. Keep its controls in a local `Command` enum. Route keys and paste through [dialog input](src/dialog/input.rs) and send button clicks through the same [action dispatcher](src/dialog/dispatch.rs). An open dialog consumes even the actions it ignores.
+
+When a panel starts a job, update [`Dialog::busy` and `Dialog::tick`](src/dialog.rs) together. Jobs that can replace the dialog or change the workspace belong in the [app lifecycle](src/app/lifecycle.rs). If a panel changes to a confirmation step without changing its dialog variant, check that [the previous click targets expire](src/dialog/transition.rs).
+
+For SQL reviews, expose the active `ReviewBody` through `Dialog::review`. The [approval check](src/dialog/approval.rs) uses the page that was actually drawn. Keep the final checks for changed SQL, session and destination in the submit path. Test confirmation before the first draw, after a resize and after redrawing. The [offline review tests](src/dialog/approval/tests.rs) show how to do this without a database.
+
 ## Build the manual
 
 Edit the English Markdown files in `docs/manual`. With Python 3.11 or newer, run
