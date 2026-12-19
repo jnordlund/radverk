@@ -214,7 +214,18 @@ impl Commands {
                         self.add(Databases, "u", "Query Store history", QueryStore);
                         self.add(Databases, "x", "Export BACPAC", ExportBacpac(i));
                         self.add(Databases, "s", "Export DACPAC", ExtractDacpac(i));
-                        self.add(Databases, "m", "Compare schema", CompareSchema(i));
+                        self.add(
+                            Databases,
+                            "m",
+                            "Compare schema from DACPAC",
+                            CompareSchema(i),
+                        );
+                        self.add(
+                            Databases,
+                            "l",
+                            "Compare two live database schemas",
+                            CompareDatabases,
+                        );
                         if db.change_key.is_some() {
                             self.add(Databases, "b", "Backup database (.bak)", BackupDatabase(i));
                             self.add(Databases, "p", "Live Profiler", LiveProfiler);

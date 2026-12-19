@@ -234,6 +234,18 @@ The dashboard ranks up to 50 query IDs. **A** is the newer window and **B** is t
 
 Query Store requires SQL Server 2016 or later. Ask the database owner about disabled capture or missing permissions. Microsoft lists [database permissions and capture modes](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-database-query-store-options-transact-sql) and [wait statistics availability](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-query-store-wait-stats-transact-sql).
 
+## Compare two live database schemas
+
+In **Objects**, press `d` to open **DBs**. Highlight the source database and press `l` (lowercase L), click **Diff** or choose **Compare two live database schemas** from `Ctrl+P`. To compare a trusted DACPAC with a database, use `m` as before.
+
+1. Press `b` for **Target**. Choose a saved profile, then a database. Type to filter either list and press `Enter` to choose. You can use the same profile for both sides. Press `a` to change **Source**.
+2. Check both environments, servers and databases. Press `w` to swap them. Press `Enter` to compare or `F6` to cancel a running comparison.
+3. **Add**, **Delete** and **Change** describe what the target would need to match the source. Select a row and press `Enter` to inspect both definitions. Scroll with the arrows, page keys or mouse wheel. `Esc` goes back.
+4. Use `Space` to exclude or restore a change. DacFx groups some changes, marked `~`, with their parent object. For example, toggle the table to exclude a grouped column. Review the included rows after each change because dependencies can affect other selections.
+5. Press `g` to review the generated target SQL and `s` to save a new private `.sql` file. Existing files are never replaced. Radverk never applies the script. **!** flags possible data loss. Review all SQL and SQLCMD directives before running a script elsewhere. Definitions and scripts may contain sensitive text.
+
+This requires the matching [DacFx helper](tools/bacpac) and `VIEW DEFINITION` on both databases. For a source build, build the helper from the same checkout. On Linux with session passwords, supply each password in **Connections** with `u` first. The comparison stops if the report exceeds 10,000 changes or a helper response exceeds 32 MiB. A separate master script is unsupported.
+
 ## Import or export a BACPAC
 
 With a live connection, focus **Objects** and press `d` to open **DBs**.
@@ -503,6 +515,8 @@ python3 -u scripts/test-install.py --candidate path/to/build.json
 ```
 
 This rehearses installation using a loopback download and a temporary tap. The test uses a disposable Homebrew prefix, cache, profile and Rex session. It checks the downloaded archive against the record, verifies the installed executable and license files, runs `brew test`, exercises the demo, then uninstalls Radverk and checks that the synthetic profile survived. Homebrew downloads the pinned Microsoft resources and can download Ruby dependencies for its tests. The installed demo checks F7 and F8 with an empty home directory.
+
+To test DACPAC and live schema comparisons on macOS, use Docker Desktop, Rex and the .NET 10 SDK. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --dacpac`. This builds the client and helper, checks selection, reversal, cancellation, equal schemas and denied access, then verifies that the synthetic databases are unchanged.
 
 To exercise BACPAC export and import against a disposable local SQL Server, use Docker Desktop, Rex, the .NET 10 SDK for test fixture creation and an installed 0.1.1 build. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 scripts/test-mssql.py --databases --binary "$(brew --prefix jnordlund/radverk/radverk)/bin/radverk"`. The test uses a temporary profile and synthetic data.
 

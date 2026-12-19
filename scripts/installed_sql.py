@@ -17,9 +17,9 @@ from rex_terminal import F5, REX, Terminal, rex, rex_session
 F6 = "\x1b[17~"
 
 
-def save_profile(binary, env, port, password, command, *options):
+def save_profile(binary, env, port, password, command, *options, name="r05", environment="DEV"):
     """Use the CLI's hidden prompt. Keep the secret out of Rex, arguments and files."""
-    args = [binary, "profile", command, "r05", "DEV", f"127.0.0.1,{port}",
+    args = [binary, "profile", command, name, environment, f"127.0.0.1,{port}",
             "radverk_test", "radverk_probe", *options]
     pid, master = pty.fork()
     if pid == 0:

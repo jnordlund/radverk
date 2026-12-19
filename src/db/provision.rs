@@ -1,5 +1,6 @@
 //! Database administration is isolated from editor sessions and their transactions.
 pub mod backup;
+pub mod compare;
 pub mod progress;
 use super::{CHANGE_KEY, Database, Login, quote, server_host, with_connection};
 use crate::storage::{Profile, Result};

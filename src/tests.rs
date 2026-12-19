@@ -3441,6 +3441,7 @@ mod layout;
 mod live;
 mod profiles;
 mod results;
+mod schema_compare;
 mod sqlcmd;
 mod store;
 mod syntax;

@@ -14,6 +14,7 @@ mod palette;
 mod plan;
 mod profiler;
 mod profiles;
+mod schema_compare;
 mod store;
 use crate::{
     app::{
@@ -309,6 +310,13 @@ impl Canvas<'_, '_> {
                 "u Query Store",
                 ink(CYAN),
                 QueryStore,
+            );
+            self.button(
+                b.right() - 8,
+                b.bottom() - 5,
+                "l Diff",
+                ink(CYAN),
+                CompareDatabases,
             );
             let height = height - 4;
             let start = (app.table + 1).saturating_sub(height);
@@ -2679,6 +2687,12 @@ impl Canvas<'_, '_> {
                 (" Selection summary ", text.clone(), " Enter Close ", MINT)
             }
             Dialog::Palette(panel) => return self.palette(app, panel, r),
+            Dialog::Schema(_) => {
+                if let Some(Dialog::Schema(p)) = &mut app.dialog {
+                    self.schema_compare(p, r);
+                }
+                return;
+            }
             Dialog::Store(_) => {
                 if let Some(Dialog::Store(panel)) = &mut app.dialog {
                     self.store(panel, r);

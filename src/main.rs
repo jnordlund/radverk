@@ -26,6 +26,7 @@ mod query;
 mod relations;
 mod restore;
 mod rows;
+mod schema_compare;
 mod scripting;
 mod sql_tools;
 mod store;

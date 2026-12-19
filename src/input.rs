@@ -106,6 +106,10 @@ impl App {
                     p.status = "Paste a single line without tabs.".into();
                     return;
                 }
+                if let Some(Dialog::Schema(p)) = &mut self.dialog {
+                    p.paste(&s);
+                    return;
+                }
                 if let Some(Dialog::History(panel)) = &mut self.dialog {
                     panel.paste(&s);
                     return;
@@ -172,6 +176,12 @@ impl App {
         if let Some(dialog) = &mut self.dialog {
             #[cfg(target_os = "linux")]
             if let Dialog::Password(p) = dialog {
+                if let Some(action) = p.key(k) {
+                    self.act(action);
+                }
+                return;
+            }
+            if let Dialog::Schema(p) = dialog {
                 if let Some(action) = p.key(k) {
                     self.act(action);
                 }
@@ -637,6 +647,7 @@ impl App {
             F(2) if self.focus == 1 && self.databases.is_some() => RenameDatabase(self.table),
             Delete if self.focus == 1 && self.databases.is_some() => DeleteDatabase(self.table),
             Char('s') if self.focus == 1 && self.databases.is_some() => ExtractDacpac(self.table),
+            Char('l') if !ctrl && self.focus == 1 && self.databases.is_some() => CompareDatabases,
             Char('u') if !ctrl && self.focus == 1 && self.databases.is_some() => QueryStore,
             Char('p') if self.focus == 1 && self.databases.is_some() => LiveProfiler,
             #[cfg(target_os = "linux")]
@@ -761,6 +772,10 @@ impl App {
                 ScrollDown | ScrollUp if let Some(Dialog::Objects(panel)) = &mut self.dialog => {
                     panel.step(if m.kind == ScrollUp { -1 } else { 1 });
                 }
+                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Schema(_))) => self
+                    .act(SchemaCommand(crate::schema_compare::Command::Move(
+                        if m.kind == ScrollUp { -1 } else { 1 },
+                    ))),
                 ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Store(_))) => {
                     self.act(StoreCommand(crate::store::Command::Move(
                         if m.kind == ScrollUp { -1 } else { 1 },

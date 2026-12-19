@@ -412,7 +412,7 @@ def main():
             (path / "cargo/bin/radverk").symlink_to(installed_binary)
         elif installed or databases or trusted or keychain:
             run("cargo", "install", "--locked", "--path", ".", "--root", path / "cargo")
-        if sys.argv[1:] == ["--profiler"]:
+        if sys.argv[1:] in (["--profiler"], ["--dacpac"]):
             run("dotnet", "restore", "tools/bacpac", "--locked-mode")
             run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore",
                 "-o", path / "cargo/libexec/radverk")
@@ -444,6 +444,9 @@ def main():
                 check = {"--profiler": check_profiler, "--dacpac": check_dacpac, "--database-changes": check_database_changes, "--backup": check_backup,
                          "--databases": check_databases, "--scripts": check_scripts}[sys.argv[1]]
                 check(path, port, password, sqlcmd)
+                if sys.argv[1:] == ["--dacpac"]:
+                    from schema_sql import check_live_schema
+                    check_live_schema(path, port, password, sqlcmd)
                 return
             if keychain:
                 from keychain_sql import check_keychain

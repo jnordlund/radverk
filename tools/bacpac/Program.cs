@@ -6,6 +6,8 @@ using Microsoft.Data.SqlClient;
 using Microsoft.SqlServer.Dac;
 using Microsoft.SqlServer.Dac.Compare;
 
+if (args is ["--live-schema"]) return LiveSchema.Run();
+
 if (args is ["--xel"])
 {
     // Homebrew and Linux launch with SqlPackage's deps file. Keep its older
