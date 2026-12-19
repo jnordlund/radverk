@@ -1,9 +1,14 @@
 //! Hold the exact destination and preview until the user approves a write.
 use crate::{
-    app::{App, Dialog},
+    app::{Action, App, Dialog},
     cell::Applied,
+    dialog::input,
     query::ReviewBody,
     workspace::{Job, poll, start},
+};
+use crossterm::event::{
+    KeyCode::{BackTab, Char, Down, Tab, Up},
+    KeyEvent, KeyModifiers as Mods,
 };
 use radverk::{
     db::edit::{CsvPlan, Input, InputColumn, RowPlan, Table},
@@ -52,6 +57,27 @@ pub struct Form {
 }
 
 impl Form {
+    pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        let ctrl = k.modifiers.contains(Mods::CONTROL);
+        match k.code {
+            Up | Down | Tab | BackTab => {
+                let back = matches!(k.code, Up | BackTab) || k.modifiers.contains(Mods::SHIFT);
+                Some(Action::RowField(if back { -1 } else { 1 }))
+            }
+            Char('d') if ctrl => Some(Action::DefaultValue),
+            Char('n') if ctrl => Some(Action::ToggleNull),
+            _ => input::text_key(k, scroll, || self.text()),
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if text.chars().any(char::is_control) {
+            self.error = input::SINGLE_VALUE;
+        } else if let Some(field) = self.text() {
+            field.push_str(text);
+        }
+    }
+
     pub fn select(&mut self, delta: isize) {
         if !self.fields.is_empty() {
             self.index =
@@ -72,7 +98,7 @@ impl Form {
         f.value = value;
     }
 
-    pub fn text(&mut self) -> Option<&mut String> {
+    fn text(&mut self) -> Option<&mut String> {
         let f = self.fields.get_mut(self.index)?;
         self.error = "";
         if !matches!(f.value, Input::Text(_)) {
@@ -90,6 +116,28 @@ pub struct CsvForm {
     pub path: String,
     pub error: String,
     pub job: Option<Job<std::result::Result<Review, String>>>,
+}
+
+impl CsvForm {
+    fn field(&mut self) -> Option<&mut String> {
+        if self.job.is_some() {
+            return None;
+        }
+        self.error.clear();
+        Some(&mut self.path)
+    }
+
+    pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        input::text_key(k, scroll, || self.field())
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if text.chars().any(char::is_control) {
+            self.error = "Paste a single path.".into();
+        } else if let Some(field) = self.field() {
+            field.push_str(text);
+        }
+    }
 }
 
 pub enum Change {

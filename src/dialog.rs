@@ -1,3 +1,5 @@
+pub(crate) mod input;
+
 use crate::workspace::{Job, poll};
 
 pub enum Dialog {

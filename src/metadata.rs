@@ -1,9 +1,11 @@
 //! A read-only Objects branch. Closing the panel drops the result receiver.
 use crate::{
-    app::{App, Dialog},
+    app::{Action, App, Dialog},
+    dialog::input,
     document::{Document, Format},
     workspace::{Job, poll, start},
 };
+use crossterm::event::KeyEvent;
 use radverk::db::{self, Kind, metadata::Section};
 
 pub const WIDTH: u16 = 68;
@@ -34,6 +36,22 @@ pub struct Panel {
 }
 
 impl Panel {
+    fn field(&mut self) -> &mut String {
+        self.top = 0;
+        &mut self.filter
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        input::paste_text(self.field(), text);
+    }
+
+    pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        if let Some(delta) = input::scroll_delta(k.code, self.page) {
+            return Some(Action::ScrollMetadata(delta));
+        }
+        input::text_key(k, scroll, || Some(self.field()))
+    }
+
     pub fn tick(&mut self) {
         if let Some(result) = poll(&mut self.job) {
             match result {

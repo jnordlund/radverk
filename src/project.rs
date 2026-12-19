@@ -4,7 +4,7 @@ use crate::{
     workspace::{Job, poll, start},
 };
 use build::{Artifact, Files, Item};
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers as Mods};
 use std::{
     path::PathBuf,
     sync::{
@@ -100,10 +100,13 @@ impl Project {
         }
     }
 
-    pub fn key(key: KeyCode) -> Option<Action> {
+    pub fn key(k: KeyEvent) -> Option<Action> {
         use Command as C;
         use KeyCode::*;
-        Some(Action::ProjectCommand(match key {
+        if k.modifiers.intersects(Mods::CONTROL | Mods::ALT) {
+            return None;
+        }
+        Some(Action::ProjectCommand(match k.code {
             Esc => C::Back,
             F(6) => C::Cancel,
             Enter => C::Open,

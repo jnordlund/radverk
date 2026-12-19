@@ -1,0 +1,64 @@
+use super::{DROP_CHOICES, Form, Operation, State};
+use crate::{
+    app::Action::{self, *},
+    dialog::input,
+};
+use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
+
+impl Form {
+    pub fn paste(&mut self, text: &str) {
+        if self.operation != Operation::Delete && text.chars().any(char::is_control) {
+            self.error = "Paste a single line without tabs.";
+        } else if let Some(field) = self.field() {
+            field.push_str(text);
+        }
+    }
+
+    pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        let press = k.kind == KeyEventKind::Press;
+        match k.code {
+            Tab | BackTab if self.editing_delete() => {
+                let back = k.code == BackTab || k.modifiers.contains(Mods::SHIFT);
+                Some(DropFocus(if back { -1 } else { 1 }))
+            }
+            Char(' ' | 's') if self.editing_delete() && press && k.modifiers.is_empty() => {
+                Some(if k.code == Char('s') {
+                    PreviewDrop
+                } else {
+                    DROP_CHOICES[self.drop_focus]
+                })
+            }
+            F(3) if press && self.operation == Operation::Publish => Some(TogglePublishMode),
+            F(3) if press => Some(ToggleDisconnect),
+            F(4) if press => Some(ToggleHistoryCleanup),
+            Char('r') if self.can_retry_delete() => Some(DeleteOptions),
+            F(6) => Some(Cancel),
+            Tab | BackTab if matches!(self.state, State::Report(_)) => Some(ToggleActivity),
+            Tab | BackTab => Some(DatabaseField(!self.editing_file)),
+            _ if self.show_activity
+                && let Some(log) = &self.activity
+                && let Some(delta) = input::scroll_delta(k.code, log.page) =>
+            {
+                Some(ScrollActivity(delta))
+            }
+            _ if self.editing_delete() || matches!(self.state, State::Review { .. }) => {
+                self.review_key(k, scroll)
+            }
+            _ => input::text_key(k, scroll, || self.field()),
+        }
+    }
+
+    fn review_key(&self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        if self.operation == Operation::Publish {
+            match k.code {
+                Home => *scroll = 0,
+                End => *scroll = u16::MAX,
+                PageDown => *scroll = scroll.saturating_add(5),
+                PageUp => *scroll = scroll.saturating_sub(5),
+                _ => return input::confirmation_key(k, scroll),
+            }
+            return None;
+        }
+        input::confirmation_key(k, scroll)
+    }
+}
