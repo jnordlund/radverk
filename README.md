@@ -84,6 +84,8 @@ Look for join predicates in `data.joins` and check `partial` before drawing conc
 - **[Read access](https://jnordlund.github.io/radverk/docs/agent-permissions/)** — “On `billing`, investigate invoice 501. Report the delivery attempts and last error.”
 - **[Paired MCP client](https://jnordlund.github.io/radverk/docs/agent-tui/)** — “Review the slow query I shared and propose an index for me to inspect in Radverk.”
 
+For common SQL mistakes, `query` and `explain` return [fixed guidance and optional SQL error and line numbers](docs/manual/agent-cli.md#check-a-failed-query-or-estimate) in both CLI and MCP responses. Raw server messages and row values stay out of errors.
+
 Custom reads require a separate grant and a dedicated, restricted SQL login. In the TUI, press **Ctrl+P** and choose **Agents** to pair a client and [review proposed SQL](https://jnordlund.github.io/radverk/docs/agent-review/) before deciding whether to run it. Revoke future agent access with `radverk profile access billing off`.
 
 ## Manual installation and development
