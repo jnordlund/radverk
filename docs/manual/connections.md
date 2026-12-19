@@ -25,6 +25,18 @@ radverk lab
 
 In **Connections**, select your profile and press `Enter` to browse its tables. To switch databases, press `d` and choose one for **new tabs**. Existing tabs keep their original database.
 
+## Run SQL Server locally with Docker
+
+**Source build only.** Press `Ctrl+P`, search for **Docker** and choose **Local SQL Server containers**. You can also click **Docker** in Help. This manages real local containers even in the demo. Use a local Docker Engine Unix socket with Linux amd64 support. On Apple Silicon the server needs amd64 emulation.
+
+1. Choose **New** (`n`). Enter a unique container name, an unused host port and a strong, unique test password for `sa`. Only `127.0.0.1` is published.
+2. Use `Tab` to move and `Space` or a click to switch between the Microsoft SQL Server 2022 and 2025 Developer images. **Container only** loses data on removal. **Named volume** keeps it by default. Review and accept the [Microsoft license](https://go.microsoft.com/fwlink/?linkid=857698) before pressing `Ctrl+S` to create and start the server. Docker may download the image.
+3. When **Ready** appears, press `p` to review a LOCAL profile for `master`. It uses TLS and trusts the loopback server's certificate. Press `Ctrl+T` to test, then `Ctrl+S` to review and `y` to save. The demo stays simulated. Open the saved profile with `radverk <profile-name>`.
+
+Radverk masks the password and passes it through the Docker client's environment. Anyone with Docker access can inspect the container environment. Radverk never reads the password back from Docker. Re-enter it if you reopen the panel before saving the profile.
+
+Select a managed container with the arrows, mouse or wheel. Press `r` to refresh, `t` to stop or `s` to start. If login fails, check Docker memory, amd64 support and the password policy. Stop the container before pressing `d` to remove it. In the review, `Space` toggles permanent deletion of a named volume. Press `y` to confirm or `Esc` or `Enter` to cancel. A retained volume remains in Docker under the displayed name. Manage it separately in Docker. Removing a container leaves saved profiles unchanged.
+
 ## Check the active database
 
 Before running SQL, read the environment and database in **Query**. Each tab keeps its own target. Select a different database in **Objects** and open a new tab to use it. On PROD, review every custom query before confirming. The fixed table preview runs immediately.

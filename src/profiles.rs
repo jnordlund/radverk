@@ -335,6 +335,24 @@ pub struct Panel {
     job: Option<Job<Update>>,
 }
 impl Panel {
+    pub fn local(name: String, port: u16, password: Secret) -> Self {
+        let mut f = Form::new(None, false);
+        f.fields[NAME] = name;
+        f.fields[ENV] = "LOCAL".into();
+        f.fields[HOST] = "127.0.0.1".into();
+        f.fields[PORT] = port.to_string();
+        f.fields[USER] = "sa".into();
+        f.fields[DATABASE] = "master".into();
+        f.fields[TRUST] = "true".into();
+        if password.is_empty() {
+            f.field = PASSWORD;
+        }
+        f.secret = password;
+        Self {
+            form: Some(f),
+            ..Self::open()
+        }
+    }
     pub fn open() -> Self {
         Self {
             message: "Loading profiles…",

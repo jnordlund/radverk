@@ -91,6 +91,8 @@ pub enum Action {
     PlanTree,
     PlanCommand(crate::plan::Command),
     Project,
+    Docker,
+    DockerCommand(crate::containers::Command),
     ProjectCommand(crate::project::Command),
     NewCsv,
     CsvCommand(crate::csv_create::Command),
@@ -178,6 +180,7 @@ pub enum Dialog {
     #[cfg(target_os = "linux")]
     Password(crate::password::Prompt),
     Layout(crate::layout::Split),
+    Docker(Box<crate::containers::Panel>),
     Profiles(Box<crate::profiles::Panel>),
     Transactions,
     Columns(crate::columns::Panel),
@@ -602,7 +605,8 @@ impl App {
         changed
     }
     pub fn busy(&self) -> bool {
-        matches!(&self.dialog, Some(Dialog::Profiles(p)) if p.busy())
+        matches!(&self.dialog,Some(Dialog::Docker(p)) if p.busy())
+            || matches!(&self.dialog, Some(Dialog::Profiles(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::History(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Compare(p)) if p.busy())
             || matches!(&self.dialog, Some(Dialog::Summary(Some(_), _)))
@@ -640,6 +644,9 @@ impl App {
             })
     }
     pub fn tick(&mut self) {
+        if let Some(Dialog::Docker(p)) = &mut self.dialog {
+            p.tick();
+        }
         self.poll_profiles();
         self.project.tick();
         self.poll_csv();
@@ -813,6 +820,12 @@ impl App {
             self.layout_action(a);
             return;
         }
+        if matches!(self.dialog, Some(Dialog::Docker(_))) {
+            if let DockerCommand(cmd) = a {
+                self.docker_action(cmd);
+            }
+            return;
+        }
         if matches!(self.dialog, Some(Dialog::Project)) {
             if let ProjectCommand(cmd) = a {
                 self.project_action(cmd);
@@ -899,6 +912,7 @@ impl App {
             if matches!(
                 a,
                 Open | OpenXel
+                    | Docker
                     | Project
                     | Save
                     | SaveAs
@@ -997,6 +1011,7 @@ impl App {
                     | Dialog::History(_)
                     | Dialog::Profiler(_)
                     | Dialog::Database(_)
+                    | Dialog::Docker(_)
                     | Dialog::Project
                     | Dialog::NewCsv(_)
                     | Dialog::Designer(_)
@@ -1153,7 +1168,10 @@ impl App {
                     Dialog::Path(false, String::new())
                 });
             }
-            ProjectCommand(_) => {}
+            Docker => {
+                self.dialog = Some(Dialog::Docker(Box::new(crate::containers::Panel::open())))
+            }
+            DockerCommand(_) | ProjectCommand(_) => {}
             NewCsv => self.new_csv(),
             CsvCommand(_) => {}
             Designer => self.designer(),

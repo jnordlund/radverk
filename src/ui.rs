@@ -1,6 +1,7 @@
 mod activity;
 mod columns;
 mod compare;
+mod containers;
 mod csv_create;
 mod designer;
 mod drop_database;
@@ -2817,6 +2818,7 @@ impl Canvas<'_, '_> {
                 (" Selection summary ", text.clone(), " Enter Close ", MINT)
             }
             Dialog::Palette(panel) => return self.palette(app, panel, r),
+            Dialog::Docker(p) => return self.docker(p, r),
             Dialog::Project => return self.project(app, r),
             Dialog::NewCsv(_) => {
                 if let Some(Dialog::NewCsv(p)) = &mut app.dialog {

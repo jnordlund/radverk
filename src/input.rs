@@ -85,6 +85,10 @@ impl App {
             Event::Key(k) => self.key(k),
             Event::Mouse(m) => self.mouse(m),
             Event::Paste(s) => {
+                if let Some(Dialog::Docker(p)) = &mut self.dialog {
+                    p.paste(radverk::storage::Secret::new(s));
+                    return;
+                }
                 #[cfg(target_os = "linux")]
                 if let Some(Dialog::Password(p)) = &mut self.dialog {
                     p.paste(radverk::storage::Secret::new(s));
@@ -186,6 +190,12 @@ impl App {
             if let Dialog::Password(p) = dialog {
                 if let Some(action) = p.key(k) {
                     self.act(action);
+                }
+                return;
+            }
+            if let Dialog::Docker(p) = dialog {
+                if let Some(a) = p.key(k) {
+                    self.act(a);
                 }
                 return;
             }
@@ -819,6 +829,10 @@ impl App {
                 ScrollDown | ScrollUp if let Some(Dialog::Objects(panel)) = &mut self.dialog => {
                     panel.step(if m.kind == ScrollUp { -1 } else { 1 });
                 }
+                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Docker(_))) => self
+                    .act(DockerCommand(crate::containers::Command::Step(
+                        if m.kind == ScrollUp { -1 } else { 1 },
+                    ))),
                 ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Project)) => {
                     self.act(ProjectCommand(crate::project::Command::Move(
                         if m.kind == ScrollUp { -1 } else { 1 },

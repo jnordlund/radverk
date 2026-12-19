@@ -49,6 +49,12 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>Enter</kbd> | Expand or collapse selected group | Source · Live |
 | <kbd>g</kbd> | Rename or color selected group | Source · Live |
 | <kbd>p</kbd> | Manage connection profiles | All |
+| <kbd>Ctrl+P</kbd> Docker | [Manage local SQL Server containers](connections.md#run-sql-server-locally-with-docker) | Source |
+| <kbd>n</kbd> / <kbd>Ctrl+S</kbd> | New container / create and start after license acceptance | Source · Docker |
+| <kbd>r</kbd> / <kbd>p</kbd> | Refresh containers / review LOCAL profile when ready | Source · Docker |
+| <kbd>s</kbd> / <kbd>t</kbd> | Start / stop container | Source · Docker |
+| <kbd>d</kbd> | Review removal of stopped container | Source · Docker |
+| <kbd>Space</kbd> / <kbd>y</kbd> | Toggle volume deletion / confirm removal | Source · Docker review |
 | <kbd>Enter</kbd> | Connect and show objects | Live |
 | <kbd>Enter</kbd> | Focus demo objects | Demo |
 | <kbd>u</kbd> | Re-enter session password and refresh | Live · Linux |

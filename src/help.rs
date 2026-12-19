@@ -93,6 +93,7 @@ static SHORTCUTS: &[Shortcut] = &[
     .sql(),
     entry(Connections, "Enter", "Expand or collapse selected group").sql(),
     entry(Connections, "g", "Rename or color selected group").sql(),
+    entry(Connections, "", "Local SQL Server containers").button("Docker", Action::Docker),
     entry(Connections, "p", "Manage connection profiles").button("Profiles", Action::Profiles),
     entry(Connections, "Enter", "Connect and show objects").sql(),
     entry(Connections, "Enter", "Focus demo objects").demo(),
