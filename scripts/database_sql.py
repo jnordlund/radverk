@@ -1,4 +1,6 @@
 """Exercise SQL Server database operations in the disposable Rex fixture."""
+import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -42,17 +44,110 @@ USE master;
 GO
 SELECT 709 AS OtherDatabaseEvent;""")
         t.expect("CapturedEvent", "Batch", "CPU", "reads", absent=("OtherDatabaseEvent",), timeout=15)
+        t.click("n New")
+        t.expect("t Template", "d Duration", "b Buffer")
+        t.click("t Template")
+        t.send("bbb")
+        t.expect("Batch · 60 seconds · latest 25 events")
+        t.send("y")
+        t.expect("1 Live", "2 Live", "max 25", timeout=30)
+        t.click("1 Live")
+        t.expect("max 100")
         t.click("F6  Stop")
-        t.expect("Stopped · Session removed", "Enter  Close", timeout=30)
+        t.expect("Stopped · Session removed", "2 Live", timeout=30)
+        sql("""IF (SELECT COUNT(*) FROM sys.server_event_sessions WHERE name LIKE 'Radverk[_]%') <> 1
+THROW 51001, 'Wrong session count', 1;
+GO
+USE radverk_test;
+GO
+SELECT 1 AS OverflowEvent;
+GO 40
+SELECT 2 AS StillRunning /* """ + "a" * 500 + " */;")
+        t.click("2 Live")
+        t.expect("StillRunning", "[clipped]", "max 25", absent=("omitted 0 ",), timeout=20)
+        t.click("f Filters")
+        t.expect("SQL contains", "Session ID")
+        t.click("SQL contains")
+        t.send("stillrunning\r")
+        t.expect("1/", "StillRunning", "Filters ON", absent=("OverflowEvent",))
+        t.click("x Export")
+        t.expect("sensitive SQL", "Enter  Save")
+        export = path / "events.json"
+        t.paste(str(export))
+        t.send("\r")
+        t.expect("Exported filtered snapshot.")
+        data = json.loads(export.read_text())
+        assert len(data["events"]) == 1 and "StillRunning" in data["events"][0]["sql"]
+        assert data["events"][0]["clipped"] and data["omitted"] > 0
+        # Simulate the loss of only the remaining disposable collector connection.
+        sql("""DECLARE @spid int, @tries int=0;
+WHILE @spid IS NULL AND @tries<2000
+BEGIN
+    SELECT @spid=s.session_id FROM sys.dm_exec_sessions s
+    JOIN sys.dm_exec_requests r ON r.session_id=s.session_id
+    WHERE s.program_name=N'Radverk XE' AND s.login_name=N'radverk_probe'
+      AND r.database_id=DB_ID('radverk_test');
+    SET @tries+=1;
+    IF @spid IS NULL WAITFOR DELAY '00:00:00.005';
+END
+IF @spid IS NULL THROW 51001, 'Missing active collector', 1;
+DECLARE @cmd nvarchar(32)=CONCAT('KILL ',@spid);
+EXEC (@cmd);""")
+        t.expect("Cannot read the event buffer", "Enter  Close", timeout=30)
         t.send("\rp")
         t.expect("y  Start")
+        t.send("ddd")
+        t.expect("10 seconds")
         t.send("y")
         t.expect("Live · UTC", timeout=30)
-        t.expect("Stopped · Session removed", "Enter  Close", timeout=85, interval=1)
+        t.expect("Stopped · Session removed", "Enter  Close", timeout=40, interval=1)
         sql("""IF EXISTS (SELECT * FROM sys.server_event_sessions WHERE name LIKE 'Radverk[_]%')
 THROW 51001, 'Profiler session leaked', 1;""")
         t.send("\r")
-        print("PASS  Live XE capture, cancellation, denial, database filter, automatic stop and cleanup", flush=True)
+        # Revoke cleanup rights after CREATE. An unrelated session must survive.
+        sql("CREATE EVENT SESSION [Radverk_Guard] ON SERVER ADD EVENT sqlserver.rpc_completed;")
+        t.send("p")
+        t.expect("y  Start")
+        t.send("ttt")
+        t.expect("Statements · 60 seconds")
+        t.send("y")
+        t.expect("Live · UTC", timeout=30)
+        name = re.search(r"Radverk_[0-9a-f]{32}", t.screen).group()
+        sql("REVOKE ALTER ANY EVENT SESSION FROM radverk_probe;")
+        t.send(F6)
+        t.expect("Cleanup unconfirmed", name, timeout=30)
+        sql(f"""IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name=N'Radverk_Guard')
+    THROW 51001, 'Unrelated session missing', 1;
+DROP EVENT SESSION [Radverk_Guard] ON SERVER;
+IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name=N'{name}')
+    DROP EVENT SESSION [{name}] ON SERVER;""")
+        t.send("\r")
+        print("PASS  Independent XE sessions, overflow, filters, export, connection loss and cleanup", flush=True)
+
+        sql("""CREATE EVENT SESSION [XelFixture] ON SERVER
+ADD EVENT sqlserver.sql_batch_completed(ACTION(sqlserver.session_id,sqlserver.client_app_name))
+ADD TARGET package0.event_file(SET filename=N'/var/opt/mssql/log/radverk_fixture.xel');
+ALTER EVENT SESSION [XelFixture] ON SERVER STATE=START;
+GO
+SELECT 123 AS OfflineSample;
+GO
+ALTER EVENT SESSION [XelFixture] ON SERVER STATE=STOP;
+DROP EVENT SESSION [XelFixture] ON SERVER;""")
+        sample = path / "sample.xel"
+        # Use the same Docker context and container as the fixture's sqlcmd.
+        prefix = sqlcmd[:sqlcmd.index("bash")]
+        with sample.open("wb") as file:
+            subprocess.run([*prefix, "bash", "-c", "cat /var/opt/mssql/log/radverk_fixture*.xel"],
+                           stdout=file, timeout=15, check=True)
+        t.send("\x10")
+        t.expect("Command palette")
+        t.send("xel\r")
+        t.expect("Open local .xel", "sensitive SQL")
+        t.paste(str(sample))
+        t.send("\r")
+        t.expect("Offline · UTC", "OfflineSample", timeout=30)
+        t.send("\r")
+        print("PASS  Offline inspection of a SQL Server event file", flush=True)
 
 
 def check_dacpac(path, port, password, sqlcmd, *, home=None):

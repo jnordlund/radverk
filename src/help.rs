@@ -228,6 +228,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Rows, "Ctrl+U", "Clear value").sql(),
     entry(Rows, "Enter", "Review changes").sql(),
     entry(Rows, "y", "Confirm reviewed change").sql(),
+    entry(Files, "Ctrl+P xel", "Open offline XEL event file").button("Open XEL", Action::OpenXel),
     entry(Files, "Ctrl+O", "Open SQL file").button("Open", Action::Open),
     entry(Files, "Ctrl+S", "Save SQL file").button("Save", Action::Save),
     entry(Files, "Ctrl+G", "Save SQL as a new file").button("Save as", Action::SaveAs),

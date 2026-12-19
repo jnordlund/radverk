@@ -166,3 +166,16 @@ fn interactive() {
     app.act(Help);
     crate::run_ui(app).unwrap();
 }
+
+#[test]
+fn offline_xel_is_available_without_a_connection() {
+    let mut app = App::new();
+    app.act(Help);
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("xel".into()));
+    assert!(paint(&mut app, 80, 24).contains("Open XEL"));
+    click(&mut app, OpenXel);
+    assert!(paint(&mut app, 80, 24).contains("Open local .xel"));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none());
+}

@@ -184,6 +184,22 @@ Press `F5` to review the selected text or the whole script. Check the connection
 - **Errors** in Messages link to the source line when SQL Server reports a direct batch location. Click the error or press `F4` to open the reviewed version of an included file. It may differ from the current file on disk.
 - `F9`, `F10` and `F11` also review expanded SQL. Estimated plans require one batch. Formatting and running the current statement (`F7` and `F8`) are unavailable in this mode. SQLCMD runs are omitted from query history to keep included contents and variable values out of local history.
 
+## Capture and inspect Extended Events
+
+In **Objects**, press `d`, highlight a user database and press `p` or click **Live Profiler**. Check the target and capture settings before pressing `y`. Creating a server event session requires permission to manage Extended Events and read server performance views. **Other sessions can expose sensitive SQL and literals.** Capture only with permission.
+
+- Press `t` for completed batches and RPCs, batches only, RPCs only or completed statements. Use `d` for 60, 300, 900 or 10 seconds and `b` for 100, 256, 1,000 or 25 events. Each capture starts with a 1 MiB rolling target. The defaults are 60 seconds and 100 events.
+- Press `n` to review another capture on the same database. Keep up to four captures in the dialog. Click a capture or press `←` or `→` to switch. `F6` or `Esc` stops the selected capture. Stop all live captures before closing with `Enter`. Closing discards the in-memory snapshots.
+- Press `f` to filter by session ID, application, minimum duration in whole milliseconds and SQL text. Use `Tab` to move, `Ctrl+U` to clear a field and `Enter` to apply. Text matches ignore case. Filters affect the retained snapshot and export. They do not narrow collection on the server.
+- Review server drops, lost buffers, events omitted from the snapshot and XML truncation separately. The latest snapshot can hold fewer events than the configured maximum. Clipped values are marked. Live SQL is limited to 400 UTF-16 units and application names to 256.
+- Press `x` to freeze the filtered snapshot for export. Enter a new JSON file path. Radverk never overwrites an existing file here. Treat the exported file as sensitive.
+
+Radverk requests removal of each session it creates. If **Cleanup unconfirmed** appears or the client exits unexpectedly, ask the server administrator to check the exact session name before removing it.
+
+### Read a local XEL file
+
+Press `Ctrl+P`, search for `xel` and choose **Open offline XEL event file**. This works in the demo with the matching [BACPAC helper](tools/bacpac). The reader uses Microsoft XELite locally without a SQL connection. Select a file up to 64 MiB. The first 1,000 events are displayed in reverse file order. Available fields depend on the source events and actions. Use the same filters and JSON export, or `F6` to cancel loading.
+
 ## Compare Query Store performance
 
 With a live connection, press `d` in **Objects**, highlight a database and press `u` or click **Query Store**. The dashboard uses a separate read-only workflow. It never enables collection, changes database settings or executes the SQL shown in the list. Captured SQL may include other users' sensitive data.

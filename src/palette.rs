@@ -412,6 +412,7 @@ impl Commands {
             "Manage connection profiles",
             Profiles,
         );
+        self.add(Files, "", "Open offline XEL event file", OpenXel);
         self.add(General, "F1", "Adjust panel layout", Layout);
         self.add(
             General,

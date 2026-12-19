@@ -89,10 +89,15 @@ esac
             archive.writestr("license.txt", "license")
             for name in ("deps", "runtimeconfig"):
                 archive.writestr(f"tools/net10.0/any/sqlpackage.{name}.json", "{}")
-        hashes = iter(sha256(path.read_bytes()).hexdigest() for path in (runtime, package))
+        downloads = [runtime, package]
+        for name, assembly in [("xelite", "Microsoft.SqlServer.XEvent.XELite"), ("hashing", "System.IO.Hashing")]:
+            downloads.append(self.root / f"{name}.nupkg")
+            with zipfile.ZipFile(downloads[-1], "w") as archive:
+                archive.writestr(f"lib/net8.0/{assembly}.dll", "test")
+        hashes = iter(sha256(path.read_bytes()).hexdigest() for path in downloads)
         script, count = re.subn(r"(?m)^        '[a-f0-9]{64}'$", lambda _: f"        '{next(hashes)}'",
                                 self.installer.read_text())
-        self.assertEqual(count, 2)
+        self.assertEqual(count, 4)
         self.installer.write_text(script)
 
     def test_tools_and_failed_updates(self):
@@ -103,6 +108,8 @@ esac
         for name in HELPERS:
             self.assertEqual((self.tools / "sqlpackage" / name).read_text(), "test")
         self.assertTrue((self.tools / "SQLPACKAGE-LICENSE.txt").is_file())
+        for dll in ("System.IO.Hashing.dll", "Microsoft.SqlServer.XEvent.XELite.dll"):
+            self.assertTrue((self.tools / "sqlpackage/xel" / dll).is_file())
         self.dest.write_text("old")
         previous = self.tools / "old"
         previous.touch()

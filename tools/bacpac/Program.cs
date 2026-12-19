@@ -6,6 +6,22 @@ using Microsoft.Data.SqlClient;
 using Microsoft.SqlServer.Dac;
 using Microsoft.SqlServer.Dac.Compare;
 
+if (args is ["--xel"])
+{
+    // Homebrew and Linux launch with SqlPackage's deps file. Keep its older
+    // Hashing assembly unchanged for all database operations.
+    var extra = Path.Combine(AppContext.BaseDirectory, "xel");
+    if (Directory.Exists(extra))
+    {
+        var loader = new System.Runtime.Loader.AssemblyLoadContext("XEL");
+        loader.LoadFromAssemblyPath(Path.Combine(extra, "System.IO.Hashing.dll"));
+        var xelite = loader.LoadFromAssemblyPath(Path.Combine(extra, "Microsoft.SqlServer.XEvent.XELite.dll"));
+        System.Runtime.Loader.AssemblyLoadContext.Default.Resolving += (_, name) =>
+            name.Name == xelite.GetName().Name ? xelite : null;
+    }
+    return await Xel.Read();
+}
+
 if (args is ["--self-test"])
 {
     // Exercise the same provider and connection parser without opening a socket.

@@ -11,6 +11,7 @@ mod library;
 mod object_search;
 mod palette;
 mod plan;
+mod profiler;
 mod profiles;
 mod store;
 use crate::{
@@ -1957,66 +1958,6 @@ impl Canvas<'_, '_> {
         self.button(x + 54, bottom, " Enter  Close ", selected(), Dismiss);
     }
 
-    fn profiler(&mut self, r: Rect, panel: &crate::profiler::Panel, scroll: &mut u16) {
-        let width = crate::query::REVIEW_WIDTH;
-        let b = Rect::new((r.width - width - 6) / 2, 1, width + 6, r.height - 2);
-        self.f.render_widget(Clear, b);
-        self.f.render_widget(
-            Block::bordered()
-                .style(ink(FG))
-                .border_style(ink(GOLD))
-                .title(" Live Query Profiler "),
-            b,
-        );
-        let x = b.x + 3;
-        self.put(
-            x,
-            b.y + 1,
-            width,
-            &clip(&panel.target(), width),
-            ink(GOLD).bold(),
-        );
-        self.put(x, b.y + 2, width, &panel.name, ink(DIM));
-        let time = elapsed(panel.seconds());
-        self.put(
-            x + width - time.width() as u16,
-            b.y + 2,
-            width,
-            &time,
-            ink(GOLD),
-        );
-        self.put(
-            x,
-            b.y + 3,
-            width,
-            if panel.running() && panel.stop.is_cancelled() {
-                "Stopping and removing session…"
-            } else {
-                panel.status
-            },
-            ink(CYAN),
-        );
-        let height = usize::from(b.height - 9);
-        let top = usize::from(*scroll).min(panel.events.lines.saturating_sub(height));
-        *scroll = top as u16;
-        for (i, (_, line)) in panel.events.page(top, height).enumerate() {
-            self.put(x, b.y + 5 + i as u16, width, line, ink(FG));
-        }
-        let footer = b.bottom() - 3;
-        if panel.running() {
-            self.button(x, footer, " F6  Stop ", ink(RED).bold(), Cancel);
-        } else {
-            self.button(x, footer, " Enter  Close ", selected(), Dismiss);
-        }
-        self.put(
-            x + 18,
-            footer,
-            width - 18,
-            "↑ ↓  Scroll    Rolling buffer · Events may be lost",
-            ink(DIM),
-        );
-    }
-
     fn review_sql(
         &mut self,
         review: &mut crate::query::ReviewBody,
@@ -2927,17 +2868,7 @@ impl Canvas<'_, '_> {
             ),
             Dialog::Profiler(_) => {
                 if let Some(Dialog::Profiler(panel)) = &mut app.dialog {
-                    if let Some(body) = &mut panel.review {
-                        self.review_sql(
-                            body,
-                            r,
-                            " Live Query Profiler ",
-                            "Capture SQL from other sessions. Enter or Esc cancels.",
-                            " y  Start ",
-                        );
-                    } else {
-                        self.profiler(r, panel, &mut app.dialog_scroll);
-                    }
+                    self.profiler(r, panel);
                 }
                 return;
             }

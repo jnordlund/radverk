@@ -398,6 +398,10 @@ def main():
             (path / "cargo/bin/radverk").symlink_to(installed_binary)
         elif installed or databases or trusted or keychain:
             run("cargo", "install", "--locked", "--path", ".", "--root", path / "cargo")
+        if sys.argv[1:] == ["--profiler"]:
+            run("dotnet", "restore", "tools/bacpac", "--locked-mode")
+            run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore",
+                "-o", path / "cargo/libexec/radverk")
         ca = certificates(path, mismatch=trusted)
         if installed:
             check_certificate(path, ca)

@@ -22,6 +22,16 @@
           "System.Security.Permissions": "8.0.0"
         }
       },
+      "Microsoft.SqlServer.XEvent.XELite": {
+        "type": "Direct",
+        "requested": "[2024.2.5.1, )",
+        "resolved": "2024.2.5.1",
+        "contentHash": "Ou0kRLFOPoFMR0x7/aKANlSqP+h3suw94JWvIy6e/5yakJ+w8Lx/Kk1lwQYqn3sRHb5a2+TRXqwdl5vHuSwEsQ==",
+        "dependencies": {
+          "Microsoft.Data.SqlClient": "5.1.5",
+          "System.IO.Hashing": "8.0.0"
+        }
+      },
       "Azure.Core": {
         "type": "Transitive",
         "resolved": "1.50.0",
@@ -295,8 +305,8 @@
       },
       "System.IO.Hashing": {
         "type": "Transitive",
-        "resolved": "6.0.0",
-        "contentHash": "Rfm2jYCaUeGysFEZjDe7j1R4x6Z6BzumS/vUT5a1AA/AWJuGX71PoGB0RmpyX3VmrGqVnAwtfMn39OHR8Y/5+g=="
+        "resolved": "8.0.0",
+        "contentHash": "ne1843evDugl0md7Fjzy6QjJrzsjh46ZKbhf8GwBXb5f/gw97J4bxMs0NQKifDuThh/f0bZ0e62NPl1jzTuRqA=="
       },
       "System.IO.Packaging": {
         "type": "Transitive",

@@ -17,7 +17,7 @@ impl Dialog {
     pub fn review(&mut self) -> Option<&mut crate::query::ReviewBody> {
         match self {
             Self::Profiles(p) => p.review.as_mut().map(|r| &mut r.body),
-            Self::Profiler(p) => p.review.as_mut(),
+            Self::Profiler(p) if p.form.is_none() => p.review.as_mut(),
             Self::Approve(r) => Some(&mut r.body),
             Self::RowWrite(r) => Some(&mut r.body),
             _ => None,
@@ -26,6 +26,7 @@ impl Dialog {
 
     fn text_field(&mut self) -> Option<&mut String> {
         match self {
+            Self::Profiler(p) => p.field(),
             Self::Library(p) => p.field(),
             Self::Tools(p) => p.field(),
             Self::Database(f) => f.field(),
@@ -50,7 +51,7 @@ impl Dialog {
     }
 
     fn needs_approval(&self) -> bool {
-        matches!(self, Self::Profiler(p) if p.review.is_some())
+        matches!(self, Self::Profiler(p) if p.review.is_some() && p.form.is_none())
             || matches!(self, Self::Database(f) if f.editing_delete() || matches!(f.state, crate::provision::State::Review {..}))
             || matches!(
                 self,
@@ -308,6 +309,52 @@ impl App {
                     _ => return,
                 };
                 return self.act(LibraryCommand(cmd));
+            }
+            if let Dialog::Profiler(p) = dialog {
+                use crate::profiler::{Command as C, Form};
+                if let Some(Form::Filter(_, i)) = &p.form
+                    && matches!(k.code, Tab | BackTab | Down | Up)
+                {
+                    let step = if shift || matches!(k.code, BackTab | Up) {
+                        3
+                    } else {
+                        1
+                    };
+                    let next = (*i + step) % 4;
+                    return self.act(ProfilerCommand(C::Field(next)));
+                }
+                if p.form.is_none() && !ctrl {
+                    let cmd = if p.review.is_some() {
+                        match k.code {
+                            Char('t') => Some(C::Template),
+                            Char('d') => Some(C::Duration),
+                            Char('b') => Some(C::Limit),
+                            Char('f') => Some(C::Filter),
+                            _ => None,
+                        }
+                    } else {
+                        let c = &p.captures[p.selected];
+                        match k.code {
+                            Char('n') => Some(C::New),
+                            Char('f') => Some(C::Filter),
+                            Char('x') => Some(C::Export),
+                            Right | Tab => Some(C::Select((p.selected + 1) % p.captures.len())),
+                            Left | BackTab => Some(C::Select(
+                                (p.selected + p.captures.len() - 1) % p.captures.len(),
+                            )),
+                            Up => Some(C::Scroll(-1)),
+                            Down => Some(C::Scroll(1)),
+                            Home => Some(C::Scroll(isize::MIN)),
+                            End => Some(C::Scroll(isize::MAX)),
+                            PageUp => Some(C::Scroll(-(c.page as isize))),
+                            PageDown => Some(C::Scroll(c.page as isize)),
+                            _ => None,
+                        }
+                    };
+                    if let Some(cmd) = cmd {
+                        return self.act(ProfilerCommand(cmd));
+                    }
+                }
             }
             let approval = dialog.needs_approval();
             match k.code {
@@ -761,6 +808,10 @@ impl App {
                 {
                     self.act(ScrollReview(if m.kind == ScrollUp { -2 } else { 2 }));
                 }
+                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Profiler(_))) => self
+                    .act(ProfilerCommand(crate::profiler::Command::Scroll(
+                        if m.kind == ScrollUp { -2 } else { 2 },
+                    ))),
                 ScrollDown => self.dialog_scroll = self.dialog_scroll.saturating_add(2),
                 ScrollUp => self.dialog_scroll = self.dialog_scroll.saturating_sub(2),
                 _ => {}

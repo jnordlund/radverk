@@ -96,8 +96,10 @@ class ArchiveTests(unittest.TestCase):
         formula = recipe.read_text()
         self.assertIn(url, formula)
         self.assertIn("a" * 64, formula)
-        self.assertEqual(formula.count('sha256 "'), 3)
+        self.assertEqual(formula.count('sha256 "'), 5)
         self.assertIn("microsoft.sqlpackage/170.6.60/", formula)
+        self.assertIn("microsoft.sqlserver.xevent.xelite/2024.2.5.1/", formula)
+        self.assertIn("system.io.hashing/8.0.0/", formula)
         self.assertIn("dotnet-runtime-10.0.16-osx-arm64", formula)
         self.assertNotIn("@REVISION@", formula)
 

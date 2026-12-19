@@ -91,6 +91,8 @@ pub enum Action {
     QueryStore,
     StoreCommand(crate::store::Command),
     LiveProfiler,
+    OpenXel,
+    ProfilerCommand(crate::profiler::Command),
     FormatSql,
     Cancel,
     Confirm,
@@ -814,7 +816,7 @@ impl App {
         if self.dialog.is_some() {
             if matches!(
                 a,
-                Open | Save | SaveAs | Quit | History | Export | Library | Profiles
+                Open | OpenXel | Save | SaveAs | Quit | History | Export | Library | Profiles
             ) && matches!(self.dialog, Some(Dialog::Help(_)))
             {
                 self.dialog = None;
@@ -1053,6 +1055,8 @@ impl App {
             QueryStore => self.open_store(),
             StoreCommand(_) => {}
             LiveProfiler => self.profiler(),
+            OpenXel => self.open_xel(),
+            ProfilerCommand(_) => {}
             ListDatabases => {
                 if !self.live() {
                     return;
