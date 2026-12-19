@@ -1,70 +1,26 @@
 //! Local SQL analysis. A pending dialog pins the tab and blocks edits, not the event loop.
-use crate::{
-    app::{Action, App, Dialog},
-    workspace::{Job, poll, start},
-};
-use radverk::storage::Result;
-use serde::{Deserialize, de::DeserializeOwned};
-use std::{
-    io::Write,
-    ops::Range,
-    process::{Command, Stdio},
-};
+mod worker;
 
-const SETUP: &str = "Install the SQL helper. See README.";
+use crate::app::{Action, App, Dialog};
+use serde::Deserialize;
+pub(crate) use worker::{Job, Operation, Worker, poll};
+
+const SETUP: &str = "Install or update the SQL helper. See README.";
 const FAILED: &str = "SQL analysis failed. Check the SQL helper.";
 
-#[derive(Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Output {
+    Diagnostics(Vec<crate::syntax::Diagnostic>),
     Statement { start: usize, end: usize },
     Format { formatted: String, cursor: usize },
 }
 
-fn analyze(sql: &str, range: Range<usize>, format: bool) -> Result<Output> {
-    invoke(sql, if format { "format" } else { "statement" }, range)
-}
-
-pub(super) fn diagnostics(sql: &str) -> Result<Vec<crate::syntax::Diagnostic>> {
-    invoke(sql, "diagnostics", 0..0)
-}
-
-fn invoke<T: DeserializeOwned>(sql: &str, operation: &str, range: Range<usize>) -> Result<T> {
-    let program = radverk::helper::Helper::Sql.executable().ok_or(SETUP)?;
-    let mut child = Command::new(program)
-        .arg(operation)
-        .arg(range.start.to_string())
-        .arg(range.end.to_string())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| SETUP)?;
-    if child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(sql.as_bytes())
-        .is_err()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(FAILED);
-    }
-    let result = child.wait_with_output().map_err(|_| FAILED)?;
-    match result.status.code() {
-        Some(0) => serde_json::from_slice(&result.stdout).map_err(|_| FAILED),
-        Some(2) => Err("No SQL statement here."),
-        Some(3) => Err("Cannot parse SQL. Check the syntax."),
-        Some(4) => Err("Cannot format safely. SQL unchanged."),
-        Some(5) => Err("Nested SQL. Select text and use F5."),
-        _ => Err(FAILED),
-    }
-}
-
 pub struct Pending {
     pub format: bool,
-    pub job: Option<Job<Output>>,
+    pub job: Job,
+    pub document: (uuid::Uuid, u64),
+    pub range: std::ops::Range<usize>,
 }
 
 impl App {
@@ -94,9 +50,17 @@ impl App {
             return;
         }
         let range = tab.editor.range();
+        let document = (tab.editor.document_id, tab.editor.revision);
+        let operation = if format {
+            Operation::Format
+        } else {
+            Operation::Statement
+        };
         self.dialog = Some(Dialog::Sql(Pending {
             format,
-            job: Some(start(move || analyze(&sql, range, format))),
+            job: self.sql_worker.submit(operation, sql, range.clone()),
+            document,
+            range,
         }));
     }
 
@@ -108,7 +72,14 @@ impl App {
             return;
         };
         let format = pending.format;
+        let editor = &self.tabs[self.current].editor;
+        let current = pending.document == (editor.document_id, editor.revision)
+            && pending.range == editor.range();
         self.dialog = None;
+        if !current {
+            self.notice = "SQL changed. Try again.".into();
+            return;
+        }
         match result {
             Err(message) => self.notice = message.into(),
             Ok(Output::Format { formatted, cursor }) if format => {
@@ -138,6 +109,18 @@ mod tests {
     #[test]
     #[ignore = "requires the installed SQL helper"]
     fn scriptdom_boundaries_and_formatting() {
+        let mut worker = Worker::default();
+        let mut analyze = |sql: &str, range, format: bool| {
+            let operation = if format {
+                Operation::Format
+            } else {
+                Operation::Statement
+            };
+            worker
+                .submit(operation, sql.into(), range)
+                .blocking_recv()
+                .unwrap()
+        };
         let prefix = "SELECT N'🌲;''GO';\nGO\n/* ; /* GO */ */ SELECT 1\n";
         let statement = "select  2 as [a;b] from dbo.T where id=4;";
         let sql = format!("{prefix}{statement} SELECT 3;");
@@ -159,16 +142,34 @@ mod tests {
             matches!(analyze(&formatted,cursor..cursor,false),Ok(Output::Statement {start,end})
             if formatted.chars().skip(start).take(end-start).collect::<String>().starts_with("SELECT 2"))
         );
-        for (text, marker) in [
-            ("SELECT 1;\nGO\nSELECT 2;", "GO"),
-            ("SELECT 1;\n-- SELECT 2;", "--"),
-            ("SELECT (1;", "1"),
-            ("IF 1=0 SELECT 1; ELSE SELECT 2;", "SELECT 2"),
-            ("CREATE PROC dbo.p AS BEGIN SELECT 1; END;", "SELECT 1"),
+        let missing = "No SQL statement here.";
+        let nested = "Nested SQL. Select text and use F5.";
+        for (text, marker, expected) in [
+            ("SELECT 1;\nGO\nSELECT 2;", "GO", missing),
+            ("SELECT 1;\n-- SELECT 2;", "--", missing),
+            ("SELECT (1;", "1", "Cannot parse SQL. Check the syntax."),
+            ("IF 1=0 SELECT 1; ELSE SELECT 2;", "SELECT 2", nested),
+            (
+                "CREATE PROC dbo.p AS BEGIN SELECT 1; END;",
+                "SELECT 1",
+                nested,
+            ),
         ] {
             let pos = text.find(marker).unwrap();
-            assert!(analyze(text, pos..pos, false).is_err(), "{text}");
+            assert_eq!(
+                analyze(text, pos..pos, false).unwrap_err(),
+                expected,
+                "{text}"
+            );
         }
-        assert!(analyze("SELECT N'select 1';", 9..17, true).is_err());
+        assert_eq!(
+            analyze("SELECT N'select 1';", 9..17, true).unwrap_err(),
+            "Cannot format safely. SQL unchanged."
+        );
+        // Both directions exceed a pipe buffer. Earlier SQL errors must not
+        // leave the parser or the stream in a failed state.
+        let large = format!("SELECT N'{}';", "🌲".repeat(32_768));
+        assert!(matches!(analyze(&large, 0..0, true),
+            Ok(Output::Format { formatted, .. }) if formatted == large));
     }
 }

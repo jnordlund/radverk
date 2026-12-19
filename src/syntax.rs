@@ -4,7 +4,7 @@ use crate::{
         Action::{self, Editor},
         App, Dialog,
     },
-    workspace::{Job, poll, start},
+    sql_tools::{Job, Operation, Output, poll},
 };
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,7 @@ use Command::*;
 const PAUSE: Duration = Duration::from_millis(400);
 const MAX_BYTES: usize = 1024 * 1024;
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, serde::Deserialize, PartialEq)]
 pub struct Diagnostic {
     pub line: usize,
     pub column: usize,
@@ -48,7 +48,7 @@ pub struct Live {
     pub status: Option<Pause>,
     document: Option<(uuid::Uuid, u64)>,
     due: Option<Instant>,
-    job: Option<Job<Vec<Diagnostic>>>,
+    job: Option<Job>,
 }
 
 impl Live {
@@ -90,15 +90,22 @@ impl App {
 
         // A new deadline invalidates a running job, even when the user
         // switches away and back to the same unchanged document.
-        if let Some(result) = poll(&mut live.job)
-            && live.due.is_none()
-            && document.is_some()
-        {
+        if let Some(result) = live.job.as_mut().and_then(poll) {
+            live.job = None;
             match result {
-                Ok(errors) => live.errors = errors,
-                Err(_) => live.status = Some(Pause::Unavailable),
+                Ok(Output::Diagnostics(errors)) if live.due.is_none() && document.is_some() => {
+                    live.errors = errors;
+                    changed = true;
+                }
+                // A failed helper affects all tabs, even if the request became
+                // stale during startup. Don't respawn on every editing pause.
+                Err(_) => {
+                    live.status = Some(Pause::Unavailable);
+                    live.due = None;
+                    changed = true;
+                }
+                _ => {}
             }
-            changed = true;
         }
         if live.job.is_none() && live.due.is_some_and(|due| now >= due) {
             live.due = None;
@@ -107,7 +114,7 @@ impl App {
                 live.status = Some(Pause::TooLarge);
                 changed = true;
             } else if !sql.trim().is_empty() {
-                live.job = Some(start(move || crate::sql_tools::diagnostics(&sql)));
+                live.job = Some(self.sql_worker.submit(Operation::Diagnostics, sql, 0..0));
             }
         }
         changed
@@ -118,6 +125,7 @@ impl App {
         match action {
             ToggleSyntax => {
                 live.disabled = !live.disabled;
+                live.job = None;
                 live.errors.clear();
                 live.selected = None;
                 live.status = None;
@@ -172,10 +180,10 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
+    use tokio::sync::oneshot;
 
-    fn stale_job(app: &mut App) -> mpsc::Sender<radverk::storage::Result<Vec<Diagnostic>>> {
-        let (tx, rx) = mpsc::channel();
+    fn stale_job(app: &mut App) -> oneshot::Sender<radverk::storage::Result<Output>> {
+        let (tx, rx) = oneshot::channel();
         app.syntax.due = None;
         app.syntax.job = Some(rx);
         tx
@@ -208,12 +216,12 @@ mod tests {
                 }
                 _ => app.act(ToggleSyntax),
             }
-            tx.send(Ok(vec![Diagnostic {
+            let sent = tx.send(Ok(Output::Diagnostics(vec![Diagnostic {
                 line: 1,
                 column: 1,
                 message: "stale".into(),
-            }]))
-            .unwrap();
+            }])));
+            assert_eq!(sent.is_err(), app.syntax.disabled);
             app.poll_syntax(start + Duration::from_millis(200));
             assert!(app.syntax.errors.is_empty() && app.syntax.job.is_none());
         }
@@ -228,12 +236,15 @@ mod tests {
         let mut app = App::new();
         let now = Instant::now();
         app.poll_syntax(now);
-        stale_job(&mut app).send(Err("No helper")).unwrap();
+        let tx = stale_job(&mut app);
+        app.active().editor.insert("x");
+        app.poll_syntax(now);
+        tx.send(Err("No helper")).unwrap();
         assert!(app.poll_syntax(now));
         assert!(app.syntax.status.is_some() && app.dialog.is_none());
         app.act(Editor);
         app.input(crossterm::event::Event::Paste("SELECT 1".into()));
-        assert!(app.tab().editor.text().starts_with("SELECT 1"));
+        assert!(app.tab().editor.text().contains("SELECT 1"));
         app.poll_syntax(now);
         assert_eq!(app.syntax.timeout(now), Duration::MAX);
     }

@@ -22,7 +22,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-With a matching SQL helper installed, run `cargo test --locked --bin radverk scriptdom -- --ignored` to check diagnostics, formatting and statement selection offline.
+With a matching SQL helper installed, run `cargo test --locked --bin radverk scriptdom -- --ignored` to check diagnostics, formatting and statement selection offline. To compare the median latency of seven one-shot invocations with seven requests to a warmed-up helper for each operation, run `cargo test --locked --bin radverk scriptdom_one_shot_parity_and_latency -- --ignored --nocapture`. The timing excludes the editor’s 400 ms pause.
 
 On Linux, install `dbus-run-session` and `gnome-keyring-daemon` for the isolated keyring test.
 

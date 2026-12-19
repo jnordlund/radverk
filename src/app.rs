@@ -21,6 +21,7 @@ pub struct App {
     pub agents: crate::collab::Hub,
     #[cfg(target_os = "linux")]
     pub prompt_passwords: bool,
+    pub sql_worker: crate::sql_tools::Worker,
     pub syntax: crate::syntax::Live,
     pub inspector: crate::inspector::Inspector,
     pub workspace: Option<crate::restore::Workspace>,
@@ -68,6 +69,7 @@ impl App {
             agents: Default::default(),
             #[cfg(target_os = "linux")]
             prompt_passwords: false,
+            sql_worker: Default::default(),
             syntax: Default::default(),
             inspector: Default::default(),
             workspace: None,
