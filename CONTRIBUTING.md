@@ -155,6 +155,17 @@ The local tap uses a formula revision for two builds of the same version. A high
 
 For the distribution test on a clean Apple Silicon Mac, use two Developer ID records and append `--tap OWNER/NAME --previous-tap-revision OLD_SHA`. Use the full 40-character Git commit of the trusted tap that served the older archive. The current tap tip must serve the newer build with a higher version or formula revision. Both HTTPS downloads must still be available. Save the output with both tap commits, download and installed binary SHA-256 hashes, and warnings. A local rehearsal only tests the temporary tap.
 
+#### Distributed upgrade verified on 2026-12-19
+
+For [#5](https://github.com/jnordlund/radverk/issues/5), the public tap served both signed Apple Silicon archives from GitHub Releases. The check used Homebrew 7.0.21 with a fresh prefix, tap, cache and home directory on an existing macOS 27.0.1 installation. A fresh macOS installation remains untested.
+
+| Release | Tap revision | Archive SHA-256 | Installed executable SHA-256 |
+| --- | --- | --- | --- |
+| 0.4.0 | [096b6c6](https://github.com/jnordlund/homebrew-radverk/commit/096b6c6101aafffa066f5755de9772b013f5bd7e) | `1261dc59ceeb54d47ff902ba7fd4a8a433ab9a80bde9e420789a94970dae300e` | `aa184fe9e26a2ed2909e5b6379cbcdfb9fec39785e53640c88ce8eadc53114a4` |
+| 0.4.1 | [86ff492](https://github.com/jnordlund/homebrew-radverk/commit/86ff4922f637c3d743c6b0be7837518a0463bef0) | `98a8d236548a27cc88055108f9240f00ec8ee0df9e476018a59c252544a71f57` | `83d8accb569e565c44bda7a715527eb9594c34dcfa21a3461e5e1109a2736358` |
+
+Both signatures and `brew test` passed. After `brew upgrade` and `brew cleanup`, only 0.4.1 remained. It reported the expected version and listed the synthetic profile created with 0.4.0. The profile stayed byte-for-byte identical through uninstall. Homebrew warned about the temporary prefix. This check used the published hashes and signatures and did not run the Rex demo.
+
 ### Test SQL Server features and authentication
 
 After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --scripts` on macOS with Docker Desktop and Rex to test object scripting and the table designer against a disposable database.
