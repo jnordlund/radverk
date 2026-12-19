@@ -21,6 +21,17 @@ EXTRA = {
     "security-framework": "THIRD_PARTY",
     "tracing-core": "src/spin/LICENSE",
 }
+# ring's top-level LICENSE is an index. Require the actual texts at their
+# reviewed paths so the bundled once_cell license cannot stand in for BoringSSL.
+ISC = b"permission to use, copy, modify, and/or distribute"
+RING_NOTICES = {
+    "LICENSE": b"license-other-bits",
+    "LICENSE-BoringSSL": b"apache license",
+    "LICENSE-other-bits": ISC,
+    "third_party/fiat/LICENSE": b"apache license",
+    "src/polyfill/once_cell/LICENSE-APACHE": b"apache license",
+    "src/polyfill/once_cell/LICENSE-MIT": b"permission is hereby granted",
+}
 NOTICE = re.compile(r"^(licen[cs]e|notice|copying|copyright|unlicense|third[-_ ]?party|attribution)([._-]|$)", re.I)
 
 
@@ -47,6 +58,8 @@ def package_files(package):
         raise ValueError(f"Missing {EXTRA[name]} for {name} {version}")
     texts = {key: f.read_bytes() for key, f in sorted(files.items())}
     declaration = package["license"]
+    if not all(texts.values()):
+        raise ValueError(f"Missing license text for {name} {version} ({declaration})")
     # Only accept the expressions reviewed for this project. Check that a
     # complete primary option is present even for crates shipping only one.
     if (declaration, name) in {
@@ -56,16 +69,27 @@ def package_files(package):
     } or declaration in {
         "MIT", "MIT OR Apache-2.0", "Apache-2.0 OR MIT", "MIT/Apache-2.0",
         "Apache-2.0/MIT", "Unlicense OR MIT", "BSD-2-Clause OR Apache-2.0 OR MIT",
-        "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+        "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT", "Apache-2.0 OR ISC OR MIT",
     }:
         marker = b"permission is hereby granted"
     elif declaration in {"Apache-2.0", "Apache-2.0 OR BSL-1.0"}:
         marker = b"apache license"
+    elif declaration == "BSD-3-Clause":
+        marker = b"neither the name of the copyright holder"
+    elif declaration == "Unicode-3.0":
+        marker = b"unicode license v3"
+    elif declaration == "ISC":
+        marker = ISC
+    elif (declaration, name) == ("Apache-2.0 AND ISC", "ring"):
+        for filename, required in RING_NOTICES.items():
+            if required not in texts.get(filename, b"").lower():
+                raise ValueError(f"Missing {filename} license text for {name} {version}")
+        return texts
     elif declaration == "Zlib":
         marker = b"permission is granted to anyone"
     else:
         raise ValueError(f"Review {name} {version} license {declaration}")
-    if not any(marker in text.lower() for text in texts.values()) or not all(texts.values()):
+    if not any(marker in text.lower() for text in texts.values()):
         raise ValueError(f"Missing license text for {name} {version} ({declaration})")
     return texts
 

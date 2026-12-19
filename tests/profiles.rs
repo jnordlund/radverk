@@ -211,6 +211,43 @@ fn entra_cli_add_edit_and_remove_never_require_password_storage() {
                 .is_some()
         );
     }
+    let client = "22222222-2222-4333-8444-555555555555";
+    let edit = [
+        "edit",
+        "lab",
+        "DEV",
+        "sample.database.windows.net",
+        "Sample",
+        "dev@example.test",
+    ];
+    for invalid in [
+        &["--client-id", client][..],
+        &["--azure-cli", tenant, "--client-id", client],
+        &["--client-id", "invalid", "--entra-mfa", tenant],
+        &[
+            "--entra-mfa",
+            tenant,
+            "--client-id",
+            client,
+            "--client-id",
+            client,
+        ],
+    ] {
+        assert!(!cli(&[&edit[..], invalid].concat()).status.success());
+    }
+    assert!(
+        cli(&[&edit[..], &["--client-id", client, "--entra-mfa", tenant]].concat())
+            .status
+            .success()
+    );
+    assert!(fs::read_to_string(&path).unwrap().contains(client));
+    assert!(String::from_utf8_lossy(&cli(&["list"]).stdout).contains(client));
+    assert!(
+        cli(&[&edit[..], &["--azure-cli", tenant]].concat())
+            .status
+            .success()
+    );
+    assert!(!fs::read_to_string(&path).unwrap().contains(client));
     let missing = cli(&["test", "lab"]);
     assert!(
         !missing.status.success()

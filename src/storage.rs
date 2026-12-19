@@ -232,6 +232,9 @@ impl Profile {
                     "Entra requires verified TLS and a fully qualified SQL Server DNS name.",
                 );
             }
+            if auth.client_id.is_some() && auth.method != crate::entra::Method::DeviceCode {
+                return Err("A client ID is only valid for Entra MFA.");
+            }
             if Uuid::parse_str(&auth.tenant).is_err()
                 || !self.user.contains('@')
                 || self.user.contains(char::is_whitespace)
@@ -876,6 +879,7 @@ mod tests {
         p.entra = Some(crate::entra::Entra {
             method: crate::entra::Method::DeviceCode,
             tenant: p.id.clone(),
+            client_id: None,
         });
         for host in [
             "mi.zone.database.windows.net",

@@ -1,7 +1,7 @@
 use super::*;
 use crate::profiles::{
-    AUTH, COLOR, Command as C, ENV, GROUP, HOST, LABELS, PAGE, PASSWORD, PIN, PORT, Panel, STORAGE,
-    TRUST, USER,
+    AUTH, CLIENT, COLOR, Command as C, ENV, GROUP, HOST, LABELS, PAGE, PASSWORD, PIN, PORT, Panel,
+    STORAGE, TRUST, USER,
 };
 
 impl Modal for kind::ChangePassword {
@@ -131,6 +131,9 @@ impl Canvas<'_, '_> {
                         "Blank keeps password for unchanged connection"
                     }
                     PASSWORD => "Required · hidden",
+                    CLIENT if f.fields[i].is_empty() && !active => {
+                        "GUID or use RADVERK_ENTRA_CLIENT_ID"
+                    }
                     GROUP if f.fields[i].is_empty() && !active => "Optional · Team/Operations",
                     COLOR if f.fields[i].is_empty() => "Optional · RRGGBB",
                     PIN if f.fields[i].is_empty() && !active => {

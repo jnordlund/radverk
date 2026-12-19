@@ -194,6 +194,7 @@ kerberos=true
         p.entra = Some(crate::entra::Entra {
             method: crate::entra::Method::AzureCli,
             tenant: p.id.clone(),
+            client_id: None,
         });
         assert!(p.validate().is_err());
         p.entra = None;

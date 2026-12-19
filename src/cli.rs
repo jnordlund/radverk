@@ -30,7 +30,8 @@ radverk query|explain --profile NAME (--stdin|--file FILE|SQL) [--json]
     [--limit ROWS] [--max-bytes BYTES] [--timeout SECONDS] [--summary]
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE USER [GROUP] [--trust-server-certificate]
 radverk profile add|edit NAME ENV FQDN[,PORT] DATABASE [GROUP] --kerberos
-radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --entra-mfa|--azure-cli TENANT_ID
+radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --entra-mfa TENANT_ID [--client-id GUID]
+radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --azure-cli TENANT_ID
 radverk profile import NAME ENV [GROUP]
 radverk profile color NAME RRGGBB|default
 radverk profile test|remove NAME
@@ -261,8 +262,12 @@ fn profile(args: &[String]) -> Result<()> {
                     format!("  [TLS pin {} SHA-256 {}]", cert.path, cert.sha256)
                 });
             if let Some(a) = &p.entra {
+                let client = a
+                    .client_id
+                    .map(|id| format!(" · client {id}"))
+                    .unwrap_or_default();
                 println!(
-                    "{}  {}  {}  {} / {}  {} · {} · tenant {}{pin}",
+                    "{}  {}  {}  {} / {}  {} · {} · tenant {}{client}{pin}",
                     p.name,
                     p.environment,
                     p.group,
@@ -360,6 +365,7 @@ fn profile(args: &[String]) -> Result<()> {
     let mut certificate = None;
     let mut kerberos = false;
     let mut entra = None;
+    let mut client_id = None;
     while args.len() > 2 {
         if args.len() >= 4 {
             let option = args[args.len() - 2].as_str();
@@ -367,6 +373,11 @@ fn profile(args: &[String]) -> Result<()> {
             match option {
                 "--server-certificate" if certificate.is_none() && !value.starts_with("--") => {
                     certificate = Some(ServerCertificate::from_file(value)?);
+                    args = &args[..args.len() - 2];
+                    continue;
+                }
+                "--client-id" if client_id.is_none() => {
+                    client_id = Some(Entra::parse_client_id(value)?);
                     args = &args[..args.len() - 2];
                     continue;
                 }
@@ -381,6 +392,7 @@ fn profile(args: &[String]) -> Result<()> {
                     entra = Some(Entra {
                         method,
                         tenant: value.clone(),
+                        client_id: None,
                     });
                     args = &args[..args.len() - 2];
                     continue;
@@ -406,6 +418,9 @@ fn profile(args: &[String]) -> Result<()> {
         }
         args = &args[..args.len() - 1];
     }
+    if let Some(id) = client_id {
+        entra.as_mut().ok_or(HELP)?.client_id = Some(id);
+    }
     if args.iter().any(|arg| {
         matches!(
             arg.as_str(),
@@ -413,6 +428,7 @@ fn profile(args: &[String]) -> Result<()> {
                 | "--server-certificate"
                 | "--secret-service"
                 | "--session-only"
+                | "--client-id"
                 | "--entra-mfa"
                 | "--azure-cli"
                 | "--kerberos"

@@ -10,6 +10,8 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+mod device;
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Method {
@@ -29,6 +31,13 @@ impl Method {
 pub struct Entra {
     pub method: Method,
     pub tenant: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<Uuid>,
+}
+impl Entra {
+    pub fn parse_client_id(value: &str) -> Result<Uuid> {
+        Uuid::parse_str(value).map_err(|_| "Enter a public application client ID (GUID).")
+    }
 }
 
 // A SQL host may select a known cloud, never an arbitrary authority or resource.
@@ -37,6 +46,7 @@ pub(crate) struct Cloud {
     name: &'static str,
     suffix: &'static str,
     authority: &'static str,
+    issuer: &'static str,
     resource: &'static str,
     verification: &'static str,
 }
@@ -46,6 +56,7 @@ const CLOUDS: [Cloud; 3] = [
         name: "AzureCloud",
         suffix: ".database.windows.net",
         authority: "https://login.microsoftonline.com",
+        issuer: "https://login.microsoftonline.com/{tenantid}/v2.0",
         resource: "https://database.windows.net/",
         verification: "https://microsoft.com/devicelogin",
     },
@@ -53,6 +64,7 @@ const CLOUDS: [Cloud; 3] = [
         name: "AzureUSGovernment",
         suffix: ".database.usgovcloudapi.net",
         authority: "https://login.microsoftonline.us",
+        issuer: "https://login.microsoftonline.us/{tenantid}/v2.0",
         resource: "https://database.usgovcloudapi.net/",
         verification: "https://login.microsoftonline.us/common/oauth2/deviceauth",
     },
@@ -60,6 +72,7 @@ const CLOUDS: [Cloud; 3] = [
         name: "AzureChinaCloud",
         suffix: ".database.chinacloudapi.cn",
         authority: "https://login.chinacloudapi.cn",
+        issuer: "https://login.partner.microsoftonline.cn/{tenantid}/v2.0",
         resource: "https://database.chinacloudapi.cn/",
         verification: "https://login.chinacloudapi.cn/common/oauth2/deviceauth",
     },
@@ -103,7 +116,6 @@ const CANCELLED: &str = "Entra sign-in cancelled or timed out.";
 const CLI: &str = "Azure CLI sign-in failed. Check az login and the active subscription.";
 const DEVICE: &str = "Device sign-in failed. Check the tenant, client ID and Azure SQL consent.";
 const MISSING: &str = "Install Azure CLI 2.54+ and run az login for this profile.";
-const PYTHON: &str = "Install Python 3 and the msal package in the active environment.";
 
 #[derive(Clone, Default)]
 pub struct SignIn {
@@ -130,10 +142,10 @@ impl SignIn {
         }
         let result = match a.method {
             Method::AzureCli => cli(p, cloud, self),
-            Method::DeviceCode => device(a, cloud, self, |code| {
+            Method::DeviceCode => device::sign_in(a, cloud, &self.stop, |code| {
                 let challenge = Challenge {
                     url: cloud.verification,
-                    code: Secret::new(code.into()),
+                    code,
                 };
                 if let Ok(mut slot) = self.code.lock() {
                     *slot = Some(challenge.clone());
@@ -155,7 +167,7 @@ impl SignIn {
 #[derive(Deserialize)]
 struct Token {
     #[serde(rename = "accessToken")]
-    value: String,
+    value: Secret,
     expires_on: u64,
     tenant: String,
     account: Option<String>,
@@ -187,7 +199,7 @@ fn cutoff() -> u64 {
         + 120
 }
 fn save(p: &Profile, cloud: Cloud, token: Token) -> Result<()> {
-    let secret = Secret::new(token.value);
+    let secret = token.value;
     let auth = p.entra.as_ref().ok_or(WRONG)?;
     if !auth.tenant.eq_ignore_ascii_case(&token.tenant)
         || !token
@@ -235,15 +247,8 @@ pub(crate) fn token(p: &Profile) -> Result<Secret> {
     cached().ok_or(EXPIRED)
 }
 
-// stdout stays on a private pipe. Drain it concurrently so neither a large response
-// nor a device flow waiting for the user can block cancellation.
-fn run(
-    mut cmd: Command,
-    flow: &SignIn,
-    missing: &'static str,
-    failure: &'static str,
-    challenge: Option<&dyn Fn(&str)>,
-) -> Result<Secret> {
+// Drain Azure CLI output concurrently so a large response cannot block cancellation.
+fn run_cli(mut cmd: Command, flow: &SignIn) -> Result<Secret> {
     if flow.stop.is_cancelled() {
         return Err(CANCELLED);
     }
@@ -252,7 +257,7 @@ fn run(
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|_| missing)?;
+        .map_err(|_| MISSING)?;
     let out = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -266,7 +271,7 @@ fn run(
     });
     let mut data = Secret::default();
     let start = Instant::now();
-    let timeout = Duration::from_secs(if challenge.is_some() { 960 } else { 30 });
+    let timeout = Duration::from_secs(30);
     let status = loop {
         if flow.stop.is_cancelled() || start.elapsed() > timeout {
             let _ = child.kill();
@@ -275,16 +280,8 @@ fn run(
         }
         match rx.recv_timeout(Duration::from_millis(60)) {
             Ok(line) => {
-                if let Some(show) = challenge
-                    && let Some(code) = line.strip_prefix("CODE ")
-                    && (4..=24).contains(&code.len())
-                    && code.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                {
-                    show(code);
-                } else {
-                    data.push_str(&line);
-                    data.push('\n');
-                }
+                data.push_str(&line);
+                data.push('\n');
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => match child.try_wait() {
@@ -293,35 +290,12 @@ fn run(
                 Err(_) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(failure);
+                    return Err(CLI);
                 }
             },
         }
     };
-    match status.code() {
-        Some(0) => Ok(data),
-        Some(12) if challenge.is_some() => Err(PYTHON),
-        Some(13) if challenge.is_some() => Err(CANCELLED),
-        _ => Err(failure),
-    }
-}
-fn device(a: &Entra, cloud: Cloud, flow: &SignIn, show: impl Fn(&str)) -> Result<Token> {
-    let client = std::env::var("RADVERK_ENTRA_CLIENT_ID")
-        .ok()
-        .and_then(|s| Uuid::parse_str(&s).ok())
-        .ok_or("Set RADVERK_ENTRA_CLIENT_ID to your public application's client ID.")?;
-    let mut cmd = Command::new("python3");
-    cmd.args([
-        "-I",
-        "-c",
-        include_str!("entra/device.py"),
-        &a.tenant,
-        &client.to_string(),
-        cloud.authority,
-        cloud.resource,
-    ]);
-    let data = run(cmd, flow, PYTHON, DEVICE, Some(&show))?;
-    serde_json::from_str(&data).map_err(|_| DEVICE)
+    if status.success() { Ok(data) } else { Err(CLI) }
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -345,7 +319,7 @@ fn cli(p: &Profile, cloud: Cloud, flow: &SignIn) -> Result<Token> {
         cmd.arg("account")
             .args(args)
             .args(["--output", "json", "--only-show-errors"]);
-        run(cmd, flow, MISSING, CLI, None)
+        run_cli(cmd, flow)
     })
 }
 fn acquire_cli(
@@ -392,10 +366,10 @@ fn acquire_cli(
 mod tests {
     use super::*;
     use std::cell::Cell;
-    const TENANT: &str = "11111111-2222-4333-8444-555555555555";
-    const USER: &str = "dev@example.test";
-    const SUB: &str = "22222222-2222-4333-8444-555555555555";
-    fn profile(method: Method) -> Profile {
+    pub(super) const TENANT: &str = "11111111-2222-4333-8444-555555555555";
+    pub(super) const USER: &str = "dev@example.test";
+    pub(super) const SUB: &str = "22222222-2222-4333-8444-555555555555";
+    pub(super) fn profile(method: Method) -> Profile {
         Profile {
             id: Uuid::new_v4().to_string(),
             name: "test".into(),
@@ -410,6 +384,7 @@ mod tests {
             entra: Some(Entra {
                 method,
                 tenant: TENANT.into(),
+                client_id: None,
             }),
             color: None,
             trust_server_certificate: false,
@@ -533,6 +508,7 @@ mod tests {
             |p| p.host = "other.database.windows.net".into(),
             |p| p.user = "other@example.test".into(),
             |p| p.entra.as_mut().unwrap().tenant = SUB.into(),
+            |p| p.entra.as_mut().unwrap().client_id = Some(Uuid::new_v4()),
             |p| p.entra.as_mut().unwrap().method = Method::AzureCli,
         ];
         for change in changes {
@@ -591,7 +567,7 @@ mod tests {
             &other_db,
             CLOUDS[0],
             Token {
-                value: "fake-access-token".into(),
+                value: Secret::new("fake-access-token".into()),
                 tenant: TENANT.into(),
                 expires_on: cutoff() + 600,
                 account: Some(USER.into()),
@@ -638,7 +614,7 @@ mod tests {
     fn device_token_is_bound_to_login_and_expires_without_a_fallback() {
         let p = profile(Method::DeviceCode);
         let result = |user: &str| Token {
-            value: "device-token".into(),
+            value: Secret::new("device-token".into()),
             expires_on: cutoff() + 3600,
             tenant: TENANT.into(),
             account: Some(user.into()),
@@ -669,32 +645,16 @@ mod tests {
     fn missing_cli_cancellation_and_provider_errors_are_redacted() {
         let sign_in = SignIn::default();
         assert!(matches!(
-            run(
-                Command::new("/nonexistent/radverk-test/az"),
-                &sign_in,
-                MISSING,
-                CLI,
-                None
-            ),
+            run_cli(Command::new("/nonexistent/radverk-test/az"), &sign_in),
             Err(MISSING)
         ));
-        let mut fake = Command::new("sh");
-        fake.args(["-c", "echo CODE DEMO123; exec sleep 15"]);
-        let cancel = |code: &str| {
-            assert_eq!(code, "DEMO123");
-            sign_in.stop.cancel();
-        };
-        let start = Instant::now();
+        sign_in.stop.cancel();
         assert!(matches!(
-            run(fake, &sign_in, PYTHON, DEVICE, Some(&cancel)),
+            run_cli(Command::new("az"), &sign_in),
             Err(CANCELLED)
         ));
-        assert!(start.elapsed() < Duration::from_secs(5));
         let mut failure = Command::new("sh");
         failure.args(["-c", "echo private >&2; echo private; exit 1"]);
-        assert!(matches!(
-            run(failure, &SignIn::default(), MISSING, CLI, None),
-            Err(CLI)
-        ));
+        assert!(matches!(run_cli(failure, &SignIn::default()), Err(CLI)));
     }
 }
