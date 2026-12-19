@@ -42,12 +42,11 @@ GO
 """, check=True, timeout=15)
 
 
-def exercise(binary, port, ca, password):
+def add_profile(binary, port, password, name, database):
     import pexpect
 
-    os.environ["SSL_CERT_FILE"] = ca
-    with pexpect.spawn(binary, ["profile", "add", "billing", "DEV", f"127.0.0.1,{port}",
-                                "Billing", "billing_reader", "--secret-service"],
+    with pexpect.spawn(binary, ["profile", "add", name, "DEV", f"127.0.0.1,{port}",
+                                database, "billing_reader", "--secret-service"],
                        encoding="utf-8", timeout=10) as child:
         if child.expect_exact(["SQL password (save in Secret Service): ", pexpect.TIMEOUT]) or not child.waitnoecho(timeout=2):
             raise RuntimeError("Missing hidden SQL login prompt")
@@ -57,6 +56,10 @@ def exercise(binary, port, ca, password):
     if child.exitstatus:
         raise RuntimeError("Profile creation failed")
 
+
+def exercise(binary, port, ca, password):
+    os.environ["SSL_CERT_FILE"] = ca
+    add_profile(binary, port, password, "billing", "Billing")
     measurements = []
 
     def cli(*args, sql=None, error=None):

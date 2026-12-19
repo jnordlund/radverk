@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 
-def check_profiles(path, binary, port, password, ca, *, script=__file__):
+def check_profiles(path, binary, port, password, ca, *, script=__file__, args=(), timeout=120):
     # Keep the host's session bus, config and keyring out of this test.
     with tempfile.TemporaryDirectory() as runtime:
         env = dict(PATH=os.environ["PATH"], LD_LIBRARY_PATH=os.getenv("LD_LIBRARY_PATH", ""),
@@ -17,8 +17,8 @@ def check_profiles(path, binary, port, password, ca, *, script=__file__):
             printf temporary | gnome-keyring-daemon --unlock --components=secrets \\
                 --control-directory="$GNOME_KEYRING_CONTROL" >/dev/null
             exec "$@"
-        """, "radverk-keyring", sys.executable, script, binary, port, ca],
-            env=env, input=password.encode(), check=True, timeout=120)
+        """, "radverk-keyring", sys.executable, script, binary, port, ca, *args],
+            env=env, input=password.encode(), check=True, timeout=timeout)
 
 
 def exercise(binary, port, ca, password):

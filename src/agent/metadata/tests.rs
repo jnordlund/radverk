@@ -68,7 +68,12 @@ fn discovery_reuses_exact_first_search_and_quotes_names() {
     duplicate.columns.clear();
     c.objects.push(duplicate);
     d.fields.push(vec![]);
-    let found = search(&c, &d, "cusTOMER").unwrap();
+    let found = search(&c, &d, "cusTOMER", None).unwrap().data;
+    let size = json!([found[0]]).to_string().len();
+    let first = search(&c, &d, "customer", Some(size)).unwrap();
+    assert!(first.partial);
+    assert_eq!(first.data, json!([found[0]]));
+    assert_eq!(search(&c, &d, "customer", Some(2)).unwrap().data, json!([]));
     assert_eq!(found[0]["qualified_name"], "[bill].[Customer]");
     assert_eq!(found[1]["kind"], "view");
     assert_eq!(found[1]["qualified_name"], "[à.]]x].[Customer]");
@@ -79,10 +84,10 @@ fn discovery_reuses_exact_first_search_and_quotes_names() {
     assert_eq!(resolve(&c, "Customer").unwrap_err().code, "ambiguous");
     assert_eq!(resolve(&c, "[à.]]x].[Customer]").unwrap(), 6);
     assert_eq!(
-        search(&c, &d, "\"à.]x\".\"Customer\"").unwrap(),
+        search(&c, &d, "\"à.]x\".\"Customer\"", None).unwrap().data,
         json!([found[1]])
     );
-    assert_eq!(search(&c, &d, "missing").unwrap(), json!([]));
+    assert_eq!(search(&c, &d, "missing", None).unwrap().data, json!([]));
     assert_eq!(resolve(&c, "notVisible").unwrap_err().code, "not_found");
     for input in ["", "dbo..foo", "a.b.c", "[bad", "[dbo].[]", "[a]b"] {
         assert_eq!(resolve(&c, input).unwrap_err().code, "invalid_input");
@@ -92,7 +97,7 @@ fn discovery_reuses_exact_first_search_and_quotes_names() {
 #[test]
 fn relation_direction_and_composite_pairs_survive_both_views() {
     let (c, d) = billing();
-    let result = describe(&c, &d, 0, vec![]);
+    let result = describe(&c, &d, 0, &[]);
     assert_eq!(result["columns"][0]["primary_key"], true);
     let links = &result["foreign_keys"];
     assert_eq!(links[0]["direction"], "inbound");
@@ -117,10 +122,10 @@ fn billing_context_is_repeatable_and_compact() {
         || context::build(&c, &d, &[(5, 1)], "customer invoice", None, 2000, false).unwrap();
     let start = Instant::now();
     let data = json!([
-        search(&c, &d, "customer").unwrap(),
-        search(&c, &d, "invoice").unwrap(),
-        describe(&c, &d, 0, vec![]),
-        describe(&c, &d, 1, vec![]),
+        search(&c, &d, "customer", None).unwrap().data,
+        search(&c, &d, "invoice", None).unwrap().data,
+        describe(&c, &d, 0, &[]),
+        describe(&c, &d, 1, &[]),
         relations(&c, &d, 0)
     ])
     .to_string();
@@ -277,4 +282,27 @@ fn wide_tables_retain_join_columns_even_without_a_primary_key() {
         .collect::<Vec<_>>();
     assert_eq!(names, ["Tenant", "Id", "ParentId", "extra3"]);
     assert_eq!(out.data["joins"][0], JOIN);
+}
+
+#[test]
+fn field_selection_avoids_unrequested_details() {
+    let (catalog, details) = billing();
+    let data = describe(&catalog, &details, 1, &["foreign_keys".into()]);
+    assert_eq!(data["kind"], "table");
+    assert_eq!(data["qualified_name"], "[bill].[Invoice]");
+    assert_eq!(data["foreign_keys"], relations(&catalog, &details, 1));
+    for field in ["indexes", "row_count", "columns"] {
+        assert!(data.get(field).is_none());
+    }
+}
+
+#[test]
+fn cache_accounting_includes_unused_heap_capacity() {
+    let (catalog, details) = billing();
+    let mut snapshot = Snapshot { catalog, details };
+    let initial = snapshot.heap_bytes();
+    snapshot.catalog.objects[0].columns[0]
+        .0
+        .reserve(16 * 1024 * 1024);
+    assert!(snapshot.heap_bytes() > initial + 16_000_000);
 }

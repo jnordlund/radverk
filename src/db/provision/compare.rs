@@ -1,6 +1,6 @@
 //! A single private DacFx process owns both models for the lifetime of the review.
 use super::{HELPER, Profile, Result, save_package, server_host};
-use crate::helper::Helper;
+use crate::{helper::Helper, storage::Secret};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -82,7 +82,7 @@ impl Session {
         let (commands, rx) = mpsc::channel();
         let (tx, events) = mpsc::sync_channel(4);
         std::thread::spawn(move || {
-            if let Err(e) = run(pair, rx, tx.clone()) {
+            if let Err(e) = run(|| credentials(&pair), rx, tx.clone()) {
                 let _ = tx.send(Err(e));
             }
         });
@@ -100,9 +100,14 @@ impl Session {
     }
 }
 
-fn credentials([a, b]: &[Profile; 2]) -> Result<Zeroizing<Vec<u8>>> {
-    let source = a.password()?;
-    let target = b.password()?;
+fn credentials(pair: &[Profile; 2]) -> Result<Zeroizing<Vec<u8>>> {
+    encode(
+        [&pair[0], &pair[1]],
+        [pair[0].password()?, pair[1].password()?],
+    )
+}
+
+fn encode([a, b]: [&Profile; 2], [source, target]: [Secret; 2]) -> Result<Zeroizing<Vec<u8>>> {
     let mut bytes = Zeroizing::new(Vec::new());
     serde_json::to_writer(
         &mut *bytes,
@@ -113,13 +118,50 @@ fn credentials([a, b]: &[Profile; 2]) -> Result<Zeroizing<Vec<u8>>> {
     Ok(bytes)
 }
 
+/// Agent comparisons use already authorized credentials and never expose
+/// the review channel. Disconnect it after the first report and reap the helper.
+pub(crate) fn report(
+    pair: [&Profile; 2],
+    secrets: [Secret; 2],
+    stop: &CancellationToken,
+) -> Result<Vec<Change>> {
+    let (commands, rx) = mpsc::channel();
+    let (tx, events) = mpsc::sync_channel(4);
+    std::thread::scope(|scope| {
+        let task = scope.spawn(move || {
+            // Keep the receiver connected until the helper exit code is known.
+            let result = run(|| encode(pair, secrets), rx, tx.clone());
+            drop(tx);
+            result
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        let result = loop {
+            if stop.is_cancelled() {
+                break Err("cancelled");
+            }
+            if std::time::Instant::now() >= deadline {
+                break Err("timeout");
+            }
+            match events.recv_timeout(Duration::from_millis(40)) {
+                Ok(Ok(Event::Report { changes })) => break Ok(changes),
+                Ok(Ok(Event::Phase { .. })) | Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                _ => break Err(FAILED),
+            }
+        };
+        drop(commands);
+        drop(events);
+        task.join().map_err(|_| FAILED)??;
+        result
+    })
+}
+
 fn run(
-    pair: [Profile; 2],
+    credentials: impl FnOnce() -> Result<Zeroizing<Vec<u8>>>,
     rx: Receiver<Request>,
     tx: mpsc::SyncSender<Result<Event>>,
 ) -> Result<()> {
     let executable = Helper::Bacpac.executable().ok_or(HELPER)?;
-    let bytes = credentials(&pair)?;
+    let bytes = credentials()?;
     if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
         return Ok(());
     }

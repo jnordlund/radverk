@@ -56,7 +56,7 @@ Check `radverk --version` against the [changelog](CHANGELOG.md) and [published r
 
 ## Use Radverk with a coding agent
 
-The source build includes a [Radverk skill](.agents/skills/radverk/SKILL.md) and a [non-interactive CLI](docs/manual/agents.md). Run `radverk profile list --json` to see enabled targets. All profiles start private. After an operator grants metadata access, try `radverk context "customer invoice" --profile billing --budget 2000 --json`. Custom reads require a separate grant and a dedicated, restricted SQL login.
+The source build includes a [Radverk skill](.agents/skills/radverk/SKILL.md) and a [non-interactive CLI and MCP server](docs/manual/agents.md). Configure your MCP client to launch `radverk mcp` over stdio. Run `radverk profile list --json` to see enabled targets. All profiles start private. After an operator grants metadata access, try `radverk context "customer invoice" --profile billing --budget 2000 --json`. Custom reads require a separate grant and a dedicated, restricted SQL login.
 
 ## Build the manual
 

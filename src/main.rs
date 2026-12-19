@@ -17,6 +17,7 @@ mod help;
 mod history;
 mod layout;
 mod library;
+mod mcp;
 mod metadata;
 mod object_search;
 mod palette;
@@ -64,6 +65,9 @@ fn main() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     let _session = radverk::storage::vault::Session;
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["mcp"] {
+        return mcp::serve();
+    }
     if let Some(code) = agent_cli::dispatch(&args)? {
         if code != 0 {
             std::process::exit(code);

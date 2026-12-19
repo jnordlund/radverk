@@ -65,7 +65,7 @@ struct Grant {
 
 // The ID alone cannot detect an in-place edit to config.toml. Bind every
 // connection setting and the CLI name without copying the login to a second file.
-fn target(profile: &Profile) -> Result<String> {
+pub(super) fn target(profile: &Profile) -> Result<String> {
     let mut profile = profile.clone();
     profile.color = None;
     profile.group.clear();
@@ -77,6 +77,44 @@ type Grants = BTreeMap<String, Grant>;
 
 fn settings_file(name: &str) -> Result<PathBuf> {
     Ok(Profiles::path().map_err(|_| CONFIG)?.with_file_name(name))
+}
+
+// Access may be revoked and granted again between requests. Even if the
+// resulting bytes match, an atomic replacement invalidates the old session.
+#[derive(PartialEq, Eq)]
+pub(super) struct Revision {
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+impl Revision {
+    pub(super) fn of(path: &Path) -> Result<Option<Self>> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(CONFIG),
+        };
+        Ok(Some(Self {
+            modified: metadata.modified().map_err(|_| CONFIG)?,
+            #[cfg(unix)]
+            identity: (
+                metadata.dev(),
+                metadata.ino(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            ),
+        }))
+    }
+}
+
+pub(super) fn revisions() -> Result<[Option<Revision>; 2]> {
+    Ok([
+        Revision::of(&Profiles::path().map_err(|_| CONFIG)?)?,
+        Revision::of(&settings_file(GRANTS)?)?,
+    ])
 }
 
 fn private_options() -> OpenOptions {
