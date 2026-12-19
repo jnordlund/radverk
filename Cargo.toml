@@ -2,11 +2,16 @@
 name = "radverk"
 version = "0.4.0"
 edition = "2024"
-description = "A mouse-friendly SQL Server workspace for the terminal"
+description = "The SQL Server terminal workspace for humans and AI agents, with a TUI, CLI and native MCP support."
 license = "MIT"
+repository = "https://github.com/jnordlund/radverk"
+documentation = "https://jnordlund.github.io/radverk/docs/"
+keywords = ["sql-server", "mssql", "tui", "cli", "mcp"]
+categories = ["command-line-utilities", "database"]
 
 [dependencies]
 crossterm = "0.29"
+# Paragraph::line_count() measures wrapped text for dialog heights and scroll limits.
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 edtui = { version = "0.11.10", default-features = false }
 unicode-width = "0.2"
