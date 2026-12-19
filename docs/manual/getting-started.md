@@ -66,10 +66,10 @@ For [offline installation](https://github.com/jnordlund/radverk#manual-installat
 
 GitHub Actions signs a Sigstore attestation for the Linux release files. The [Pages workflow](https://github.com/jnordlund/radverk/blob/main/.github/workflows/linux-pages.yml) verifies the installer before deployment. The one-line command trusts the script served by GitHub Pages and checks the installer's SHA-256 locally.
 
-To verify the build independently, use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in an empty directory. This example checks the repository, workflow and tag for Linux 0.3.0. The release notes also pin the exact source commit.
+To verify the build independently, use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in an empty directory. This example checks the repository, workflow and tag for Linux 0.4.0. The release notes also pin the exact source commit.
 
 ```sh
-tag=v0.3.0
+tag=v0.4.0
 gh release download "$tag" --repo jnordlund/radverk --pattern radverk-linux.sh &&
 gh attestation verify radverk-linux.sh --repo jnordlund/radverk \
   --signer-workflow jnordlund/radverk/.github/workflows/linux-package.yml \
@@ -112,6 +112,6 @@ Both uninstall methods keep your profiles and saved passwords. To delete a profi
 
 ## Compatibility and requirements
 
-[Radverk 0.3.0](https://github.com/jnordlund/radverk/releases/tag/v0.3.0) is available for **Apple Silicon (arm64)** and **x86-64 Linux**. The Linux build requires x86-64, glibc 2.34 or newer, the GCC runtime and system CA certificates. The installer uses curl, gzip and coreutils. There are no release packages for Intel Macs or Windows.
+[Radverk 0.4.0](https://github.com/jnordlund/radverk/releases/tag/v0.4.0) is available for **Apple Silicon (arm64)** and **x86-64 Linux**. The Linux build requires x86-64, glibc 2.34 or newer, the GCC runtime and system CA certificates. The installer uses curl, gzip and coreutils. There are no release packages for Intel Macs or Windows.
 
 On Omarchy, use the [Linux command](#linux). In Foot, press `y` to copy a result cell or selection and `Super+V` to paste into the SQL editor.
