@@ -23,8 +23,12 @@ x509-parser = "0.18"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 tempfile = "3"
-uuid = { version = "1", features = ["v4"] }
-zeroize = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = { version = "1", features = ["serde"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "system-proxy"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+bytes = "1"
+serde_urlencoded = "0.7"
 chrono = "0.4"
 bigdecimal = "0.4"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
@@ -44,4 +48,7 @@ security-framework = "3"
 secret-service = { version = "6.0.0", features = ["crypto-openssl"] }
 
 [dev-dependencies]
+base64 = "0.22"
+rand = "0.10"
+rsa = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate"] }

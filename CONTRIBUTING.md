@@ -182,7 +182,7 @@ After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B 
 
 To test Kerberos without a domain, run `cargo build --locked` and `python3 -B scripts/test-kerberos.py target/debug/radverk` with Rex and the system Kerberos tools. The test uses an empty cache for its own processes. See the [domain test](https://jnordlund.github.io/radverk/docs/connections/#verify-the-domain-identity) for a live login.
 
-To test Entra sign-in offline, run `cargo build --locked` and `python3 -B scripts/test-entra.py target/debug/radverk` with Rex. This uses simulated providers. See the [Azure SQL smoke test](https://jnordlund.github.io/radverk/docs/connections/#verify-both-methods-on-a-test-database) for live verification.
+To test Entra sign-in offline, run `cargo build --locked` and `python3 -B scripts/test-entra.py target/debug/radverk` with Rex and OpenSSL (with `req -addext` support). The test runs a local HTTPS provider with temporary certificates and a simulated Azure CLI. See the [Azure SQL smoke test](https://jnordlund.github.io/radverk/docs/connections/#verify-both-methods-on-a-test-database) for live verification.
 
 To test local containers, run `cargo build --locked` and, after accepting the SQL Server Developer license, `ACCEPT_EULA=Y python3 -B scripts/test-docker.py target/debug/radverk`. Use Rex and a local test daemon with no Radverk containers. The [lifecycle test](scripts/test-docker.py) exercises both images, checks SQL logins and data after restart, cancels removal and verifies both volume choices. It removes its fixtures, including the retained test volume.
 

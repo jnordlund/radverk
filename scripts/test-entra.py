@@ -1,42 +1,23 @@
-"""Offline Entra profile smoke test. Never contacts Microsoft or a database."""
+"""Offline Entra smoke test. The loopback HTTPS proxy never forwards a request."""
+from base64 import urlsafe_b64encode
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 from pathlib import Path
 import secrets
+import ssl
+import subprocess
 import sys
 import tempfile
+from threading import Thread
+import time
+from urllib.parse import parse_qs
 
 from rex_terminal import Terminal, rex_session
 
 ROOT = Path(__file__).resolve().parents[1]
 TENANT = "11111111-2222-4333-8444-555555555555"
 CLIENT = "22222222-2222-4333-8444-555555555555"
-
-# Execute the actual embedded MSAL adapter with a fake in-memory provider.
-PYTHON = '''
-import os
-import sys
-import time
-import types
-from pathlib import Path
-
-class Fake:
-    def __init__(self, client, authority):
-        assert client == sys.argv[2]
-        assert authority == os.environ["TEST_AUTHORITY"] + "/" + sys.argv[1]
-    def initiate_device_flow(self, scopes):
-        assert scopes == [os.environ["TEST_RESOURCE"] + ".default"]
-        return {"user_code": "DEMO1234"}
-    def acquire_token_by_device_flow(self, flow):
-        if not Path("finish").exists():
-            time.sleep(60)
-        return {"id_token_claims": {"preferred_username": "wrong@example.test", "tid": sys.argv[1]},
-                "access_token": "private-fixture", "expires_in": 3600}
-
-sys.modules["msal"] = types.SimpleNamespace(PublicClientApplication=Fake)
-assert sys.argv[1:3] == ["-I", "-c"]
-sys.argv = sys.argv[3:]
-exec(sys.argv[0])
-'''
-
+PRIVATE = ("private-fixture", "private-device", "private-diagnostic", "eyJ")
 AZ = '''
 import json
 import os
@@ -53,7 +34,106 @@ else:
 '''
 
 
-def exercise(t, root, host, verification):
+def b64(data):
+    return urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def identity(server):
+    claims = {"tid": TENANT, "iss": server.issuer.replace("{tenantid}", TENANT),
+              "aud": CLIENT, "exp": int(time.time()) + 600, "upn": "dev@example.test"}
+    if server.case == "account":
+        claims["preferred_username"] = "wrong@example.test"
+    elif server.case == "tenant":
+        claims["tid"] = CLIENT
+    elif server.case == "audience":
+        claims["aud"] = TENANT
+    elif server.case == "expired_id":
+        claims["exp"] = 1
+    data = b64(b'{"alg":"RS256","kid":"fixture"}') + "." + b64(json.dumps(claims).encode())
+    signature = subprocess.check_output(["openssl", "dgst", "-sha256", "-sign", server.key],
+                                        input=data.encode())
+    if server.case == "signature":
+        signature = bytes([signature[0] ^ 1]) + signature[1:]
+    return data + "." + b64(signature)
+
+
+class Provider(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_CONNECT(self):
+        assert self.path == self.server.host + ":443"
+        self.send_response(200)
+        self.end_headers()
+        with self.server.tls.wrap_socket(self.connection, server_side=True) as conn:
+            Provider(conn, self.client_address, self.server)
+
+    def reply(self, body, status=200):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        s = self.server
+        form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        assert form.pop("client_id") == [CLIENT]
+        base = f"/{TENANT}/oauth2/v2.0/"
+        if self.path == base + "devicecode":
+            assert form == {"scope": [s.resource + ".default openid profile"]}
+            s.last = time.monotonic()
+            self.reply({"device_code": "private-device+/=", "user_code": "DEMO1234",
+                        "expires_in": 60, "interval": 30 if s.case == "cancel" else 1})
+            return
+        assert self.path == base + "token"
+        assert form == {"grant_type": ["urn:ietf:params:oauth:grant-type:device_code"],
+                        "device_code": ["private-device+/="]}
+        if s.errors:
+            error = s.errors.pop(0)
+            s.last = time.monotonic()
+            self.reply({"error": error, "error_description": "private-diagnostic"}, 400)
+            return
+        if s.case == "success":
+            assert time.monotonic() - s.last >= 6
+        self.reply({"token_type": "Bearer", "id_token": identity(s),
+                    "access_token": "private-fixture", "expires_in": 3600})
+
+    def do_GET(self):
+        s = self.server
+        assert self.path == "/common/discovery/v2.0/keys"
+        if s.case == "success":
+            # Make SQL setup stop at the pin check after a successful sign-in, before DNS.
+            s.pin.unlink()
+        self.reply({"keys": [{"kid": "fixture", "use": "sig", "kty": "RSA",
+                              "issuer": s.issuer, "n": s.modulus, "e": "AQAB"}]})
+
+
+def configure(server, root, authority, resource):
+    server.host = authority.removeprefix("https://")
+    server.resource = resource
+    server.issuer = authority.replace("login.chinacloudapi.cn", "login.partner.microsoftonline.cn") + "/{tenantid}/v2.0"
+    server.case, server.errors = "account", []
+    server.key, server.pin = root / "key.pem", root / "pin.pem"
+    cert = root / "cert.pem"
+    subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "1",
+                    "-subj", "/CN=fixture", "-addext", "subjectAltName=DNS:" + server.host,
+                    "-addext", "basicConstraints=CA:FALSE", "-keyout", server.key, "-out", cert],
+                   stderr=subprocess.DEVNULL, check=True)
+    modulus = subprocess.check_output(["openssl", "x509", "-in", cert, "-modulus", "-noout"])
+    server.modulus = b64(bytes.fromhex(modulus.decode().split("=")[1]))
+    server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.tls.load_cert_chain(cert, server.key)
+    server.pin.write_bytes(cert.read_bytes())
+    Thread(target=server.serve_forever, daemon=True).start()
+
+
+def session(args, *command):
+    return rex_session("radverk-entra-" + secrets.token_hex(5), *args, *command)
+
+
+def exercise(t, root, host, verification, server, full, args):
     t.resize(80, 24)
     t.expect("SIMULATED")
     t.send("1p")
@@ -62,64 +142,106 @@ def exercise(t, root, host, verification):
     t.expect("New connection profile", "Authentication")
     t.send("lab")
     t.click("Authentication")
-    t.expect("Entra MFA", "Tenant ID", absent=("Password",))
-    for label, value in [("Server", host), ("Database", "Sample"),
-                         ("Entra account", "dev@example.test"), ("Tenant ID", TENANT)]:
+    t.expect("Entra MFA", "Tenant ID", "Client ID", absent=("Password",))
+    fields = [("Server", host), ("Database", "Sample"),
+              ("Entra account", "dev@example.test"), ("Tenant ID", TENANT)]
+    if full:
+        fields.append(("Client ID", CLIENT))
+    for label, value in fields:
         t.click(label)
         t.paste(value)
         t.expect(value)
     for click in [True, False]:
         t.click("Ctrl+T Test")
-        t.expect(verification, "DEMO1234", "Esc Cancel")
+        t.expect(verification, "DEMO1234", "Esc Cancel", absent=PRIVATE)
         if click:
             t.click("Esc Cancel")
         else:
             t.send("\x1b")
-        t.expect("sign-in cancelled", "Ctrl+T Test", absent=("DEMO1234",))
-    (root / "finish").touch()
-    t.send("\x14")
-    t.expect("account or tenant differs", absent=("private-fixture", "DEMO1234"))
+        t.expect("sign-in cancelled", "Ctrl+T Test", absent=PRIVATE + ("DEMO1234",), timeout=2)
+
+    def test(case, message, errors=()):
+        server.case, server.errors = case, list(errors)
+        t.send("\x14")
+        t.expect("DEMO1234", absent=PRIVATE)
+        t.expect(message, absent=PRIVATE + ("DEMO1234",), timeout=12)
+        assert not server.errors
+
+    test("account", "account or tenant differs")
+    if full:
+        test("tenant", "account or tenant differs")
+        for case in ["signature", "expired_id", "audience"]:
+            test(case, "Device sign-in failed")
+        for denial in ["authorization_declined", "access_denied"]:
+            test(denial, "sign-in denied", [denial])
+        test("expiry", "device code expired", ["expired_token"])
+        t.click("Pin certificate")
+        t.paste(str(server.pin))
+        t.expect("pin.pem")
+        test("success", "Cannot read server certificate", ["authorization_pending", "slow_down"])
+        t.send("\x15")
+        t.expect("Ctrl+T Test", absent=("pin.pem",))
     t.send("\x13")
     t.expect("Save connection profile", "Entra MFA", TENANT, "y  Save")
     t.send("y")
     t.expect("Profile saved.", "lab")
+    data = (root / "config.toml").read_text()
+    assert (CLIENT in data) == full
+    assert all(s not in data for s in PRIVATE + ("DEMO1234",))
+    if full:
+        server.case = "cancel"
+        with session(args, "profile", "test", "lab") as (block, child):
+            cli = Terminal(block, child)
+            cli.expect("DEMO1234", "Ctrl+C cancels", absent=PRIVATE)
+            cli.send("\x03")
+            child.wait(timeout=2)
     t.send("e")
-    t.expect("Edit connection profile", "Authentication")
+    t.expect("Edit connection profile", "Authentication", CLIENT if full else "Client ID")
     t.click("Authentication")
-    t.expect("Azure CLI", TENANT)
+    t.expect("Azure CLI", TENANT, absent=("Client ID",))
     t.send("\x14")
-    t.expect("token expired", absent=("private-fixture",))
+    t.expect("token expired", absent=PRIVATE)
     t.send("\x13")
     t.expect("Save connection profile", "Azure CLI")
     t.click("y  Save")
     t.expect("Profile saved.", "Azure CLI")
     data = (root / "config.toml").read_text()
-    assert "private-fixture" not in data and "DEMO1234" not in data and "azure-cli" in data
+    assert "azure-cli" in data and CLIENT not in data
     t.send("\x1b")
     t.expect("SIMULATED")
     t.send("q")
     assert t.child.wait(timeout=10) == 0
+    for path in root.rglob("*"):
+        if path.is_file() and path.name not in ("az", "cert.pem", "key.pem", "pin.pem"):
+            assert all(s.encode() not in path.read_bytes() for s in PRIVATE + ("DEMO1234",))
 
 
 def check_cloud(binary, host, cloud, authority, resource, verification):
-    with tempfile.TemporaryDirectory(dir=ROOT / "target") as path:
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as path, \
+            ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
         root = Path(path)
-        for name, script in [("python3", PYTHON), ("az", AZ)]:
-            file = root / name
-            file.write_text("#!" + sys.executable + "\n" + script)
-            file.chmod(0o700)
-        with rex_session("radverk-entra-" + secrets.token_hex(5), "--cwd", path, "--shell=none",
-                         "--", "/usr/bin/env", "PATH=" + path, "RADVERK_CONFIG_DIR=" + path,
-                         "RADVERK_ENTRA_CLIENT_ID=" + CLIENT, "TEST_CLOUD=" + cloud,
-                         "TEST_AUTHORITY=" + authority, "TEST_RESOURCE=" + resource,
-                         "RADVERK_ENTRA_HOSTS=sql.corp.test=AzureUSGovernment",
-                         str(binary)) as (block, child):
-            exercise(Terminal(block, child), root, host, verification)
-    print("PASS ", host, "device cancellation, account mismatch, Azure CLI expiry and editing")
+        configure(server, root, authority, resource)
+        proxy = "http://127.0.0.1:" + str(server.server_port)
+        az = root / "az"
+        az.write_text("#!" + sys.executable + "\n" + AZ)
+        az.chmod(0o700)
+        full = cloud == "AzureCloud"
+        args = ["--cwd", path, "--shell=none", "--", "/usr/bin/env", "-i",
+                "PATH=" + path, "TERM=xterm-256color", "RADVERK_CONFIG_DIR=" + path,
+                "HTTPS_PROXY=" + proxy, "SSL_CERT_FILE=" + str(root / "cert.pem"),
+                "TEST_CLOUD=" + cloud, "RADVERK_ENTRA_CLIENT_ID=" + (TENANT if full else CLIENT),
+                "TEST_RESOURCE=" + resource, "RADVERK_ENTRA_HOSTS=sql.corp.test=AzureUSGovernment",
+                str(binary)]
+        try:
+            with session(args) as (block, child):
+                exercise(Terminal(block, child), root, host, verification, server, full, args)
+        finally:
+            server.shutdown()
+    print("PASS", host, "native device sign-in, cancellation, mismatch and Azure CLI")
 
 
 def main():
-    binary = Path(sys.argv[1]).resolve(strict=True)
+    binary = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/debug/radverk").resolve(strict=True)
     check_cloud(binary, "mi.zone.database.windows.net", "AzureCloud",
                 "https://login.microsoftonline.com", "https://database.windows.net/", "devicelogin")
     for host in ["sql.database.usgovcloudapi.net", "sql.corp.test"]:

@@ -42,6 +42,16 @@ See [session passwords and SSH](connections.md#save-a-linux-password-or-connect-
 
 Install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Press `y` in **Results** to copy a cell or selection. In **Query**, select SQL and press `Ctrl+C`. Paste with your terminal's paste shortcut. Without a display or clipboard helper, press `x` in **Results** to export a file.
 
+## Entra MFA sign-in fails
+
+Open **Connections** (`1`), press `p`, select the profile and press `e`. Check [Entra MFA settings](connections.md#entra-mfa) and press `Ctrl+T` to try again.
+
+- **Missing or invalid client ID** — Enter the public application GUID in **Client ID**. A saved value overrides `RADVERK_ENTRA_CLIENT_ID`. The tenant ID is a separate GUID.
+- **Sign-in denied** — Check that your organization allows device sign-in and that the registration permits public client flows and has delegated Azure SQL consent in the [correct cloud](connections.md#azure-sql-endpoints-and-clouds).
+- **Account or tenant differs** — Sign in with the account named in the profile and check the directory ID. Use a private browser window if the browser keeps selecting another account.
+- **Code or token expired** — Press `t` on the saved profile to get a new code. Use an interactive terminal for `radverk profile test`. Keep codes and tokens out of logs and support requests.
+- **Device sign-in failed** — Check your system clock and HTTPS access to the cloud’s Microsoft login and signing key endpoints. SQL certificate settings do not affect these checks.
+
 ## Resolve a certificate error
 
 For a LAN or VM server with a self-signed certificate or an internal issuer, [pin the server certificate](connections.md#pin-a-server-certificate). Use `radverk profile list` to check the path and SHA-256 fingerprint.

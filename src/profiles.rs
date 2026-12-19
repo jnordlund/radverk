@@ -44,7 +44,7 @@ pub const TRUST: usize = 9;
 pub const STORAGE: usize = 10;
 const SESSION: &str = "Session only";
 const KEYRING: &str = "Secret Service";
-pub const LABELS: [&str; 14] = [
+pub const LABELS: [&str; 15] = [
     "Name",
     "Environment",
     "Server",
@@ -59,10 +59,12 @@ pub const LABELS: [&str; 14] = [
     "Authentication",
     "Tenant ID",
     "Pin certificate",
+    "Client ID",
 ];
 pub const AUTH: usize = 11;
 pub const TENANT: usize = 12;
 pub const PIN: usize = 13;
+pub const CLIENT: usize = 14;
 const KERBEROS: &str = "Kerberos";
 const SQL: &str = "SQL password";
 pub const PAGE: usize = 9;
@@ -70,7 +72,7 @@ const CHANGED: &str = "Profiles changed elsewhere. Close and reopen Profiles.";
 
 pub struct Form {
     pub original: Option<Profile>,
-    pub fields: [String; 14],
+    pub fields: [String; LABELS.len()],
     draft: String,
     pin: Option<ServerCertificate>,
     pub secret: Secret,
@@ -81,7 +83,7 @@ pub struct Form {
 
 impl Form {
     fn new(original: Option<Profile>, import: bool) -> Self {
-        let mut fields: [String; 14] = Default::default();
+        let mut fields: [String; LABELS.len()] = Default::default();
         if let Some(p) = &original {
             fields = [
                 p.name.clone(),
@@ -113,6 +115,11 @@ impl Form {
                     .as_ref()
                     .map(|pin| pin.path.clone())
                     .unwrap_or_default(),
+                p.entra
+                    .as_ref()
+                    .and_then(|a| a.client_id)
+                    .map(|id| id.to_string())
+                    .unwrap_or_default(),
             ];
         } else {
             fields[AUTH] = SQL.into();
@@ -139,6 +146,10 @@ impl Form {
             &[NAME, ENV, GROUP, PASSWORD]
         } else if self.kerberos() {
             &[NAME, ENV, HOST, PORT, DATABASE, AUTH, GROUP, COLOR, PIN]
+        } else if self.fields[AUTH] == Method::DeviceCode.label() {
+            &[
+                NAME, ENV, HOST, PORT, DATABASE, AUTH, USER, TENANT, CLIENT, GROUP, COLOR, PIN,
+            ]
         } else if self.entra() {
             &[
                 NAME, ENV, HOST, PORT, DATABASE, AUTH, USER, TENANT, GROUP, COLOR, PIN,
@@ -226,6 +237,12 @@ impl Form {
         }
         let (host, port, instance) =
             Profile::parse_server(&f[HOST], (!f[PORT].is_empty()).then_some(f[PORT].as_str()))?;
+        let device = f[AUTH] == Method::DeviceCode.label();
+        let client_id = if device && !f[CLIENT].is_empty() {
+            Some(Entra::parse_client_id(&f[CLIENT])?)
+        } else {
+            None
+        };
         let mut p = Profile {
             name: f[NAME].clone(),
             environment: f[ENV].clone(),
@@ -243,7 +260,8 @@ impl Form {
             id: self.draft.clone(),
             entra: self.entra().then(|| Entra {
                 tenant: f[TENANT].clone(),
-                method: if f[AUTH] == Method::DeviceCode.label() {
+                client_id,
+                method: if device {
                     Method::DeviceCode
                 } else {
                     Method::AzureCli
@@ -305,7 +323,14 @@ impl Review {
                 } else {
                     format!("SQL user   {}", p.user)
                 },
-                |a| format!("{}   {}\nTenant     {}", a.method.label(), p.user, a.tenant)
+                |a| {
+                    let mut login =
+                        format!("{}   {}\nTenant     {}", a.method.label(), p.user, a.tenant);
+                    if let Some(id) = a.client_id {
+                        login.push_str(&format!("\nClient ID  {id}"));
+                    }
+                    login
+                }
             ),
             p.group,
             p.color
@@ -337,9 +362,7 @@ impl Review {
             (Some(old), Some(new)) if old.uses_password() && new.entra.is_some() => {
                 "Remove the SQL password and start a new workspace. No token is saved."
             }
-            (_, Some(new)) if new.entra.is_some() => {
-                "Save account and tenant only. No token is saved."
-            }
+            (_, Some(new)) if new.entra.is_some() => "Save sign-in settings. No token is saved.",
             (_, None) if p.uses_secret_service() => {
                 "Remove this profile and its Secret Service password."
             }
