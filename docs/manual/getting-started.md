@@ -22,7 +22,7 @@ curl -fsSL https://jnordlund.github.io/radverk/install | sh
 
 The installer detects `x86_64` or `aarch64` and installs the matching stable release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU, OpenSSL and either unzip or Python 3.
 
-**ARM64 availability** — Choose a [release](https://github.com/jnordlund/radverk/releases) that includes `radverk-linux-aarch64.sh`. Until a channel publishes its first ARM64 build, its installer stops on ARM64. The Linux files in v0.4.1 are for x86-64 only.
+**ARM64 Linux** — [Radverk 0.5.0](https://github.com/jnordlund/radverk/releases/tag/v0.5.0) is the first stable release with a native ARM64 installer. For offline installation, download `radverk-linux-aarch64.sh`. Older releases and previews that only provide `radverk-linux.sh` require x86-64.
 
 If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 

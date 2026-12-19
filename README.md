@@ -34,7 +34,7 @@ curl -fsSL https://jnordlund.github.io/radverk/install | sh
 
 The installer detects `x86_64` or `aarch64` and installs the matching stable release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU, OpenSSL and either unzip or Python 3.
 
-**ARM64 availability** — Choose a [release](https://github.com/jnordlund/radverk/releases) that includes `radverk-linux-aarch64.sh`. Until a channel publishes its first ARM64 build, its installer stops on ARM64. The Linux files in v0.4.1 are for x86-64 only.
+**ARM64 Linux** — [Radverk 0.5.0](https://github.com/jnordlund/radverk/releases/tag/v0.5.0) is the first stable release with a native ARM64 installer. For offline installation, download `radverk-linux-aarch64.sh`. Older releases and previews that only provide `radverk-linux.sh` require x86-64.
 
 If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 
@@ -93,20 +93,20 @@ Custom reads require a separate grant and a dedicated, restricted SQL login. In 
 
 **Linux** — From [Releases](https://github.com/jnordlund/radverk/releases), download `radverk-linux.sh` for x86-64 or `radverk-linux-aarch64.sh` for ARM64. [Verify its Sigstore attestation](https://jnordlund.github.io/radverk/docs/getting-started/#verify-the-installer-before-running-it). Run `sh radverk-linux.sh` or `sh radverk-linux-aarch64.sh` to install the CLI offline. Append `--with-tools` to download the native .NET runtime and tools, and `--replace` to update an existing copy.
 
-**macOS** — Download `radverk-0.4.1-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.4.1](https://github.com/jnordlund/radverk/releases/tag/v0.4.1) into an empty directory. In that directory, run
+**macOS** — Download `radverk-0.5.0-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.5.0](https://github.com/jnordlund/radverk/releases/tag/v0.5.0) into an empty directory. In that directory, run
 
 ```sh
-shasum -a 256 -c radverk-0.4.1-aarch64-apple-darwin.tar.gz.sha256 &&
-  tar -xzf radverk-0.4.1-aarch64-apple-darwin.tar.gz &&
+shasum -a 256 -c radverk-0.5.0-aarch64-apple-darwin.tar.gz.sha256 &&
+  tar -xzf radverk-0.5.0-aarch64-apple-darwin.tar.gz &&
   ./radverk --version
 ```
 
-Expect `radverk 0.4.1`. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
+Expect `radverk 0.5.0`. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
 
-**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. Use `v0.4.1` for Radverk 0.4.1 on either platform.
+**Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and use the tag for your installed release. Use `v0.5.0` for Radverk 0.5.0 on either platform.
 
 ```sh
-tag=v0.4.1
+tag=v0.5.0
 git clone --branch "$tag" --depth 1 https://github.com/jnordlund/radverk.git radverk-source
 cd radverk-source
 ```
