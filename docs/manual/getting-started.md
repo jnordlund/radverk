@@ -36,7 +36,7 @@ When you see **SIMULATED**, try the [five-panel tour](index.md). To work with re
 
 ## Download size and minimal installation
 
-The installer downloads a private .NET 10 runtime and [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) from Microsoft, checks both downloads and tests both tools before installation. Allow about 116 MiB of extra downloads and 260 MiB of disk space. No system .NET SDK is required. Minimal systems may need the ICU runtime package (`libicu70` on Ubuntu 22.04, `libicu72` on Debian 12, `libicu` on Fedora 45 and Rocky Linux 9, or `icu` on Arch).
+The installer downloads a private .NET 10 runtime and [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) from Microsoft, plus XELite and System.IO.Hashing for offline event files. It checks all four downloads and tests both tools before installation. Allow about 116 MiB of extra downloads and 260 MiB of disk space. No system .NET SDK is required. Minimal systems may need the ICU runtime package (`libicu70` on Ubuntu 22.04, `libicu72` on Debian 12, `libicu` on Fedora 45 and Rocky Linux 9, or `icu` on Arch).
 
 To skip the extra downloads and leave existing tools in place, run
 
@@ -50,10 +50,10 @@ For [offline installation](https://github.com/jnordlund/radverk#manual-installat
 
 Starting with Preview 7, GitHub Actions signs a Sigstore attestation for the Linux release files. The [Pages workflow](https://github.com/jnordlund/radverk/blob/main/.github/workflows/linux-pages.yml) verifies the installer before deployment. The one-line command trusts the script served by GitHub Pages and checks the installer's SHA-256 locally.
 
-To verify the build independently, use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in an empty directory. This example checks the repository, workflow and tag for Linux 0.1.2. The release notes also pin the exact source commit.
+To verify the build independently, use a recent [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in an empty directory. This example checks the repository, workflow and tag for Linux 0.3.0. The release notes also pin the exact source commit.
 
 ```sh
-tag=v0.1.2
+tag=v0.3.0
 gh release download "$tag" --repo jnordlund/radverk --pattern radverk-linux.sh &&
 gh attestation verify radverk-linux.sh --repo jnordlund/radverk \
   --signer-workflow jnordlund/radverk/.github/workflows/linux-package.yml \
@@ -96,7 +96,7 @@ Both uninstall methods keep your profiles and saved passwords. To delete a profi
 
 ## Compatibility and requirements
 
-[Radverk 0.1.1](https://github.com/jnordlund/radverk/releases/tag/v0.1.1) is available for **Apple Silicon (arm64)**. [Radverk 0.1.2 for Linux](https://github.com/jnordlund/radverk/releases/tag/v0.1.2) requires x86-64, glibc 2.34 or newer, the GCC runtime and system CA certificates. The installer uses curl, gzip and coreutils. There are no release packages for Intel Macs or Windows.
+[Radverk 0.3.0](https://github.com/jnordlund/radverk/releases/tag/v0.3.0) is available for **Apple Silicon (arm64)** and **x86-64 Linux**. The Linux build requires x86-64, glibc 2.34 or newer, the GCC runtime and system CA certificates. The installer uses curl, gzip and coreutils. There are no release packages for Intel Macs or Windows.
 
 | Test environment | What we verified |
 | --- | --- |
