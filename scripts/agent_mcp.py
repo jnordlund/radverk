@@ -31,16 +31,19 @@ GO
 CREATE PROCEDURE dbo.MarkInvoice AS UPDATE dbo.Invoices SET {column}=4;
 GO
 GRANT SELECT ON dbo.Invoices TO billing_reader;
+GRANT SHOWPLAN TO billing_reader;
 GRANT VIEW DEFINITION TO billing_reader;
 GRANT SELECT ON sys.sql_expression_dependencies TO billing_reader;
 GO
 """
         verify += f"""
 USE {db};
-IF (SELECT COUNT(*) FROM dbo.Invoices)<>2 OR (SELECT SUM({column}) FROM dbo.Invoices)<>5
+IF (SELECT COUNT(*) FROM dbo.Invoices)<>2
+   OR NOT EXISTS (SELECT 1 FROM dbo.Invoices WHERE Id=501 AND {column}=2 AND CustomerId=1)
+   OR NOT EXISTS (SELECT 1 FROM dbo.Invoices WHERE Id=502 AND {column}=3 AND CustomerId=1)
    OR (SELECT COUNT(*) FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.Invoices')
        AND name='IX_Customer')<>{index}
-   OR OBJECT_DEFINITION(OBJECT_ID('dbo.MarkInvoice')) NOT LIKE '%SET {column}=4%'
+   OR ISNULL(OBJECT_DEFINITION(OBJECT_ID('dbo.MarkInvoice')), '') NOT LIKE '%SET {column}=4%'
    THROW 51000, 'Comparison altered a fixture', 1;
 GO
 """
@@ -52,11 +55,14 @@ GO
 
 class Client:
     def __init__(self, process, password):
+        if not __debug__:
+            raise RuntimeError("Run integration tests with Python assertions enabled")
         self.process, self.password, self.seq = process, password, 0
-        self.request("initialize", dict(protocolVersion="2025-11-25", capabilities={},
-                                       clientInfo=dict(name="radverk-test", version="1")))
+        hello = self.request("initialize", dict(protocolVersion="2025-11-25", capabilities={},
+                                                clientInfo=dict(name="radverk-test", version="1")))
+        assert hello["protocolVersion"] == "2025-11-25" and "tools" in hello["capabilities"]
         self.request("notifications/initialized", {}, notify=True)
-        assert len(self.request("tools/list", {})["tools"]) >= 13
+        self.tools = {tool["name"] for tool in self.request("tools/list", {})["tools"]}
 
     def request(self, method, params, notify=False):
         self.seq += 1
@@ -67,23 +73,33 @@ class Client:
         self.process.stdin.flush()
         if notify:
             return
+        operation = params.get("name", method)
         if not select.select([self.process.stdout], [], [], 100)[0]:
-            raise RuntimeError("MCP timeout")
+            raise RuntimeError(f"MCP timeout during {operation}")
         line = self.process.stdout.readline()
+        if not line:
+            raise RuntimeError(f"MCP server disconnected during {operation}")
         self.size = len(line)
         if self.password.encode() in line or b"hidden-marker" in line:
             raise RuntimeError("Private value exposed")
         reply = json.loads(line)
-        assert reply["id"] == self.seq
+        assert reply["jsonrpc"] == "2.0" and reply["id"] == self.seq
+        if "error" in reply:
+            raise RuntimeError(f"JSON-RPC error {reply['error']['code']} during {operation}")
         return reply["result"]
 
     def call(self, tool, profile="billing", error=None, **args):
-        reply = self.request("tools/call", dict(name=tool, arguments=dict(profile=profile, **args)))
+        assert tool in self.tools, f"{tool} missing from tools/list"
+        if profile is not None:
+            args["profile"] = profile
+        reply = self.request("tools/call", dict(name=tool, arguments=args))
         value = reply["structuredContent"]
         assert json.loads(reply["content"][0]["text"]) == value
         code = value.get("error", {}).get("code")
-        if code != error or reply["isError"] != (error is not None):
-            raise RuntimeError(f"Unexpected {tool} result, error code {code}")
+        if code != error or reply["isError"] != (error is not None) or value["ok"] != (error is None):
+            raise RuntimeError(f"Unexpected {tool} result, expected error {error}, got {code}")
+        if error is not None:
+            assert "data" not in value and "cache" not in value
         return value
 
     def benchmark(self):
@@ -93,6 +109,7 @@ class Client:
                                               fields=["columns", "foreign_keys"])),
                     ("find_join_path", {"from": "dbo.Customers", "to": "dbo.Invoices"})]
         baseline = None
+        round_trips = {}
         for mode in ("cold", "warm", "uncached"):
             logins = trips = size = 0
             start = time.monotonic()
@@ -101,15 +118,23 @@ class Client:
                 value = self.call(name, refresh=mode == "uncached", **args)
                 size += self.size
                 stats = value.pop("cache")
+                hit = mode == "warm" or (mode == "cold" and bool(results))
+                assert stats["hit"] is hit and stats["logins"] == int(not hit), f"{mode}: {name}"
+                assert stats["sql_round_trips"] > 0
                 logins += stats["logins"]
                 trips += stats["sql_round_trips"]
                 results.append(value)
             elapsed = time.monotonic() - start
             print(f"{mode}: {elapsed:.3f}s, {logins} logins, {trips} SQL round trips, {size} bytes")
-            assert logins == {"cold": 1, "warm": 0, "uncached": len(workload)}[mode]
+            round_trips[mode] = trips
             if baseline is None:
                 baseline = results
-            assert results == baseline and results[0]["data"]["joins"]
+            assert results == baseline, f"{mode} results differ from cold discovery"
+        assert round_trips["warm"] < round_trips["cold"] < round_trips["uncached"]
+        context, search, batch, path = [result["data"] for result in baseline]
+        assert context["joins"] == path["joins"] == ["[dbo].[Invoices].[CustomerId] = [dbo].[Customers].[Id]"]
+        assert search[0]["column"]["name"] == "InvoiceStatus"
+        assert [item["data"]["qualified_name"] for item in batch] == ["[dbo].[Customers]", "[dbo].[Invoices]"]
 
 
 def exercise(binary, port, ca, sqlcmd, password):
@@ -124,12 +149,18 @@ def exercise(binary, port, ca, sqlcmd, password):
 
     for name, db in [("billing", "Billing"), ("alt", "BillingAlt")]:
         add_profile(binary, port, password, name, db)
-        cli("profile", "access", name, "metadata")
     with subprocess.Popen([binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             client = Client(proc, password)
-            client.benchmark()
             call = client.call
+            assert not call("list_profiles", profile=None)["data"]
+            call("describe_object", name="dbo.Invoices", error="forbidden")
+            for name in ("billing", "alt"):
+                cli("profile", "access", name, "metadata")
+            assert {p["profile"]: p["access"] for p in call("list_profiles", profile=None)["data"]} == {
+                "billing": "metadata", "alt": "metadata"}
+            client.benchmark()
+            call("describe_object", name="dbo.Invoices", database="BillingAlt", error="forbidden")
             for profile, field in [("billing", "InvoiceStatus"), ("alt", "State"), ("billing", "InvoiceStatus")]:
                 data = call("describe_object", profile, name="dbo.Invoices")["data"]
                 assert data["columns"][1]["name"] == field
@@ -138,6 +169,9 @@ def exercise(binary, port, ca, sqlcmd, password):
             batch = call("describe_objects", names=["dbo.Missing", "dbo.Invoices"], fields=["columns"])
             assert batch["partial"] and batch["data"][0]["error"]["code"] == "not_found"
             assert "indexes" not in batch["data"][1]["data"]
+            relation, = call("relations", name="dbo.Invoices")["data"]
+            assert relation["direction"] == "outbound" and relation["to"] == "[dbo].[Customers]"
+            assert relation["columns"] == [{"from": "CustomerId", "to": "Id"}]
             module = "dbo.MarkInvoice"
             hit = call("search_modules", term="InvoiceStatus")["data"]["matches"][0]
             assert "snippet" not in hit and hit["qualified_name"] == "[dbo].[MarkInvoice]"
@@ -147,34 +181,68 @@ def exercise(binary, port, ca, sqlcmd, password):
                 deps = call("dependencies", name=name)
                 assert deps["partial"] and deps["data"]["links"][0]["direction"] == direction
             for source, target, action in [("billing", "alt", "add"), ("alt", "billing", "remove")]:
-                result = call("compare_schema", source, target=target)["data"]
+                comparison = call("compare_schema", source, target=target)
+                result = comparison["data"]
                 assert result["source"]["profile"] == source and result["target"]["profile"] == target
                 changes = result["difference"]["changes"]
+                assert not comparison["partial"] and not result["difference"]["equal"]
+                assert result["difference"]["total"] == len(changes)
                 assert any(c["action"] == action and "IX_Customer" in c["name"] for c in changes)
                 assert any(c["action"] == "change" and "MarkInvoice" in c["name"] for c in changes)
                 assert any("InvoiceStatus" in c["name"] for c in changes)
             same = cli("compare-schema", "--profile", "billing", "--target", "billing")
             assert same["data"]["difference"]["equal"]
-            cli("profile", "access", "billing", "read", "--dedicated-reader")
             sql = "SELECT Id FROM dbo.Invoices ORDER BY Id"
+            call("query", sql=sql, error="forbidden")
+            cli("profile", "access", "billing", "read", "--dedicated-reader")
             rows = call("query", sql=sql, limit=1)
             assert rows["partial"] and rows == cli("query", "--profile", "billing", "--stdin", "--limit", "1", sql=sql)
+            assert rows["data"]["truncated_by"] == "rows" and rows["data"]["result_sets"][0]["rows"] == [["501"]]
+            call("query", sql="SELECT Id FROM dbo.Customers", error="permission_denied")
+            plan = call("explain", sql=sql)["data"]["result_sets"][0]
+            assert plan["rows"] and {"StmtText", "PhysicalOp"} <= {c["name"] for c in plan["columns"]}
             cli("profile", "access", "billing", "metadata")
+            call("query", sql=sql, error="forbidden")
+            call("explain", sql=sql, error="forbidden")
             call("describe_object", name="dbo.Invoices", refresh=True)
             subprocess.run(sqlcmd, check=True, timeout=15, input=b"""
 USE Billing;
 ALTER TABLE dbo.Invoices ADD LastAttempt int;
 DENY VIEW DEFINITION ON dbo.MarkInvoice TO billing_reader;
-GRANT EXECUTE ON dbo.MarkInvoice TO billing_reader;
+GO
+CREATE PROCEDURE dbo.PrivateReport WITH ENCRYPTION AS SELECT 1;
+GO
+EXECUTE AS LOGIN = 'billing_reader';
+IF OBJECT_ID('dbo.MarkInvoice') IS NOT NULL OR OBJECT_ID('dbo.PrivateReport') IS NULL
+   THROW 51000, 'Unexpected module visibility', 1;
+REVERT;
 GO
 """)
             call("describe_object", name="dbo.Invoices", error="stale_metadata")
             fresh = call("describe_object", name="dbo.Invoices", refresh=True)
             assert not fresh["cache"]["hit"] and fresh["data"]["columns"][-1]["name"] == "LastAttempt"
-            assert not call("get_definition", name=module)["data"]["available"]
+            call("get_definition", name=module, error="not_found")
+            encrypted = call("get_definition", name="dbo.PrivateReport")
+            assert encrypted["partial"] and not encrypted["data"]["available"]
+            assert encrypted["data"]["definition"] is None
             assert not call("search_modules", term="InvoiceStatus", snippets=True)["data"]["matches"]
             assert not call("dependencies", name="dbo.Invoices")["data"]["links"]
+            # Both local grants still exist. The helper must check the SQL grant too.
+            subprocess.run(sqlcmd, check=True, timeout=15, input=b"""
+USE BillingAlt;
+REVOKE VIEW DEFINITION FROM billing_reader;
+GO
+""")
+            call("compare_schema", target="alt", error="permission_denied")
+            # Replacing a grant between requests must invalidate a warm session,
+            # even if the resulting grant file has identical content.
+            assert call("describe_object", name="dbo.Invoices", refresh=True)["cache"]["hit"] is False
+            assert call("describe_object", name="dbo.Invoices")["cache"]["hit"] is True
             cli("profile", "access", "billing", "off")
+            cli("profile", "access", "billing", "metadata")
+            assert call("describe_object", name="dbo.Invoices")["cache"]["hit"] is False
+            cli("profile", "access", "billing", "off")
+            assert [p["profile"] for p in call("list_profiles", profile=None)["data"]] == ["alt"]
             call("describe_object", name="dbo.Invoices", error="forbidden")
             call("compare_schema", "alt", target="billing", error="forbidden")
             call("compare_schema", target="alt", error="forbidden")
@@ -188,8 +256,17 @@ GO
         assert proc.returncode == 0
     audit = (Path(os.environ["RADVERK_CONFIG_DIR"]) / "agent-audit.jsonl").read_text()
     assert all(s not in audit for s in [password, "InvoiceStatus", "SELECT", "MarkInvoice"])
+    events = [json.loads(line) for line in audit.splitlines()]
+    outcomes = {(e["operation"], e["profile"], e["outcome"]) for e in events}
+    assert {("describe_object", "billing", "stale_metadata"),
+            ("compare_target", "alt", "permission_denied"),
+            ("compare_target", "billing", "forbidden"),
+            ("query", "billing", "partial"),
+            ("query", "billing", "forbidden")} <= outcomes
     print("PASS  MCP discovery, bounded reads, schema comparison, refresh and revocation")
 
 
 if __name__ == "__main__":
+    if not sys.argv[4:]:
+        sys.exit("Run through scripts/test-mssql.py --agent-mcp with a disposable SQL Server.")
     exercise(*sys.argv[1:4], sys.argv[4:], sys.stdin.buffer.read().decode())

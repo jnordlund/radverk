@@ -33,19 +33,47 @@ GRANT SELECT ON dbo.InvoiceQueue TO billing_reader;
 GRANT SHOWPLAN TO billing_reader;
 GO
 """
-    subprocess.run(sqlcmd, input=seed.encode(), check=True, timeout=30)
+    subprocess.run(sqlcmd, input=seed.encode(), check=True, timeout=30,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Bypass the CLI guard. Compile each probe in its own scope so that SQL
+    # permission errors reach CATCH. Other errors and unexpected success fail.
+    subprocess.run(sqlcmd, input=b"""
+USE Billing;
+EXECUTE AS LOGIN = 'billing_reader';
+IF NOT EXISTS (SELECT Id FROM dbo.Customers WHERE Id=1)
+    THROW 51000, 'Reader cannot see the approved column', 1;
+BEGIN TRY
+    EXEC(N'UPDATE dbo.InvoiceQueue SET Attempts=0 WHERE InvoiceId=501');
+    THROW 51001, 'Reader could write to the queue', 1;
+END TRY
+BEGIN CATCH
+    IF ERROR_NUMBER() NOT IN (229, 230) THROW;
+END CATCH;
+BEGIN TRY
+    EXEC(N'DECLARE @v nvarchar(50); SELECT @v=x.note FROM
+        (SELECT InternalNote AS note FROM dbo.Customers) AS x');
+    THROW 51002, 'Reader could access the hidden column', 1;
+END TRY
+BEGIN CATCH
+    IF ERROR_NUMBER() NOT IN (229, 230) THROW;
+END CATCH;
+REVERT;
+GO
+""", check=True, timeout=15)
     check_profiles(path, binary, port, password, ca, script=__file__)
     subprocess.run(sqlcmd, input=b"""
 USE Billing;
-IF (SELECT COUNT(*) FROM dbo.InvoiceQueue) <> 2 THROW 51000, 'Queue changed', 1;
+IF (SELECT COUNT(*) FROM dbo.InvoiceQueue) <> 2
+   OR NOT EXISTS (SELECT 1 FROM dbo.InvoiceQueue WHERE InvoiceId=501 AND Attempts=3)
+    THROW 51000, 'Queue changed', 1;
 GO
 """, check=True, timeout=15)
 
 
-def add_profile(binary, port, password, name, database):
+def add_profile(binary, port, password, name, database, *, environment="DEV"):
     import pexpect
 
-    with pexpect.spawn(binary, ["profile", "add", name, "DEV", f"127.0.0.1,{port}",
+    with pexpect.spawn(binary, ["profile", "add", name, environment, f"127.0.0.1,{port}",
                                 database, "billing_reader", "--secret-service"],
                        encoding="utf-8", timeout=10) as child:
         if child.expect_exact(["SQL password (save in Secret Service): ", pexpect.TIMEOUT]) or not child.waitnoecho(timeout=2):
@@ -53,17 +81,22 @@ def add_profile(binary, port, password, name, database):
         child.sendline(password)
         if child.expect([pexpect.EOF, pexpect.TIMEOUT]):
             raise RuntimeError("Profile creation timed out")
-    if child.exitstatus:
+    if child.exitstatus != 0:
         raise RuntimeError("Profile creation failed")
 
 
 def exercise(binary, port, ca, password):
+    # check_profiles creates a private desktop for the credential and lock tests.
+    config = Path(os.environ["RADVERK_CONFIG_DIR"])
+    if (config != Path.home() / "profiles"
+            or os.environ.get("GNOME_KEYRING_CONTROL") != os.environ["XDG_RUNTIME_DIR"] + "/keyring"):
+        raise RuntimeError("Expected the isolated test keyring")
     os.environ["SSL_CERT_FILE"] = ca
     add_profile(binary, port, password, "billing", "Billing")
     measurements = []
 
-    def cli(*args, sql=None, error=None):
-        target = [] if args[0] == "profile" else ["--profile", "billing"]
+    def cli(*args, sql=None, error=None, profile="billing"):
+        target = [] if args[0] == "profile" else ["--profile", profile]
         start = time.monotonic()
         result = subprocess.run([binary, *args, *target, "--json"], input=(sql or "").encode(),
                                 capture_output=True, timeout=25)
@@ -71,7 +104,8 @@ def exercise(binary, port, ca, password):
         if any(s.encode() in result.stdout + result.stderr for s in (password, "hidden-marker")):
             raise RuntimeError("Private value exposed")
         reply = json.loads(result.stdout)
-        if (result.returncode == 0) != (error is None) or reply.get("error", {}).get("code") != error:
+        if (result.returncode != (3 if error else 0) or reply["version"] != 1
+                or reply["ok"] != (error is None) or reply.get("error", {}).get("code") != error):
             raise RuntimeError(f"Unexpected {args[0]} result, exit {result.returncode}, "
                                f"code {reply.get('error', {}).get('code')}")
         if not error and target and reply["target"]["database"] != "Billing":
@@ -83,20 +117,44 @@ def exercise(binary, port, ca, password):
               f"{sum(size for _, size in measurements)} bytes")
         measurements.clear()
 
+    add_profile(binary, port, password, "prod", "Billing", environment="PROD")
+    subprocess.run([binary, "profile", "add", "session", "DEV", f"127.0.0.1,{port}",
+                    "Billing", "billing_reader", "--session-only"],
+                   stdin=subprocess.DEVNULL, check=True, timeout=10)
+    if cli("profile", "list")["data"]:
+        raise RuntimeError("New profiles visible before approval")
+    cli("describe", "dbo.Invoices", error="forbidden")
+    cli("profile", "access", "session", "metadata")
+    cli("describe", "dbo.Invoices", profile="session", error="authentication")
+    cli("profile", "access", "session", "off")
+    cli("profile", "access", "prod", "metadata")
+    cli("profile", "access", "prod", "read", "--dedicated-reader", error="forbidden")
+    cli("query", "--stdin", profile="prod", sql="SELECT 1", error="forbidden")
+    cli("profile", "access", "prod", "off")
     cli("profile", "access", "billing", "metadata")
+    if cli("profile", "list")["data"] != [
+        dict(profile="billing", database="Billing", environment="DEV", access="metadata")
+    ]:
+        raise RuntimeError("Unexpected effective agent access")
+    cli("describe", "dbo.Invoices", "-d", "master", error="forbidden")
     cli("query", "--stdin", sql="SELECT 1", error="forbidden")
-    cli("profile", "access", "billing", "read", "--dedicated-reader")
+    cli("explain", "--stdin", sql="SELECT 1", error="forbidden")
     measurements.clear()
     cli("schema", "search", "invoice")
     cli("describe", "dbo.Customers")
     cli("describe", "dbo.Invoices")
     cli("describe", "dbo.InvoiceQueue")
-    cli("relations", "dbo.Invoices")
+    links = cli("relations", "dbo.Invoices")["data"]
+    if {link["direction"] for link in links} != {"inbound", "outbound"}:
+        raise RuntimeError("Missing foreign key directions")
     report("Separate discovery")
     ctx = cli("context", "customer invoice", "--budget", "2000")
     if ctx["partial"] or len(ctx["data"]["joins"]) != 2:
         raise RuntimeError("Missing billing relationships")
     report("Compact discovery")
+    cli("profile", "access", "billing", "read", "--dedicated-reader")
+    cli("query", "--stdin", "-d", "master", sql="SELECT 1", error="forbidden")
+    measurements.clear()
     query = """SELECT q.InvoiceId, q.Attempts, q.LastError
 FROM dbo.InvoiceQueue AS q JOIN dbo.Invoices AS i ON i.Id = q.InvoiceId
 WHERE q.InvoiceId = 501 AND i.SentAt IS NULL AND q.LastError IS NOT NULL ORDER BY q.InvoiceId;"""
@@ -104,17 +162,29 @@ WHERE q.InvoiceId = 501 AND i.SentAt IS NULL AND q.LastError IS NOT NULL ORDER B
     if rows["partial"] or rows["data"]["result_sets"][0]["rows"] != [["501", "3", "Mailbox unavailable"]]:
         raise RuntimeError("Incorrect evidence for failed invoice")
     report("Failed delivery lookup")
-    cli("explain", "--stdin", sql=query)
+    plan = cli("explain", "--stdin", sql=query)
+    if plan["partial"] or not plan["data"]["result_sets"][0]["row_count"]:
+        raise RuntimeError("Missing estimated plan")
     prefix = cli("query", "--stdin", "--limit", "1", sql="SELECT Id FROM dbo.Invoices ORDER BY Id")
     if not prefix["partial"] or prefix["data"]["truncated_by"] != "rows":
         raise RuntimeError("Missing row limit")
     cli("query", "--stdin", sql="DELETE FROM dbo.InvoiceQueue", error="forbidden")
     cli("query", "--stdin", sql="SELECT InternalNote AS note FROM dbo.Customers", error="permission_denied")
+    cli("query", "--stdin", sql="SELECT id FROM radverk_test.dbo.Probe", error="permission_denied")
+    subprocess.run(["secret-tool", "lock", "--collection=login"], check=True, timeout=10)
+    cli("query", "--stdin", sql="SELECT 1", error="authentication")
     cli("profile", "access", "billing", "off")
     cli("describe", "dbo.Invoices", error="forbidden")
-    audit = (Path(os.environ["RADVERK_CONFIG_DIR"]) / "agent-audit.jsonl").read_text()
-    if any(s in audit for s in (password, "SELECT", "Mailbox unavailable")):
+    if cli("profile", "list")["data"]:
+        raise RuntimeError("Revoked profile still visible")
+    audit = (config / "agent-audit.jsonl").read_text()
+    if any(s in audit for s in (password, "billing_reader", "SELECT", "DELETE", "Mailbox unavailable")):
         raise RuntimeError("Sensitive audit entry")
+    outcomes = {entry["outcome"] for entry in map(json.loads, audit.splitlines())
+                if entry["operation"] == "query" and entry["profile"] == "billing"
+                and entry["database"] == "Billing" and entry["time"]}
+    if not {"forbidden", "complete", "partial", "permission_denied", "authentication"} <= outcomes:
+        raise RuntimeError("Missing audit outcomes")
     print("PASS  Agent metadata, read limits, estimated plan, permissions and revocation")
 
 
