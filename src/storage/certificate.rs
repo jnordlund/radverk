@@ -1,0 +1,174 @@
+//! A profile authorizes one leaf certificate, never whatever happens to be at a path.
+use super::Result;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::OpenOptions,
+    io::{Read, Write},
+    path::Path,
+};
+use tempfile::NamedTempFile;
+use x509_parser::{parse_x509_certificate, pem::parse_x509_pem};
+
+const INVALID: &str = "Use one public X.509 server certificate in PEM or DER format.";
+const READ: &str = "Cannot read server certificate. Check the file path and permissions.";
+const SNAPSHOT: &str = "Cannot prepare server certificate. Check temporary directory access.";
+const LIMIT: u64 = 256 * 1024;
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerCertificate {
+    pub path: String,
+    pub sha256: String,
+}
+
+fn check_path(path: &str) -> Result<()> {
+    if !Path::new(path).is_absolute() || path.chars().any(char::is_control) {
+        return Err("Use an absolute path for the server certificate.");
+    }
+    Ok(())
+}
+
+fn read_der(path: &str) -> Result<Vec<u8>> {
+    check_path(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|_| READ)?;
+    if !file.metadata().map_err(|_| READ)?.is_file() {
+        return Err(READ);
+    }
+    let mut data = Vec::new();
+    file.take(LIMIT + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| READ)?;
+    if data.len() as u64 > LIMIT {
+        return Err(INVALID);
+    }
+    if data
+        .trim_ascii_start()
+        .starts_with(b"-----BEGIN CERTIFICATE-----")
+    {
+        let (rest, pem) = parse_x509_pem(data.trim_ascii_start()).map_err(|_| INVALID)?;
+        if !rest.trim_ascii().is_empty() || pem.label != "CERTIFICATE" {
+            return Err(INVALID);
+        }
+        data = pem.contents;
+    }
+    let (rest, cert) = parse_x509_certificate(&data).map_err(|_| INVALID)?;
+    if !rest.is_empty() {
+        return Err(INVALID);
+    }
+    if !cert.validity().is_valid() {
+        return Err(
+            "Server certificate expired or not yet valid. Check the file and system clock.",
+        );
+    }
+    Ok(data)
+}
+
+impl ServerCertificate {
+    pub fn from_file(path: &str) -> Result<Self> {
+        let path = crate::expand_home(path.into())?;
+        let path = path.to_str().ok_or(READ)?;
+        let der = read_der(path)?;
+        Ok(Self {
+            path: path.into(),
+            sha256: format!("{:x}", Sha256::digest(der)),
+        })
+    }
+
+    pub(super) fn validate(&self) -> Result<()> {
+        check_path(&self.path)?;
+        if self.sha256.len() != 64
+            || !self
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err("Invalid server certificate fingerprint. Edit the profile.");
+        }
+        Ok(())
+    }
+
+    // The driver reopens a path during the handshake. Give it only the bytes
+    // we checked, even if the original file is replaced during login.
+    pub(crate) fn snapshot(&self) -> Result<NamedTempFile> {
+        let der = read_der(&self.path)?;
+        if format!("{:x}", Sha256::digest(&der)) != self.sha256 {
+            return Err(
+                "Server certificate file changed. Verify its fingerprint and edit the profile.",
+            );
+        }
+        let mut file = NamedTempFile::new().map_err(|_| SNAPSHOT)?;
+        file.write_all(&der).map_err(|_| SNAPSHOT)?;
+        Ok(file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{db, storage::Profile};
+    use std::fs;
+
+    const CERT: &[u8] = include_bytes!("../../tests/fixtures/server.pem");
+
+    #[test]
+    fn exact_pin_round_trip_identity_and_file_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("public cert.pem");
+        fs::write(&path, CERT).unwrap();
+        let input = format!(
+            "Server=sql.example.test;Database=Lab;UID=reader;Pwd=synthetic;ServerCertificate='{}'",
+            path.display()
+        );
+        let import = |s: &str| Profile::import("lab".into(), "PROD".into(), String::new(), s);
+        let (p, secret) = import(&input).unwrap();
+        let saved = toml::to_string(&p).unwrap();
+        assert!(toml::from_str::<Profile>(&saved).unwrap() == p);
+        assert!(p.validate().is_ok());
+        assert!(import(&format!("{input};Server Certificate={}", path.display())).is_err());
+        let mut edited = p.clone();
+        edited.server_certificate = None;
+        assert!(!edited.same_connection(&p));
+        assert_ne!(edited.account(), p.account());
+        edited = p.clone();
+        edited.server_certificate.as_mut().unwrap().path.push('2');
+        assert!(!edited.same_connection(&p));
+        assert_ne!(edited.account(), p.account());
+        edited = p.clone();
+        edited.server_certificate.as_mut().unwrap().sha256 = "0".repeat(64);
+        assert!(!edited.same_connection(&p));
+        assert_ne!(edited.account(), p.account());
+        assert!(matches!(db::config(&edited, &secret), Err(e) if e.contains("changed")));
+        edited.server_certificate.as_mut().unwrap().sha256.clear();
+        assert!(edited.validate().is_err());
+        edited = p.clone();
+        edited.host = "localhost".into();
+        edited.environment = "DEV".into();
+        edited.trust_server_certificate = true;
+        assert!(edited.validate().is_err());
+
+        let cfg = db::config(&p, &secret).unwrap();
+        let tls = cfg.to_client_context().encryption_options;
+        let snapshot = tls.server_certificate.unwrap();
+        assert!(!tls.trust_server_certificate);
+        assert_ne!(snapshot, path);
+        let der = parse_x509_pem(CERT).unwrap().1.contents;
+        fs::write(&path, &der).unwrap();
+        assert!(db::config(&p, &secret).is_ok());
+        fs::write(&path, [CERT, CERT].concat()).unwrap();
+        assert!(db::config(&p, &secret).is_err());
+        fs::remove_file(&path).unwrap();
+        assert!(p.validate().is_ok()); // still possible to edit or remove a broken profile
+        assert!(matches!(db::config(&p, &secret), Err(READ)));
+        assert_eq!(fs::read(&snapshot).unwrap(), der);
+        drop(cfg);
+        assert!(!snapshot.exists());
+    }
+}

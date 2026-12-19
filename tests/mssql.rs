@@ -11,8 +11,9 @@ OPTION (MAXDOP 1);";
 mod microsoft {
     use super::MILLION;
     use futures_util::TryStreamExt;
-    use mssql_rs::{Client, Config};
+    use mssql_rs::Client;
     use mssql_tds::{connection::tds_client::ExecuteOptions, core::CancelHandle, error::Error};
+    use radverk::db::Config;
     use radverk::{
         db,
         storage::{Profile, Secret},
@@ -49,6 +50,7 @@ mod microsoft {
             #[cfg(target_os = "linux")]
             secret_service: false,
             trust_server_certificate: false,
+            server_certificate: None,
             port: env::var("RADVERK_TEST_PORT")?.parse()?,
             database: "radverk_test".into(),
             user: "radverk_probe".into(),
@@ -546,6 +548,32 @@ mod microsoft {
 
     #[tokio::test]
     #[ignore = "requires scripts/test-mssql.py"]
+    async fn pinned_profile_accepts_only_the_server_leaf() -> Check {
+        let port = env::var("RADVERK_TEST_PORT")?;
+        let password = env::var("RADVERK_TEST_PASSWORD")?;
+        let connect = async |file: &str| -> Check {
+            let input = Secret::new(format!(
+                "Server=127.0.0.1,{port};Database=radverk_test;UID=radverk_probe;Pwd='{password}';ServerCertificate='{}'",
+                env::var(file)?.replace('\'', "''")
+            ));
+            let (profile, password) =
+                Profile::import("pin".into(), "PROD".into(), String::new(), &input)?;
+            let cfg = db::config(&profile, &password)?;
+            let mut db = Client::connect(&cfg).await?;
+            db.simple_query("SELECT 1").await?;
+            Ok(())
+        };
+        connect("RADVERK_TEST_CERT").await?;
+        let err = connect("RADVERK_TEST_CA").await.unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<mssql_rs::Error>(),
+            Some(mssql_rs::Error::Tds(Error::CertificateMismatch))
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
     async fn reject_unknown_issuer_and_wrong_pin() -> Check {
         let mut cfg = config()?;
         cfg.host_name_in_certificate(HOST);
@@ -836,6 +864,7 @@ mod execution {
             #[cfg(target_os = "linux")]
             secret_service: false,
             trust_server_certificate: true,
+            server_certificate: None,
         };
         Session::with_login(p, |_| {
             Ok(Secret::new(env::var("RADVERK_TEST_PASSWORD").unwrap()))

@@ -61,6 +61,12 @@ fn edits_to_the_target_or_identity_invalidate_grants() {
         |p| p.user = "other".into(),
         |p| p.database = "master".into(),
         |p| p.trust_server_certificate = true,
+        |p| {
+            p.server_certificate = Some(crate::storage::ServerCertificate {
+                path: "/certs/server.pem".into(),
+                sha256: "1".repeat(64),
+            })
+        },
         #[cfg(target_os = "linux")]
         |p| p.secret_service = true,
     ];
@@ -69,6 +75,16 @@ fn edits_to_the_target_or_identity_invalidate_grants() {
         change(&mut edited);
         assert_eq!(effective(&path, &edited).unwrap(), Access::Off);
     }
+    let mut pinned = p.clone();
+    pinned.server_certificate = Some(crate::storage::ServerCertificate {
+        path: "/certs/server.pem".into(),
+        sha256: "1".repeat(64),
+    });
+    update(&path, &pinned, Access::Read).unwrap();
+    assert_eq!(effective(&path, &pinned).unwrap(), Access::Read);
+    pinned.server_certificate.as_mut().unwrap().sha256 = "2".repeat(64);
+    assert_eq!(effective(&path, &pinned).unwrap(), Access::Off);
+    update(&path, &p, Access::Read).unwrap();
     let mut moved = p.clone();
     moved.group.clear();
     moved.color = Some(crate::storage::ProfileColor(1, 2, 3));

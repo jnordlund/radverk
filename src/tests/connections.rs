@@ -13,6 +13,7 @@ fn separate_live_targets_and_failed_refresh() {
             #[cfg(target_os = "linux")]
             secret_service: false,
             trust_server_certificate: false,
+            server_certificate: None,
             user: "probe".into(),
             kerberos: false,
             entra: None,

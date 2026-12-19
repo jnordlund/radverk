@@ -24,6 +24,15 @@ const EXPORT_CANCELLED: &str = "Export cancelled. No BACPAC saved.";
 const FILE_EXISTS: &str = "File already exists. Choose a new file name.";
 const HELPER: &str = "Cannot start the BACPAC helper. Reinstall Radverk or see README.";
 
+pub(crate) fn check_helper_tls(profile: &Profile) -> Result<()> {
+    if profile.server_certificate.is_some() {
+        return Err(
+            "The DacFx helper cannot verify a pinned server certificate. No connection made.",
+        );
+    }
+    Ok(())
+}
+
 fn validate_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.trim() != name
@@ -408,6 +417,7 @@ fn run_helper(
     stop: CancellationToken,
     progress: Progress,
 ) -> Result<Option<String>> {
+    check_helper_tls(profile)?;
     let executable = crate::helper::Helper::Bacpac.executable().ok_or(HELPER)?;
     let password = profile.password()?;
     let compare = matches!(package, Package::Compare(..));
@@ -604,6 +614,36 @@ fn run_helper(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dacfx_refuses_pins_before_opening_a_helper_or_requesting_passwords() {
+        let (plain, _) = Profile::import(
+            "lab".into(),
+            "DEV".into(),
+            String::new(),
+            "Server=sql.example.test;Database=Lab;UID=reader;Pwd=synthetic",
+        )
+        .unwrap();
+        let mut pinned = plain.clone();
+        pinned.server_certificate = Some(crate::storage::ServerCertificate {
+            path: "/certs/server.pem".into(),
+            sha256: "1".repeat(64),
+        });
+        let stop = CancellationToken::new();
+        let (tx, _) = std::sync::mpsc::sync_channel(1);
+        let err = run_helper(
+            &pinned,
+            "Lab",
+            Package::Export(Path::new("example.bacpac")),
+            stop.clone(),
+            tx,
+        )
+        .unwrap_err();
+        assert!(err.contains("pinned server certificate"));
+        for pair in [[&plain, &pinned], [&pinned, &plain]] {
+            assert!(matches!(compare::report(pair, Default::default(), &stop), Err(e) if e == err));
+        }
+    }
 
     #[test]
     fn export_publishes_only_complete_files_and_never_overwrites() {

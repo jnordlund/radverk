@@ -176,7 +176,7 @@ pub struct Session {
 
 // Neither editor nor one-shot requests may be replayed on a new session.
 pub(crate) async fn connect_once(
-    cfg: mssql_rs::Config,
+    cfg: crate::db::Config,
     handle: Option<&CancelHandle>,
 ) -> TdsResult<TdsClient> {
     let mut context = cfg.to_client_context();
@@ -201,7 +201,7 @@ impl Session {
     }
     pub fn with_config(
         profile: Profile,
-        login: impl FnOnce(&Profile) -> Result<mssql_rs::Config> + Send + 'static,
+        login: impl FnOnce(&Profile) -> Result<crate::db::Config> + Send + 'static,
     ) -> Self {
         let (tx, rx) = std_channel::channel::<Request>();
         let id = uuid::Uuid::new_v4();

@@ -249,7 +249,7 @@ SELECT CASE WHEN USER_NAME() <> N'dbo'
     THEN 1 ELSE 0 END;";
 
 async fn prepare(
-    cfg: mssql_rs::Config,
+    cfg: crate::db::Config,
     database: &str,
     estimate: bool,
     handle: &CancelHandle,

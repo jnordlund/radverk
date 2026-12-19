@@ -42,9 +42,18 @@ See [session passwords and SSH](connections.md#save-a-linux-password-or-connect-
 
 Install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Press `y` in **Results** to copy a cell or selection. In **Query**, select SQL and press `Ctrl+C`. Paste with your terminal's paste shortcut. Without a display or clipboard helper, press `x` in **Results** to export a file.
 
+## Resolve a certificate error
+
+For a LAN or VM server with a self-signed certificate or an internal issuer, [pin the server certificate](connections.md#pin-a-server-certificate). Use `radverk profile list` to check the path and SHA-256 fingerprint.
+
+- **Cannot read server certificate** — Check the absolute path and file permissions for the user running Radverk. Restore the original public certificate if it was moved.
+- **File changed or server certificate mismatch** — Verify the server address, port and new fingerprint with the administrator. Check for certificate rotation or a different server behind a load balancer. Update the profile only after verifying the replacement. Supplying the issuing CA instead of the server certificate also causes a mismatch.
+- **Expired or not yet valid** — Check the system clock and the certificate dates. Obtain a valid replacement from the administrator.
+- **DacFx cannot verify a pin** — Use a server with a certificate trusted by the operating system and a matching DNS name for helper operations.
+
 ## Connect to a local SQL Server with a self-signed certificate
 
-Use a trusted certificate matching the server name whenever possible. For a local server you control, you can add `TrustServerCertificate=True` to the imported connection string or pass `--trust-server-certificate` to `radverk profile add`. This keeps encryption but skips server identity verification. Radverk only permits it for `LOCAL` or `DEV` profiles on loopback addresses such as `127.0.0.1`.
+Use a trusted certificate matching the server name whenever possible. For a local server you control with SQL password authentication, you can add `TrustServerCertificate=True` to the imported connection string or pass `--trust-server-certificate` to `radverk profile add`. This keeps encryption but skips server identity verification. Radverk only permits it for `LOCAL` or `DEV` profiles on loopback addresses such as `127.0.0.1`.
 
 ## SQL formatting or BACPAC tools are missing
 

@@ -9,8 +9,10 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+mod certificate;
 #[cfg(target_os = "linux")]
 mod secret_service;
+pub use certificate::ServerCertificate;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub type Secret = Zeroizing<String>;
@@ -57,6 +59,8 @@ pub struct Profile {
     pub entra: Option<crate::entra::Entra>,
     #[serde(default)]
     pub trust_server_certificate: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_certificate: Option<ServerCertificate>,
     #[cfg(target_os = "linux")]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub secret_service: bool,
@@ -90,6 +94,7 @@ impl Profile {
             && self.kerberos == other.kerberos
             && self.entra == other.entra
             && self.trust_server_certificate == other.trust_server_certificate
+            && self.server_certificate == other.server_certificate
             && self.uses_secret_service() == other.uses_secret_service()
     }
 
@@ -168,6 +173,14 @@ impl Profile {
                 return Err("Enter the Entra account (name@domain) and tenant ID (GUID).");
             }
         }
+        if let Some(pin) = &self.server_certificate {
+            if self.trust_server_certificate {
+                return Err(
+                    "A pinned certificate cannot be combined with TrustServerCertificate=True.",
+                );
+            }
+            pin.validate()?;
+        }
         if self.trust_server_certificate
             && !(matches!(self.environment.as_str(), "LOCAL" | "DEV")
                 && (self.host.eq_ignore_ascii_case("localhost")
@@ -186,6 +199,14 @@ impl Profile {
         // verification must also require fresh session credentials.
         #[cfg(target_os = "linux")]
         let key = format!("{}|{key}", self.trust_server_certificate);
+        if let Some(pin) = &self.server_certificate {
+            use sha2::{Digest, Sha256};
+            return format!(
+                "pin|{}|{:x}|{key}",
+                pin.sha256,
+                Sha256::digest(pin.path.as_bytes())
+            );
+        }
         key
     }
     pub fn password(&self) -> Result<Secret> {
@@ -302,6 +323,7 @@ impl Profile {
             #[cfg(target_os = "linux")]
             secret_service: false,
             trust_server_certificate: false,
+            server_certificate: None,
         };
         let mut password = Secret::default();
         let mut trust = None;
@@ -329,6 +351,13 @@ impl Profile {
                         "true" | "yes" | "mandatory"
                     ) =>
                 {
+                    continue;
+                }
+                "servercertificate" | "server certificate" => {
+                    if profile.server_certificate.is_some() {
+                        return Err(INVALID);
+                    }
+                    profile.server_certificate = Some(ServerCertificate::from_file(&value)?);
                     continue;
                 }
                 "trustservercertificate" | "trust server certificate" => {

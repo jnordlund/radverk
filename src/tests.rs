@@ -133,6 +133,7 @@ pub(crate) fn query_fixture(environment: &str) -> App {
         #[cfg(target_os = "linux")]
         secret_service: false,
         trust_server_certificate: environment == "LOCAL",
+        server_certificate: None,
     })];
     app.select_target(0);
     app.act(New);

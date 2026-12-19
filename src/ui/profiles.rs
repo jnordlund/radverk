@@ -1,6 +1,6 @@
 use super::*;
 use crate::profiles::{
-    AUTH, COLOR, Command as C, ENV, GROUP, LABELS, PAGE, PASSWORD, Panel, STORAGE, TRUST, USER,
+    AUTH, COLOR, Command as C, ENV, GROUP, LABELS, PAGE, PASSWORD, PIN, Panel, STORAGE, TRUST, USER,
 };
 
 impl Canvas<'_, '_> {
@@ -90,6 +90,9 @@ impl Canvas<'_, '_> {
                     PASSWORD => "Required · hidden",
                     GROUP if f.fields[i].is_empty() && !active => "Optional · Team/Operations",
                     COLOR if f.fields[i].is_empty() => "Optional · RRGGBB",
+                    PIN if f.fields[i].is_empty() && !active => {
+                        "Optional · /path/to/server.pem or .der"
+                    }
                     TRUST if f.fields[i] == "true" => {
                         "[x] Skip verification · LOCAL / DEV loopback only"
                     }
@@ -117,7 +120,9 @@ impl Canvas<'_, '_> {
                     style.fg(color),
                 );
             }
-            let hint = if let Some(path) = &f.group_path {
+            let hint = if f.field == PIN {
+                "Verify the file first · Ctrl+U then re-enter the path to renew a pin."
+            } else if let Some(path) = &f.group_path {
                 self.put(
                     x,
                     y + 5,
@@ -278,7 +283,19 @@ impl Canvas<'_, '_> {
                         ink(CYAN),
                     );
                 }
-                if profile.trust_server_certificate {
+                if let Some(pin) = &profile.server_certificate {
+                    self.put(
+                        x,
+                        if profile.entra.is_some() {
+                            y + 13
+                        } else {
+                            y + 12
+                        },
+                        width,
+                        &clip(&format!("TLS pin · {}", pin.path), width),
+                        ink(CYAN),
+                    );
+                } else if profile.trust_server_certificate {
                     self.put(
                         x,
                         y + 12,
@@ -287,7 +304,7 @@ impl Canvas<'_, '_> {
                         ink(GOLD),
                     );
                 }
-                if !live {
+                if !live && !(profile.entra.is_some() && profile.server_certificate.is_some()) {
                     let text = format!("Start with radverk --profile {}", profile.name);
                     self.put(x, y + 13, width, &clip(&text, width), ink(DIM));
                 }

@@ -273,3 +273,77 @@ fn kerberos_profiles_round_trip_without_sql_credentials_or_a_domain() {
     assert!(!message.contains("SQL password"));
     assert!(cli(&["remove", "lab"]).status.success());
 }
+
+#[test]
+fn pin_profiles_without_disabling_tls_or_prompting_for_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let cert = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/server.pem");
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("RADVERK_CONFIG_DIR", dir.path())
+            .arg("profile")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let flag = "--server-certificate";
+    let args = [
+        "add",
+        "lab",
+        "PROD",
+        "sql.example.test",
+        "Sample",
+        "--kerberos",
+        flag,
+        cert,
+    ];
+    assert!(cli(&args).status.success());
+    let saved = fs::read_to_string(dir.path().join("config.toml")).unwrap();
+    let p = toml::from_str::<Profiles>(&saved)
+        .unwrap()
+        .profiles
+        .remove(0);
+    let pin = p.server_certificate.unwrap();
+    assert!(p.kerberos && !p.trust_server_certificate);
+    assert_eq!(pin.path, cert);
+    let list = String::from_utf8(cli(&["list"]).stdout).unwrap();
+    assert!(list.contains(&pin.sha256) && list.contains(cert));
+    let edit = [
+        "edit",
+        "lab",
+        "DEV",
+        "sample.database.windows.net",
+        "Sample",
+        "dev@example.test",
+        flag,
+        cert,
+        "--entra-mfa",
+        "11111111-2222-4333-8444-555555555555",
+    ];
+    assert!(cli(&edit).status.success());
+    let list = String::from_utf8(cli(&["list"]).stdout).unwrap();
+    assert!(list.contains("Entra MFA") && list.contains(&pin.sha256));
+    for flags in [
+        &[flag, "relative.pem"][..],
+        &[flag, cert, flag, cert],
+        &[flag, cert, "--trust-server-certificate"],
+    ] {
+        assert!(
+            !cli(&[
+                &[
+                    "edit",
+                    "lab",
+                    "DEV",
+                    "sql.example.test",
+                    "Sample",
+                    "--kerberos"
+                ][..],
+                flags
+            ]
+            .concat())
+            .status
+            .success()
+        );
+    }
+    assert!(String::from_utf8_lossy(&cli(&["list"]).stdout).contains("Entra MFA"));
+}
