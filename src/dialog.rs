@@ -1,0 +1,66 @@
+use crate::workspace::Job;
+
+pub enum Dialog {
+    Agents,
+    ChangePassword(Box<crate::change_password::Change>),
+    #[cfg(target_os = "linux")]
+    Password(crate::password::Prompt),
+    Layout(crate::layout::Split),
+    Docker(Box<crate::containers::Panel>),
+    Profiles(Box<crate::profiles::Panel>),
+    Transactions,
+    Columns(crate::columns::Panel),
+    Compare(Box<crate::compare::Panel>),
+    Summary(Option<Job<String>>, String),
+    Tools(crate::editor::commands::Panel),
+    Project,
+    NewCsv(Box<crate::csv_create::Panel>),
+    Designer(Box<crate::designer::Panel>),
+    Schema(Box<crate::schema_compare::Panel>),
+    Store(Box<crate::store::Panel>),
+    Profiler(Box<crate::profiler::Panel>),
+    Sql(crate::sql_tools::Pending),
+    Sqlcmd(Option<Job<Result<crate::query::Review, String>>>),
+    SqlcmdError(String),
+    Syntax(String),
+    Scripts(Box<crate::scripting::Menu>),
+    Database(Box<crate::provision::Form>),
+    Cell(Box<crate::cell::Draft>),
+    Insert(Box<crate::rows::Form>),
+    Csv(Box<crate::rows::CsvForm>),
+    PreparingDelete(Option<Job<crate::rows::Review>>),
+    RowWrite(Box<crate::rows::Review>),
+    Write(Box<crate::cell::Review>),
+    Palette(crate::palette::Panel),
+    Library(Box<crate::library::Panel>),
+    QuickMenu(crate::library::quick::Menu),
+    Plan(Box<crate::plan::Panel>),
+    Quick(Box<crate::library::quick::Pending>),
+    Help(crate::help::Panel),
+    Export(String),
+    Checking(Option<Job<radverk::export::Destination>>),
+    Overwrite(radverk::export::Destination),
+    History(crate::history::Panel),
+    Prod(String),
+    Approve(Box<crate::query::Review>),
+    Filter(String),
+    Relations(crate::relations::Panel),
+    Server(Box<crate::browse::Draft>),
+    FindDatabase(String),
+    Objects(Box<crate::object_search::Panel>),
+    Metadata(Box<crate::metadata::Panel>),
+    Path(bool, String),
+    Discard(bool),
+}
+
+impl Dialog {
+    pub fn review(&mut self) -> Option<&mut crate::query::ReviewBody> {
+        match self {
+            Self::Profiles(p) => p.review.as_mut().map(|r| &mut r.body),
+            Self::Profiler(p) if p.form.is_none() => p.review.as_mut(),
+            Self::Approve(r) => Some(&mut r.body),
+            Self::RowWrite(r) => Some(&mut r.body),
+            _ => None,
+        }
+    }
+}
