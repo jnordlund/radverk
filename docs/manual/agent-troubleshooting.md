@@ -12,7 +12,7 @@ radverk profile list --json
 
 - **Missing command.** Check [installation and PATH](troubleshooting.md#the-terminal-cannot-find-radverk). Version 0.4.0 or later lists `radverk mcp` and `context` in `radverk --help`.
 - **Missing MCP tools.** Verify the executable path and the single argument `mcp` in the [client configuration](agent-mcp.md). Restart the server in your client and try `list_profiles`. Running `radverk mcp` by hand waits for protocol messages on stdin.
-- **Missing skill.** Check [Codex skill discovery](agent-skill.md#verify-discovery). The skill and MCP server are installed independently.
+- **Missing skill.** Check that your agent can [find and load the skill](agent-skill.md#verify-discovery) in the current project. The skill and MCP server are installed independently.
 
 ## The list is empty or a request is denied
 

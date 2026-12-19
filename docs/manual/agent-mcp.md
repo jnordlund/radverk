@@ -16,45 +16,18 @@ Check that the first command prints an absolute path, the version is 0.4.0 or la
 
 Keep passwords, connection strings and pairing codes out of client settings. The operator grants and revokes access outside MCP. To open a profile named `mcp` interactively, run `radverk --profile mcp`.
 
-## Codex
+## Configure a local server
 
-Register the server for your user account and check the saved entry.
+In your agent harness or MCP client, add a local server with the following settings. The names of the fields vary by client.
 
-```sh
-codex mcp add radverk -- "$(command -v radverk)" mcp
-codex mcp list
-```
+| Setting | Value |
+| --- | --- |
+| Server name | `radverk` |
+| Transport | `stdio` |
+| Command | The absolute path printed by `command -v radverk` |
+| Arguments | A single argument, `mcp` |
 
-Look for **enabled**. The **Auth** column may say **Unsupported** for this local server. Radverk handles SQL sign-in through the desktop credential store. Open a new Codex session and enter `/mcp` to see active servers. The [Codex MCP guide](https://developers.openai.com/codex/mcp/) also describes project settings and tool approval options. The [Radverk skill](agent-skill.md) adds instructions for using the tools.
-
-## Claude Code
-
-Run these commands from the project directory. [Local scope](https://code.claude.com/docs/en/mcp#local-scope) keeps the registration private to you in this project.
-
-```sh
-claude mcp add --transport stdio --scope local radverk -- "$(command -v radverk)" mcp
-claude mcp get radverk
-```
-
-Look for **Connected**. You can also use `/mcp` in Claude Code to [check server status](https://code.claude.com/docs/en/mcp#server-status).
-
-## Cursor
-
-Use `.cursor/mcp.json` in the project or `~/.cursor/mcp.json` for all your projects. Replace the example path with the output of `command -v radverk`. If you already have an `mcpServers` object, add just the `radverk` entry. See the [Cursor MCP configuration guide](https://cursor.com/docs/context/mcp).
-
-```json
-{
-  "mcpServers": {
-    "radverk": {
-      "type": "stdio",
-      "command": "/absolute/path/to/radverk",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-Save the file and check that Radverk is enabled in the client's MCP settings. Keep machine-specific paths out of shared project files.
+If the client takes a single command line, use `radverk mcp` when Radverk is on its PATH. Save the settings and start the server from the client. See the [client-specific examples](#client-specific-examples) for exact commands and configuration files.
 
 ## Verify the connection
 
@@ -73,6 +46,8 @@ The client sends these arguments to `get_context`.
 ```
 
 If you see `authentication`, verify the saved SQL login, unlock Keychain or Secret Service and check that the client can reach your desktop session. For `forbidden`, check the grant and exact database name. See [troubleshooting](agent-troubleshooting.md) for missing tools and profiles.
+
+To give your agent a repeatable investigation workflow, [install the Radverk skill](agent-skill.md).
 
 ## Tool reference
 
@@ -105,3 +80,47 @@ For example, call `describe_objects` to fetch only the fields needed for a join.
 ```
 
 The batch accepts 1–16 names in order. Omitting `fields` or passing an empty list selects all fields, including `indexes` and `row_count`. Look for an error on each item. A short budget can omit trailing items or return `budget_exceeded` for a large object. The batch budget defaults to 16,384 bytes and accepts 2–65,536. MCP schema search defaults to 16,384 bytes. [CLI schema search](agent-cli.md) keeps all matches unless you supply `--budget`.
+
+## Client-specific examples
+
+Use the example for your client if listed. For other clients, use the [local server settings](#configure-a-local-server) above.
+
+### Codex
+
+Register the server for your user account and check the saved entry.
+
+```sh
+codex mcp add radverk -- "$(command -v radverk)" mcp
+codex mcp list
+```
+
+Look for **enabled**. The **Auth** column may say **Unsupported** for this local server. Radverk handles SQL sign-in through the desktop credential store. Open a new Codex session and enter `/mcp` to see active servers. The [Codex MCP guide](https://developers.openai.com/codex/mcp/) also describes project settings and tool approval options.
+
+### Claude Code
+
+Run these commands from the project directory. [Local scope](https://code.claude.com/docs/en/mcp#local-scope) keeps the registration private to you in this project.
+
+```sh
+claude mcp add --transport stdio --scope local radverk -- "$(command -v radverk)" mcp
+claude mcp get radverk
+```
+
+Look for **Connected**. You can also use `/mcp` in Claude Code to [check server status](https://code.claude.com/docs/en/mcp#server-status).
+
+### Cursor
+
+Use `.cursor/mcp.json` in the project or `~/.cursor/mcp.json` for all your projects. Replace the example path with the output of `command -v radverk`. If you already have an `mcpServers` object, add just the `radverk` entry. See the [Cursor MCP configuration guide](https://cursor.com/docs/context/mcp).
+
+```json
+{
+  "mcpServers": {
+    "radverk": {
+      "type": "stdio",
+      "command": "/absolute/path/to/radverk",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Save the file and check that Radverk is enabled in the client's MCP settings. Keep machine-specific paths out of shared project files.
