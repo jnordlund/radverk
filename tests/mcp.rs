@@ -185,6 +185,16 @@ fn discovery_and_policy_match_the_cli() {
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(tool["inputSchema"]["type"], "object");
         assert_eq!(tool["outputSchema"]["type"], "object");
+        if matches!(name, "query" | "explain") {
+            let error = &tool["outputSchema"]["properties"]["error"];
+            assert_eq!(error["required"], json!(["code", "message"]));
+            for field in ["sql_number", "batch_line"] {
+                assert_eq!(
+                    error["properties"][field],
+                    json!({"type":"integer","minimum":1})
+                );
+            }
+        }
     }
 
     assert_eq!(mcp.call(2, "list_profiles", json!({}))["data"], json!([]));

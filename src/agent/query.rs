@@ -12,7 +12,7 @@ use mssql_rs::{ColumnValues, TdsClient, row::RowSchema};
 use mssql_tds::{
     connection::tds_client::{ExecuteOptions, ResultSet, StatementResult},
     core::CancelHandle,
-    error::Error as TdsError,
+    error::{Error as TdsError, SqlErrorInfo},
 };
 use serde_json::{Value as Json, json};
 use std::{io, time::Duration};
@@ -79,7 +79,38 @@ fn validate(sql: &str) -> Result<()> {
     Ok(())
 }
 
+// Only the caller's batch can receive authoring guidance. Never interpolate
+// diagnostic text, even for conversion errors that quote an input value.
+fn authoring_error(e: &SqlErrorInfo, lines: usize) -> Option<Error> {
+    let message = match e.number {
+        102 | 156 => "SQL syntax error. Check keywords, commas and parentheses.",
+        207 => "Invalid column name. Check column names and aliases.",
+        208 => "Invalid object name. Check the database, schema and object name.",
+        209 => "Ambiguous column name. Qualify the column with a table alias.",
+        245 | 8114 => "Data type conversion failed. Check casts and implicit conversions.",
+        4104 => "Unbound identifier. Check table aliases and their scope.",
+        8120 => "Invalid aggregation. Group by the selected column or use an aggregate.",
+        8134 => "Division by zero. Check the denominator.",
+        _ => return None,
+    };
+    let batch_line = e
+        .line_number
+        .filter(|&line| line > 0 && line as usize <= lines)
+        .filter(|_| e.proc_name.as_deref().unwrap_or_default().is_empty())
+        .map(|line| line as u32);
+    Some(Error {
+        message,
+        sql_number: Some(e.number),
+        batch_line,
+        ..SERVER
+    })
+}
+
 fn failure(error: TdsError) -> Error {
+    classify(error, None)
+}
+
+fn classify(error: TdsError, batch_lines: Option<usize>) -> Error {
     if let Some(message) = db::password::reason(&error) {
         return Error::new("authentication", message);
     }
@@ -88,7 +119,8 @@ fn failure(error: TdsError) -> Error {
         TdsError::OperationCancelledError(_) => CANCELLED,
         TdsError::Security(_) => AUTH,
         TdsError::SqlServerError { diagnostics } => {
-            for e in diagnostics.errors {
+            // Access failures take precedence over any earlier authoring error.
+            for e in &diagnostics.errors {
                 match e.number {
                     18452 | 18456 | 18470 => return AUTH,
                     229 | 230 | 262 | 297 | 300 | 916 | 4060 | 15151 | 15247 => {
@@ -100,7 +132,14 @@ fn failure(error: TdsError) -> Error {
                     _ => {}
                 }
             }
-            SERVER
+            batch_lines
+                .and_then(|lines| {
+                    diagnostics
+                        .errors
+                        .iter()
+                        .find_map(|e| authoring_error(e, lines))
+                })
+                .unwrap_or(SERVER)
         }
         TdsError::TypeConversionError(_)
         | TdsError::UnsupportedEncoding { .. }
@@ -254,11 +293,13 @@ async fn read(
     limits: Limits,
     handle: &CancelHandle,
 ) -> Result<Output> {
+    let lines = sql.lines().count();
+    let batch_failure = |error| classify(error, Some(lines));
     let mut results = Results::new(limits);
     let mut statement = db
         .execute(sql, ExecuteOptions::new().cancel(handle))
         .await
-        .map_err(failure)?;
+        .map_err(batch_failure)?;
     loop {
         if matches!(statement, StatementResult::End) {
             if db.has_open_batch() || db.is_connection_dead() {
@@ -281,12 +322,12 @@ async fn read(
             loop {
                 if results.rows == 0 {
                     // Detect one extra row without decoding its values.
-                    if db.next_row_cursor().await.map_err(failure)? {
+                    if db.next_row_cursor().await.map_err(batch_failure)? {
                         return Ok(results.finish(Some("rows")));
                     }
                     break;
                 }
-                let Some(cells) = db.next_row().await.map_err(failure)? else {
+                let Some(cells) = db.next_row().await.map_err(batch_failure)? else {
                     break;
                 };
                 if cells.len() != db.get_metadata().len() {
@@ -303,7 +344,7 @@ async fn read(
                 }
             }
         }
-        statement = db.advance().await.map_err(failure)?;
+        statement = db.advance().await.map_err(batch_failure)?;
     }
 }
 
@@ -423,7 +464,6 @@ impl Results {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mssql_tds::error::SqlErrorInfo;
 
     #[test]
     fn read_guard_observes_statement_and_quote_boundaries() {
@@ -537,6 +577,79 @@ mod tests {
         }
     }
 
+    fn diagnostic(number: u32) -> SqlErrorInfo {
+        SqlErrorInfo {
+            number,
+            message: "private literal or row value".into(),
+            server_name: Some("private server".into()),
+            line_number: Some(2),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn authoring_errors_only_return_fixed_guidance_and_safe_numbers() {
+        for (number, guidance) in [
+            (102, "syntax"),
+            (156, "syntax"),
+            (207, "Invalid column"),
+            (208, "Invalid object"),
+            (209, "Ambiguous column"),
+            (245, "conversion"),
+            (8114, "conversion"),
+            (4104, "Unbound identifier"),
+            (8120, "aggregation"),
+            (8134, "Division by zero"),
+        ] {
+            let err = classify(TdsError::from_sql_errors(vec![diagnostic(number)]), Some(2));
+            assert!(err.message.contains(guidance));
+            let response = json!(err);
+            assert!(!response.to_string().contains("private"));
+            assert_eq!(
+                response,
+                json!({
+                    "code":"server_error","message":err.message,"sql_number":number,"batch_line":2
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn only_direct_in_range_lines_are_reported() {
+        for (proc_name, line_number, expected) in [
+            (Some("private procedure"), Some(1), None),
+            (None, None, None),
+            (None, Some(0), None),
+            (None, Some(-1), None),
+            (None, Some(3), None),
+            (Some(""), Some(1), Some(1)),
+        ] {
+            let e = SqlErrorInfo {
+                proc_name: proc_name.map(String::from),
+                line_number,
+                ..diagnostic(245)
+            };
+            let err = classify(TdsError::from_sql_errors(vec![e]), Some(2));
+            let output = json!(err);
+            assert_eq!(output["sql_number"], 245);
+            assert_eq!(output.get("batch_line").cloned(), expected.map(Json::from));
+            assert!(!output.to_string().contains("private"));
+        }
+    }
+
+    #[test]
+    fn setup_and_unknown_errors_stay_generic() {
+        for err in [
+            failure(TdsError::from_sql_errors(vec![diagnostic(207)])),
+            classify(TdsError::from_sql_errors(vec![diagnostic(50000)]), Some(2)),
+        ] {
+            assert_eq!(
+                json!(err),
+                json!({"code":"server_error","message":"SQL request failed."})
+            );
+        }
+    }
+
     #[test]
     fn server_diagnostics_never_reach_the_caller() {
         for (number, code) in [
@@ -545,15 +658,17 @@ mod tests {
             (18456, "authentication"),
             (18487, "authentication"),
             (18488, "authentication"),
-            (207, "server_error"),
         ] {
-            let err = failure(TdsError::from_sql_errors(vec![SqlErrorInfo {
-                number,
-                message: "private".into(),
-                ..Default::default()
-            }]));
+            let err = classify(
+                TdsError::from_sql_errors(vec![diagnostic(207), diagnostic(number)]),
+                Some(2),
+            );
             assert_eq!(err.code, code);
-            assert!(!err.message.contains("private"));
+            assert_eq!(
+                json!(err),
+                json!(failure(TdsError::from_sql_errors(vec![diagnostic(number)])))
+            );
+            assert!(!json!(err).to_string().contains("private"));
         }
         assert_eq!(
             failure(TdsError::ConnectionClosed("private".into())).code,

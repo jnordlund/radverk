@@ -99,4 +99,25 @@ Errors contain `version`, `ok: false`, `error.code` and `error.message`. Branch 
 | 4 | `timeout` |
 | 130 | `cancelled` |
 
+### Check a failed query or estimate
+
+For common SQL mistakes, `query` and `explain` return `server_error` (exit 1) with fixed guidance and an optional `error.sql_number`. For example, a misspelled column on the second line can produce this response.
+
+```json
+{"version":1,"ok":false,"error":{"code":"server_error","message":"Invalid column name. Check column names and aliases.","sql_number":207,"batch_line":2}}
+```
+
+Use `error.batch_line` as a one-based line in the submitted batch. Radverk omits it for stored procedures and missing or out-of-range lines. Both numbers can be absent. Keep handling generic `server_error` responses without parsing the message.
+
+| SQL number | What to check |
+| --- | --- |
+| 102, 156 | SQL syntax, including commas and parentheses |
+| 207, 208 | Column (207) or object (208) names against the target schema |
+| 209, 4104 | Ambiguous columns (209) or identifiers outside the alias scope (4104) |
+| 245, 8114 | Explicit and implicit type conversions |
+| 8120 | Selected columns, aggregates and GROUP BY |
+| 8134 | Zero denominators |
+
+Error responses omit raw SQL Server text, server and procedure names, and row values. The audit log records the outcome code without the guidance or numbers.
+
 For recovery steps, see [Agent troubleshooting](agent-troubleshooting.md).

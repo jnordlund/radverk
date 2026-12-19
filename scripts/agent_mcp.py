@@ -138,7 +138,7 @@ class Client:
 
 
 def exercise(binary, port, ca, sqlcmd, password):
-    from agent_sql import add_profile
+    from agent_sql import add_profile, check_query_errors
 
     os.environ["SSL_CERT_FILE"] = ca
 
@@ -199,6 +199,7 @@ def exercise(binary, port, ca, sqlcmd, password):
             assert rows["partial"] and rows == cli("query", "--profile", "billing", "--stdin", "--limit", "1", sql=sql)
             assert rows["data"]["truncated_by"] == "rows" and rows["data"]["result_sets"][0]["rows"] == [["501"]]
             call("query", sql="SELECT Id FROM dbo.Customers", error="permission_denied")
+            check_query_errors(call)
             plan = call("explain", sql=sql)["data"]["result_sets"][0]
             assert plan["rows"] and {"StmtText", "PhysicalOp"} <= {c["name"] for c in plan["columns"]}
             cli("profile", "access", "billing", "metadata")
@@ -255,13 +256,16 @@ GO
                 raise
         assert proc.returncode == 0
     audit = (Path(os.environ["RADVERK_CONFIG_DIR"]) / "agent-audit.jsonl").read_text()
-    assert all(s not in audit for s in [password, "InvoiceStatus", "SELECT", "MarkInvoice"])
+    assert all(s not in audit for s in [password, "InvoiceStatus", "SELECT", "MarkInvoice",
+                                         "hidden-marker", "sql_number", "batch_line"])
     events = [json.loads(line) for line in audit.splitlines()]
     outcomes = {(e["operation"], e["profile"], e["outcome"]) for e in events}
     assert {("describe_object", "billing", "stale_metadata"),
             ("compare_target", "alt", "permission_denied"),
             ("compare_target", "billing", "forbidden"),
             ("query", "billing", "partial"),
+            ("query", "billing", "server_error"),
+            ("explain", "billing", "server_error"),
             ("query", "billing", "forbidden")} <= outcomes
     print("PASS  MCP discovery, bounded reads, schema comparison, refresh and revocation")
 

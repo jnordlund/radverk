@@ -85,6 +85,28 @@ def add_profile(binary, port, password, name, database, *, environment="DEV"):
         raise RuntimeError("Profile creation failed")
 
 
+def check_query_errors(call):
+    # Both transports reject hidden-marker anywhere in the response. Exercise
+    # compile errors, a value quoted by SQL Server and a discarded result set.
+    for operation, number, statement in [
+        ("query", 102, "SELECT 1 + )"),
+        ("query", 156, "SELECT FROM dbo.Invoices"),
+        ("explain", 207, "SELECT [hidden-marker] FROM dbo.Invoices"),
+        ("explain", 208, "SELECT Id FROM dbo.[hidden-marker]"),
+        ("query", 209, "SELECT Id FROM dbo.Invoices a JOIN dbo.Invoices b ON a.Id=b.Id"),
+        ("query", 245, "SELECT N'hidden-marker'; SELECT CAST(N'hidden-marker' AS int)"),
+        ("query", 8114, "SELECT CAST(N'hidden-marker' AS decimal(5,2))"),
+        ("query", 4104, "SELECT [hidden-marker].Id FROM dbo.Invoices"),
+        ("query", 8120, "SELECT Id, COUNT(*) FROM dbo.Invoices"),
+        ("query", 8134, "SELECT 1 / 0"),
+    ]:
+        reply = call(operation, sql="-- first line\n" + statement, error="server_error")
+        error = reply["error"]
+        if (reply["version"] != 1 or "data" in reply or error.get("sql_number") != number
+                or error.get("batch_line") != 2 or error["message"] == "SQL request failed."):
+            raise RuntimeError(f"Unexpected {operation} diagnostic for SQL {number}")
+
+
 def exercise(binary, port, ca, password):
     # check_profiles creates a private desktop for the credential and lock tests.
     config = Path(os.environ["RADVERK_CONFIG_DIR"])
@@ -104,7 +126,8 @@ def exercise(binary, port, ca, password):
         if any(s.encode() in result.stdout + result.stderr for s in (password, "hidden-marker")):
             raise RuntimeError("Private value exposed")
         reply = json.loads(result.stdout)
-        if (result.returncode != (3 if error else 0) or reply["version"] != 1
+        expected_exit = 1 if error == "server_error" else 3 if error else 0
+        if (result.returncode != expected_exit or reply["version"] != 1
                 or reply["ok"] != (error is None) or reply.get("error", {}).get("code") != error):
             raise RuntimeError(f"Unexpected {args[0]} result, exit {result.returncode}, "
                                f"code {reply.get('error', {}).get('code')}")
@@ -171,6 +194,7 @@ WHERE q.InvoiceId = 501 AND i.SentAt IS NULL AND q.LastError IS NOT NULL ORDER B
     cli("query", "--stdin", sql="DELETE FROM dbo.InvoiceQueue", error="forbidden")
     cli("query", "--stdin", sql="SELECT InternalNote AS note FROM dbo.Customers", error="permission_denied")
     cli("query", "--stdin", sql="SELECT id FROM radverk_test.dbo.Probe", error="permission_denied")
+    check_query_errors(lambda operation, **kwargs: cli(operation, "--stdin", **kwargs))
     subprocess.run(["secret-tool", "lock", "--collection=login"], check=True, timeout=10)
     cli("query", "--stdin", sql="SELECT 1", error="authentication")
     cli("profile", "access", "billing", "off")
@@ -178,12 +202,13 @@ WHERE q.InvoiceId = 501 AND i.SentAt IS NULL AND q.LastError IS NOT NULL ORDER B
     if cli("profile", "list")["data"]:
         raise RuntimeError("Revoked profile still visible")
     audit = (config / "agent-audit.jsonl").read_text()
-    if any(s in audit for s in (password, "billing_reader", "SELECT", "DELETE", "Mailbox unavailable")):
+    if any(s in audit for s in (password, "billing_reader", "SELECT", "DELETE", "Mailbox unavailable",
+                                "hidden-marker", "sql_number", "batch_line")):
         raise RuntimeError("Sensitive audit entry")
     outcomes = {entry["outcome"] for entry in map(json.loads, audit.splitlines())
                 if entry["operation"] == "query" and entry["profile"] == "billing"
                 and entry["database"] == "Billing" and entry["time"]}
-    if not {"forbidden", "complete", "partial", "permission_denied", "authentication"} <= outcomes:
+    if not {"forbidden", "complete", "partial", "permission_denied", "authentication", "server_error"} <= outcomes:
         raise RuntimeError("Missing audit outcomes")
     print("PASS  Agent metadata, read limits, estimated plan, permissions and revocation")
 

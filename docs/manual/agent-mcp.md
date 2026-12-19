@@ -67,6 +67,8 @@ Pass the exact `profile` to each database tool. The optional `database` argument
 
 For MCP client developers, `tools/list` supplies JSON schemas and defaults. Read the version 1 response in `structuredContent`. The text block contains the same JSON. Check `isError`, `ok`, `target` and `partial`. Tool failures have a stable `error.code`. Invalid protocol requests use JSON-RPC errors. Radverk accepts up to four concurrent calls and 2 MiB per input line. Cancel a request with `notifications/cancelled`. Closing stdin ends the session.
 
+When `query` or `explain` returns `server_error`, check the optional integer fields `error.sql_number` and `error.batch_line`. The line counts from 1 in the submitted SQL and is omitted for procedure errors. Use the [SQL number guide](agent-cli.md#check-a-failed-query-or-estimate) to check the query. For example, on 207, use `describe_object` to verify the column names on the same target. Both fields can be absent. Radverk withholds the original server message and any rows read before the error.
+
 ## Reuse metadata and request less data
 
 The six discovery tools for finding objects, planning joins and inspecting several objects share up to four in-memory catalogs of at most 16 MiB each for 60 seconds. Calls using the cache run one at a time. Radverk checks the saved profile, grants and credential each time. It resets a reused SQL session and checks the database, principal, visible objects and permissions. Custom SQL, plans, module source and comparisons use separate connections.

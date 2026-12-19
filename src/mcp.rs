@@ -235,7 +235,9 @@ impl Tool {
                 "cache":{"type":"object","required":["hit","age_ms","ttl_ms","logins","sql_round_trips"],
                          "properties":{"hit":{"type":"boolean"},"age_ms":{"type":"integer"},"ttl_ms":{"type":"integer"}}},
                 "error":{"type":"object","required":["code","message"],
-                         "properties":{"code":{"type":"string"},"message":{"type":"string"}}}},
+                         "properties":{"code":{"type":"string"},"message":{"type":"string"},
+                            "sql_number":{"type":"integer","minimum":1},
+                            "batch_line":{"type":"integer","minimum":1}}}},
                 "oneOf":[{"properties":{"ok":{"const":true}},"required":["target","partial","data"]},
                          {"properties":{"ok":{"const":false}},"required":["error"]}]}
         })
