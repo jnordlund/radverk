@@ -30,7 +30,7 @@ Press `z` to maximize a panel and again to restore the split. Use `F1` to adjust
 
 [Run your first query](editor.md#run-your-first-query) once you have [connected to a test database](connections.md).
 
-## Work with a coding agent
+## Work with an AI agent
 
 [Enable a test profile](agents.md) and ask an agent to follow foreign keys without reading customer rows. Use the [CLI](agent-cli.md) or [connect an MCP client](agent-mcp.md).
 
@@ -51,4 +51,4 @@ Choose a task to watch it step by step. Click any key below a recording to jump 
 
 ## Which version am I using?
 
-Run `radverk --version` and compare it with the [published releases](https://github.com/jnordlund/radverk/releases). [Coding agents](agents.md) and [interactive SQL password changes](connections.md#change-an-expired-sql-password) require Radverk 0.4.0 or later. [Update Radverk](getting-started.md#update-or-uninstall) to keep the application and its SQL tools in sync.
+Run `radverk --version` and compare it with the [published releases](https://github.com/jnordlund/radverk/releases). [AI agent support](agents.md) and [interactive SQL password changes](connections.md#change-an-expired-sql-password) require Radverk 0.4.0 or later. [Update Radverk](getting-started.md#update-or-uninstall) to keep the application and its SQL tools in sync.
