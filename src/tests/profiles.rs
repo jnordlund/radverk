@@ -421,3 +421,41 @@ fn interactive_groups() {
     assert_eq!(id, updated.id);
     assert_eq!(account, updated.account());
 }
+
+#[test]
+fn switching_authentication_removes_the_sql_password_from_the_review() {
+    use crate::profiles::{AUTH, DATABASE, NAME, TENANT, USER};
+    let mut app = query_fixture("DEV");
+    manager(&mut app);
+    app.act(ProfileCommand(C::Add));
+    app.act(ProfileCommand(C::Field(PASSWORD)));
+    app.input(Event::Paste("synthetic-secret".into()));
+    paint(&mut app, 80, 24);
+    click(&mut app, ProfileCommand(C::Field(AUTH)));
+    assert!(panel(&app).form.as_ref().unwrap().secret.is_empty());
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("Entra MFA") && screen.contains("Tenant ID") && !screen.contains("••••")
+    );
+    key(&mut app, Char(' '));
+    for (field, value) in [
+        (NAME, "Test"),
+        (HOST, "sample.database.windows.net"),
+        (DATABASE, "Sample"),
+        (USER, "dev@example.test"),
+        (TENANT, "11111111-2222-4333-8444-555555555555"),
+    ] {
+        app.act(ProfileCommand(C::Field(field)));
+        app.input(Event::Paste(value.into()));
+    }
+    ctrl(&mut app, 's');
+    let review = paint(&mut app, 80, 24);
+    assert!(
+        review.contains("Azure CLI")
+            && review.contains("dev@example.test")
+            && review.contains("11111111-2222")
+            && !review.contains("synthetic-secret")
+    );
+    key(&mut app, Esc);
+    assert!(panel(&app).review.is_none());
+}

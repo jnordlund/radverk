@@ -139,3 +139,53 @@ fn unavailable_secret_service_preserves_the_saved_profile() {
         assert_eq!(fs::read_to_string(&path).unwrap(), persistent);
     }
 }
+
+#[test]
+fn entra_cli_add_edit_and_remove_never_require_password_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("RADVERK_CONFIG_DIR", dir.path())
+            .env("PATH", dir.path())
+            .arg("profile")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let tenant = "11111111-2222-4333-8444-555555555555";
+    let path = dir.path().join("config.toml");
+    for (verb, flag, label) in [
+        ("add", "--entra-mfa", "Entra MFA"),
+        ("edit", "--azure-cli", "Azure CLI"),
+    ] {
+        assert!(
+            cli(&[
+                verb,
+                "lab",
+                "DEV",
+                "sample.database.windows.net",
+                "Sample",
+                "dev@example.test",
+                flag,
+                tenant
+            ])
+            .status
+            .success()
+        );
+        let list = String::from_utf8(cli(&["list"]).stdout).unwrap();
+        assert!(list.contains(label) && list.contains(tenant) && list.contains("dev@example.test"));
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("password") && !saved.contains("token"));
+        assert!(
+            toml::from_str::<Profiles>(&saved).unwrap().profiles[0]
+                .entra
+                .is_some()
+        );
+    }
+    let missing = cli(&["test", "lab"]);
+    assert!(
+        !missing.status.success()
+            && String::from_utf8_lossy(&missing.stderr).contains("Install Azure CLI")
+    );
+    assert!(cli(&["remove", "lab"]).status.success());
+}

@@ -170,7 +170,7 @@ impl Session {
         self.id
     }
     pub fn open(profile: Profile) -> Self {
-        Self::with_login(profile, Profile::password)
+        Self::with_config(profile, super::login)
     }
     pub fn with_login(
         profile: Profile,

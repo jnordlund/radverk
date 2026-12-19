@@ -1,6 +1,6 @@
 use super::*;
 use crate::profiles::{
-    COLOR, Command as C, ENV, GROUP, LABELS, PAGE, PASSWORD, Panel, STORAGE, TRUST,
+    AUTH, COLOR, Command as C, ENV, GROUP, LABELS, PAGE, PASSWORD, Panel, STORAGE, TRUST, USER,
 };
 
 impl Canvas<'_, '_> {
@@ -23,7 +23,11 @@ impl Canvas<'_, '_> {
             return;
         }
         let w = (r.width - 4).min(96);
-        let h = 22;
+        let h = if p.form.as_ref().is_some_and(|f| f.order().len() > 11) {
+            24
+        } else {
+            22
+        };
         let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
         let x = b.x + 3;
         let y = b.y + 2;
@@ -60,6 +64,8 @@ impl Canvas<'_, '_> {
                 let active = i == f.field;
                 let label = if i == PASSWORD && f.import {
                     "ADO.NET string"
+                } else if i == USER && f.entra() {
+                    "Entra account"
                 } else {
                     LABELS[i]
                 };
@@ -90,7 +96,7 @@ impl Canvas<'_, '_> {
                     TRUST => "[ ] Verify server certificate",
                     _ => &f.fields[i],
                 };
-                let value = if matches!(i, ENV | STORAGE) {
+                let value = if matches!(i, AUTH | ENV | STORAGE) {
                     format!("◀  {value}  ▶")
                 } else if active && i != TRUST && i != PASSWORD {
                     format!("{value}▏")
@@ -136,6 +142,8 @@ impl Canvas<'_, '_> {
                 "Review the new path and affected profile count before saving."
             } else if f.import {
                 "Parse first. Review the fields before testing or saving."
+            } else if f.entra() {
+                "name@domain · Tenant GUID · Ctrl+T to sign in and test"
             } else if f.persistent() {
                 "TLS required · Save password in your desktop keyring."
             } else if cfg!(target_os = "linux") {
@@ -143,7 +151,13 @@ impl Canvas<'_, '_> {
             } else {
                 "TLS required · Passwords are stored in macOS Keychain."
             };
-            self.put(x, y + 13, width, hint, ink(DIM));
+            self.put(
+                x,
+                y + 13.max(f.order().len() as u16 + 2),
+                width,
+                hint,
+                ink(DIM),
+            );
             if !p.busy() {
                 self.button(x, bottom, " Esc Back ", ink(CYAN), Dismiss);
                 if !f.import && f.group_path.is_none() {
@@ -246,6 +260,15 @@ impl Canvas<'_, '_> {
                     profile.user
                 );
                 self.put(x, y + 11, width, &clip(&text, width), ink(FG));
+                if let Some(a) = &profile.entra {
+                    self.put(
+                        x,
+                        y + 12,
+                        width,
+                        &format!("{} · tenant {}", a.method.label(), a.tenant),
+                        ink(CYAN),
+                    );
+                }
                 if profile.trust_server_certificate {
                     self.put(
                         x,
@@ -281,6 +304,28 @@ impl Canvas<'_, '_> {
             }
             if !p.busy() {
                 self.button(b.right() - 14, bottom, " Esc Close ", selected(), Dismiss);
+            }
+        }
+        if let Some(flow) = &p.sign_in
+            && !flow.stop.is_cancelled()
+        {
+            self.button(x, bottom, " Esc Cancel ", ink(GOLD), Dismiss);
+            if let Some(code) = flow.code() {
+                self.put(
+                    x,
+                    bottom - 3,
+                    width,
+                    "Visit https://microsoft.com/devicelogin on a trusted device",
+                    ink(CYAN),
+                );
+                self.put(
+                    x,
+                    bottom - 2,
+                    width,
+                    &format!("Enter code   {}", code.as_str()),
+                    ink(MINT).bold(),
+                );
+                return;
             }
         }
         self.f.render_widget(

@@ -74,7 +74,7 @@ impl App {
 
     pub fn prompt_password(&mut self, target: usize, action: Option<Action>) -> bool {
         let source = &self.sources[target];
-        if source.retired || !self.prompt_passwords {
+        if source.profile.entra.is_some() || source.retired || !self.prompt_passwords {
             return false;
         }
         let resume = match action {

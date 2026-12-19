@@ -2,7 +2,7 @@
 
 ## Connect to SQL Server
 
-Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. Windows integrated authentication and Microsoft Entra ID are unsupported.
+Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. Windows integrated authentication is unsupported. Source builds also support [Microsoft Entra ID](#sign-in-with-microsoft-entra-id) for Azure SQL.
 
 **Have a connection string?** Run this command and paste your ADO.NET connection string at the hidden prompt.
 
@@ -24,6 +24,43 @@ radverk lab
 ```
 
 In **Connections**, select your profile and press `Enter` to browse its tables. To switch databases, press `d` and choose one for **new tabs**. Existing tabs keep their original database.
+
+## Sign in with Microsoft Entra ID
+
+**Source build only.** Use a public Azure SQL server name such as `sample.database.windows.net` with a verified TLS certificate. Your organization must grant the selected account access to the target database. Use the actual database name, even if your account has no access to `master`.
+
+In **Connections** (`1`), press `p` and choose **Add** or **Edit**. Click **Authentication** or focus it and press `Space`. Choose a method, enter your account (`name@domain`) and tenant ID (GUID), then press `Ctrl+T` to test. Press `Ctrl+S` to review and `y` to save. Save open SQL first. Changing authentication replaces the workspace and switching away from a SQL login removes its saved password.
+
+### Entra MFA
+
+Use an organization-approved public client registration with public client flows enabled and delegated [Azure SQL Database access](https://learn.microsoft.com/en-us/azure/app-service/tutorial-connect-app-access-sql-database-as-user-dotnet) (`user_impersonation`). Your tenant must allow device codes. MFA follows your organization's policies. Use an active Python 3 virtual environment with [MSAL](https://learn.microsoft.com/en-us/entra/msal/python/getting-started/acquiring-tokens) installed. Radverk runs `python3 -I`, which excludes user-site packages. Replace the sample IDs and account below.
+
+```sh
+python3 -m venv ~/.venvs/radverk-entra
+. ~/.venvs/radverk-entra/bin/activate
+python3 -m pip install msal
+export RADVERK_ENTRA_CLIENT_ID=22222222-2222-4333-8444-555555555555
+radverk profile add lab-mfa DEV sample.database.windows.net Sample dev@example.test --entra-mfa 11111111-2222-4333-8444-555555555555
+```
+
+Open the displayed Microsoft device sign-in page in a trusted browser on any device. Only enter the code for the sign-in you just started. Verify the app, account and tenant. Use **Esc Cancel** in Profiles or `Ctrl+C` during terminal sign-in. Keep the virtual environment and client ID available when launching Radverk. No client secret is needed.
+
+### Azure CLI
+
+Install [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/account#az-account-get-access-token) 2.54 or later on PATH. Use a user session with an active subscription in the intended tenant. Check `az account show`. For a terminal without a local browser, use [az login --use-device-code](https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively). Radverk checks the active account and tenant before and after requesting an Azure SQL token for that subscription. It never switches subscriptions.
+
+```sh
+radverk profile add lab-cli DEV sample.database.windows.net Sample dev@example.test --azure-cli 11111111-2222-4333-8444-555555555555
+```
+
+Use `profile edit` with the same arguments to change either profile. Radverk stores the method, account and tenant in settings. Tokens stay in process memory. Azure CLI manages its own login cache. For new connections, Radverk discards tokens within two minutes of expiry. Azure CLI can acquire another token for the selected identity. For Entra MFA, open Profiles and press `t` on the saved profile to sign in again. Retry the operation or open a fresh query tab. An authentication failure never replays SQL or falls back to another login. External DacFx operations that require SQL passwords do not support Entra profiles.
+
+### Verify both methods on a test database
+
+1. Use a dedicated Entra-enabled test database with a synthetic table and read-only access. Create the two profiles above for the same user. Run `radverk profile list` and verify the accounts, tenants and servers.
+2. Run `radverk profile test lab-mfa`, then `radverk lab-mfa`. Each process requests its own sign-in. Complete the device challenge. Browse the test table and run `SELECT DB_NAME(), ORIGINAL_LOGIN(), USER_NAME();` in a new tab. Compare the database and identities with the expected mappings.
+3. Repeat with `lab-cli` using the active Azure CLI session. Verify the same database and identity. Test cancellation on a new MFA sign-in. Test a mismatched account using a separate profile. No query should run in either case.
+4. Remove the test profiles with `radverk profile remove lab-mfa` and `radverk profile remove lab-cli`. Do not include codes, tokens or real account details in test reports.
 
 ## Run SQL Server locally with Docker
 

@@ -72,6 +72,11 @@ impl Object {
 pub type Login = fn(&Profile) -> Result<Config>;
 
 pub fn login(profile: &Profile) -> Result<Config> {
+    profile.validate()?;
+    if profile.entra.is_some() {
+        let token = crate::entra::token(profile)?;
+        return authenticated(profile, AuthMethod::aad_token(token.to_string()));
+    }
     config(profile, &profile.password()?)
 }
 
@@ -84,6 +89,16 @@ fn server_host(p: &Profile) -> &str {
 }
 
 pub fn config(p: &Profile, password: &Secret) -> Result<Config> {
+    if p.entra.is_some() {
+        return Err("Entra profiles cannot use SQL passwords.");
+    }
+    authenticated(
+        p,
+        AuthMethod::sql_server(p.user.clone(), password.to_string()),
+    )
+}
+
+fn authenticated(p: &Profile, auth: AuthMethod) -> Result<Config> {
     p.validate()?;
     let mut cfg = Config::new();
     // Do not rely on DNS or the hosts file when skipping certificate verification.
@@ -91,7 +106,7 @@ pub fn config(p: &Profile, password: &Secret) -> Result<Config> {
     cfg.host(host)
         .port(p.port)
         .database(&p.database)
-        .authentication(AuthMethod::sql_server(p.user.clone(), password.to_string()))
+        .authentication(auth)
         .encryption(EncryptionLevel::Required);
     if p.trust_server_certificate {
         cfg.trust_cert();

@@ -50,6 +50,8 @@ pub struct Profile {
     pub port: u16,
     pub database: String,
     pub user: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entra: Option<crate::entra::Entra>,
     #[serde(default)]
     pub trust_server_certificate: bool,
     #[cfg(target_os = "linux")]
@@ -71,6 +73,7 @@ impl Profile {
             && self.port == other.port
             && self.database == other.database
             && self.user == other.user
+            && self.entra == other.entra
             && self.trust_server_certificate == other.trust_server_certificate
             && self.uses_secret_service() == other.uses_secret_service()
     }
@@ -99,6 +102,29 @@ impl Profile {
         {
             return Err("Invalid profile. Check name, environment, host, port, database and user.");
         }
+        if let Some(auth) = &self.entra {
+            if self.trust_server_certificate
+                || self.uses_secret_service()
+                || !self
+                    .host
+                    .to_ascii_lowercase()
+                    .strip_suffix(".database.windows.net")
+                    .is_some_and(|name| {
+                        !name.is_empty()
+                            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    })
+            {
+                return Err(
+                    "Entra requires verified TLS and a public Azure SQL server name ending in .database.windows.net.",
+                );
+            }
+            if Uuid::parse_str(&auth.tenant).is_err()
+                || !self.user.contains('@')
+                || self.user.contains(char::is_whitespace)
+            {
+                return Err("Enter the Entra account (name@domain) and tenant ID (GUID).");
+            }
+        }
         if self.trust_server_certificate
             && !(matches!(self.environment.as_str(), "LOCAL" | "DEV")
                 && (self.host.eq_ignore_ascii_case("localhost")
@@ -121,6 +147,11 @@ impl Profile {
     }
     pub fn password(&self) -> Result<Secret> {
         self.validate()?;
+        if self.entra.is_some() {
+            return Err(
+                "This operation requires a SQL login. Entra profiles have no SQL password.",
+            );
+        }
         let account = self.account();
         #[cfg(target_os = "linux")]
         if self.secret_service && !vault::contains(&account) {
@@ -136,6 +167,10 @@ impl Profile {
         vault::set(&self.account(), password)
     }
     fn remove_password(&self) -> Result<()> {
+        if self.entra.is_some() {
+            crate::entra::forget(&self.id);
+            return Ok(());
+        }
         let account = self.account();
         #[cfg(target_os = "linux")]
         if self.secret_service {
@@ -184,6 +219,7 @@ impl Profile {
             port: 1433,
             database: String::new(),
             user: String::new(),
+            entra: None,
             #[cfg(target_os = "linux")]
             secret_service: false,
             trust_server_certificate: false,
@@ -361,12 +397,14 @@ impl Profiles {
         }
         let new_id = !self.profiles.iter().any(|p| p.id == next.id);
         if let Some(secret) = password {
-            if secret.is_empty() || !new_id {
+            if next.entra.is_some() || secret.is_empty() || !new_id {
                 return Err("Expected a new credential.");
             }
             next.save_password(secret)?;
         } else if !old.is_some_and(|p| p.id == next.id && p.same_connection(&next))
-            && !(cfg!(target_os = "linux") && new_id && !next.uses_secret_service())
+            && !(new_id
+                && (next.entra.is_some()
+                    || (cfg!(target_os = "linux") && !next.uses_secret_service())))
         {
             // Linux CLI profiles can be saved before the first password prompt.
             // Never reuse an existing ID for a different connection.

@@ -11,6 +11,7 @@ use crate::{
 use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
 use radverk::{
     db,
+    entra::{Entra, Method, SignIn},
     storage::{GroupColors, Profile, Profiles, Result, Secret},
 };
 use uuid::Uuid;
@@ -43,7 +44,7 @@ pub const TRUST: usize = 9;
 pub const STORAGE: usize = 10;
 const SESSION: &str = "Session only";
 const KEYRING: &str = "Secret Service";
-pub const LABELS: [&str; 11] = [
+pub const LABELS: [&str; 13] = [
     "Name",
     "Environment",
     "Server",
@@ -55,13 +56,19 @@ pub const LABELS: [&str; 11] = [
     "Color",
     "Trust certificate",
     "Password storage",
+    "Authentication",
+    "Tenant ID",
 ];
+pub const AUTH: usize = 11;
+pub const TENANT: usize = 12;
+const SQL: &str = "SQL password";
 pub const PAGE: usize = 9;
 const CHANGED: &str = "Profiles changed elsewhere. Close and reopen Profiles.";
 
 pub struct Form {
     pub original: Option<Profile>,
-    pub fields: [String; 11],
+    pub fields: [String; 13],
+    draft: String,
     pub secret: Secret,
     pub field: usize,
     pub import: bool,
@@ -70,7 +77,7 @@ pub struct Form {
 
 impl Form {
     fn new(original: Option<Profile>, import: bool) -> Self {
-        let mut fields: [String; 11] = Default::default();
+        let mut fields: [String; 13] = Default::default();
         if let Some(p) = &original {
             fields = [
                 p.name.clone(),
@@ -89,8 +96,13 @@ impl Form {
                     SESSION
                 }
                 .into(),
+                p.entra.as_ref().map_or(SQL, |a| a.method.label()).into(),
+                p.entra
+                    .as_ref()
+                    .map_or_else(String::new, |a| a.tenant.clone()),
             ];
         } else {
+            fields[AUTH] = SQL.into();
             fields[ENV] = "DEV".into();
             fields[PORT] = "1433".into();
             fields[TRUST] = "false".into();
@@ -98,6 +110,7 @@ impl Form {
         }
         Self {
             original,
+            draft: Uuid::new_v4().to_string(),
             fields,
             secret: Secret::default(),
             field: NAME,
@@ -111,13 +124,17 @@ impl Form {
             &[GROUP, COLOR]
         } else if self.import {
             &[NAME, ENV, GROUP, PASSWORD]
+        } else if self.entra() {
+            &[
+                NAME, ENV, HOST, PORT, DATABASE, AUTH, USER, TENANT, GROUP, COLOR,
+            ]
         } else if cfg!(target_os = "linux") {
             &[
-                NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, STORAGE, GROUP, COLOR, TRUST,
+                NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, STORAGE, GROUP, COLOR, TRUST, AUTH,
             ]
         } else {
             &[
-                NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, GROUP, COLOR, TRUST,
+                NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, GROUP, COLOR, TRUST, AUTH,
             ]
         }
     }
@@ -128,12 +145,21 @@ impl Form {
         self.field = order[(index as isize + delta).rem_euclid(order.len() as isize) as usize];
     }
 
+    pub fn entra(&self) -> bool {
+        self.fields[AUTH] != SQL
+    }
     fn cycle(&mut self) {
+        if self.field == AUTH {
+            self.secret.zeroize();
+            self.fields[TRUST] = "false".into();
+            self.fields[STORAGE] = SESSION.into();
+        }
         let field = &mut self.fields[self.field];
         let choices: &[&str] = match self.field {
             ENV => &["LOCAL", "DEV", "STAGE", "PROD"],
             TRUST => &["false", "true"],
             STORAGE => &[SESSION, KEYRING],
+            AUTH => &[SQL, Method::DeviceCode.label(), Method::AzureCli.label()],
             _ => return,
         };
         let i = choices.iter().position(|v| v == field).unwrap();
@@ -143,7 +169,7 @@ impl Form {
     fn input(&mut self) -> Option<&mut String> {
         match self.field {
             PASSWORD => Some(&mut self.secret),
-            ENV | TRUST | STORAGE => None,
+            AUTH | ENV | TRUST | STORAGE => None,
             i => Some(&mut self.fields[i]),
         }
     }
@@ -184,7 +210,15 @@ impl Form {
                 .parse()
                 .map_err(|_| "Enter a port from 1 to 65535.")?,
             user: f[USER].clone(),
-            id: Uuid::new_v4().to_string(),
+            id: self.draft.clone(),
+            entra: self.entra().then(|| Entra {
+                tenant: f[TENANT].clone(),
+                method: if f[AUTH] == Method::DeviceCode.label() {
+                    Method::DeviceCode
+                } else {
+                    Method::AzureCli
+                },
+            }),
             color: match f[COLOR].as_str() {
                 "" | "default" => None,
                 _ => Some(f[COLOR].clone().try_into()?),
@@ -194,7 +228,11 @@ impl Form {
             trust_server_certificate: f[TRUST] == "true",
         };
         p.validate()?;
-        if self.secret.is_empty() {
+        if p.entra.is_some() {
+            if let Some(old) = self.original.as_ref().filter(|o| o.same_connection(&p)) {
+                p.id.clone_from(&old.id);
+            }
+        } else if self.secret.is_empty() {
             let old = self
                 .original
                 .as_ref()
@@ -220,8 +258,11 @@ impl Review {
             p.environment, p.name, p.host, p.port, p.database
         );
         let mut text = format!(
-            "SQL user   {}\nGroup      {}\nColor      {}\nTLS        {}\n\n",
-            p.user,
+            "{}\nGroup      {}\nColor      {}\nTLS        {}\n\n",
+            p.entra.as_ref().map_or_else(
+                || format!("SQL user   {}", p.user),
+                |a| format!("{}   {}\nTenant     {}", a.method.label(), p.user, a.tenant)
+            ),
             p.group,
             p.color
                 .map(String::from)
@@ -233,6 +274,13 @@ impl Review {
             }
         );
         text.push_str(match (&old, &next) {
+            (_, None) if p.entra.is_some() => "Remove this profile and forget its in-memory token.",
+            (Some(old), Some(new)) if old.entra.is_none() && new.entra.is_some() => {
+                "Remove the SQL password and start a new workspace. No token is saved."
+            }
+            (_, Some(new)) if new.entra.is_some() => {
+                "Save account and tenant only. No token is saved."
+            }
             (_, None) if p.uses_secret_service() => {
                 "Remove this profile and its Secret Service password."
             }
@@ -333,6 +381,7 @@ pub struct Panel {
     pub error: bool,
     pub loaded: bool,
     job: Option<Job<Update>>,
+    pub sign_in: Option<SignIn>,
 }
 impl Panel {
     pub fn local(name: String, port: u16, password: Secret) -> Self {
@@ -402,6 +451,9 @@ impl Panel {
     pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
         use Command as C;
         if self.job.is_some() {
+            if k.code == Esc && self.sign_in.is_some() {
+                return Some(Dismiss);
+            }
             return None;
         }
         if k.code == Esc {
@@ -430,7 +482,7 @@ impl Panel {
                 Tab | Down => C::Step(1),
                 BackTab | Up => C::Step(-1),
                 Enter => C::Step(1),
-                Char(' ') if matches!(form.field, ENV | TRUST | STORAGE) => C::Cycle,
+                Char(' ') if matches!(form.field, AUTH | ENV | TRUST | STORAGE) => C::Cycle,
                 Char('s') if k.modifiers == Mods::CONTROL => C::Save,
                 Char('t') if k.modifiers == Mods::CONTROL => C::Test,
                 _ => {
@@ -559,6 +611,17 @@ impl Panel {
                 } else {
                     return Ok(());
                 };
+                if p.entra.is_some() {
+                    self.message = "Checking Entra account and tenant…";
+                    let flow = SignIn::default();
+                    self.sign_in = Some(flow.clone());
+                    self.job = Some(start(move || {
+                        flow.authenticate(&p, |_| {})?;
+                        db::read_cancellable(&p, db::login, flow.stop.clone(), async |_| Ok(()))?;
+                        Ok(Update::Connected)
+                    }));
+                    return Ok(());
+                }
                 #[cfg(target_os = "linux")]
                 if secret.is_empty()
                     && !p.secret_service
@@ -592,6 +655,12 @@ impl App {
             return;
         };
         if panel.job.is_some() {
+            if action == Dismiss
+                && let Some(flow) = &panel.sign_in
+            {
+                flow.stop.cancel();
+                panel.message = "Cancelling sign-in…";
+            }
             return;
         }
         if let Some(review) = &mut panel.review {
@@ -657,6 +726,12 @@ impl App {
         let Some(result) = poll(&mut panel.job) else {
             return;
         };
+        if let Some(flow) = panel.sign_in.take()
+            && flow.stop.is_cancelled()
+        {
+            panel.fail("Entra sign-in cancelled.");
+            return;
+        }
         match result {
             Err(e) => panel.fail(e),
             Ok(Update::Connected) => {

@@ -1,5 +1,6 @@
 pub mod db;
 pub mod elapsed;
+pub mod entra;
 pub mod export;
 pub mod grid;
 pub mod helper;

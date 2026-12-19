@@ -1,9 +1,10 @@
 use radverk::{
     db,
+    entra::{Entra, Method, SignIn},
     storage::{Profile, Profiles, Result, Secret},
 };
 use std::{
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::PathBuf,
 };
 use uuid::Uuid;
@@ -16,6 +17,7 @@ radverk [--file] FILE.sql       Open without execution in the demo
 radverk [--file] FILE.sqlproj   Browse a SQL project without building
 radverk profile list
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE USER [GROUP] [--trust-server-certificate]
+radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --entra-mfa|--azure-cli TENANT_ID
 radverk profile import NAME ENV [GROUP]
 radverk profile color NAME RRGGBB|default
 radverk profile test|remove NAME
@@ -110,6 +112,7 @@ Use --session-only on launch or profile test for a temporary override."
             profile.database = db.clone();
             profile.validate()?;
         }
+        entra_sign_in(&settings.profiles[target])?;
         #[cfg(target_os = "linux")]
         sign_in(&settings.profiles[target], session_only)?;
     } else if database.is_some() {
@@ -135,7 +138,7 @@ fn prompt(text: &str) -> Result<Secret> {
 
 #[cfg(target_os = "linux")]
 fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
-    if p.secret_service && !session_only {
+    if p.entra.is_some() || (p.secret_service && !session_only) {
         return Ok(());
     }
     let tls = if p.trust_server_certificate {
@@ -150,10 +153,41 @@ fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
     radverk::storage::vault::set(&p.account(), &password)
 }
 
+fn entra_sign_in(p: &Profile) -> Result<()> {
+    let Some(a) = &p.entra else { return Ok(()) };
+    if a.method == Method::DeviceCode && !io::stderr().is_terminal() {
+        return Err("Use an interactive terminal to keep the device code out of logs.");
+    }
+    eprintln!(
+        "{} · {} · tenant {} · {}",
+        a.method.label(),
+        p.user,
+        a.tenant,
+        p.host
+    );
+    SignIn::default().authenticate(p, |code| {
+        eprintln!("Visit https://microsoft.com/devicelogin and enter {code} · Ctrl+C cancels.");
+    })
+}
 fn profile(args: &[String]) -> Result<()> {
     let command = args.first().ok_or(HELP)?.as_str();
     if command == "list" && args.len() == 1 {
         for p in Profiles::load()?.profiles {
+            if let Some(a) = &p.entra {
+                println!(
+                    "{}  {}  {}  {}:{} / {}  {} · {} · tenant {}",
+                    p.name,
+                    p.environment,
+                    p.group,
+                    p.host,
+                    p.port,
+                    p.database,
+                    a.method.label(),
+                    p.user,
+                    a.tenant
+                );
+                continue;
+            }
             println!(
                 "{}  {}  {}  {}:{} / {}{}{}{}",
                 p.name,
@@ -185,6 +219,7 @@ fn profile(args: &[String]) -> Result<()> {
     {
         let settings = Profiles::load()?;
         let p = &settings.profiles[settings.find(name)?];
+        entra_sign_in(p)?;
         #[cfg(target_os = "linux")]
         sign_in(p, args.len() == 3)?;
         let count = db::read(p, db::catalog)?.len();
@@ -224,6 +259,21 @@ fn profile(args: &[String]) -> Result<()> {
     let mut trust_server_certificate = false;
     let mut storage = None;
     let mut args = args;
+    let mut entra = None;
+    if matches!(command, "add" | "edit") && args.len() >= 8 {
+        let method = match args[args.len() - 2].as_str() {
+            "--entra-mfa" => Some(Method::DeviceCode),
+            "--azure-cli" => Some(Method::AzureCli),
+            _ => None,
+        };
+        if let Some(method) = method {
+            entra = Some(Entra {
+                method,
+                tenant: args.last().unwrap().clone(),
+            });
+            args = &args[..args.len() - 2];
+        }
+    }
     while let Some(flag) = args.last().filter(|s| s.starts_with("--")) {
         match flag.as_str() {
             "--trust-server-certificate" if command != "import" && !trust_server_certificate => {
@@ -241,7 +291,11 @@ fn profile(args: &[String]) -> Result<()> {
     if args.iter().any(|arg| {
         matches!(
             arg.as_str(),
-            "--trust-server-certificate" | "--secret-service" | "--session-only"
+            "--trust-server-certificate"
+                | "--secret-service"
+                | "--session-only"
+                | "--entra-mfa"
+                | "--azure-cli"
         )
     }) {
         return Err(HELP);
@@ -249,11 +303,25 @@ fn profile(args: &[String]) -> Result<()> {
     #[cfg(target_os = "linux")]
     let persistent =
         storage.unwrap_or_else(|| existing.is_some_and(|i| settings.profiles[i].secret_service));
+    if entra.is_some() && (storage.is_some() || trust_server_certificate) {
+        return Err(HELP);
+    }
     let env = args.get(2).map(|s| s.to_ascii_uppercase());
+    if command == "edit"
+        && existing.is_some_and(|i| settings.profiles[i].entra.is_some())
+        && entra.is_none()
+    {
+        return Err(
+            "Specify --entra-mfa or --azure-cli with the tenant ID. Use Profiles to switch to SQL login.",
+        );
+    }
     let (p, password) = match command {
         #[cfg(target_os = "linux")]
         "edit" if args.len() == 2 && storage.is_some() && !trust_server_certificate => {
             let mut profile = settings.profiles[existing.unwrap()].clone();
+            if profile.entra.is_some() {
+                return Err("Entra profiles do not use password storage.");
+            }
             if !persistent && !profile.secret_service {
                 return Err("This profile already uses session passwords.");
             }
@@ -282,12 +350,15 @@ fn profile(args: &[String]) -> Result<()> {
                 port: port.parse().map_err(|_| "Invalid port.")?,
                 database: args[4].clone(),
                 user: args[5].clone(),
+                entra: entra.clone(),
                 trust_server_certificate,
                 #[cfg(target_os = "linux")]
-                secret_service: persistent,
+                secret_service: entra.is_none() && persistent,
             };
             profile.validate()?;
-            let password = if profile.uses_secret_service() {
+            let password = if profile.entra.is_some() {
+                None
+            } else if profile.uses_secret_service() {
                 Some(prompt("SQL password (save in Secret Service): ")?)
             } else if cfg!(target_os = "linux") {
                 None
@@ -329,7 +400,9 @@ fn profile(args: &[String]) -> Result<()> {
         return Err(warning);
     }
     #[cfg(target_os = "linux")]
-    if persistent {
+    if entra.is_some() {
+        println!("Entra profile saved without credentials.");
+    } else if persistent {
         println!("Password saved in Secret Service.");
     } else {
         println!("Password not saved. Enter it when opening or testing this profile.");
