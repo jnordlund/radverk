@@ -20,7 +20,7 @@ use crate::{
     storage::{Profile, Result, Secret},
 };
 use futures_util::TryStreamExt;
-use mssql_rs::{AuthMethod, Client, ColumnValues as Cell, Config, EncryptionLevel, QueryItem};
+use mssql_rs::{AuthMethod, Client, ColumnValues as Cell, EncryptionLevel, QueryItem};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -71,6 +71,23 @@ impl Object {
     }
 }
 
+// Keep the verified certificate snapshot alive until the driver finishes connecting.
+pub struct Config {
+    driver: mssql_rs::Config,
+    _certificate: Option<tempfile::NamedTempFile>,
+}
+impl std::ops::Deref for Config {
+    type Target = mssql_rs::Config;
+    fn deref(&self) -> &Self::Target {
+        &self.driver
+    }
+}
+impl std::ops::DerefMut for Config {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.driver
+    }
+}
+
 pub type Login = fn(&Profile) -> Result<Config>;
 
 pub fn login(profile: &Profile) -> Result<Config> {
@@ -105,7 +122,7 @@ pub fn config(p: &Profile, password: &Secret) -> Result<Config> {
 
 fn authenticated(p: &Profile, auth: AuthMethod) -> Result<Config> {
     p.validate()?;
-    let mut cfg = Config::new();
+    let mut cfg = mssql_rs::Config::new();
     // Do not rely on DNS or the hosts file when skipping certificate verification.
     let host = server_host(p);
     cfg.host(host)
@@ -116,7 +133,18 @@ fn authenticated(p: &Profile, auth: AuthMethod) -> Result<Config> {
     if p.trust_server_certificate {
         cfg.trust_cert();
     }
-    Ok(cfg)
+    let certificate = p
+        .server_certificate
+        .as_ref()
+        .map(|pin| pin.snapshot())
+        .transpose()?;
+    if let Some(file) = &certificate {
+        cfg.trust_cert_ca(file.path());
+    }
+    Ok(Config {
+        driver: cfg,
+        _certificate: certificate,
+    })
 }
 
 const CATALOG: &str = r#"

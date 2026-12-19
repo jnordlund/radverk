@@ -25,6 +25,30 @@ radverk lab
 
 In **Connections**, select your profile and press `Enter` to browse its tables. To switch databases, press `d` and choose one for **new tabs**. Existing tabs keep their original database.
 
+## Pin a server certificate
+
+By default, Radverk checks the server name and certificate chain against system trust. For a self-signed SQL Server or an internal CA, you can instead pin the exact server certificate to a single profile. This keeps TLS mandatory and leaves system trust unchanged. SQL passwords, Kerberos and Entra ID all support pinning.
+
+1. Get the server's public **leaf certificate** from the administrator over a trusted channel. Use a single PEM or DER file, up to 256 KiB. Keep the private key on the server.
+2. Confirm the SHA-256 fingerprint independently **before testing**. For PEM, run `openssl x509 -in /path/to/server.pem -noout -fingerprint -sha256`. For DER, add `-inform DER`.
+3. In **Profiles**, add or edit a profile. Click **Pin certificate** or reach it with `Tab` and enter the absolute file path. Leave **Skip verification** off. Use `Ctrl+S` to review the path and fingerprint, then `y` to save. Press `t` to test the saved profile.
+
+For the CLI, append `--server-certificate` and the path to `profile add`, `profile edit` or `profile import`. For example, with a current Kerberos ticket, run
+
+```sh
+radverk profile add lab DEV sql.example.test,1433 Sample --kerberos --server-certificate /path/to/server.pem
+radverk profile list
+radverk profile test lab
+```
+
+For SQL login imports, you can instead include `ServerCertificate=/path/to/server.pem` in the ADO.NET string. Specify the certificate only once. Never import trust settings from an unverified source.
+
+Radverk saves the path and SHA-256 fingerprint. Each new connection checks the file and its validity dates, then requires the server to present the exact certificate. This replaces the usual issuer and hostname checks. A CA certificate cannot authorize other certificates. The driver treats pinning and `HostNameInCertificate` as mutually exclusive. Radverk does not expose a hostname override. Kerberos still needs the correct DNS name for the SPN. Entra still requires a public Azure SQL hostname. Prefer system trust for servers that rotate certificates automatically.
+
+**Rotation.** Verify the replacement independently. In **Pin certificate**, clear the field with `Ctrl+U` and enter the path again, even if it is unchanged. Review the new fingerprint before saving. In the CLI, repeat the full `profile edit` command with the replacement path. Omitting the flag on a full edit restores system verification. Changing the pin creates a new connection identity. Re-enter SQL credentials and review any agent permissions.
+
+**DacFx.** BACPAC, DACPAC and live schema comparison operations stop before connecting if either profile has a pin. The helper cannot enforce this verification mode.
+
 ## Change an expired SQL password
 
 **Requires Radverk 0.4.0 or later.** Open or test a SQL login profile with its current password. If SQL Server reports an expired password (18487) or requires a change at the next sign-in (18488), Radverk opens **Change SQL password**.
@@ -65,7 +89,7 @@ Use integrated authentication with the domain identity in your current Kerberos 
 
 - On macOS, use the system Kerberos tools and GSSAPI. On Linux, install the MIT Kerberos client tools and GSSAPI library (for example `krb5-user` and `libgssapi-krb5-2` on Debian or Ubuntu).
 - Check `klist` in the same terminal. Verify the default principal and ticket lifetime. If needed, use your organization's sign-in process or `kinit`. Radverk checks the cache before each new connection with `klist -t` on macOS or [`klist -s`](https://web.mit.edu/kerberos/krb5-latest/doc/user/user_commands/klist.html) on Linux. It does not renew or destroy tickets.
-- Use the fully qualified server DNS name and TCP port. The TLS certificate must be trusted and match the name. If the driver reports an SPN error, check DNS, the realm and the clock. Ask your administrator to check the [service principal name](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/register-a-service-principal-name-for-kerberos-connections) for the canonical host and port, for example `MSSQLSvc/sql.example.test:1433`, and the account's database permissions.
+- Use the fully qualified server DNS name and TCP port. Use a trusted certificate matching the name or [pin the server certificate](#pin-a-server-certificate). If the driver reports an SPN error, check DNS, the realm and the clock. Ask your administrator to check the [service principal name](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/register-a-service-principal-name-for-kerberos-connections) for the canonical host and port, for example `MSSQLSvc/sql.example.test:1433`, and the account's database permissions.
 
 ### Create or edit a profile
 

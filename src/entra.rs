@@ -91,6 +91,7 @@ impl Entry {
             && self.profile.user == p.user
             && self.profile.host == p.host
             && self.profile.port == p.port
+            && self.profile.server_certificate == p.server_certificate
     }
 }
 static CACHE: LazyLock<Mutex<Vec<Entry>>> = LazyLock::new(Default::default);
@@ -315,6 +316,7 @@ mod tests {
             }),
             color: None,
             trust_server_certificate: false,
+            server_certificate: None,
             #[cfg(target_os = "linux")]
             secret_service: false,
         }
@@ -360,6 +362,27 @@ mod tests {
             cfg.to_client_context().access_token.as_deref(),
             Some("fake-access-token")
         );
+        other_db.server_certificate = Some(
+            crate::storage::ServerCertificate::from_file(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/server.pem"
+            ))
+            .unwrap(),
+        );
+        assert!(!CACHE.lock().unwrap().iter().any(|e| e.matches(&other_db)));
+        save(
+            &other_db,
+            Token {
+                value: "fake-access-token".into(),
+                tenant: TENANT.into(),
+                expires_on: cutoff() + 600,
+                account: Some(USER.into()),
+            },
+        )
+        .unwrap();
+        let cfg = crate::db::login(&other_db).unwrap();
+        let tls = cfg.to_client_context().encryption_options;
+        assert!(tls.server_certificate.unwrap().is_file() && !tls.trust_server_certificate);
         assert!(!toml::to_string(&p).unwrap().contains("fake-access-token"));
         assert!(p.password().is_err());
         assert!(crate::db::config(&p, &Secret::default()).is_err());

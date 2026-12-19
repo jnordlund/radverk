@@ -17,6 +17,10 @@ pub fn run(
     // Check both grants before retrieving either credential or disclosing a target.
     policy::check(source, database, false)?;
     policy::check(target, None, false)?;
+    for profile in [source, target] {
+        crate::db::provision::check_helper_tls(profile)
+            .map_err(|message| Error::new("comparison_failed", message))?;
+    }
     let secrets = [
         policy::authorize(source, database, false)?,
         policy::authorize(target, None, false)?,

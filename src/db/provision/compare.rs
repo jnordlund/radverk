@@ -82,7 +82,11 @@ impl Session {
         let (commands, rx) = mpsc::channel();
         let (tx, events) = mpsc::sync_channel(4);
         std::thread::spawn(move || {
-            if let Err(e) = run(|| credentials(&pair), rx, tx.clone()) {
+            let result = pair
+                .iter()
+                .try_for_each(super::check_helper_tls)
+                .and_then(|()| run(|| credentials(&pair), rx, tx.clone()));
+            if let Err(e) = result {
                 let _ = tx.send(Err(e));
             }
         });
@@ -125,6 +129,7 @@ pub(crate) fn report(
     secrets: [Secret; 2],
     stop: &CancellationToken,
 ) -> Result<Vec<Change>> {
+    pair.into_iter().try_for_each(super::check_helper_tls)?;
     let (commands, rx) = mpsc::channel();
     let (tx, events) = mpsc::sync_channel(4);
     std::thread::scope(|scope| {

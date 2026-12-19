@@ -12,7 +12,7 @@ use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
 use radverk::{
     db,
     entra::{Entra, Method, SignIn},
-    storage::{GroupColors, Profile, Profiles, Result, Secret},
+    storage::{GroupColors, Profile, Profiles, Result, Secret, ServerCertificate},
 };
 use uuid::Uuid;
 use zeroize::Zeroize;
@@ -44,7 +44,7 @@ pub const TRUST: usize = 9;
 pub const STORAGE: usize = 10;
 const SESSION: &str = "Session only";
 const KEYRING: &str = "Secret Service";
-pub const LABELS: [&str; 13] = [
+pub const LABELS: [&str; 14] = [
     "Name",
     "Environment",
     "Server",
@@ -58,9 +58,11 @@ pub const LABELS: [&str; 13] = [
     "Password storage",
     "Authentication",
     "Tenant ID",
+    "Pin certificate",
 ];
 pub const AUTH: usize = 11;
 pub const TENANT: usize = 12;
+pub const PIN: usize = 13;
 const KERBEROS: &str = "Kerberos";
 const SQL: &str = "SQL password";
 pub const PAGE: usize = 9;
@@ -68,8 +70,9 @@ const CHANGED: &str = "Profiles changed elsewhere. Close and reopen Profiles.";
 
 pub struct Form {
     pub original: Option<Profile>,
-    pub fields: [String; 13],
+    pub fields: [String; 14],
     draft: String,
+    pin: Option<ServerCertificate>,
     pub secret: Secret,
     pub field: usize,
     pub import: bool,
@@ -78,7 +81,7 @@ pub struct Form {
 
 impl Form {
     fn new(original: Option<Profile>, import: bool) -> Self {
-        let mut fields: [String; 13] = Default::default();
+        let mut fields: [String; 14] = Default::default();
         if let Some(p) = &original {
             fields = [
                 p.name.clone(),
@@ -106,6 +109,10 @@ impl Form {
                 p.entra
                     .as_ref()
                     .map_or_else(String::new, |a| a.tenant.clone()),
+                p.server_certificate
+                    .as_ref()
+                    .map(|pin| pin.path.clone())
+                    .unwrap_or_default(),
             ];
         } else {
             fields[AUTH] = SQL.into();
@@ -115,6 +122,7 @@ impl Form {
             fields[STORAGE] = SESSION.into();
         }
         Self {
+            pin: original.as_ref().and_then(|p| p.server_certificate.clone()),
             original,
             draft: Uuid::new_v4().to_string(),
             fields,
@@ -131,18 +139,19 @@ impl Form {
         } else if self.import {
             &[NAME, ENV, GROUP, PASSWORD]
         } else if self.kerberos() {
-            &[NAME, ENV, HOST, PORT, DATABASE, AUTH, GROUP, COLOR]
+            &[NAME, ENV, HOST, PORT, DATABASE, AUTH, GROUP, COLOR, PIN]
         } else if self.entra() {
             &[
-                NAME, ENV, HOST, PORT, DATABASE, AUTH, USER, TENANT, GROUP, COLOR,
+                NAME, ENV, HOST, PORT, DATABASE, AUTH, USER, TENANT, GROUP, COLOR, PIN,
             ]
         } else if cfg!(target_os = "linux") {
             &[
-                NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, STORAGE, GROUP, COLOR, TRUST, AUTH,
+                NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, STORAGE, GROUP, COLOR, TRUST, PIN,
+                AUTH,
             ]
         } else {
             &[
-                NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, GROUP, COLOR, TRUST, AUTH,
+                NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, GROUP, COLOR, TRUST, PIN, AUTH,
             ]
         }
     }
@@ -247,6 +256,13 @@ impl Form {
             #[cfg(target_os = "linux")]
             secret_service: self.persistent(),
             trust_server_certificate: f[TRUST] == "true",
+            server_certificate: if f[PIN].is_empty() {
+                None
+            } else if let Some(pin) = self.pin.as_ref().filter(|pin| pin.path == f[PIN]) {
+                Some(pin.clone())
+            } else {
+                Some(ServerCertificate::from_file(&f[PIN])?)
+            },
         };
         p.validate()?;
         if !p.uses_password() {
@@ -292,12 +308,20 @@ impl Review {
             p.color
                 .map(String::from)
                 .unwrap_or_else(|| "default".into()),
-            if p.trust_server_certificate {
+            if p.server_certificate.is_some() {
+                "Encrypted · Exact server certificate"
+            } else if p.trust_server_certificate {
                 "Encrypted · Server certificate NOT verified"
             } else {
                 "Encrypted · Verify server certificate"
             }
         );
+        if let Some(pin) = &p.server_certificate {
+            text.push_str(&format!(
+                "Pinned certificate   {}\nSHA-256   {}\n\n",
+                pin.path, pin.sha256
+            ));
+        }
         text.push_str(match (&old, &next) {
             (_, None) if p.kerberos => "Remove this profile. Your Kerberos ticket is unchanged.",
             (Some(old), Some(new)) if old.uses_password() && new.kerberos => {
@@ -512,7 +536,12 @@ impl Panel {
                         Backspace => {
                             input.pop();
                         }
-                        Char('u') if k.modifiers == Mods::CONTROL => input.zeroize(),
+                        Char('u') if k.modifiers == Mods::CONTROL => {
+                            input.zeroize();
+                            if form.field == PIN {
+                                form.pin = None;
+                            }
+                        }
                         Char(c) if !c.is_control() && (k.modifiers - Mods::SHIFT).is_empty() => {
                             input.push(c)
                         }

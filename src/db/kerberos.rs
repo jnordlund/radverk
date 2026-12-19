@@ -16,7 +16,7 @@ const KLIST: &str = "Cannot run klist. Install the Kerberos client tools.";
 pub(super) fn config(
     profile: &crate::storage::Profile,
     check: impl FnOnce() -> Result<()>,
-) -> Result<mssql_rs::Config> {
+) -> Result<crate::db::Config> {
     check()?;
     super::authenticated(profile, mssql_rs::AuthMethod::integrated())
 }
@@ -97,6 +97,15 @@ fn context_error(message: &str) -> &'static str {
 
 pub(super) fn tds_error(kerberos: bool, error: &Error, default: &'static str) -> &'static str {
     use SecurityError::*;
+    match error {
+        Error::CertificateMismatch => {
+            return "Server certificate does not match the profile pin. Verify the server and certificate.";
+        }
+        Error::CertificateExpired => {
+            return "Server certificate expired. Verify the replacement before updating the profile.";
+        }
+        _ => {}
+    }
     if !kerberos {
         return default;
     }
@@ -166,6 +175,16 @@ kerberos=true
             EncryptionSetting::Required
         ));
         assert!(!ctx.encryption_options.trust_server_certificate);
+        p.server_certificate = Some(
+            crate::storage::ServerCertificate::from_file(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/server.pem"
+            ))
+            .unwrap(),
+        );
+        let pinned = config(&p, || Ok(())).unwrap();
+        let tls = pinned.to_client_context().encryption_options;
+        assert!(tls.server_certificate.unwrap().is_file() && !tls.trust_server_certificate);
         p.trust_server_certificate = true;
         assert!(p.validate().is_err());
         p.trust_server_certificate = false;

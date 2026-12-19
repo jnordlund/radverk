@@ -87,10 +87,14 @@ fn display_text(s: &str) -> String {
         .collect()
 }
 fn input_tail(value: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
     let mut used = 0;
     for (i, g) in value.grapheme_indices(true).rev() {
         used += g.width();
-        if used > width {
+        // Keep the last character (or caret) visible after adding the ellipsis.
+        if used > width || (used == width && i != 0) {
             return format!("…{}", &value[i + g.len()..]);
         }
     }

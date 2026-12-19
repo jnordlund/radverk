@@ -566,3 +566,38 @@ fn password_change_rejection_keeps_the_session_and_allows_correction() {
     assert!(app.dialog.is_none());
     vault::remove(&p.account()).unwrap();
 }
+
+#[test]
+fn pin_certificate_with_mouse_and_keyboard_and_review_fingerprint() {
+    use crate::profiles::{AUTH, PIN};
+    let mut app = query_fixture("DEV");
+    manager(&mut app);
+    app.act(ProfileCommand(C::Edit));
+    app.act(ProfileCommand(C::Field(HOST)));
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("sql.example.test".into()));
+    paint(&mut app, 80, 24);
+    click(&mut app, ProfileCommand(C::Field(PIN)));
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/server.pem");
+    app.input(Event::Paste(path.into()));
+    key(&mut app, Tab);
+    assert_eq!(panel(&app).form.as_ref().unwrap().field, AUTH);
+    key(&mut app, Char(' '));
+    key(&mut app, Char(' '));
+    key(&mut app, Char(' '));
+    let form = paint(&mut app, 80, 24);
+    assert!(form.contains("Pin certificate") && form.contains("server.pem"));
+    ctrl(&mut app, 's');
+    let review = panel(&app).review.as_ref().unwrap();
+    let pin = review
+        .next
+        .as_ref()
+        .unwrap()
+        .server_certificate
+        .as_ref()
+        .unwrap();
+    assert_eq!(pin.path, path);
+    let prefix = pin.sha256[..12].to_owned();
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("SHA-256") && screen.contains(&prefix));
+}

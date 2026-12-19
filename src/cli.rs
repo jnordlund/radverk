@@ -1,7 +1,7 @@
 use radverk::{
     db,
     entra::{Entra, Method, SignIn},
-    storage::{Profile, Profiles, Result, Secret},
+    storage::{Profile, Profiles, Result, Secret, ServerCertificate},
 };
 use std::{
     io::{self, IsTerminal, Write},
@@ -34,6 +34,9 @@ radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --entra-m
 radverk profile import NAME ENV [GROUP]
 radverk profile color NAME RRGGBB|default
 radverk profile test|remove NAME
+
+Append --server-certificate /absolute/server.pem to profile add, edit or import
+to pin one verified server certificate (PEM or DER) for any login method.
 
 --local-history reads and saves submitted SQL in plain text for the launch
 profile or demo only. Without it, query history stays in memory.
@@ -211,6 +214,9 @@ fn change_password(p: &Profile, reason: &str) -> Result<()> {
 }
 
 fn prepare_identity(p: &Profile) -> Result<()> {
+    if let Some(pin) = &p.server_certificate {
+        eprintln!("TLS pin · {} · SHA-256 {}", pin.path, pin.sha256);
+    }
     if p.kerberos {
         eprintln!(
             "Kerberos · {}:{} · Use trusted servers only. The driver requests ticket delegation.",
@@ -237,9 +243,15 @@ fn profile(args: &[String]) -> Result<()> {
     let command = args.first().ok_or(HELP)?.as_str();
     if command == "list" && args.len() == 1 {
         for p in Profiles::load()?.profiles {
+            let pin = p
+                .server_certificate
+                .as_ref()
+                .map_or_else(String::new, |cert| {
+                    format!("  [TLS pin {} SHA-256 {}]", cert.path, cert.sha256)
+                });
             if let Some(a) = &p.entra {
                 println!(
-                    "{}  {}  {}  {}:{} / {}  {} · {} · tenant {}",
+                    "{}  {}  {}  {}:{} / {}  {} · {} · tenant {}{pin}",
                     p.name,
                     p.environment,
                     p.group,
@@ -253,7 +265,7 @@ fn profile(args: &[String]) -> Result<()> {
                 continue;
             }
             println!(
-                "{}  {}  {}  {}:{} / {}{}{}{}",
+                "{}  {}  {}  {}:{} / {}{}{}{}{pin}",
                 p.name,
                 p.environment,
                 p.group,
@@ -336,23 +348,41 @@ fn profile(args: &[String]) -> Result<()> {
     let mut trust_server_certificate = false;
     let mut storage = None;
     let mut args = args;
+    let mut certificate = None;
     let mut kerberos = false;
     let mut entra = None;
-    if matches!(command, "add" | "edit") && args.len() >= 8 {
-        let method = match args[args.len() - 2].as_str() {
-            "--entra-mfa" => Some(Method::DeviceCode),
-            "--azure-cli" => Some(Method::AzureCli),
-            _ => None,
-        };
-        if let Some(method) = method {
-            entra = Some(Entra {
-                method,
-                tenant: args.last().unwrap().clone(),
-            });
-            args = &args[..args.len() - 2];
+    while args.len() > 2 {
+        if args.len() >= 4 {
+            let option = args[args.len() - 2].as_str();
+            let value = args.last().unwrap();
+            match option {
+                "--server-certificate" if certificate.is_none() && !value.starts_with("--") => {
+                    certificate = Some(ServerCertificate::from_file(value)?);
+                    args = &args[..args.len() - 2];
+                    continue;
+                }
+                "--entra-mfa" | "--azure-cli"
+                    if matches!(command, "add" | "edit") && entra.is_none() =>
+                {
+                    let method = if option == "--entra-mfa" {
+                        Method::DeviceCode
+                    } else {
+                        Method::AzureCli
+                    };
+                    entra = Some(Entra {
+                        method,
+                        tenant: value.clone(),
+                    });
+                    args = &args[..args.len() - 2];
+                    continue;
+                }
+                _ => {}
+            }
         }
-    }
-    while let Some(flag) = args.last().filter(|s| s.starts_with("--")) {
+        let flag = args.last().unwrap();
+        if !flag.starts_with("--") {
+            break;
+        }
         match flag.as_str() {
             "--kerberos" if matches!(command, "add" | "edit") && !kerberos => kerberos = true,
             "--trust-server-certificate" if command != "import" && !trust_server_certificate => {
@@ -371,6 +401,7 @@ fn profile(args: &[String]) -> Result<()> {
         matches!(
             arg.as_str(),
             "--trust-server-certificate"
+                | "--server-certificate"
                 | "--secret-service"
                 | "--session-only"
                 | "--entra-mfa"
@@ -397,9 +428,14 @@ fn profile(args: &[String]) -> Result<()> {
         return Err("Specify --kerberos or an Entra method. Use Profiles to switch to SQL login.");
     }
     let group_index = if kerberos { 5 } else { 6 };
-    let (p, password) = match command {
+    let (mut p, password) = match command {
         #[cfg(target_os = "linux")]
-        "edit" if args.len() == 2 && storage.is_some() && !trust_server_certificate => {
+        "edit"
+            if args.len() == 2
+                && storage.is_some()
+                && !trust_server_certificate
+                && certificate.is_none() =>
+        {
             let mut profile = settings.profiles[existing.unwrap()].clone();
             if !profile.uses_password() {
                 return Err("Only SQL logins use password storage.");
@@ -439,6 +475,7 @@ fn profile(args: &[String]) -> Result<()> {
                 kerberos,
                 entra: entra.clone(),
                 trust_server_certificate,
+                server_certificate: certificate.take(),
                 #[cfg(target_os = "linux")]
                 secret_service: !kerberos && entra.is_none() && persistent,
             };
@@ -480,6 +517,19 @@ fn profile(args: &[String]) -> Result<()> {
         }
         _ => return Err(HELP),
     };
+    if let Some(pin) = certificate {
+        if p.server_certificate.is_some() {
+            return Err("Specify the server certificate only once.");
+        }
+        p.server_certificate = Some(pin);
+        p.validate()?;
+    }
+    if let Some(pin) = &p.server_certificate {
+        eprintln!(
+            "Pinned TLS certificate {} · SHA-256 {}",
+            pin.path, pin.sha256
+        );
+    }
     if p.trust_server_certificate {
         eprintln!("Local TLS is encrypted but the server certificate will not be verified.");
     }

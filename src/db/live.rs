@@ -126,7 +126,7 @@ pub(super) fn start(
 }
 
 async fn observe(
-    cfg: mssql_rs::Config,
+    cfg: crate::db::Config,
     kerberos: bool,
     tag: String,
     tx: &mpsc::Sender<Result<Option<Snapshot>>>,

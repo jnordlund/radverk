@@ -16,7 +16,9 @@ pub struct Prompt {
 
 impl Prompt {
     pub fn body(&self, profile: &Profile) -> String {
-        let tls = if profile.trust_server_certificate {
+        let tls = if profile.server_certificate.is_some() {
+            "TLS · Verify pinned server certificate"
+        } else if profile.trust_server_certificate {
             "TLS · Server certificate NOT verified"
         } else {
             "TLS · Verify server certificate"
