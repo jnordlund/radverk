@@ -1,6 +1,10 @@
 # Radverk
 
-Radverk is a terminal workspace for Microsoft SQL Server on macOS and Linux, inspired by Lazygit and SQL Server Management Studio (SSMS). Browse tables, run queries and inspect results side by side using your keyboard or mouse.
+*The SQL Server terminal workspace for humans and AI agents.*
+
+Explore databases, investigate issues and optimize queries together or independently. Native MCP support, a machine-readable CLI and granular permissions let agents work autonomously within the boundaries you define.
+
+Inspired by Lazygit and SQL Server Management Studio (SSMS), Radverk puts tables, queries and results side by side in your terminal on macOS and Linux.
 
 [**Read the manual**](https://jnordlund.github.io/radverk/docs/) · [Agentic use](#agentic-use) · [Keyboard shortcuts](https://jnordlund.github.io/radverk/docs/shortcuts/) · [Releases](https://github.com/jnordlund/radverk/releases)
 
