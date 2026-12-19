@@ -1,0 +1,54 @@
+[project]
+site_name = "Radverk"
+site_description = "A hands-on guide to exploring SQL Server from the terminal on macOS and Linux."
+site_url = "https://jnordlund.github.io/radverk/docs/"
+repo_url = "https://github.com/jnordlund/radverk"
+repo_name = "jnordlund/radverk"
+docs_dir = "docs/manual"
+site_dir = "target/site/radverk/docs"
+extra_css = ["assets/manual.css"]
+extra_javascript = ["assets/manual.js"]
+
+nav = [
+  { "Overview" = "index.md" },
+  { "Getting started" = "getting-started.md" },
+  { "Workspace" = [
+    { "Connections" = "connections.md" },
+    { "Object explorer" = "objects.md" },
+    { "SQL editor" = "editor.md" },
+    { "Results" = "results.md" },
+    { "Quick Queries" = "quick-queries.md" },
+  ] },
+  { "SQL Server" = [
+    { "Performance" = "performance.md" },
+    { "Database tools" = "database-tools.md" },
+  ] },
+  { "Reference" = [
+    { "Keyboard shortcuts" = "shortcuts.md" },
+    { "Troubleshooting" = "troubleshooting.md" },
+  ] },
+]
+
+[project.theme]
+font = false
+logo = "assets/mark.svg"
+favicon = "assets/mark.svg"
+language = "en"
+features = ["content.code.copy", "navigation.sections", "navigation.footer", "navigation.top", "search.highlight"]
+
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"

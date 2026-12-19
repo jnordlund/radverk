@@ -1,0 +1,238 @@
+# Keyboard shortcuts
+
+Use `Esc` to leave text input. Press `?` for help in the current panel, then `/` to search. For example, type `export` to find the shortcut for saving results. Press `Esc` twice to return.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Start the demo</a></li>
+  <li><a href="assets/help-1.webp"><kbd>?</kbd> Open keyboard shortcuts</a></li>
+  <li><a href="assets/help-2.webp"><kbd>/</kbd> Search across categories</a></li>
+  <li><a href="assets/help-3.webp"><kbd>export</kbd> Find the export key in Results</a></li>
+</ol>
+</div>
+
+## Find a shortcut
+
+**Source** means a [source build](index.md#which-version-am-i-using) is required. **Live** requires a SQL Server connection. Keys can have different meanings in different panels and dialogs.
+
+<div id="shortcut-filter"></div>
+
+### Navigation
+
+| Key | Action | Context |
+| --- | --- | --- |
+| <kbd>1–5</kbd> | Focus a panel in navigation mode | All |
+| <kbd>Ctrl+P</kbd> | Open command palette | All |
+| <kbd>z</kbd> | Maximize panel or restore split view | All |
+| <kbd>F1</kbd> | Adjust or reset panel layout | All |
+| <kbd>Tab</kbd> | Focus next panel | All |
+| <kbd>Shift+Tab</kbd> | Focus previous panel | All |
+| <kbd>Esc</kbd> | Leave text input or close a dialog | All |
+| <kbd>n</kbd> | New query tab | All |
+| <kbd>↑ ↓</kbd> | Select a tab in Queries | All |
+| <kbd>Enter</kbd> | Switch to selected query | All |
+| <kbd>Ctrl+W</kbd> | Close current tab | All |
+| <kbd>h</kbd> | Query history | All |
+| <kbd>?</kbd> | Keyboard shortcuts | All |
+| <kbd>q</kbd> | Quit Radverk | All |
+| <kbd>Space</kbd> | Quick Queries in navigation mode | Source |
+
+### Connections
+
+| Key | Action | Context |
+| --- | --- | --- |
+| <kbd>1</kbd> | Focus Connections in navigation mode | All |
+| <kbd>↑ ↓</kbd> | Select a profile or group | All |
+| <kbd>PgUp PgDn</kbd> | Move one page in Connections | Source · Live |
+| <kbd>Home End</kbd> | First or last visible tree entry | Source · Live |
+| <kbd>← →</kbd> | Collapse, expand or move to parent / child | Source · Live |
+| <kbd>Enter</kbd> | Expand or collapse selected group | Source · Live |
+| <kbd>g</kbd> | Rename or color selected group | Source · Live |
+| <kbd>p</kbd> | Manage connection profiles | All |
+| <kbd>Enter</kbd> | Connect and show objects | Live |
+| <kbd>Enter</kbd> | Focus demo objects | Demo |
+| <kbd>u</kbd> | Re-enter session password and refresh | Live · Linux |
+| <kbd>d</kbd> | Show databases | Live |
+| <kbd>r</kbd> | Refresh objects | Live |
+| <kbd>Esc</kbd> | Return to results | All |
+
+### Objects
+
+| Key | Action | Context |
+| --- | --- | --- |
+| <kbd>2</kbd> | Focus Objects in navigation mode | All |
+| <kbd>↑ ↓</kbd> | Select an object | All |
+| <kbd>Enter</kbd> | Expand or collapse | All |
+| <kbd>v</kbd> | Preview up to 100 rows in a new tab | All |
+| <kbd>/</kbd> | Find objects (also columns in source builds) | Live |
+| <kbd>d</kbd> | Show databases | Live |
+| <kbd>r</kbd> | Refresh objects | Live |
+| <kbd>PgDn</kbd> | Show more columns | Live |
+| <kbd>k</kbd> | Show keys | Live |
+| <kbd>F3</kbd> | Open favorites | Live |
+| <kbd>i</kbd> | Show indexes | Live |
+| <kbd>t</kbd> | Show triggers | Live |
+| <kbd>Type</kbd> | Filter open metadata details | Live |
+| <kbd>c</kbd> | Create a new table from CSV | Source · Live |
+| <kbd>g</kbd> | Table designer · New or edit | Source · Live |
+| <kbd>s</kbd> | Script as… | Live |
+| <kbd>c / a / d / e</kbd> | Script as · Create, alter, drop, exec | Live |
+
+### Databases
+
+| Key | Action | Context |
+| --- | --- | --- |
+| <kbd>Enter</kbd> | Select database | Live |
+| <kbd>/</kbd> | Find a database | Live |
+| <kbd>d</kbd> | Return to objects | Live |
+| <kbd>c</kbd> | Create database | Live |
+| <kbd>F2</kbd> | Rename database | Live |
+| <kbd>Del</kbd> | Drop database | Live |
+| <kbd>i</kbd> | Import BACPAC | Live |
+| <kbd>x</kbd> | Export BACPAC | Live |
+| <kbd>b</kbd> | Database backup (.bak) | Live |
+| <kbd>o</kbd> | Restore database (.bak) | Live |
+| <kbd>s</kbd> | Export DACPAC | Live |
+| <kbd>m</kbd> | Compare schema from DACPAC | Live |
+| <kbd>l</kbd> | Compare two live database schemas | Source · Live |
+| <kbd>p</kbd> | Live Profiler | Live |
+| <kbd>a</kbd> | Publish a trusted DACPAC | Source · Live |
+| <kbd>u</kbd> | Query Store history | Source · Live |
+| <kbd>F3</kbd> | Drop dialog · Toggle disconnect | Live |
+| <kbd>F4</kbd> | Drop dialog · Toggle history cleanup | Live |
+| <kbd>s</kbd> | Drop dialog · Preview SQL | Live |
+| <kbd>Space</kbd> | Drop dialog · Toggle checkbox | Live |
+| <kbd>r</kbd> | Database in use · Review options | Live |
+| <kbd>Tab</kbd> | Switch fields or options | Live |
+| <kbd>y</kbd> | Confirm reviewed operation | Live |
+
+### SQL editor
+
+| Key | Action | Context |
+| --- | --- | --- |
+| <kbd>4</kbd> | Focus SQL editor in navigation mode | All |
+| <kbd>Enter</kbd> | Start editing SQL | All |
+| <kbd>Esc</kbd> | Dismiss suggestions or navigate | All |
+| <kbd>F5</kbd> | Run selection or entire script | Live |
+| <kbd>F5</kbd> | Simulate execution | Demo |
+| <kbd>F6</kbd> | Cancel query | All |
+| <kbd>F7</kbd> | Format selection or entire script | All |
+| <kbd>F8</kbd> | Run current statement | All |
+| <kbd>F9</kbd> | Show estimated execution plan | Live |
+| <kbd>F10</kbd> | Run with actual plan and statistics | Live |
+| <kbd>F11</kbd> | Run large result for export | Live |
+| <kbd>F12</kbd> | Transactions · Begin, Commit, Rollback | Live |
+| <kbd>Ctrl+Space</kbd> | Suggest SQL, columns and snippets | All |
+| <kbd>Tab</kbd> | Accept suggestion or indent | All |
+| <kbd>Shift+Arrows</kbd> | Select text | All |
+| <kbd>Ctrl+A</kbd> | Select all SQL | All |
+| <kbd>Ctrl+C</kbd> | Copy selection | All |
+| <kbd>Ctrl+Z</kbd> | Undo | All |
+| <kbd>Ctrl+Y</kbd> | Redo | All |
+| <kbd>F2</kbd> | Editor tools | All |
+| <kbd>Ctrl+F</kbd> | Find and replace | All |
+| <kbd>Ctrl+L</kbd> | Go to line | All |
+| <kbd>Ctrl+K</kbd> | Toggle line comments | All |
+| <kbd>Ctrl+D</kbd> | Duplicate lines | All |
+| <kbd>Alt+↑ / ↓</kbd> | Move lines up or down | All |
+| <kbd>F4</kbd> | Go to first SQL error in Messages | Live |
+| <kbd>Alt+N</kbd> | Next syntax error | Source |
+| <kbd>Alt+P</kbd> | Previous syntax error | Source |
+| <kbd>Ctrl+P</kbd> | Command palette · Enable or disable live syntax checks | Source |
+| <kbd>Ctrl+P</kbd> | Command palette · Toggle SQLCMD mode for this tab | Source · Live |
+| <kbd>JOIN + Space</kbd> | Suggest joins from foreign keys | All |
+| <kbd>↑ / ↓</kbd> | Browse suggestions or use wheel | All |
+| <kbd>Ctrl+Space</kbd> | Snippets · sel, top100, cnt, cte | All |
+| <kbd>F3</kbd> | Open SQL library | All |
+
+### Results
+
+| Key | Action | Context |
+| --- | --- | --- |
+| <kbd>5</kbd> | Focus Results in navigation mode | All |
+| <kbd>Arrows</kbd> | Move between cells | All |
+| <kbd>u</kbd> | Toggle live query statistics while running | Source · Live |
+| <kbd>t</kbd> | Explore F9/F10 plan tree · c compares plans | Source · Live |
+| <kbd>← →</kbd> | Plan tree · Collapse or expand branch | Source · Live |
+| <kbd>[ ]</kbd> | Plan tree · Previous or next statement | Source · Live |
+| <kbd>Enter</kbd> | Plan tree · Operator details | Source · Live |
+| <kbd>Shift+Arrows</kbd> | Select a range | All |
+| <kbd>PgUp / PgDn</kbd> | Move one page | All |
+| <kbd>Home / End</kbd> | First or last row | All |
+| <kbd>y</kbd> | Copy cell or selection | All |
+| <kbd>x</kbd> | Export CSV, JSON or Excel | All |
+| <kbd>v</kbd> | Columns · hide, show or move | All |
+| <kbd>Space</kbd> | Columns · Toggle visibility | All |
+| <kbd>← / →</kbd> | Columns · Move within pin group | All |
+| <kbd>r</kbd> | Columns · Reset order and visibility | All |
+| <kbd>=</kbd> | Sum selected numeric values | All |
+| <kbd>d</kbd> | Compare data across results | All |
+| <kbd>s</kbd> | Sort loaded rows | All |
+| <kbd>p</kbd> | Pin or unpin column | All |
+| <kbd>/</kbd> | Filter loaded rows | All |
+| <kbd>- / +</kbd> | Change column width | All |
+| <kbd>a</kbd> | Fit column to contents | All |
+| <kbd>Enter</kbd> | Toggle row detail | All |
+| <kbd>Esc</kbd> | Close detail or clear filter | All |
+| <kbd>m</kbd> | Toggle messages | All |
+| <kbd>[ / ]</kbd> | Previous or next result set | Live |
+| <kbd>[ / ]</kbd> | Preview · Previous or next page | Live |
+| <kbd>l</kbd> | Preview · Open related rows | Live |
+| <kbd>b</kbd> | Related · Back to source tab | Live |
+| <kbd>f</kbd> | Preview · Filter on server | Live |
+| <kbd>o</kbd> | Preview · Sort on server | Live |
+| <kbd>Tab</kbd> | Server · Operator or direction | Live |
+| <kbd>↑ / ↓</kbd> | Server · Select rule | Live |
+| <kbd>Ctrl+N</kbd> | Server · Add another filter | Live |
+| <kbd>Ctrl+R</kbd> | Server · Remove selected rule | Live |
+| <kbd>Ctrl+X</kbd> | Server · Clear filters or sorts | Live |
+| <kbd>r</kbd> | Preview · Reload page | Live |
+| <kbd>Alt+↑ / ↓</kbd> | Scroll row detail | All |
+| <kbd>Alt+PgUp/PgDn</kbd> | Page through row detail | All |
+| <kbd>Alt+Home/End</kbd> | Start or end of row detail | All |
+| <kbd>e</kbd> | Show demo editing status | Demo |
+
+### Row editing
+
+| Key | Action | Context |
+| --- | --- | --- |
+| <kbd>e</kbd> | Edit cell | Live |
+| <kbd>i</kbd> | Insert row | Live |
+| <kbd>Del</kbd> | Delete row | Live |
+| <kbd>c</kbd> | Import CSV rows | Live |
+| <kbd>Tab</kbd> | Insert · Next field | Live |
+| <kbd>Shift+Tab</kbd> | Insert · Previous field | Live |
+| <kbd>Ctrl+D</kbd> | Insert · Use default | Live |
+| <kbd>Ctrl+N</kbd> | Toggle SQL NULL | Live |
+| <kbd>Ctrl+U</kbd> | Clear value | Live |
+| <kbd>Enter</kbd> | Review changes | Live |
+| <kbd>y</kbd> | Confirm reviewed change | Live |
+
+### Files and library
+
+| Key | Action | Context |
+| --- | --- | --- |
+| <kbd>Ctrl+P xel</kbd> | Open offline XEL event file | Source |
+| <kbd>Ctrl+B</kbd> | SQL project · Open or return | Source |
+| <kbd>Ctrl+O</kbd> | Open SQL file or .sqlproj (project support in source builds) | All |
+| <kbd>Ctrl+S</kbd> | Save SQL file | All |
+| <kbd>Ctrl+G</kbd> | Save SQL as a new file | All |
+| <kbd>Ctrl+U</kbd> | Clear file path | All |
+| <kbd>F3</kbd> | Open SQL library | All |
+| <kbd>Tab</kbd> | Library · Change section | All |
+| <kbd>Ctrl+N</kbd> | Library · Add favorite or save copy | All |
+| <kbd>Ctrl+R</kbd> | Library · Remove favorite | All |
+| <kbd>Ctrl+O</kbd> | Library · Edit snippet as a file | All |
+| <kbd>Ctrl+K</kbd> | Library · Quick Query shortcuts | Source |
+| <kbd>Space then 1–9</kbd> | Run Quick Query in navigation mode | Source · Live |
+
+### Activity
+
+| Key | Action | Context |
+| --- | --- | --- |
+| <kbd>↑ ↓</kbd> | Scroll activity log | Live |
+| <kbd>PgUp / PgDn</kbd> | Scroll one page | Live |
+| <kbd>Home</kbd> | Oldest retained event | Live |
+| <kbd>End</kbd> | Follow latest events | Live |
+| <kbd>Tab</kbd> | Schema Compare · Activity or report | Live |
+| <kbd>F6</kbd> | Request cancellation when available | Live |

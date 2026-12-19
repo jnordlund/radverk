@@ -1,4 +1,4 @@
-name: Publish Linux installers
+name: Publish manual and Linux installers
 
 on:
   release:
@@ -6,6 +6,9 @@ on:
   push:
     branches: [linux-support, main]
     paths:
+      - docs/manual/**
+      - zensical.toml
+      - requirements-docs.txt
       - .github/workflows/linux-pages.yml
       - scripts/install-latest.sh.in
       - scripts/linux_pages.py
@@ -26,12 +29,31 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
+      manual: ${{ steps.manual.outputs.digest }}
+      docs_changed: ${{ steps.manual.outputs.changed }}
       install: ${{ steps.verify.outputs.install }}
       preview: ${{ steps.verify.outputs.preview }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Build the manual
+        id: manual
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          python3 -m venv target/docs-env
+          target/docs-env/bin/python -m pip install -r requirements-docs.txt
+          target/docs-env/bin/zensical build --clean --strict
+          mkdir -p _site
+          mv target/site/radverk/docs _site/docs
+          echo "digest=$(sha256sum _site/docs/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            if ! git diff --quiet "$BEFORE" HEAD -- docs/manual zensical.toml requirements-docs.txt; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
       - run: python3 scripts/test-linux-pages.py
       - name: Pin the latest Linux installer and checksum in each channel
         env:
@@ -67,8 +89,8 @@ jobs:
           path: _site
 
   deploy:
-    # Pages uses the commit SHA as the deployment ID. Reserve it for the release.
-    if: github.event_name == 'release' || contains(github.event.head_commit.message, '[refresh-pages]')
+    # Pages uses the commit SHA as the deployment ID. Tag releases on a separate commit.
+    if: github.event_name == 'release' || needs.build.outputs.docs_changed == 'true' || contains(github.event.head_commit.message, '[refresh-pages]')
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -77,25 +99,27 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}install
+      url: ${{ steps.deployment.outputs.page_url }}docs/
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-      - name: Confirm both public URLs serve the verified scripts
+      - name: Confirm the manual and both verified installers are live
         env:
+          MANUAL: ${{ needs.build.outputs.manual }}
           INSTALL: ${{ needs.build.outputs.install }}
           PREVIEW: ${{ needs.build.outputs.preview }}
         shell: bash
         run: |
-          printf '%s  install\n%s  preview\n' "$INSTALL" "$PREVIEW" > checksums
+          printf '%s  manual\n%s  install\n%s  preview\n' "$MANUAL" "$INSTALL" "$PREVIEW" > checksums
           # A Pages edge can cache the old files for ten minutes.
           for attempt in {1..22}; do
-            if curl -fsSL --max-time 15 https://jnordlund.github.io/radverk/install -o install &&
+            if curl -fsSL --max-time 15 https://jnordlund.github.io/radverk/docs/ -o manual &&
+               curl -fsSL --max-time 15 https://jnordlund.github.io/radverk/install -o install &&
                curl -fsSL --max-time 15 https://jnordlund.github.io/radverk/preview -o preview &&
                sha256sum --check --status checksums; then
               exit 0
             fi
             sleep 30
           done
-          echo "The public installers do not match the verified build." >&2
+          echo "The public manual or installers do not match the verified build." >&2
           exit 1

@@ -1,0 +1,72 @@
+# Performance
+
+## Choose a diagnostic
+
+Use `F9` for an estimated plan of a single batch. **`F10` executes the SQL after confirmation and can commit writes.** Both open a diagnostics tab. Start with an estimate if execution could change data.
+
+The source build adds the interactive tree, plan comparisons, live statistics, Query Store dashboard and extended capture controls described below. The packaged versions include basic Live Profiler.
+
+## Watch a running query
+
+During a query, click **Live stats** in the Results header or choose **Show live query statistics** with `Ctrl+P`. In navigation mode you can also press `5` then `u`. You can keep editing while the view follows the submitted statement.
+
+- The header shows the session, request, status and byte offset of the active statement. **Observed** counts rows produced by each operator. **Δ rows** shows the change since the previous sample, roughly one second apart. **Estimated** shows the optimizer's estimate. Counts can exceed estimates. A dash means unavailable.
+- Use the wheel, arrows, `PgUp`, `PgDn`, `Home` or `End` to scroll. The view shows up to 256 operators. A trailing `+` indicates more.
+- With Results focused, press `Esc` or click **Results** to stop watching. Switching tabs also stops sampling. Reopening the view never reruns SQL. `F6` requests cancellation of the query.
+
+Each editor session has a unique SQL Server application name (`Radverk <UUID>`). Only opening the view starts a separate read connection. SQL Server must expose [request information](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql) and [operator profiles](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-profiles-transact-sql). Profiling must already be active when the statement starts. Missing permissions or unavailable counters leave ordinary results intact. Radverk does not enable profiling or change permissions.
+
+## Explore an execution plan
+
+Use `F9` for an estimated plan of one batch. **`F10` runs the SQL after confirmation and can commit writes.** Both open a separate diagnostics tab. After capture, click **Tree** in the Results header or focus **Results** with `5` and press `t`. The tree reads the captured plan without running SQL again.
+
+- Use `↑` and `↓` or the wheel to select an operator. Use `←` and `→` to fold, expand or move between parent and child. Click a triangle or press `Space` to toggle a branch.
+- Press `Enter` for the original operator fields. Scroll with the arrows or `PgUp` and `PgDn`. Press `Esc` to return to the tree, then `Esc` to return to the unchanged grid.
+- Use `[` and `]` for statements in the tree or result sets in the grid. The tree includes all captured plan rows, even when the grid is filtered.
+
+**Est. rows** includes estimated executions when available. **Actual** shows captured rows. **Est. cost** adds estimated CPU and I/O for the operator. The selected row also shows cumulative subtree cost. Both costs are optimizer estimates.
+
+| Mark | Meaning |
+| --- | --- |
+| `!` | At least 20% of the statement's known local operator costs |
+| `~` | At least a tenfold row difference, including zero versus a positive count |
+| `—` | Metric unavailable |
+
+## Compare two captured plans
+
+1. Keep the plan tabs open. In **Results**, open **Tree** with `t`, then click **Compare** or press `c`. Comparing reads captured rows locally and never runs either query.
+2. Select baseline **A** and press `Enter`. Repeat for comparison **B**. Each choice shows the tab, plan type, result number (R), statement number (S), connection and database. Check the SQL preview before confirming. You can compare statements within one tab or across tabs, including estimated and actual plans.
+3. Browse differences with `↑`, `↓`, the wheel or a click. Press `Enter` for the original operator fields and ordered inputs. Switch between available sides with `←` and `→`. Use `Esc` to step back through the selections to the tree.
+
+**Changed** includes different inputs, join types, access methods, indexes and metrics. **Removed** appears only in A and **Added** only in B. Matching uses operator names and objects, then table or join role. A `?` flags multiple possible matches paired in tree order. Check the details before drawing conclusions, especially with partial captures.
+
+**Δ B − A** is an absolute difference in optimizer cost units, rows or executions. A zero baseline is valid. Missing measurements and differences that require them show `—`.
+
+## Compare Query Store performance
+
+With a live connection, press `d` in **Objects**, highlight a database and press `u` or click **Query Store**. The dashboard uses a separate read-only workflow. It never enables collection, changes database settings or executes the SQL shown in the list. Captured SQL may include other users' sensitive data.
+
+The dashboard ranks up to 50 query IDs. **A** is the newer window and **B** is the preceding window. **Δ** is the percentage change from B to A. A dash means there are no measurements or no usable baseline. A window marked **in progress** includes the current interval, so its totals cover less elapsed time.
+
+- Press `d` for duration in ms, `c` for CPU in ms, `l` for logical reads in 8 KiB pages or `e` for execution count. Press `a` to switch between totals and averages per execution. Averages include every execution across all plans. Use `Tab` to rank by the other window.
+- Press `w` to cycle through 24 hours, 7 days, 1 hour and 6 hours. Each window spans at least one configured interval. Windows use interval start times in UTC, including the start and excluding the end. Move by one window with `←` and `→`. Press `r` to return to the latest data.
+- Click a row or press `Enter` for wait totals by category when available, the most recent 100 plan and interval combinations per window, and up to 8,192 characters of SQL. Use the wheel, arrows or page keys to scroll and `End` to reach the SQL. `Esc` goes back or closes the dashboard.
+- Press `F6` to cancel a read. Each request uses a new connection with a 20-second timeout. Your editor transaction and local history stay separate.
+
+Query Store requires SQL Server 2016 or later. Ask the database owner about disabled capture or missing permissions. Microsoft lists [database permissions and capture modes](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-database-query-store-options-transact-sql) and [wait statistics availability](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-query-store-wait-stats-transact-sql).
+
+## Capture and inspect Extended Events
+
+In **Objects**, press `d`, highlight a user database and press `p` or click **Profiler**. Check the target and capture settings before pressing `y`. Creating a server event session requires permission to manage Extended Events and read server performance views. **Other sessions can expose sensitive SQL and literals.** Capture only with permission.
+
+- Press `t` for completed batches and RPCs, batches only, RPCs only or completed statements. Use `d` for 60, 300, 900 or 10 seconds and `b` for 100, 256, 1,000 or 25 events. Each capture starts with a 1 MiB rolling target. The defaults are 60 seconds and 100 events.
+- Press `n` to review another capture on the same database. Keep up to four captures in the dialog. Click a capture or press `←` or `→` to switch. `F6` or `Esc` stops the selected capture. Stop all live captures before closing with `Enter`. Closing discards the in-memory snapshots.
+- Press `f` to filter by session ID, application, minimum duration in whole milliseconds and SQL text. Use `Tab` to move, `Ctrl+U` to clear a field and `Enter` to apply. Text matches ignore case. Filters affect the retained snapshot and export. They do not narrow collection on the server.
+- Review server drops, lost buffers, events omitted from the snapshot and XML truncation separately. The latest snapshot can hold fewer events than the configured maximum. Clipped values are marked. Live SQL is limited to 400 UTF-16 units and application names to 256.
+- Press `x` to freeze the filtered snapshot for export. Enter a new JSON file path. Radverk never overwrites an existing file here. Treat the exported file as sensitive.
+
+Radverk requests removal of each session it creates. If **Cleanup unconfirmed** appears or the client exits unexpectedly, ask the server administrator to check the exact session name before removing it.
+
+### Read a local XEL file
+
+Press `Ctrl+P`, search for `xel` and choose **Open offline XEL event file**. This works in the demo with the matching [BACPAC helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac). The reader uses Microsoft XELite locally without a SQL connection. Select a file up to 64 MiB. The first 1,000 events are displayed in reverse file order. Available fields depend on the source events and actions. Use the same filters and JSON export, or `F6` to cancel loading.

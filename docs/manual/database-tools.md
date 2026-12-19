@@ -1,0 +1,95 @@
+# Database tools
+
+With a live connection, press `2` then `d` for **DBs**. Check the highlighted database and environment before starting an operation. Use `F6` to request cancellation when available and check the final status in **Activity**.
+
+| Goal | Key in DBs | File |
+| --- | --- | --- |
+| Transfer schema and data | `x` export, `i` import | Local `.bacpac` |
+| Extract or compare a schema | `s` extract, `m` compare | Local `.dacpac` |
+| Back up or restore on the server | `b` backup, `o` restore | Server-side `.bak` |
+
+For a native backup, choose a path the SQL Server service can write. For restore, verify the server can read the file and review the destination carefully. A BACPAC transfer does not replace a native backup.
+
+## Import or export a BACPAC
+
+With a live connection, focus **Objects** and press `d` to open **DBs**.
+
+- **Import** — Press `i`, enter a local file path such as `~/Downloads/Sample.bacpac`, then press `Tab` and enter a new database name. Your login needs permission to create databases.
+- **Export** — Select the database, press `x` and enter a new file path such as `~/Sample.bacpac`.
+
+Press `Enter` to review the details. Check the server, database and file before confirming with `y`. If you cancel an import, check for a partially created database before retrying.
+
+## Compare a DACPAC with a database
+
+Select the target in **DBs**, press `m` and choose a trusted local schema package. Review differences and use `Tab` to switch between the report and activity. Comparison leaves the target unchanged. Publishing is a separate operation.
+
+## Compare two live database schemas
+
+**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+
+In **Objects**, press `d` to open **DBs**. Highlight the source database and press `l` (lowercase L), click **Diff** or choose **Compare two live database schemas** from `Ctrl+P`. To compare a trusted DACPAC with a database, use `m` as before.
+
+1. Press `b` for **Target**. Choose a saved profile, then a database. Type to filter either list and press `Enter` to choose. You can use the same profile for both sides. Press `a` to change **Source**.
+2. Check both environments, servers and databases. Press `w` to swap them. Press `Enter` to compare or `F6` to cancel a running comparison.
+3. **Add**, **Delete** and **Change** describe what the target would need to match the source. Select a row and press `Enter` to inspect both definitions. Scroll with the arrows, page keys or mouse wheel. `Esc` goes back.
+4. Use `Space` to exclude or restore a change. DacFx groups some changes, marked `~`, with their parent object. For example, toggle the table to exclude a grouped column. Review the included rows after each change because dependencies can affect other selections.
+5. Press `g` to review the generated target SQL and `s` to save a new private `.sql` file. Existing files are never replaced. Radverk never applies the script. **!** flags possible data loss. Review all SQL and SQLCMD directives before running a script elsewhere. Definitions and scripts may contain sensitive text.
+
+This requires the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac) and `VIEW DEFINITION` on both databases. For a source build, build the helper from the same checkout. On Linux with session passwords, supply each password in **Connections** with `u` first. The comparison stops if the report exceeds 10,000 changes or a helper response exceeds 32 MiB. A separate master script is unsupported.
+
+## Publish a DACPAC
+
+**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+
+Use a trusted local schema package and the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac) from this checkout. Publishing can change a SQL Server database. Back up the target first and avoid concurrent schema changes.
+
+1. Select the destination profile in **Connections**. Press `d` in **Objects** to open **DBs**. For an update, highlight the database first. Press `a`, click **Publish** or choose **Publish a trusted DACPAC** from `Ctrl+P`.
+2. Enter the path to the `.dacpac` file. **Create new database** is the default. Press `Tab` and enter an unused name. To update the highlighted user database instead, press `F3` or click **Update selected**. The update target is read-only.
+3. Press `Enter` for a deployment report. Check the environment, server, database, **CREATE** or **UPDATE**, package path and SHA-256. Scroll with the arrows, page keys or mouse wheel. `Enter` or `Esc` at this stage cancels without publishing.
+4. At the end of the report, press `y` or click **Publish DACPAC** to apply the reviewed deployment. Radverk rechecks the package, target and report. Start a new review if anything changed.
+5. Follow **Activity**. `F6` requests cancellation. A failed or interrupted publish may have created a database or applied changes. Check the target before retrying. Radverk refreshes the database list and affected catalogs after publishing.
+
+Data loss protection stays on. Deployment alerts and reported drops, deletes or truncations block publication. Resolve them in the package or target and review again. Packages over 128 MiB, packages with table data or pre-plan, pre-deployment or post-deployment scripts, and reports over 501 lines or 24,000 characters are unsupported. For a read-only comparison with an existing database, use `m`.
+
+## Work with a SQL database project
+
+**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+
+Open an SDK-style `.sqlproj` with `Ctrl+O` or run `radverk path/to/Store.sqlproj`. Use `radverk dev path/to/Store.sqlproj` with a saved development profile. Opening the project reads XML and lists local scripts. It does not evaluate MSBuild, restore packages, build or deploy.
+
+1. Select a script with the arrows or mouse and press `Enter` to open it in a query tab. Use the usual editor controls and `Ctrl+S` to save. `Ctrl+B` opens or returns to the project. You can also search for **SQL project** in `Ctrl+P`.
+2. **Only build trusted projects.** MSBuild can execute project code and restore dependencies. Press `b` to build or `a` to build with [SQL code analysis](https://learn.microsoft.com/en-us/sql/tools/sql-database-projects/concepts/sql-code-analysis/sql-code-analysis). Both use the saved files on disk and treat T-SQL warnings as errors. `F6` or `Esc` cancels a running build.
+3. `Tab` switches between **Scripts** and **Diagnostics**. Select a diagnostic and press `Enter` to jump to the reported line and column when it points to an indexed script. Fix unresolved names or references, save and rebuild. Press `o` to open another project.
+4. After a successful build, press `Esc`, select a **LOCAL** or **DEV** profile and press `d` in **Objects**. Highlight an existing user database in **DBs**, press `Ctrl+B` and choose `p` to review the update. Follow the [DACPAC review](#publish-a-dacpac) and check the target and proposed changes before confirming. The review alone makes no changes.
+
+**Requirements and scope.** Use a UTF-8 project with a `Microsoft.Build.Sql` SDK declaration on the Project element or a child Sdk element. Convert legacy SSDT projects first. The browser lists regular `.sql` files below the project directory, skipping symlinks, `bin`, `obj`, `.vs` and `.git`. This is a folder listing. MSBuild determines which files participate in the build. Linked files outside the directory are not indexed.
+
+Building requires a compatible .NET SDK on `PATH` and access to the project's NuGet dependencies or a populated cache. Tested with .NET SDK 10 and Microsoft.Build.Sql 2.4.0. Publishing also requires the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac). Radverk accepts one DACPAC in a fresh temporary output directory. Starting another build discards the previous package, including on failure or cancellation. Rebuild after input changes, especially changes to external references that the local file checks cannot detect.
+
+## Design a SQL Server table
+
+**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+
+With **Objects** focused on a live database, press `g`, click **Design** or choose **Table designer** from `Ctrl+P`. The designer uses the database in Objects, which can differ from the active query tab.
+
+1. Choose `n` for a new table or `e` to load the selected table. For a new table, enter the name and use `Tab` to change the default schema (`dbo`). Enter names without brackets. Radverk quotes them for SQL Server.
+2. Press `a` to add a column or select a row and press `Enter` to edit it. Use `Tab` and `Shift+Tab` to move, `Ctrl+U` to clear text and `Space` to toggle a checkbox. Press `Enter` to save the column in the draft or `Esc` to discard the edit.
+3. Enter a type such as `int`, `nvarchar(80)`, `decimal(12,2)` or `datetime2(3)`. Defaults accept numbers, quoted strings and common functions such as `GETDATE()`. New identity columns use `IDENTITY(1,1)`. Check **Primary key** on multiple columns for a composite key in column order.
+4. Use `t` to change a new table's name or schema. `Delete` removes a draft column or marks an existing column for removal. Press it again to restore a marked column. **!** and **DEL** flag changes that need extra review.
+5. Press `g` to open the generated SQL in a new editable query tab. Nothing runs automatically. Review the script and back up important data before using `F5`. PROD still requires confirmation. After a successful committed run, Radverk reloads the object catalog.
+
+Existing column names, identity settings and primary keys are protected. Tables with other indexes, foreign keys, checks or triggers only allow additions. Unsupported definitions such as computed columns stop loading. For existing tables, the generated script checks the table identity and modification time and uses its own transaction. Reopen the designer if the table has changed. Changes you make directly in the editor can bypass these checks.
+
+## Create a table from CSV
+
+**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+
+In **Objects** on a live connection, press `c`, click **CSV** or choose **Create a new table from CSV** from `Ctrl+P`. The destination is the database shown in Objects. To append to an **existing** table instead, open its fixed preview and use `c` in **Results**. That flow requires an exact header match for the columns you supply.
+
+1. Enter a UTF-8 file path, an existing schema (default `dbo`) and a new table name. Use `Tab` or `Shift+Tab` to move and `Ctrl+U` to clear a field. Press `Space` or click to cycle between comma, semicolon, tab and pipe or to toggle **Header row**.
+2. Press `Enter` to preview up to five records. The first 100 data rows inform the proposed types, sizes and nullability. Without headers, columns start at `Column1`. Leading zeroes are preserved as text. Unquoted empty fields and unquoted `NULL` become SQL NULL. Use `""` for empty text and `"NULL"` for literal text.
+3. Select a column with the arrows or mouse. The sample follows the selected column. Press `Enter` to edit the name, SQL type or **Allow NULL**. Supported types are `int`, `bigint`, `decimal(p,s)`, `bit`, `date` (YYYY-MM-DD) and `nvarchar(n)` or `nvarchar(max)`. Press `Enter` to save the override.
+4. Press `r` to validate every data row. If a value does not fit, Radverk shows the offending row and selects the column. Adjust the definition and try again. A quoted multiline field belongs to one record.
+5. Review the destination, row count and `CREATE TABLE` statement. Scroll with the arrows or mouse wheel. Only `y` or **Create table** confirms the write, including in PROD. `Esc` steps back. Radverk checks the file again, creates the table and inserts the rows in one transaction. An existing object is never replaced. After success, Objects reloads.
+
+The import accepts up to 8 MiB, 10,000 data rows, 1,024 columns and 250,000 data cells. SQL Server must support `OPENJSON` (database compatibility level 130 or later). The login needs permission to create a table in the chosen schema and insert rows.

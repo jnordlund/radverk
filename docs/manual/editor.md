@@ -1,0 +1,79 @@
+# SQL editor
+
+## Try editing in the demo
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Start the demo</a></li>
+  <li><a href="assets/query-1.webp"><kbd>4</kbd> Focus Query</a></li>
+  <li><a href="assets/query-2.webp"><kbd>Enter</kbd> Start editing</a></li>
+  <li><a href="assets/query-3.webp"><kbd>Ctrl+A</kbd> Select the sample SQL</a></li>
+  <li><a href="assets/query-4.webp"><kbd>Type</kbd> Replace with SELECT 42 AS Answer;</a></li>
+  <li><a href="assets/query-5.webp"><kbd>F5</kbd> Simulate execution</a></li>
+</ol>
+</div>
+
+In demo mode, Results always contains sample rows. On a live connection, `SELECT 42 AS Answer;` returns one row with the value `42`.
+
+## Run your first query
+
+[Connect to a test database](connections.md). Press `Esc`, then `n` to open a new tab. Click in **Query**, paste this SQL and press `F5`. Check **Results** for the database name and server time.
+
+```sql
+SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
+```
+
+| In Query | Action |
+| --- | --- |
+| `F5` | Run the selected SQL, or the whole script if nothing is selected |
+| `u` in Results | Toggle live query statistics while running (source build) |
+| `F6` | Request cancellation. Earlier writes may still take effect |
+| `F7` | Format the selection or the whole script |
+| `F8` | Run just the statement at the cursor |
+| `Ctrl+Space` | Suggest tables, columns and SQL snippets |
+| `Ctrl+O` / `Ctrl+S` | Open or save a SQL file |
+
+**Check the active tab before running SQL.** Your login determines what you can change. On a `PROD` profile, Radverk asks you to confirm every custom query, including `SELECT`. The built-in table preview runs immediately.
+
+## Complete and edit SQL
+
+Press `Ctrl+Space` after a table alias and a dot to see column suggestions. Move with `↑` and `↓` and accept with `Tab`. After `JOIN`, type a space for suggestions based on foreign keys. Use `Esc` to dismiss the list and again to return to navigation.
+
+Use `Ctrl+F` to find and replace, `Ctrl+K` to comment lines and `Ctrl+Z` to undo. Press `Ctrl+S` to save or `Ctrl+G` to save a copy. Use `h` in navigation mode to reopen a statement from history for review.
+
+## Manage a transaction
+
+On a live connection, use `F12` to begin a transaction in the active tab. Run statements in that same tab. Use `F12` again to choose **Commit** to keep changes or **Rollback** to discard them. Review the target and transaction state before confirming. Cancelling a statement with `F6` does not roll back earlier work.
+
+## Check T-SQL syntax while editing
+
+**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+
+With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. The helper from releases 0.1.1 and 0.1.2 predates live checks. For a source build, build the helper from the same checkout.
+
+- Look for a red **!** in the gutter and an underline at the reported column. Focus **Query** to see the error count, line and column. Click **Syntax** for the full ScriptDom message.
+- Click **!** to jump to a line's first error. Use `Alt+N` and `Alt+P` or the **›** and **‹** buttons to move through errors. Server errors remain in **Messages** with their own `F4` shortcut.
+- Choose **Disable live syntax checks** in `Ctrl+P` to turn checks off for this session. Click **Syntax off** to resume. If **Syntax unavailable** appears, editing still works. Install or update the helper and toggle checks off and on to retry.
+
+Live checks pause for SQLCMD scripts and documents over 1 MiB. Radverk displays up to 100 diagnostics for the current document.
+
+## Run a SQLCMD script
+
+**Source build only.** This feature is newer than the macOS 0.1.1 and Linux 0.1.2 releases.
+
+In a live query tab, click **SQLCMD** or press `Ctrl+P` and choose **Toggle SQLCMD mode**. The button moves below the editor when you select SQL in a narrow panel. Look for **SQLCMD ON** in the header. Each new or restored tab starts with the mode off.
+
+```sql
+:setvar Region "North West"
+SELECT N'$(Region)' AS Region;
+GO
+:r "./Seed Data/Customers.sql"
+```
+
+Press `F5` to review the selected text or the whole script. Check the connection, starting database, included files and expanded SQL before pressing `y`. Every environment requires confirmation. `Esc` cancels. The reviewed text is frozen, so edits to included files take effect on the next run. A SQL Server error can leave earlier batches committed.
+
+- **Variables** use textual substitution, including inside SQL literals. Quote values with spaces and double embedded double quotes. Names are case-insensitive. Use `:setvar Region` to remove a variable. Only definitions within the current run or selection apply. Included files share definitions in script order. Radverk never imports environment variables.
+- **Files** must be regular UTF-8 files. Each `:r` path is relative to the file containing it. An unsaved tab uses the directory where Radverk started. Put paths with spaces in double quotes. Only run trusted scripts. Includes can read local files and SQL can change databases.
+- **Validation** stops before sending any batch on missing variables, unreadable files, cycles or unsupported commands such as `GO 2`, `:connect` and `:!!`. Shell commands never run. Limits are 8 MiB each for total input and expansion, 200,000 output lines, 256 includes and 32 nesting levels.
+- **Errors** in Messages link to the source line when SQL Server reports a direct batch location. Click the error or press `F4` to open the reviewed version of an included file. It may differ from the current file on disk.
+- `F9`, `F10` and `F11` also review expanded SQL. Estimated plans require one batch. Formatting and running the current statement (`F7` and `F8`) are unavailable in this mode. SQLCMD runs are omitted from query history to keep included contents and variable values out of local history.

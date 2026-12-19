@@ -1,0 +1,39 @@
+# Troubleshooting
+
+## The terminal cannot find radverk
+
+On Linux try `~/.local/bin/radverk --version` and add `~/.local/bin` to your shell's `PATH`. On macOS check `brew list --versions radverk`. Follow the [installation instructions](getting-started.md) for your system.
+
+## A shortcut types a character or does nothing
+
+Close any open dialog or suggestion list with `Esc`. Leave text input before using `1`–`5` to focus a panel. Press `?` for commands available in this context. On a keyboard with media controls, try holding `Fn` with a function key. You can also click **Commands**.
+
+## A feature is missing
+
+Check [your version](index.md#which-version-am-i-using). If **SIMULATED** appears, [open a profile](connections.md). Demo results use fixed sample data. For an empty or partial result on a live connection, check **Messages** with `5` then `m`, the active tab's database and any [filters](results.md).
+
+## My tab says Missing or Loading
+
+**Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. Unsaved text and result rows are excluded.
+
+**In the source build**, files on an unresponsive network drive show **Loading** during workspace restoration. You can switch tabs and open local files while you wait. When the drive responds, untouched tabs load automatically. If you edited a waiting tab, Radverk keeps your changes as a **Draft** and asks for a path when you save. An unmounted drive normally produces **Missing** tabs. Remount the drive and reopen the workspace to retry.
+
+## Linux asks for my password again
+
+See [session passwords and SSH](connections.md#save-a-linux-password-or-connect-over-ssh) for keyring and session options.
+
+## Copy and paste on Linux
+
+Install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Press `y` in **Results** to copy a cell or selection. In **Query**, select SQL and press `Ctrl+C`. Paste with your terminal's paste shortcut. Without a display or clipboard helper, press `x` in **Results** to export a file.
+
+## Connect to a local SQL Server with a self-signed certificate
+
+Use a trusted certificate matching the server name whenever possible. For a local server you control, you can add `TrustServerCertificate=True` to the imported connection string or pass `--trust-server-certificate` to `radverk profile add`. This keeps encryption but skips server identity verification. Radverk only permits it for `LOCAL` or `DEV` profiles on loopback addresses such as `127.0.0.1`.
+
+## SQL formatting or BACPAC tools are missing
+
+On Linux, run the [online installer](getting-started.md#linux) without `--minimal` to add both tools. On macOS, [upgrade with Homebrew](getting-started.md#update-or-uninstall) to 0.1.1 or later. For source builds and manual installs, see the [optional tool setup](https://github.com/jnordlund/radverk#manual-installation-and-development).
+
+## Still stuck?
+
+[Open an issue](https://github.com/jnordlund/radverk/issues) with your version, operating system, terminal, steps and expected result. Reproduce with synthetic data. Remove credentials, private hostnames and query results before sharing logs.

@@ -15,7 +15,10 @@
 .env.*
 /.local-docs
 AGENTS.md
-/docs/
+!/docs/
+/docs/*
+!/docs/manual/
+!/docs/manual/**
 /SPEC.md
 /licenses/README.md
 /licenses/macos-sdk.md
