@@ -12,9 +12,8 @@ import tempfile
 
 from homebrew import build_helpers
 from install_archive import check_cli, output, package_binary, package_environment, remap_paths, sha256
+from linux_targets import TARGETS
 from notices import ROOT, write_notices
-
-TARGET = "x86_64-unknown-linux-gnu"
 
 
 def release_version(base, tag):
@@ -27,29 +26,51 @@ def release_version(base, tag):
     return tag[1:]
 
 
-def write_installer(folder, package, version):
+def write_installer(folder, package, version, host):
+    installer = folder / host.installer
     template = (ROOT / "scripts/install-linux.sh.in").read_text()
-    script = template.replace("@VERSION@", version).replace("@SHA256@", package.digest)
+    script = (template.replace("@VERSION@", version).replace("@SHA256@", package.digest)
+              .replace("@ARCH@", host.arch).replace("@INSTALLER@", installer.name)
+              .replace("@RUNTIME@", host.runtime).replace("@RUNTIME_SHA256@", host.runtime_sha256))
     # Minimal Linux images may have gzip but no tar. Locate the executable at build time.
     with tarfile.open(fileobj=BytesIO(package.data), mode="r:gz") as archive:
         entry = archive.getmember("radverk")
         script = script.replace("@OFFSET@", str(entry.offset_data)).replace("@SIZE@", str(entry.size))
     script = script.replace("@BINARY_SHA256@", package.files["radverk"])
-    installer = folder / "radverk-linux.sh"
     installer.write_bytes(script.encode().replace(b"@PAYLOAD@\n", base64.encodebytes(package.data)))
     installer.chmod(0o755)
     return installer
 
 
-def check_runtime(binary):
+def write_recipe(folder, package, version, host):
+    recipe = folder / host.recipe
+    template = (ROOT / "scripts/PKGBUILD.in").read_text()
+    # Arch forbids hyphens in pkgver. Keep the release tag in the source filename.
+    pkgver = version.replace("-linux.", "linux")
+    recipe.write_text(template.replace("@PKGVER@", pkgver).replace("@ARCH@", host.arch)
+                      .replace("@ARCHIVE@", package.name).replace("@SHA256@", package.digest))
+    return recipe
+
+
+def check_runtime(binary, host):
+    def readelf(flags):
+        return output("readelf", flags, binary, env=dict(os.environ, LC_ALL="C"))
+
+    # The loader is mandatory in PT_INTERP but optional in DT_NEEDED.
+    interpreters = re.findall(r"\[Requesting program interpreter: ([^\]]+)\]", readelf("-lW"))
+    if interpreters != [host.interpreter]:
+        raise RuntimeError(f"Expected ELF interpreter {host.interpreter}, found {interpreters}")
     # A distro's libssl soname can change independently of its glibc version.
-    dynamic = output("readelf", "-dW", binary)
+    dynamic = readelf("-dW")
     needed = set(re.findall(r"\(NEEDED\).*?\[(.*?)\]", dynamic))
-    allowed = {"libc.so.6", "libm.so.6", "libgcc_s.so.1", "ld-linux-x86-64.so.2",
+    allowed = {"libc.so.6", "libm.so.6", "libgcc_s.so.1", Path(host.interpreter).name,
                "libpthread.so.0", "libdl.so.2", "librt.so.1"}
     if "libc.so.6" not in needed or needed - allowed or re.search(r"\((?:RUNPATH|RPATH)\)", dynamic):
         raise RuntimeError(f"Unexpected dynamic linking: {dynamic}")
-    versions = re.findall(r"Name: GLIBC_([0-9.]+)", output("readelf", "-VW", binary))
+    versions = re.findall(r"Name: GLIBC_(\S+)", readelf("-VW"))
+    # GLIBC_ABI_DT_RELR, for example, requires glibc 2.36.
+    if not versions or any(not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", v) for v in versions):
+        raise RuntimeError(f"Unexpected glibc requirements: {versions}")
     newest = max(tuple(map(int, v.split("."))) for v in versions)
     if newest > (2, 34):
         raise RuntimeError(f"Build against an older glibc. Found GLIBC_{'.'.join(map(str, newest))}")
@@ -62,9 +83,11 @@ def main():
                         help="Also download and test the private runtime and both tools")
     parser.add_argument("--link-dir", type=Path, help="Additional native library directory for final linking")
     args = parser.parse_args()
-    if f"host: {TARGET}" not in output("rustc", "-vV", cwd=ROOT).splitlines():
-        parser.error(f"Build on {TARGET}")
-    metadata = json.loads(output("cargo", "metadata", "--locked", "--filter-platform", TARGET,
+    rustc = output("rustc", "-vV", cwd=ROOT).splitlines()
+    host = next((t for t in TARGETS if f"host: {t.triple}" in rustc), None)
+    if host is None:
+        parser.error("Build on " + " or ".join(t.triple for t in TARGETS))
+    metadata = json.loads(output("cargo", "metadata", "--locked", "--filter-platform", host.triple,
                                  "--format-version", "1", cwd=ROOT))
     root = next(p for p in metadata["packages"] if p["id"] == metadata["resolve"]["root"])
     try:
@@ -94,7 +117,7 @@ def main():
         temp = Path(directory)
         binary = temp / "radverk"
         subprocess.run(["strip", "--strip-unneeded", "-o", binary, target / "release/radverk"], check=True)
-        check_runtime(binary)
+        check_runtime(binary, host)
         docs = write_notices(metadata, messages, temp)
         with docs[1].open("ab") as notices:
             notices.write(b"\n\nStatically linked OpenSSL\n")
@@ -103,12 +126,12 @@ def main():
         # Ship just our two assemblies. The online installer fetches the pinned
         # Microsoft runtime and SqlPackage directly, as the Homebrew formula does.
         helpers = build_helpers(temp)
-        package = package_binary(temp, binary, version, TARGET, [*docs, *helpers], paths)
+        package = package_binary(temp, binary, version, host.triple, [*docs, *helpers], paths)
         package.unpack(temp / "unpacked")
         home = temp / "home"
         home.mkdir()
         check_cli(temp / "unpacked/radverk", version, home)
-        installer = write_installer(temp, package, version)
+        installer = write_installer(temp, package, version, host)
         env = dict(os.environ, HOME=str(home), RADVERK_INSTALL_TOOLS="0")
         subprocess.run(["sh"], input=installer.read_bytes(), env=env, check=True)
         if (home / ".local/bin/radverk").read_bytes() != binary.read_bytes():
@@ -121,14 +144,10 @@ def main():
             formatted = output(tools / "radverk-sql", "format", "0", "0", input="select 1 as x;", env=env)
             if json.loads(formatted)["formatted"] != "SELECT 1 AS x;":
                 raise RuntimeError("Installed SQL formatter failed")
-        recipe = (ROOT / "scripts/PKGBUILD.in").read_text()
-        # Arch forbids hyphens in pkgver. Keep the release tag in the source filename.
-        pkgver = version.replace("-linux.", "linux")
-        (temp / "PKGBUILD").write_text(recipe.replace("@PKGVER@", pkgver).replace("@ARCHIVE@", package.name)
-                                      .replace("@SHA256@", package.digest))
+        recipe = write_recipe(temp, package, version, host)
         for name, digest in [(installer.name, sha256(installer.read_bytes())), (package.name, package.digest)]:
             (temp / (name + ".sha256")).write_text(f"{digest}  {name}\n")
-        for name in (installer.name, installer.name + ".sha256", package.name, package.name + ".sha256", "PKGBUILD"):
+        for name in (installer.name, installer.name + ".sha256", package.name, package.name + ".sha256", recipe.name):
             print((temp / name).replace(dest / name))
 
 

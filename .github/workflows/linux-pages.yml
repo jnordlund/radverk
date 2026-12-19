@@ -13,6 +13,7 @@ on:
       - scripts/install-latest.sh.in
       - scripts/linux_pages.py
       - scripts/linux_attestation.py
+      - scripts/linux_targets.py
       - scripts/test-linux-pages.py
 
 permissions:
@@ -25,14 +26,18 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'push' || contains(github.event.release.assets.*.name, 'radverk-linux.sh')
+    if: >-
+      github.event_name == 'push' ||
+      contains(github.event.release.assets.*.name, 'radverk-linux.sh') ||
+      contains(github.event.release.assets.*.name, 'radverk-linux-aarch64.sh')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       manual: ${{ steps.manual.outputs.digest }}
       docs_changed: ${{ steps.manual.outputs.changed }}
-      install: ${{ steps.verify.outputs.install }}
-      preview: ${{ steps.verify.outputs.preview }}
+      install: ${{ steps.pin.outputs.install }}
+      preview: ${{ steps.pin.outputs.preview }}
+      tags: ${{ steps.pin.outputs.tags }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -55,7 +60,8 @@ jobs:
             fi
           fi
       - run: python3 scripts/test-linux-pages.py
-      - name: Pin the latest Linux installer and checksum in each channel
+      - name: Verify provenance and pin each channel's Linux installers
+        id: pin
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -63,35 +69,57 @@ jobs:
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
             jq -s add | python3 scripts/linux_pages.py _site --release-tag "$RELEASE_TAG" --verify > tags.json
-      - name: Verify each channel in a separate temporary home
-        id: verify
-        shell: bash
-        run: |
+          echo "tags=$(cat tags.json)" >> "$GITHUB_OUTPUT"
           for channel in install preview; do
-            HOME=$(mktemp -d)
-            export HOME
-            tag=$(jq -r --arg channel "$channel" '.[$channel] // empty' tags.json)
-            if [[ -n "$tag" ]]; then
-              sh < "_site/$channel"
-              version=$("$HOME/.local/bin/radverk" --version)
-              echo "/$channel installed $version"
-              test "$version" = "radverk ${tag#v}"
-            else
-              # An empty channel must refuse installation.
-              sh -n "_site/$channel"
-              if sh < "_site/$channel"; then exit 1; fi
-              test ! -e "$HOME/.local/bin/radverk"
-            fi
             echo "$channel=$(sha256sum "_site/$channel" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           done
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
 
+  verify:
+    needs: build
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: github-pages
+      - name: Verify each channel in a separate temporary home
+        env:
+          TAGS: ${{ needs.build.outputs.tags }}
+          INSTALL: ${{ needs.build.outputs.install }}
+          PREVIEW: ${{ needs.build.outputs.preview }}
+        shell: bash
+        run: |
+          tar -xf artifact.tar ./install ./preview
+          printf '%s  install\n%s  preview\n' "$INSTALL" "$PREVIEW" | sha256sum --check --strict
+          arch=$(uname -m)
+          jq -e --arg arch "$arch" 'has($arch)' <<< "$TAGS"
+          for channel in install preview; do
+            HOME=$(mktemp -d)
+            export HOME
+            tag=$(jq -r --arg arch "$arch" --arg channel "$channel" '.[$arch][$channel] // empty' <<< "$TAGS")
+            if [[ -n "$tag" ]]; then
+              sh < "$channel"
+              version=$("$HOME/.local/bin/radverk" --version)
+              echo "/$channel installed $version"
+              test "$version" = "radverk ${tag#v}"
+            else
+              # An empty or x86-only channel must refuse installation here.
+              sh -n "$channel"
+              if sh < "$channel"; then exit 1; fi
+              test ! -e "$HOME/.local/bin/radverk"
+            fi
+          done
+
   deploy:
     # Pages uses the commit SHA as the deployment ID. Tag releases on a separate commit.
     if: github.event_name == 'release' || needs.build.outputs.docs_changed == 'true' || contains(github.event.head_commit.message, '[refresh-pages]')
-    needs: build
+    needs: [build, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

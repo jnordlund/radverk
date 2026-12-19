@@ -24,7 +24,7 @@ cargo test --locked
 
 With a matching SQL helper installed, run `cargo test --locked --bin radverk scriptdom -- --ignored` to check diagnostics, formatting and statement selection offline.
 
-On Linux, install `dbus-run-session`, `gnome-keyring-daemon` and `secret-tool` for the isolated keyring test.
+On Linux, install `dbus-run-session` and `gnome-keyring-daemon` for the isolated keyring test.
 
 ```sh
 cargo test --locked --test secret_service -- --ignored
@@ -43,7 +43,7 @@ python3 scripts/test-install.py
 
 ### Packaging and integration tests
 
-- **Linux package** — On x86-64 Debian 12 with `binutils`, the .NET 10 SDK and the Linux build dependencies, run `python3 scripts/package-linux.py`. Add `--test-tools` to download and test the private runtime and both tools. The standalone installer, archive, their SHA-256 files and the Arch `PKGBUILD` are written to `target/linux/`. The Arch recipe installs the CLI only.
+- **Linux package** — On x86-64 or ARM64 Debian 12 with `binutils`, the .NET 10 SDK and the Linux build dependencies, run `python3 scripts/package-linux.py`. Add `--test-tools` to download and test the private runtime and both tools. The standalone installer, archive, their SHA-256 files and the Arch recipe are written to `target/linux/`. To build a CLI-only package on Arch, run `makepkg -p PKGBUILD` on x86-64 or `makepkg -p PKGBUILD-aarch64` on ARM64 next to the matching archive.
 - **Local macOS package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. Use the .NET 10 SDK for `--archive` and `--homebrew`. Both modes compile the two managed Radverk assemblies from locked dependencies. CI's default CLI check validates the executable and license files without building the tools.
 - **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
 - **Workspace** — On macOS with Rex, run `python3 -B scripts/test-workspace.py`. The test mounts a temporary read-only WebDAV share on loopback, checks a disconnected volume, then pauses its own server with the volume still mounted. It checks local file access, unsaved edits and recovery, and verifies that no database connection was opened.
@@ -115,9 +115,15 @@ The [Pages workflow](.github/workflows/linux-pages.yml) ships the built manual a
 
 ## Build and verify a Linux release candidate
 
-To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag matching Cargo, such as `v0.4.1`, to test the version shown by the binary. The workflow tests both the offline and full installations in Debian 12 and saves the files as the `radverk-linux-x86_64` artifact for 14 days.
+To try a build without creating a release, run [Package Linux](.github/workflows/linux-package.yml) from the Actions tab. Choose a trusted revision and optionally enter a tag matching Cargo, such as `v0.4.1`, to test the version shown by the binary. The workflow builds natively on x86-64 and ARM64 in pinned Debian 12 containers. It verifies the ELF loader, shared libraries and glibc requirements, then tests offline and full installs, including both .NET tools. The `radverk-linux-x86_64` and `radverk-linux-aarch64` artifacts are retained for 14 days.
 
-To prepare a release, push a new tag matching the version in `Cargo.toml`. Use `vX.Y.Z-linux.N` for preview number N or `vX.Y.Z` for a stable release. A separate job attests the five Linux files on tag pushes. The draft job verifies the provenance of each file against the workflow, tag and commit before attaching files to a GitHub release draft. It preserves any macOS assets and refuses to replace conflicting files or change a published release. If an upload is interrupted, rerun the failed draft job to reuse the original build.
+To repeat the [channel installation test](scripts/test-linux-package.py), unpack both artifacts for the same version into one empty directory. On each architecture run `python3 scripts/test-linux-package.py /path/to/directory`. Use Python 3.9+ with `pexpect`, Xvfb, `xvfb-run`, xauth, xclip, `secret-tool`, the Linux keyring test dependencies and the [installer prerequisites](https://jnordlund.github.io/radverk/docs/getting-started/#compatibility-and-requirements). This uses the local installers and downloads the pinned Microsoft dependencies. It checks a fresh minimal install, a fresh full install, copying from the demo on a private X display, and a minimal update that keeps the profile, keyring entry and tools. The update reinstalls the same build to exercise the receipt and replacement logic.
+
+On 2026-12-19, the ARM64 candidate built from `2c8ed78` with the [#68](https://github.com/jnordlund/radverk/issues/68) packaging changes passed minimal and full installations, replacement and synthetic profile checks in native ARM64 Docker containers on Ubuntu 22.04, Debian 12, Fedora 45, Rocky Linux 9 and Arch Linux ARM. Both SQL formatting and the DacFx self-test passed. The full channel test also passed on Debian 12 ARM64, including the demo, clipboard and keyring.
+
+Separate ARM64 runs under QEMU on all five distributions exercised the demo and profile commands with a private X11 display and Secret Service keyring on the host. Switching from a local `0.4.1-linux.1` build to `0.4.1` and back changed the executable and preserved the profile byte for byte. These checks used locally generated channel scripts and unpublished installers. On Arch Linux ARM, `makepkg -p PKGBUILD-aarch64` produced a working CLI package. Installation, file checks and removal with `pacman` passed in the temporary filesystem.
+
+To prepare a release, push a new tag matching the version in `Cargo.toml`. Use `vX.Y.Z-linux.N` for preview number N or `vX.Y.Z` for a stable release. After both runners pass the installation test, a separate job attests all ten Linux files on tag pushes. The draft job verifies the provenance of each file against the workflow, tag and commit before attaching files to a GitHub release draft. It preserves any macOS assets and refuses to replace conflicting files or change a published release. If an upload is interrupted, rerun the failed draft job to reuse the original build.
 
 Review the draft, its channel, checksums and release notes before publishing it on GitHub. Publication triggers the [Pages workflow](.github/workflows/linux-pages.yml) for `/preview` and `/install`.
 
@@ -158,6 +164,17 @@ python3 -u scripts/test-install.py --previous-candidate old/build.json --candida
 The local tap uses a formula revision for two builds of the same version. A higher version works too. The test installs the older build, creates a synthetic profile once, runs `brew upgrade`, checks the new executable and profile after cleanup, then runs the Rex demo and uninstalls.
 
 For the distribution test on a clean Apple Silicon Mac, use two Developer ID records and append `--tap OWNER/NAME --previous-tap-revision OLD_SHA`. Use the full 40-character Git commit of the trusted tap that served the older archive. The current tap tip must serve the newer build with a higher version or formula revision. Both HTTPS downloads must still be available. Save the output with both tap commits, download and installed binary SHA-256 hashes, and warnings. A local rehearsal only tests the temporary tap.
+
+#### Distributed upgrade verified on 2026-12-19
+
+For [#5](https://github.com/jnordlund/radverk/issues/5), the public tap served both signed Apple Silicon archives from GitHub Releases. The check used Homebrew 7.0.21 with a fresh prefix, tap, cache and home directory on an existing macOS 27.0.1 installation. A fresh macOS installation remains untested.
+
+| Release | Tap revision | Archive SHA-256 | Installed executable SHA-256 |
+| --- | --- | --- | --- |
+| 0.4.0 | [096b6c6](https://github.com/jnordlund/homebrew-radverk/commit/096b6c6101aafffa066f5755de9772b013f5bd7e) | `1261dc59ceeb54d47ff902ba7fd4a8a433ab9a80bde9e420789a94970dae300e` | `aa184fe9e26a2ed2909e5b6379cbcdfb9fec39785e53640c88ce8eadc53114a4` |
+| 0.4.1 | [86ff492](https://github.com/jnordlund/homebrew-radverk/commit/86ff4922f637c3d743c6b0be7837518a0463bef0) | `98a8d236548a27cc88055108f9240f00ec8ee0df9e476018a59c252544a71f57` | `83d8accb569e565c44bda7a715527eb9594c34dcfa21a3461e5e1109a2736358` |
+
+Both signatures and `brew test` passed. After `brew upgrade` and `brew cleanup`, only 0.4.1 remained. It reported the expected version and listed the synthetic profile created with 0.4.0. The profile stayed byte-for-byte identical through uninstall. Homebrew warned about the temporary prefix. This check used the published hashes and signatures and did not run the Rex demo.
 
 ### Test SQL Server features and authentication
 

@@ -26,13 +26,15 @@ Homebrew includes the SQL formatting and BACPAC/DACPAC tools and downloads their
 
 ### Linux
 
-On x86-64 Linux with glibc 2.34 or newer, run
+On x86-64 or ARM64 Linux with glibc 2.34 or newer, run
 
 ```sh
 curl -fsSL https://jnordlund.github.io/radverk/install | sh
 ```
 
-This installs the latest stable Linux release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU and either unzip or Python 3.
+The installer detects `x86_64` or `aarch64` and installs the matching stable release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU, OpenSSL and either unzip or Python 3.
+
+**ARM64 availability** — Choose a [release](https://github.com/jnordlund/radverk/releases) that includes `radverk-linux-aarch64.sh`. Until a channel publishes its first ARM64 build, its installer stops on ARM64. The Linux files in v0.4.1 are for x86-64 only.
 
 If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 
@@ -89,7 +91,7 @@ Custom reads require a separate grant and a dedicated, restricted SQL login. In 
 <details>
 <summary>Install offline or add optional tools</summary>
 
-**Linux** — Download `radverk-linux.sh` from [release v0.4.1](https://github.com/jnordlund/radverk/releases/tag/v0.4.1). Run `sh radverk-linux.sh` to install the CLI offline or `sh radverk-linux.sh --with-tools` to download the tools as well. Append `--replace` to update an existing copy.
+**Linux** — From [Releases](https://github.com/jnordlund/radverk/releases), download `radverk-linux.sh` for x86-64 or `radverk-linux-aarch64.sh` for ARM64. [Verify its Sigstore attestation](https://jnordlund.github.io/radverk/docs/getting-started/#verify-the-installer-before-running-it). Run `sh radverk-linux.sh` or `sh radverk-linux-aarch64.sh` to install the CLI offline. Append `--with-tools` to download the native .NET runtime and tools, and `--replace` to update an existing copy.
 
 **macOS** — Download `radverk-0.4.1-aarch64-apple-darwin.tar.gz` and its `.sha256` file from [release v0.4.1](https://github.com/jnordlund/radverk/releases/tag/v0.4.1) into an empty directory. In that directory, run
 

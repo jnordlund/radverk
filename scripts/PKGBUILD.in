@@ -3,7 +3,7 @@ pkgname=radverk-bin
 pkgver=@PKGVER@
 pkgrel=1
 pkgdesc='Terminal workspace for Microsoft SQL Server'
-arch=('x86_64')
+arch=('@ARCH@')
 url='https://github.com/jnordlund/radverk'
 license=('MIT')
 depends=('glibc>=2.34' 'libgcc' 'ca-certificates')

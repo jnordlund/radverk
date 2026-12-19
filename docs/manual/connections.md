@@ -139,7 +139,7 @@ Use `profile edit` with the same arguments to change either profile. Radverk sto
 
 ## Run SQL Server locally with Docker
 
-Press `Ctrl+P`, search for **Docker** and choose **Local SQL Server containers**. You can also click **Docker** in Help. This manages real local containers even in the demo. Use a local Docker Engine Unix socket with Linux amd64 support. On Apple Silicon the server needs amd64 emulation.
+Press `Ctrl+P`, search for **Docker** and choose **Local SQL Server containers**. You can also click **Docker** in Help. This manages real local containers even in the demo. Use a local Docker Engine Unix socket with Linux amd64 support. On ARM64 Linux and Apple Silicon the server needs amd64 emulation. Radverk itself runs natively.
 
 1. Choose **New** (`n`). Enter a unique container name, an unused host port and a strong, unique test password for `sa`. Only `127.0.0.1` is published.
 2. Use `Tab` to move and `Space` or a click to switch between the Microsoft SQL Server 2022 and 2025 Developer images. **Container only** loses data on removal. **Named volume** keeps it by default. Review and accept the [Microsoft license](https://go.microsoft.com/fwlink/?linkid=857698) before pressing `Ctrl+S` to create and start the server. Docker may download the image.

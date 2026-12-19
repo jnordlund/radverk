@@ -130,7 +130,7 @@ def check_large_bacpac(path, binary, port, password, ca, sqlcmd):
     seed(sqlcmd)
     env = dict(HOME=str(path), RADVERK_CONFIG_DIR=str(path / "profiles"), SSL_CERT_FILE=str(ca),
                PATH=os.environ["PATH"], LANG="C.UTF-8")
-    for key in ("DOTNET_ROOT", "DOTNET_ROOT_X64", "LD_LIBRARY_PATH"):
+    for key in ("DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "LD_LIBRARY_PATH"):
         if key in os.environ:
             env[key] = os.environ[key]
     subprocess.run([binary, "profile", "add", "lab", "DEV", f"127.0.0.1,{port}",

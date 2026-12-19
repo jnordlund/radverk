@@ -8,12 +8,14 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from homebrew import HELPERS
 from install_archive import DOCUMENTS, package_binary
 
 builder = runpy.run_path(str(Path(__file__).with_name("package-linux.py")))
+hosts = {t.arch: t for t in builder["TARGETS"]}
 
 
 class ReleaseVersionTests(unittest.TestCase):
@@ -27,7 +29,41 @@ class ReleaseVersionTests(unittest.TestCase):
                 version("1.2.3", tag)
 
 
+class RuntimeTests(unittest.TestCase):
+    def check(self, arch, interpreter, dynamic="", version="2.34"):
+        headers = f"[Requesting program interpreter: {interpreter}]" if interpreter else ""
+        with patch("subprocess.check_output", side_effect=[
+                headers, "(NEEDED) Shared library: [libc.so.6]\n" + dynamic, f"Name: GLIBC_{version}"]):
+            builder["check_runtime"]("radverk", hosts[arch])
+
+    def test_native_loader_required_and_optional_loader_dependency(self):
+        x64 = "/lib64/ld-linux-x86-64.so.2"
+        arm = "/lib/ld-linux-aarch64.so.1"
+        for arch, native, other in [("aarch64", arm, x64), ("x86_64", x64, arm)]:
+            with self.subTest(arch=arch):
+                self.check(arch, native)
+                self.check(arch, native, f"(NEEDED) Shared library: [{Path(native).name}]")
+                for wrong in ("", other, f"/tmp/{Path(native).name}"):
+                    with self.assertRaisesRegex(RuntimeError, "ELF interpreter"):
+                        self.check(arch, wrong)
+                with self.assertRaisesRegex(RuntimeError, "dynamic linking"):
+                    self.check(arch, native, f"(NEEDED) Shared library: [{Path(other).name}]")
+
+    def test_portability_checks(self):
+        for host in hosts.values():
+            for entry in ("(NEEDED) [libssl.so.3]", "(NEEDED) [libcrypto.so.3]", "(RUNPATH)", "(RPATH)"):
+                with self.subTest(arch=host.arch, entry=entry), self.assertRaisesRegex(RuntimeError, "dynamic"):
+                    self.check(host.arch, host.interpreter, entry)
+            for version in ("2.35", "ABI_DT_RELR"):
+                with self.subTest(arch=host.arch, version=version), self.assertRaisesRegex(RuntimeError, "glibc"):
+                    self.check(host.arch, host.interpreter, version=version)
+
+
 class InstallerTests(unittest.TestCase):
+    arch = "x86_64"
+    suffix = ""
+    runtime = "linux-x64"
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -35,6 +71,8 @@ class InstallerTests(unittest.TestCase):
         self.home = self.root / "test home"
         self.dest = self.home / ".local/bin/radverk"
         self.tools = self.home / ".local/libexec/radverk"
+        (self.root / "bin").mkdir()
+        self.fake_uname("Linux " + self.arch)
         self.binary = self.root / "radverk"
         version = builder["release_version"]("1.2.3", "v1.2.3-linux.3")
         self.binary.write_text(f"#!/bin/sh\necho 'radverk {version}'\n")
@@ -42,9 +80,16 @@ class InstallerTests(unittest.TestCase):
         docs = [self.root / name for name in (*DOCUMENTS, *HELPERS)]
         for doc in docs:
             doc.write_text("test")
-        package = package_binary(self.root, self.binary, version, builder["TARGET"], docs, {})
-        self.installer = builder["write_installer"](self.root, package, version)
-        (self.root / package.name).unlink()
+        host = hosts[self.arch]
+        self.package = package_binary(self.root, self.binary, version, host.triple, docs, {})
+        self.installer = builder["write_installer"](self.root, self.package, version, host)
+        self.recipe = builder["write_recipe"](self.root, self.package, version, host)
+        (self.root / self.package.name).unlink()
+
+    def fake_uname(self, platform):
+        uname = self.root / "bin/uname"
+        uname.write_text(f"#!/bin/sh\ntest \"$1\" = -sm && echo '{platform}'\n")
+        uname.chmod(0o755)
 
     def install(self, *args, success=True, on_path=False, pipe=False):
         path = f"{self.root}/bin:/usr/bin:/bin"
@@ -62,7 +107,6 @@ class InstallerTests(unittest.TestCase):
     def fake_downloads(self):
         # Test the real extraction, launchers and checksums with small local fixtures.
         commands = self.root / "bin"
-        commands.mkdir()
         curl = commands / "curl"
         curl.write_text("""#!/bin/sh
 set -eu
@@ -99,6 +143,29 @@ esac
                                 self.installer.read_text())
         self.assertEqual(count, 4)
         self.installer.write_text(script)
+
+    def test_package_names_and_pins(self):
+        self.assertEqual(self.package.name, f"radverk-1.2.3-linux.3-{self.arch}-unknown-linux-gnu.tar.gz")
+        self.assertEqual(self.installer.name, f"radverk-linux{self.suffix}.sh")
+        self.assertEqual(self.recipe.name, f"PKGBUILD{self.suffix}")
+        script = self.installer.read_text()
+        self.assertIn(f"dotnet-runtime-10.0.16-{self.runtime}.tar.gz", script)
+        self.assertIn(hosts[self.arch].runtime_sha256, script)
+        self.assertNotRegex(script, r"@[A-Z0-9_]+@")
+        recipe = self.recipe.read_text()
+        self.assertIn("pkgver=1.2.3linux3", recipe)
+        self.assertIn(f"arch=('{self.arch}')", recipe)
+        self.assertIn(f'source=("{self.package.name}")', recipe)
+        self.assertIn(f"sha256sums=('{self.package.digest}')", recipe)
+        subprocess.run(["bash", "-n", self.recipe], check=True)
+
+    def test_wrong_platform_rejected_before_home_is_touched(self):
+        other = "aarch64" if self.arch == "x86_64" else "x86_64"
+        for platform in ("Linux " + other, "Linux i686", "Darwin " + self.arch):
+            with self.subTest(platform=platform):
+                self.fake_uname(platform)
+                self.install("--replace", pipe=True, success=False)
+                self.assertFalse(self.home.exists())
 
     def test_tools_and_failed_updates(self):
         self.fake_downloads()
@@ -195,6 +262,12 @@ exec /bin/mv "$@"
         self.dest.symlink_to(self.root / "missing")
         self.install("--replace", success=False)
         self.assertTrue(self.dest.is_symlink())
+
+
+class ArmInstallerTests(InstallerTests):
+    arch = "aarch64"
+    suffix = "-aarch64"
+    runtime = "linux-arm64"
 
 
 if __name__ == "__main__":

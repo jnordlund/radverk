@@ -137,8 +137,9 @@ class Package:
             if checksum.read_text(encoding="ascii") != f"{digest}  {path.name}\n":
                 raise ValueError("Previous archive does not match its .sha256 file")
         # A trusted older build may predate path remapping. Only gate new packages.
-        local_paths = (b"/Users/", b"/home/", b"/var/folders/",
-                       *(os.fsencode(p) for p in build_paths))
+        # A short container mount such as /work also occurs in src/workspace.rs.
+        # Match directory boundaries, including a standalone embedded path.
+        build_dirs = [re.compile(re.escape(os.fsencode(p)) + rb"(?=/|\x00|$)") for p in build_paths]
         files = {}
         with tarfile.open(fileobj=BytesIO(data), mode="r:gz") as archive:
             for entry in archive:
@@ -148,7 +149,8 @@ class Package:
                 if entry.name == "radverk" and not entry.mode & 0o111:
                     raise ValueError("The archived binary is not executable")
                 payload = archive.extractfile(entry).read()
-                if not previous and any(prefix in payload for prefix in local_paths):
+                if not previous and (any(prefix in payload for prefix in (b"/Users/", b"/home/", b"/var/folders/"))
+                                     or any(pattern.search(payload) for pattern in build_dirs)):
                     raise ValueError(f"Local build path in archived {entry.name}")
                 files[entry.name] = sha256(payload)
         if set(files) not in ({"radverk", *DOCUMENTS}, {"radverk", *DOCUMENTS, *HELPERS}):

@@ -21,8 +21,8 @@ prepare_tools() {
         fail 'Install unzip or Python 3 for SQL tools, or use the minimal installation.'
     echo 'Downloading .NET 10 and SqlPackage for SQL formatting and BACPAC support ...'
     download runtime.tar.gz \
-        'https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz' \
-        '44eba45968ab7c657bb4eed34de8833c0e682703ab86d0748bb837f0e349f123'
+        'https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-@RUNTIME@.tar.gz' \
+        '@RUNTIME_SHA256@'
     download sqlpackage.nupkg \
         'https://api.nuget.org/v3-flatcontainer/microsoft.sqlpackage/170.6.60/microsoft.sqlpackage.170.6.60.nupkg' \
         '692542e4bb06776a714e76e048792757348a304f037be7ba55788dbf9f47e5d4'
@@ -92,9 +92,9 @@ cleanup() {
     if [ "${1-}" = --with-tools ]; then with_tools=1; shift; fi
     case "$#:${1-}" in
         0:|1:--replace) ;;
-        *) fail 'Usage: sh radverk-linux.sh [--with-tools] [--replace]' ;;
+        *) fail 'Usage: sh @INSTALLER@ [--with-tools] [--replace]' ;;
     esac
-    [ "$(uname -sm)" = "Linux x86_64" ] || fail 'This build requires x86-64 Linux.'
+    [ "$(uname -sm)" = "Linux @ARCH@" ] || fail 'This build requires Linux @ARCH@.'
     case "${HOME-}" in
         /*) ;;
         *) fail 'Set HOME to your home directory.' ;;
