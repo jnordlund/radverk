@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     TogglePublishMode,
+    ToggleDiagnostics,
     AcknowledgeDrop,
     PreviewDrop,
     DropFocus(isize),
@@ -76,6 +77,7 @@ pub struct Form {
     // Frame-local output, consumed by Dialog::finish_frame.
     pub can_approve: bool,
     pub(crate) approval: crate::dialog::ApprovalPage,
+    pub diagnostics: radverk::diagnostics::Diagnostics,
     pub preparing: bool,
     pub file: String,
     pub script: String,
@@ -145,6 +147,7 @@ impl Form {
             can_approve: false,
             approval: Default::default(),
             preparing: false,
+            diagnostics: Default::default(),
             editing_file: matches!(
                 operation,
                 Operation::Import
@@ -165,6 +168,17 @@ impl Form {
     fn transition(&mut self, state: State) {
         self.approval.invalidate();
         self.state = state;
+    }
+
+    pub fn package_operation(&self) -> bool {
+        matches!(
+            self.operation,
+            Operation::Import
+                | Operation::Export
+                | Operation::Extract
+                | Operation::Compare
+                | Operation::Publish
+        )
     }
 
     pub fn editing_delete(&self) -> bool {
@@ -303,21 +317,37 @@ impl Form {
         let stop = CancellationToken::new();
         let cancel = stop.clone();
         let package = self.package.clone();
+        let diagnostics = self.diagnostics.clone();
         let job = start(move || {
             if let Some(package) = package {
                 package.check()?;
             }
+            let package_progress = provision::PackageProgress {
+                progress: tx.clone(),
+                diagnostics,
+            };
             match plan {
                 Plan::PreparePublish(file) => {
                     let deployment = provision::publish::Deployment::review(
-                        p, name, database, file, cancel, tx,
+                        p,
+                        name,
+                        database,
+                        file,
+                        cancel,
+                        package_progress,
                     )?;
                     return Ok(Output::Deployment(Box::new(deployment)));
                 }
-                Plan::Publish(deployment) => deployment.publish(cancel, tx),
+                Plan::Publish(deployment) => deployment.publish(cancel, package_progress),
                 Plan::Compare(path, script) => {
-                    let mut report =
-                        provision::compare(&p, script.as_deref(), &name, &path, cancel, tx)?;
+                    let mut report = provision::compare(
+                        &p,
+                        script.as_deref(),
+                        &name,
+                        &path,
+                        cancel,
+                        package_progress,
+                    )?;
                     if script.is_some() {
                         report.insert_str(0, "SQL script saved. Review before use.\n");
                     }
@@ -327,7 +357,9 @@ impl Form {
                         crate::document::Format::Value,
                     )));
                 }
-                Plan::Extract(path) => provision::extract(&p, &name, &path, cancel, tx),
+                Plan::Extract(path) => {
+                    provision::extract(&p, &name, &path, cancel, package_progress)
+                }
                 Plan::Change(change) => {
                     return change.execute(p, login, &tx).map(|outcome| match outcome {
                         provision::ChangeOutcome::Complete => Output::Done,
@@ -336,8 +368,10 @@ impl Form {
                 }
                 Plan::Backup(plan) => plan.run(p, login, cancel, tx),
                 Plan::Restore(plan) => plan.run(p, login, cancel, tx),
-                Plan::Export(path) => provision::export(&p, &name, &path, cancel, tx),
-                Plan::Import(_, path) => provision::import(&p, &name, &path, cancel, tx),
+                Plan::Export(path) => provision::export(&p, &name, &path, cancel, package_progress),
+                Plan::Import(_, path) => {
+                    provision::import(&p, &name, &path, cancel, package_progress)
+                }
                 Plan::Create(_) => provision::create(p, login, &name),
             }
             .map(|()| Output::Done)
@@ -541,6 +575,16 @@ impl App {
             return;
         };
         match (&form.state, action) {
+            (
+                State::Edit
+                | State::Review {
+                    plan: Plan::Publish(_),
+                },
+                Cmd(ToggleDiagnostics),
+            ) if form.package_operation() => {
+                form.diagnostics =
+                    radverk::diagnostics::Diagnostics::new(!form.diagnostics.enabled());
+            }
             (State::Edit, Cmd(TogglePublishMode)) if form.operation == Operation::Publish => {
                 form.error = "";
                 if form.selected.take().is_some() {

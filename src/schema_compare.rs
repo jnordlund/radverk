@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
+    Diagnostics,
     Choose(bool),
     Swap,
     Move(isize),
@@ -64,6 +65,8 @@ pub struct Panel {
     pub message: &'static str,
     pub progress: &'static str,
     script: Option<Arc<String>>,
+    pub diagnose: bool,
+    pub diagnostics: radverk::diagnostics::Diagnostics,
     session: Option<Session>,
     job: Option<Job<Loaded>>,
     stop: CancellationToken,
@@ -119,6 +122,8 @@ impl Panel {
             message: "",
             progress: "",
             script: None,
+            diagnose: false,
+            diagnostics: Default::default(),
             session: None,
             job: None,
             stop: CancellationToken::new(),
@@ -184,6 +189,11 @@ impl Panel {
         Some(Action::SchemaCommand(match k.code {
             Esc | F(6) if self.busy() => C::Back,
             _ if self.busy() => return None,
+            F(2) if self.stage == Stage::Setup
+                && k.kind == crossterm::event::KeyEventKind::Press =>
+            {
+                C::Diagnostics
+            }
             Esc => C::Back,
             Enter => C::Accept,
             Up => C::Move(-1),
@@ -242,7 +252,11 @@ impl Panel {
             return false;
         }
         self.message = "";
+        if self.stage == Setup {
+            self.diagnostics = Default::default();
+        }
         match cmd {
+            C::Diagnostics if self.stage == Setup => self.diagnose = !self.diagnose,
             C::Back => match self.stage {
                 Setup => return true,
                 Profiles | Changes => self.reset(),
@@ -286,7 +300,12 @@ impl Panel {
             C::Accept if self.stage == Setup => {
                 if let Some(target) = &self.target {
                     self.progress = "Opening comparison…";
-                    self.session = Some(Session::open([self.source.clone(), target.clone()]));
+                    self.diagnostics =
+                        radverk::diagnostics::Diagnostics::new(std::mem::take(&mut self.diagnose));
+                    self.session = Some(Session::open(
+                        [self.source.clone(), target.clone()],
+                        self.diagnostics.clone(),
+                    ));
                 } else {
                     self.choose(true);
                 }

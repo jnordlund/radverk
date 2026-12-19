@@ -360,6 +360,8 @@ fn tool_inputs_reject_unsupported_options_before_database_access() {
     client.initialize("2025-11-25", "2025-11-25");
     for (id, (tool, args)) in [
         ("list_profiles", json!({"include_private":true})),
+        ("compare_schema", json!({"profile":"billing","target":"alt","diagnostics":true})),
+        ("query", json!({"profile":"billing","sql":"SELECT 1","diagnostics":true})),
         ("propose_change", json!({"profile":"billing","id":"p","sql":"SELECT \u{202e}name","explanation":"test"})),
         ("pair_tui", json!({"code":"marker","origin":"tester"})),
         ("pair_tui", json!({"code":"a".repeat(32),"origin":"tester\n"})),

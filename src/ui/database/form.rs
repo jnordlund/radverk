@@ -28,6 +28,14 @@ impl Canvas<'_, '_> {
         };
         self.put(x, y + 9, width, hint, ink(FG));
         self.put(x, y + 10, width, form.error, ink(GOLD));
+        if form.package_operation() {
+            self.diagnostic_toggle(
+                x,
+                y + 12,
+                form.diagnostics.enabled(),
+                ToggleDiagnostics.into(),
+            );
+        }
         self.button(x, area.bottom(), CANCEL, selected(), Dismiss);
         let action = if form.operation == Operation::Restore {
             " Enter  Inspect "

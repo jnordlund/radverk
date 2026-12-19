@@ -1,5 +1,6 @@
 //! RFC 8628 on a sign-in worker. Only fixed messages cross the provider boundary.
 use super::{CANCELLED, Cloud, DEVICE, EXPIRED, Entra, Result, Secret, Token};
+use crate::diagnostics::Diagnostics;
 use bytes::Bytes;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
@@ -53,7 +54,15 @@ struct Key {
     e: String,
 }
 
+#[derive(Deserialize)]
+struct Failure {
+    error: String,
+    #[serde(default)]
+    error_codes: Vec<u32>,
+}
+
 struct Device {
+    diagnostics: Diagnostics,
     http: Client,
     cloud: Cloud,
     tenant: String,
@@ -64,6 +73,7 @@ pub(super) fn sign_in(
     auth: &Entra,
     cloud: Cloud,
     stop: &CancellationToken,
+    diagnostics: &Diagnostics,
     show: impl FnOnce(Secret),
 ) -> Result<Token> {
     let client = match auth.client_id {
@@ -79,6 +89,7 @@ pub(super) fn sign_in(
         .map_err(|_| DEVICE)?;
     let result = runtime.block_on(async {
         let device = Device {
+            diagnostics: diagnostics.clone(),
             http: Client::builder()
                 .https_only(true)
                 .redirect(reqwest::redirect::Policy::none())
@@ -117,7 +128,7 @@ impl Device {
             .send()
             .await
             .map_err(|_| DEVICE)?;
-        let grant: Grant = success(response).await?;
+        let grant: Grant = self.authorized(response, "Device authorization").await?;
         if !(4..=24).contains(&grant.user_code.len())
             || !grant
                 .user_code
@@ -147,15 +158,50 @@ impl Device {
         let interval = grant.interval.unwrap_or(5).clamp(1, 960);
         let issued = timeout_at(deadline, self.poll(poll, interval))
             .await
-            .map_err(|_| CODE_EXPIRED)??;
-        self.verify(issued).await
+            .unwrap_or(Err(CODE_EXPIRED))
+            .inspect_err(|error| {
+                let (code, next) = if *error == CODE_EXPIRED {
+                    (
+                        "Device code expired",
+                        "Start a new test and complete sign-in before expiry.",
+                    )
+                } else {
+                    (
+                        "Token request failed",
+                        "Check network access, device flow and sign-in policy.",
+                    )
+                };
+                self.diagnostics
+                    .record("Microsoft Entra ID", "Token request", code, next);
+            })?;
+        self.verify(issued).await.inspect_err(|error| {
+            if *error == EXPIRED {
+                return;
+            }
+            self.diagnostics.record(
+                "Microsoft Entra ID",
+                "Token validation",
+                "Cannot verify identity",
+                "Check the tenant, client ID, clock and signing key access.",
+            )
+        })
+    }
+
+    async fn authorized<T: serde::de::DeserializeOwned>(
+        &self,
+        response: Response,
+        stage: &'static str,
+    ) -> Result<T> {
+        if self.diagnostics.enabled() && response.status() != StatusCode::OK {
+            if let Ok(failure) = json::<Failure>(response).await {
+                super::diagnose::device(&self.diagnostics, stage, &failure.error_codes);
+            }
+            return Err(DEVICE);
+        }
+        success(response).await
     }
 
     async fn poll(&self, request: RequestBuilder, mut interval: u64) -> Result<Issued> {
-        #[derive(Deserialize)]
-        struct Failure {
-            error: String,
-        }
         loop {
             sleep(Duration::from_secs(interval)).await;
             let response = match request.try_clone().ok_or(DEVICE)?.send().await {
@@ -169,10 +215,12 @@ impl Device {
                 response.status(),
                 StatusCode::BAD_REQUEST | StatusCode::TOO_MANY_REQUESTS
             ) {
-                return success(response).await;
+                return self.authorized(response, "Token request").await;
             }
             let failure: Failure = json(response).await?;
-            interval = next_interval(interval, &failure.error)?;
+            interval = next_interval(interval, &failure.error).inspect_err(|_| {
+                super::diagnose::device(&self.diagnostics, "Token request", &failure.error_codes);
+            })?;
         }
     }
 

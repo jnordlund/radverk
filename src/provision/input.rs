@@ -28,6 +28,18 @@ impl Form {
                     DROP_CHOICES[self.drop_focus]
                 }
             }
+            F(2) if press
+                && self.package_operation()
+                && matches!(
+                    self.state,
+                    State::Edit
+                        | State::Review {
+                            plan: super::Plan::Publish(_)
+                        }
+                ) =>
+            {
+                ToggleDiagnostics
+            }
             F(3) if press && self.operation == Operation::Publish => TogglePublishMode,
             F(3) if press => ToggleDisconnect,
             F(4) if press => ToggleHistoryCleanup,

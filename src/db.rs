@@ -16,6 +16,7 @@ pub mod script;
 pub mod sqlcmd;
 pub mod store;
 use crate::{
+    diagnostics::Diagnostics,
     grid::{Column, Grid, Value},
     storage::{Profile, Result, Secret},
 };
@@ -74,6 +75,7 @@ impl Object {
 // Keep the verified certificate snapshot alive until the driver finishes connecting.
 pub struct Config {
     driver: mssql_rs::Config,
+    diagnostics: Diagnostics,
     _certificate: Option<tempfile::NamedTempFile>,
 }
 impl std::ops::Deref for Config {
@@ -93,7 +95,7 @@ pub type Login = fn(&Profile) -> Result<Config>;
 pub fn login(profile: &Profile) -> Result<Config> {
     profile.validate()?;
     if profile.kerberos {
-        return kerberos::config(profile, kerberos::check);
+        return kerberos::config(profile, || kerberos::check(&Diagnostics::default()));
     }
     if profile.entra.is_some() {
         let token = crate::entra::token(profile)?;
@@ -147,6 +149,7 @@ fn authenticated(p: &Profile, auth: AuthMethod) -> Result<Config> {
     }
     Ok(Config {
         driver: cfg,
+        diagnostics: Diagnostics::default(),
         _certificate: certificate,
     })
 }
@@ -468,9 +471,19 @@ pub fn read_using<T>(
     read_cancellable(profile, login, CancellationToken::new(), action)
 }
 
+pub fn profile_test_login(profile: &Profile, diagnostics: &Diagnostics) -> Result<Config> {
+    if !profile.kerberos {
+        return login(profile);
+    }
+    profile.validate()?;
+    let mut cfg = kerberos::config(profile, || kerberos::check(diagnostics))?;
+    cfg.diagnostics = diagnostics.clone();
+    Ok(cfg)
+}
+
 pub fn read_cancellable<T>(
     profile: &Profile,
-    login: Login,
+    login: impl FnOnce(&Profile) -> Result<Config>,
     stop: CancellationToken,
     action: impl AsyncFnOnce(&mut Client) -> Result<T>,
 ) -> Result<T> {
@@ -541,6 +554,11 @@ pub(crate) fn with_connection_until<T>(
                         && let Some(message) = password::reason(err)
                     {
                         return message;
+                    }
+                    if cfg.diagnostics.enabled()
+                        && let mssql_rs::Error::Tds(error) = &e
+                    {
+                        kerberos::diagnose(&cfg.diagnostics, error);
                     }
                     kerberos::connection_error(
                         profile.kerberos,

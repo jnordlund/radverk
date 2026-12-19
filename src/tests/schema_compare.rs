@@ -146,3 +146,30 @@ fn publish_cannot_start_review_for_a_changed_profile_or_database() {
         assert!(!app.busy());
     }
 }
+
+#[test]
+fn diagnostics_toggle_is_local_to_each_package_or_live_comparison() {
+    let mut app = fixture();
+    for action in [
+        CompareSchema(0),
+        ImportBacpac,
+        ExportBacpac(0),
+        ExtractDacpac(0),
+        PublishDacpac,
+    ] {
+        app.act(action);
+        assert!(paint(&mut app, 80, 24).contains("[ ] Diagnostics"));
+        click(&mut app, ToggleDiagnostics);
+        assert!(paint(&mut app, 80, 24).contains("[x] Diagnostics"));
+        key(&mut app, F(2));
+        assert!(paint(&mut app, 80, 24).contains("[ ] Diagnostics"));
+        key(&mut app, F(2));
+        key(&mut app, Esc);
+    }
+    app.act(CompareDatabases);
+    assert!(paint(&mut app, 80, 24).contains("[ ] Diagnostics"));
+    key(&mut app, F(2));
+    assert!(paint(&mut app, 80, 24).contains("[x] Diagnostics"));
+    click(&mut app, SchemaCommand(Command::Diagnostics));
+    assert!(paint(&mut app, 80, 24).contains("[ ] Diagnostics"));
+}

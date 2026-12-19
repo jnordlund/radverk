@@ -22,7 +22,14 @@ impl Canvas<'_, '_> {
                     &clip(&form.name, width - 20),
                     ink(FG).bold(),
                 );
-                self.activity(log, Rect::new(x, y + 9, width, bottom - y - 8));
+                let mut top = y + 9;
+                if matches!(form.state, State::Done(Err(_)))
+                    && let Some(d) = form.diagnostics.detail()
+                {
+                    self.diagnostic(x, y + 8, width, d);
+                    top = y + 13;
+                }
+                self.activity(log, Rect::new(x, top, width, bottom - top + 1));
             }
         }
     }

@@ -53,6 +53,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>e</kbd> | Edit the selected profile | Profiles |
 | <kbd>Space</kbd> | Choose SQL password, [Entra](connections.md#sign-in-with-microsoft-entra-id) or [Kerberos](connections.md#sign-in-with-kerberos) | Authentication field |
 | <kbd>Ctrl+T</kbd> / <kbd>t</kbd> | Sign in and test a draft / selected profile | Profiles |
+| <kbd>d</kbd> | [Test once with diagnostics](troubleshooting.md#diagnose-one-operation) | Saved Entra or Kerberos profile |
 | <kbd>Esc</kbd> | Cancel Entra sign-in | Profiles |
 | <kbd>Ctrl+P</kbd> Docker | [Manage local SQL Server containers](connections.md#run-sql-server-locally-with-docker) | All |
 | <kbd>n</kbd> / <kbd>Ctrl+S</kbd> | New container / create and start after license acceptance | Docker |
@@ -98,6 +99,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>d</kbd> | Return to objects | Live |
 | <kbd>c</kbd> | Create database | Live |
 | <kbd>F2</kbd> | Rename database | Live |
+| <kbd>F2</kbd> | [Toggle diagnostics for this operation](troubleshooting.md#diagnose-one-operation) | BACPAC, DACPAC or live schema comparison dialog |
 | <kbd>Del</kbd> | Drop database | Live |
 | <kbd>i</kbd> | Import BACPAC | Live |
 | <kbd>x</kbd> | Export BACPAC | Live |

@@ -1,5 +1,36 @@
 # Troubleshooting
 
+## Diagnose one operation
+
+Diagnostics start off. When a supported operation fails, opt in to see **Stage** (where it failed), **Code** (a recognized error or status) and **Next** (what to check). If Radverk cannot classify a failure, you may see only the usual message or a helper exit code.
+
+### Test a saved connection
+
+Press `1`, then `p` and select a saved Microsoft Entra ID or Kerberos profile. Click **Test with diagnostics** or press `d`. This starts a **new connection test**, even in the demo. Press `t` for a normal test. Neither choice changes the saved profile.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/diagnostics-0.png"><kbd>t</kbd> Test with an empty Kerberos ticket cache</a></li>
+  <li><a href="assets/diagnostics-1.png"><kbd>d</kbd> Check which step failed and what to do next</a></li>
+</ol>
+</div>
+
+In an interactive terminal, replace `lab` with the profile name and run
+
+```sh
+radverk profile test lab --diagnostics
+```
+
+All three standard streams must be attached to a terminal. A Kerberos cache failure points you to `klist`. For an Entra error such as [AADSTS53003](https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes), ask your administrator to check Conditional Access.
+
+### Check a package or schema comparison
+
+In the [database tool](database-tools.md) dialog, press `F2` or click **Diagnostics** before starting an import, export, extraction, comparison or publish review. Look for `[x]`. For a DACPAC deployment the choice carries through review and publish. You can also change it in the deployment report before confirming. Normal approval and cancellation rules still apply.
+
+Read the details above **Activity** or in the live comparison dialog. Closing the operation clears the choice. **Check the target before retrying a failed import or publish.** Changes may already have been applied. Radverk never repeats the operation to obtain diagnostics.
+
+Diagnostics exclude raw provider text, credentials, device codes, connection strings and rows. Other parts of your terminal can still show profile details or a sign-in challenge. Review any screenshot before sharing. Agent commands, MCP and the agent audit log never receive these diagnostics.
+
 ## The terminal cannot find radverk
 
 On Linux try `~/.local/bin/radverk --version` and add `~/.local/bin` to your shell's `PATH`. On macOS check `brew list --versions radverk`. Follow the [installation instructions](getting-started.md) for your system.

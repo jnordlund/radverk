@@ -1,9 +1,11 @@
 //! Database administration is isolated from editor sessions and their transactions.
 pub mod backup;
 pub mod compare;
+mod diagnose;
 pub mod progress;
 pub mod publish;
 use super::{CHANGE_KEY, Database, Login, quote, server_host, with_connection};
+use crate::diagnostics::Diagnostics;
 use crate::storage::{Profile, Result};
 use progress::Progress;
 use serde::Serialize;
@@ -15,6 +17,20 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
+
+pub struct PackageProgress {
+    pub progress: Progress,
+    pub diagnostics: Diagnostics,
+}
+
+impl From<Progress> for PackageProgress {
+    fn from(progress: Progress) -> Self {
+        Self {
+            progress,
+            diagnostics: Diagnostics::default(),
+        }
+    }
+}
 
 const EXISTS: &str = "Database already exists. Choose a new name.";
 const DENIED: &str = "CREATE DATABASE permission denied.";
@@ -252,6 +268,8 @@ struct Endpoint<'a> {
     user: &'a str,
     password: &'a str,
     trust: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    diagnostics: bool,
 }
 
 impl<'a> Endpoint<'a> {
@@ -264,6 +282,7 @@ impl<'a> Endpoint<'a> {
             user: &p.user,
             password,
             trust: p.trust_server_certificate,
+            diagnostics: false,
         }
     }
 }
@@ -286,7 +305,7 @@ pub fn import(
     name: &str,
     path: &Path,
     stop: CancellationToken,
-    progress: Progress,
+    progress: impl Into<PackageProgress>,
 ) -> Result<()> {
     create_sql(name)?;
     if !path
@@ -304,7 +323,7 @@ pub fn export(
     name: &str,
     path: &Path,
     stop: CancellationToken,
-    progress: Progress,
+    progress: impl Into<PackageProgress>,
 ) -> Result<()> {
     save_package(path, ".bacpac", &stop, |temp| {
         run_helper(profile, name, Package::Export(temp), stop.clone(), progress).map(|_| ())
@@ -316,7 +335,7 @@ pub fn extract(
     name: &str,
     path: &Path,
     stop: CancellationToken,
-    progress: Progress,
+    progress: impl Into<PackageProgress>,
 ) -> Result<()> {
     save_package(path, ".dacpac", &stop, |temp| {
         run_helper(
@@ -336,7 +355,7 @@ pub fn compare(
     name: &str,
     path: &Path,
     stop: CancellationToken,
-    progress: Progress,
+    progress: impl Into<PackageProgress>,
 ) -> Result<String> {
     if !path
         .extension()
@@ -438,10 +457,25 @@ fn run_helper(
     name: &str,
     package: Package<'_>,
     stop: CancellationToken,
-    progress: Progress,
+    progress: impl Into<PackageProgress>,
 ) -> Result<Option<String>> {
+    let PackageProgress {
+        progress,
+        diagnostics,
+    } = progress.into();
     check_helper_tls(profile)?;
-    let executable = crate::helper::Helper::Bacpac.executable().ok_or(HELPER)?;
+    let missing = || {
+        diagnostics.record(
+            "DacFx",
+            "Start helper",
+            "Helper unavailable",
+            "Install the matching Radverk DacFx helper and runtime.",
+        );
+        HELPER
+    };
+    let executable = crate::helper::Helper::Bacpac
+        .executable()
+        .ok_or_else(missing)?;
     let password = profile.password()?;
     let compare = matches!(package, Package::Compare(..));
     let publishing = matches!(&package, Package::Publish(req) if req.approval.is_some());
@@ -458,6 +492,7 @@ fn run_helper(
         publication: None,
         endpoint: Endpoint::new(profile, name, &password),
     };
+    request.endpoint.diagnostics = diagnostics.enabled();
     match package {
         Package::Publish(req) => request.publication = Some(req),
         Package::Import(file) => request.path = Some(file),
@@ -484,7 +519,7 @@ fn run_helper(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| HELPER)?;
+        .map_err(|_| missing())?;
     let mut input = child.stdin.take();
     let output = child.stdout.take().unwrap();
     if input.as_mut().unwrap().write_all(&bytes).is_err() {
@@ -494,6 +529,7 @@ fn run_helper(
     }
     drop(bytes);
     // Only relay known messages. Never surface provider diagnostics or raw stdout.
+    let details = diagnostics.clone();
     let reader = std::thread::spawn(move || {
         let mut changes = Vec::new();
         let mut report = None;
@@ -502,6 +538,10 @@ fn run_helper(
             .map_while(std::result::Result::ok)
         {
             let phase = match line.trim_start_matches('\u{feff}') {
+                line if line.starts_with("diagnostic ") => {
+                    diagnose::parse(&details, &line[11..]);
+                    continue;
+                }
                 "exporting" => "Exporting schema and data…",
                 "checking" => "Checking BACPAC…",
                 "loading" => "Reading BACPAC…",
@@ -579,6 +619,11 @@ fn run_helper(
         let _ = child.wait();
     }
     let complete = reader.join().ok().flatten();
+    if !stop.is_cancelled()
+        && let Some(code) = status.and_then(|s| s.code())
+    {
+        diagnose::exit(&diagnostics, code);
+    }
     if deployment {
         return match status.and_then(|s| s.code()) {
             Some(0) if complete.is_some() && (publishing || !stop.is_cancelled()) => {

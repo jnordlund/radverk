@@ -59,7 +59,11 @@ impl Canvas<'_, '_> {
             return;
         }
         let w = (r.width - 4).min(96);
-        let h = if p.form.as_ref().is_some_and(|f| f.order().len() > 11) {
+        let can_diagnose = p.form.is_none()
+            && p.profiles
+                .get(p.selected)
+                .is_some_and(|p| p.kerberos || p.entra.is_some());
+        let h = if can_diagnose || p.form.as_ref().is_some_and(|f| f.order().len() > 11) {
             24
         } else {
             22
@@ -306,7 +310,12 @@ impl Canvas<'_, '_> {
                 );
                 self.profile_marker(x + 1, line, marker);
             }
-            if let Some(profile) = p.profiles.get(p.selected) {
+            if !p.busy()
+                && p.error
+                && let Some(d) = p.diagnostics.detail()
+            {
+                self.diagnostic(x, y + 11, width, d);
+            } else if let Some(profile) = p.profiles.get(p.selected) {
                 let text = format!(
                     "{}{} / {} · {}",
                     if profile.uses_secret_service() {
@@ -355,6 +364,22 @@ impl Canvas<'_, '_> {
                 }
             }
             if !p.busy() && p.loaded {
+                if can_diagnose {
+                    self.button(
+                        x,
+                        bottom - 1,
+                        " d Test with diagnostics ",
+                        ink(CYAN).bold(),
+                        ProfileCommand(C::Diagnose),
+                    );
+                    self.put(
+                        x + 27,
+                        bottom - 1,
+                        width - 27,
+                        "Redacted · One test only",
+                        ink(DIM),
+                    );
+                }
                 for (offset, label, command) in [
                     (0, " a Add ", C::Add),
                     (9, " i Import ", C::Import),

@@ -134,6 +134,12 @@ impl Canvas<'_, '_> {
                     "Requires the DacFx helper and access to both schemas.",
                     ink(DIM),
                 );
+                self.diagnostic_toggle(x, body + 7, p.diagnose, SchemaCommand(C::Diagnostics));
+                if !p.message.is_empty()
+                    && let Some(detail) = p.diagnostics.detail()
+                {
+                    self.diagnostic(x, body + 9, width, detail);
+                }
                 self.button(
                     x + 12,
                     end,

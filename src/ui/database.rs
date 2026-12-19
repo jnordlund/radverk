@@ -3,7 +3,7 @@ mod progress;
 mod review;
 
 use super::*;
-use crate::provision::{Form, Operation, State};
+use crate::provision::{Form, Operation, Plan, State};
 
 const CANCEL: &str = " Esc  Cancel ";
 
@@ -73,6 +73,33 @@ impl Canvas<'_, '_> {
         if form.editing_delete() {
             let details = Rect::new(area.x, area.y + 2, area.width, area.height);
             return self.drop_database(form, details, &target, scroll);
+        }
+        if matches!(
+            form.state,
+            State::Review {
+                plan: Plan::Publish(_)
+            }
+        ) {
+            let label = if form.diagnostics.enabled() {
+                " F2 [x] Diagnostics "
+            } else {
+                " F2 [ ] Diagnostics "
+            };
+            self.button(
+                area.right() - 21,
+                area.y + 1,
+                label,
+                ink(CYAN),
+                ToggleDiagnostics,
+            );
+        } else if form.diagnostics.enabled() && !matches!(form.state, State::Edit) {
+            self.put(
+                area.right() - 20,
+                area.y + 1,
+                20,
+                "Diagnostics on",
+                ink(MINT),
+            );
         }
         self.database_activity(form, area);
         match &form.state {
