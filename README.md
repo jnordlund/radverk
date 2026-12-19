@@ -58,6 +58,8 @@ Start with the [interactive tour](https://jnordlund.github.io/radverk/docs/). Pr
 - [Run SQL](https://jnordlund.github.io/radverk/docs/editor/), [work with results](https://jnordlund.github.io/radverk/docs/results/) and [set up Quick Queries](https://jnordlund.github.io/radverk/docs/quick-queries/).
 - [Investigate performance](https://jnordlund.github.io/radverk/docs/performance/) and [manage databases and SQL projects](https://jnordlund.github.io/radverk/docs/database-tools/).
 
+**[Native backup and restore](docs/manual/database-tools.md#back-up-or-restore-a-database)** use a server-side `.bak` file. Open **DBs** and press `b` to back up or `o` to restore. After requesting cancellation with `F6`, check the server for an incomplete file or a database left in `RESTORING` before retrying.
+
 Check `radverk --version` against the [changelog](CHANGELOG.md) and [published releases](https://github.com/jnordlund/radverk/releases). Save your SQL before quitting. Restored tabs exclude unsaved text and result rows.
 
 ## Agentic use
@@ -117,8 +119,6 @@ cd radverk-source
 dotnet restore tools/sql --locked-mode
 dotnet publish tools/sql -c Release --no-restore -o "$HOME/.local/share/radverk/sql"
 ```
-
-**[Native backup and restore](docs/manual/database-tools.md#back-up-or-restore-a-database)** use a server-side `.bak` file. Open **DBs** and press `b` to back up or `o` to restore. After requesting cancellation with `F6`, check the server for an incomplete file or a database left in `RESTORING` before retrying.
 
 **[BACPAC and DACPAC operations](tools/bacpac)** use Microsoft DacFx. Open **DBs** to import or export a BACPAC, extract a schema, compare a trusted DACPAC with a database or review a DACPAC deployment. A cancelled import may leave a partially created database. Check it before retrying.
 
