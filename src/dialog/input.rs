@@ -197,10 +197,14 @@ pub fn confirmation_key(k: KeyEvent, scroll: &mut u16) -> Option<Action> {
     approval(k)
 }
 
-fn approval(k: KeyEvent) -> Option<Action> {
+pub fn confirms(k: KeyEvent) -> bool {
+    k.code == Char('y') && k.kind == KeyEventKind::Press && k.modifiers.is_empty()
+}
+
+pub fn approval(k: KeyEvent) -> Option<Action> {
     match k.code {
         Esc | Enter => Some(Dismiss),
-        Char('y') if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => Some(Confirm),
+        _ if confirms(k) => Some(Confirm),
         _ => None,
     }
 }

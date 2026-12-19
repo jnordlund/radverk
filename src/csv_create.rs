@@ -3,7 +3,7 @@ use crate::{
     app::{Action, App, Dialog},
     workspace::{Job, poll, start},
 };
-use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
 use radverk::{
     db::{
         designer::{Column, Table},
@@ -262,7 +262,7 @@ impl Panel {
             Home => C::Move(isize::MIN),
             End => C::Move(isize::MAX),
             Char('r') => C::Review,
-            Char('y') if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => C::Create,
+            _ if crate::dialog::input::confirms(k) => C::Create,
             _ => return None,
         };
         Some(Action::CsvCommand(cmd))

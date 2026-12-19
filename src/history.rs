@@ -326,13 +326,7 @@ impl Panel {
 
     pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
         if self.clearing {
-            return match k.code {
-                Char('y') if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => {
-                    Some(Confirm)
-                }
-                Esc | Enter => Some(Dismiss),
-                _ => None,
-            };
+            return crate::dialog::input::approval(k);
         }
         match k.code {
             Esc => return Some(Dismiss),
