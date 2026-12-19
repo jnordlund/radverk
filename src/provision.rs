@@ -44,6 +44,7 @@ pub const DROP_CHOICES: [Action; 3] = [
 ];
 
 pub struct Form {
+    package: Option<std::sync::Arc<crate::project::build::Artifact>>,
     pub acknowledged: bool,
     pub drop_focus: usize,
     pub delete: provision::DeleteOptions,
@@ -105,6 +106,7 @@ impl Form {
             String::new()
         };
         Self {
+            package: None,
             profile: source.profile.clone(),
             delete: provision::DeleteOptions {
                 disconnect: operation == Operation::Delete,
@@ -270,7 +272,11 @@ impl Form {
         let (tx, updates) = mpsc::sync_channel(LIMIT);
         let stop = CancellationToken::new();
         let cancel = stop.clone();
+        let package = self.package.clone();
         let job = start(move || {
+            if let Some(package) = package {
+                package.check()?;
+            }
             match plan {
                 Plan::PreparePublish(file) => {
                     let deployment = provision::publish::Deployment::review(
@@ -315,6 +321,24 @@ impl Form {
 }
 
 impl App {
+    pub fn review_project(
+        &mut self,
+        package: std::sync::Arc<crate::project::build::Artifact>,
+        db: Database,
+    ) {
+        let source = &self.sources[self.target];
+        let mut form = Form::new(source, Operation::Publish, Some(db.clone()));
+        form.name = db.name.clone();
+        form.file = package.path.to_string_lossy().into_owned();
+        form.state = State::Review {
+            plan: Plan::PreparePublish(package.path.clone()),
+        };
+        form.package = Some(package);
+        form.submit(source, Some(&db));
+        self.dialog_scroll = 0;
+        self.dialog = Some(Dialog::Database(Box::new(form)));
+        self.focus(1);
+    }
     pub fn begin_database(&mut self, action: Action) {
         let Some(dbs) = &self.databases else { return };
         let source = &self.sources[self.target];

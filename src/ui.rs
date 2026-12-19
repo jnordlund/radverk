@@ -16,6 +16,7 @@ mod palette;
 mod plan;
 mod profiler;
 mod profiles;
+mod project;
 mod schema_compare;
 mod store;
 use crate::{
@@ -2816,6 +2817,7 @@ impl Canvas<'_, '_> {
                 (" Selection summary ", text.clone(), " Enter Close ", MINT)
             }
             Dialog::Palette(panel) => return self.palette(app, panel, r),
+            Dialog::Project => return self.project(app, r),
             Dialog::NewCsv(_) => {
                 if let Some(Dialog::NewCsv(p)) = &mut app.dialog {
                     self.new_csv(p, r);
@@ -3129,7 +3131,7 @@ impl Canvas<'_, '_> {
                 if *save {
                     " Save SQL as "
                 } else {
-                    " Open UTF-8 SQL "
+                    " Open UTF-8 SQL or .sqlproj "
                 },
                 format!("Path    {s}▏\n\nCtrl+U clears the path."),
                 if *save {

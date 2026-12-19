@@ -23,6 +23,7 @@ mod password;
 mod plan;
 mod profiler;
 mod profiles;
+mod project;
 mod provision;
 mod query;
 mod relations;

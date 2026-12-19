@@ -246,6 +246,19 @@ In **Objects**, press `d` to open **DBs**. Highlight the source database and pre
 
 This requires the matching [DacFx helper](tools/bacpac) and `VIEW DEFINITION` on both databases. For a source build, build the helper from the same checkout. On Linux with session passwords, supply each password in **Connections** with `u` first. The comparison stops if the report exceeds 10,000 changes or a helper response exceeds 32 MiB. A separate master script is unsupported.
 
+## Work with a SQL database project
+
+Open an SDK-style `.sqlproj` with `Ctrl+O` or run `radverk path/to/Store.sqlproj`. Use `radverk dev path/to/Store.sqlproj` with a saved development profile. Opening the project reads XML and lists local scripts. It does not evaluate MSBuild, restore packages, build or deploy.
+
+1. Select a script with the arrows or mouse and press `Enter` to open it in a query tab. Use the usual editor controls and `Ctrl+S` to save. `Ctrl+B` opens or returns to the project. You can also search for **SQL project** in `Ctrl+P`.
+2. **Only build trusted projects.** MSBuild can execute project code and restore dependencies. Press `b` to build or `a` to build with [SQL code analysis](https://learn.microsoft.com/en-us/sql/tools/sql-database-projects/concepts/sql-code-analysis/sql-code-analysis). Both use the saved files on disk and treat T-SQL warnings as errors. `F6` or `Esc` cancels a running build.
+3. `Tab` switches between **Scripts** and **Diagnostics**. Select a diagnostic and press `Enter` to jump to the reported line and column when it points to an indexed script. Fix unresolved names or references, save and rebuild. Press `o` to open another project.
+4. After a successful build, press `Esc`, select a **LOCAL** or **DEV** profile and press `d` in **Objects**. Highlight an existing user database in **DBs**, press `Ctrl+B` and choose `p` to review the update. Follow the [DACPAC review](#publish-a-dacpac) and check the target and proposed changes before confirming. The review alone makes no changes.
+
+**Requirements and scope.** Use a UTF-8 project with a `Microsoft.Build.Sql` SDK declaration on the Project element or a child Sdk element. Convert legacy SSDT projects first. The browser lists regular `.sql` files below the project directory, skipping symlinks, `bin`, `obj`, `.vs` and `.git`. This is a folder listing. MSBuild determines which files participate in the build. Linked files outside the directory are not indexed.
+
+Building requires a compatible .NET SDK on `PATH` and access to the project's NuGet dependencies or a populated cache. Tested with .NET SDK 10 and Microsoft.Build.Sql 2.4.0. Publishing also requires the matching [DacFx helper](tools/bacpac). Radverk accepts one DACPAC in a fresh temporary output directory. Starting another build discards the previous package, including on failure or cancellation. Rebuild after input changes, especially changes to external references that the local file checks cannot detect.
+
 ## Publish a DACPAC
 
 Use a trusted local schema package and the matching [DacFx helper](tools/bacpac) from this checkout. Publishing can change a SQL Server database. Back up the target first and avoid concurrent schema changes.
@@ -553,6 +566,8 @@ python3 -u scripts/test-install.py --candidate path/to/build.json
 This rehearses installation using a loopback download and a temporary tap. The test uses a disposable Homebrew prefix, cache, profile and Rex session. It checks the downloaded archive against the record, verifies the installed executable and license files, runs `brew test`, exercises the demo, then uninstalls Radverk and checks that the synthetic profile survived. Homebrew downloads the pinned Microsoft resources and can download Ruby dependencies for its tests. The installed demo checks F7 and F8 with an empty home directory.
 
 After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --scripts` on macOS with Docker Desktop and Rex to test object scripting and the table designer against a disposable database.
+
+To test an SDK-style SQL project on macOS, use Rex, Docker Desktop, the .NET 10 SDK and NuGet access for Microsoft.Build.Sql 2.4.0. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --project`. The test repairs a view, analyzes the project and publishes to a disposable database after review.
 
 To test DACPAC export, comparison, publishing and live schema comparisons on macOS, use Docker Desktop, Rex and the .NET 10 SDK. After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --dacpac`. This builds the client and helper and checks that comparisons leave the synthetic databases unchanged. It also creates and updates a disposable target, repeats the deployment and checks cancellation, stale reviews and blocked destructive changes.
 

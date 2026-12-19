@@ -13,6 +13,7 @@ radverk --help | -h             Show this help
 radverk --version | -V          Show the installed version
 radverk [--profile] NAME [-d DATABASE] [--file FILE] [--local-history]
 radverk [--file] FILE.sql       Open without execution in the demo
+radverk [--file] FILE.sqlproj   Browse a SQL project without building
 radverk profile list
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE USER [GROUP] [--trust-server-certificate]
 radverk profile import NAME ENV [GROUP]
@@ -86,7 +87,10 @@ Use --session-only on launch or profile test for a temporary override."
             "--file" if file.is_none() => file = Some(PathBuf::from(it.next().ok_or(HELP)?)),
             "-d" if database.is_none() => database = Some(it.next().ok_or(HELP)?),
             s if s.starts_with('-') => return Err(HELP),
-            s if file.is_none() && s.to_ascii_lowercase().ends_with(".sql") => {
+            s if file.is_none()
+                && (s.to_ascii_lowercase().ends_with(".sql")
+                    || s.to_ascii_lowercase().ends_with(".sqlproj")) =>
+            {
                 file = Some(PathBuf::from(s))
             }
             _ if name.is_none() => name = Some(arg),

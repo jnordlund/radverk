@@ -26,10 +26,11 @@ record Publication(string File, string? TargetKey, string? Approval)
                     database_id, N':', CONVERT(nvarchar(23), create_date, 121), N':',
                     CONVERT(nvarchar(36),service_broker_guid), N':', name)), 2) END
             FROM sys.databases WHERE name = @name;
-            SELECT HASHBYTES('SHA2_256', (
+            -- An empty user database can return NULL for the JSON subquery.
+            SELECT HASHBYTES('SHA2_256', ISNULL((
                 SELECT object_id, schema_id, name, modify_date FROM sys.objects
                 WHERE is_ms_shipped = 0 ORDER BY object_id FOR JSON PATH
-            ));
+            ), N'[]'));
             """;
         check.Parameters.AddWithValue("@name", name);
         using var rows = check.ExecuteReader();

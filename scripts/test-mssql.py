@@ -383,7 +383,7 @@ def main():
     profiles = sys.argv[1:] == ["--profiles"]
     installed = sys.argv[1:] == ["--installed"]
     databases = manual or sys.argv[1:] in (
-        ["--databases"], ["--database-changes"], ["--backup"], ["--scripts"], ["--dacpac"], ["--profiler"]
+        ["--databases"], ["--database-changes"], ["--backup"], ["--scripts"], ["--project"], ["--dacpac"], ["--profiler"]
     )
     trusted = sys.argv[1:] == ["--trusted-tls"]
     keychain = sys.argv[1:] == ["--keychain"]
@@ -392,7 +392,7 @@ def main():
     if LINUX and (installed or databases or trusted or keychain):
         sys.exit("This mode requires macOS. Linux supports --profiles, --packages, --catalog and --interactive.")
     if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or packages):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --catalog | --trusted-tls | --keychain | --profiles | --packages]")
+        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --packages]")
     if profiles:
         run("cargo", "build", "--locked", "--release")
     elif packages:
@@ -412,7 +412,7 @@ def main():
             (path / "cargo/bin/radverk").symlink_to(installed_binary)
         elif installed or databases or trusted or keychain:
             run("cargo", "install", "--locked", "--path", ".", "--root", path / "cargo")
-        if sys.argv[1:] in (["--profiler"], ["--dacpac"]):
+        if sys.argv[1:] in (["--profiler"], ["--dacpac"], ["--project"]):
             run("dotnet", "restore", "tools/bacpac", "--locked-mode")
             run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore",
                 "-o", path / "cargo/libexec/radverk")
@@ -441,8 +441,9 @@ def main():
             if databases:
                 from database_sql import check_backup, check_database_changes, check_databases, check_dacpac, check_profiler
                 from object_scripts import check_scripts
+                from project_sql import check_project
                 check = {"--profiler": check_profiler, "--dacpac": check_dacpac, "--database-changes": check_database_changes, "--backup": check_backup,
-                         "--databases": check_databases, "--scripts": check_scripts}[sys.argv[1]]
+                         "--databases": check_databases, "--scripts": check_scripts, "--project": check_project}[sys.argv[1]]
                 check(path, port, password, sqlcmd)
                 if sys.argv[1:] == ["--scripts"]:
                     from designer_sql import check_designer

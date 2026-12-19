@@ -267,8 +267,11 @@ impl Editor {
         self.choices.clear();
     }
     pub fn jump_to_syntax(&mut self, error: &crate::syntax::Diagnostic) {
-        let row = error.line.saturating_sub(1);
-        let col = error.column.saturating_sub(1);
+        self.jump_to_location(error.line, error.column);
+    }
+    pub fn jump_to_location(&mut self, line: usize, column: usize) {
+        let row = line.saturating_sub(1);
+        let col = column.saturating_sub(1);
         if self
             .state
             .lines

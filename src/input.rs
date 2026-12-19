@@ -189,6 +189,15 @@ impl App {
                 }
                 return;
             }
+            if let Dialog::Project = dialog {
+                if !ctrl
+                    && !k.modifiers.contains(Mods::ALT)
+                    && let Some(action) = crate::project::Project::key(k.code)
+                {
+                    self.act(action);
+                }
+                return;
+            }
             if let Dialog::NewCsv(p) = dialog {
                 if let Some(a) = p.key(k) {
                     self.act(a);
@@ -573,6 +582,7 @@ impl App {
             F(1) => return self.act(Layout),
             F(3) => return self.act(Library),
             Char('p') if ctrl => return self.act(Palette),
+            Char('b') if ctrl => return self.act(Project),
             Char('o') if ctrl => return self.act(Open),
             Char('s') if ctrl => return self.act(Save),
             Char('g') if ctrl => return self.act(SaveAs),
@@ -808,6 +818,11 @@ impl App {
                 }
                 ScrollDown | ScrollUp if let Some(Dialog::Objects(panel)) = &mut self.dialog => {
                     panel.step(if m.kind == ScrollUp { -1 } else { 1 });
+                }
+                ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::Project)) => {
+                    self.act(ProjectCommand(crate::project::Command::Move(
+                        if m.kind == ScrollUp { -1 } else { 1 },
+                    )))
                 }
                 ScrollDown | ScrollUp if matches!(self.dialog, Some(Dialog::NewCsv(_))) => self
                     .act(CsvCommand(crate::csv_create::Command::Move(

@@ -455,7 +455,8 @@ impl Commands {
                     Library,
                 );
             }
-            self.add(Files, "Ctrl+O", "Open SQL file", Open);
+            self.add(Files, "Ctrl+B", "SQL project · Open or return", Project);
+            self.add(Files, "Ctrl+O", "Open SQL file or .sqlproj", Open);
         }
         if t.saving.is_none() {
             self.add(Files, "Ctrl+S", "Save SQL file", Save);

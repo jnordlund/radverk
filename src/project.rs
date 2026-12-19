@@ -1,0 +1,244 @@
+pub mod build;
+use crate::{
+    app::{Action, App, Dialog},
+    workspace::{Job, poll, start},
+};
+use build::{Artifact, Files, Item};
+use crossterm::event::KeyCode;
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
+    time::Instant,
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Command {
+    Back,
+    Build,
+    Analyze,
+    Toggle,
+    Open,
+    Publish,
+    Cancel,
+    Move(isize),
+    Select(usize),
+    Browse,
+}
+
+#[derive(Default)]
+pub struct Project {
+    pub files: Option<Files>,
+    pub issues: Vec<Item>,
+    pub package: Option<Arc<Artifact>>,
+    pub selected: usize,
+    pub diagnostics: bool,
+    pub status: &'static str,
+    pub progress: String,
+    pub started: Option<Instant>,
+    pub jump: Option<(usize, usize)>,
+    loading: Option<Job<Files>>,
+    build: Option<Job<build::Report>>,
+    updates: Option<Receiver<String>>,
+    stop: CancellationToken,
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+impl Project {
+    pub fn busy(&self) -> bool {
+        self.loading.is_some() || self.build.is_some()
+    }
+    pub fn count(&self) -> usize {
+        if self.diagnostics {
+            self.issues.len()
+        } else {
+            self.files.as_ref().map_or(0, |f| f.scripts.len())
+        }
+    }
+    pub fn tick(&mut self) {
+        if let Some(result) = poll(&mut self.loading) {
+            match result {
+                Ok(files) => {
+                    self.files = Some(files);
+                    self.status = "Project opened. No build started.";
+                }
+                Err(e) => self.status = e,
+            }
+        }
+        if let Some(rx) = &self.updates {
+            for message in rx.try_iter().take(32) {
+                self.progress = message;
+            }
+        }
+        if let Some(result) = poll(&mut self.build) {
+            self.updates = None;
+            self.started = None;
+            self.progress.clear();
+            if self.stop.is_cancelled() {
+                self.status = "Cancelled. No package available.";
+                return;
+            }
+            match result {
+                Err(e) => self.status = e,
+                Ok(report) => {
+                    self.files = Some(report.files);
+                    self.issues = report.diagnostics;
+                    self.diagnostics = !self.issues.is_empty();
+                    self.selected = 0;
+                    self.status = report.status;
+                    self.package = report.artifact;
+                }
+            }
+        }
+    }
+
+    pub fn key(key: KeyCode) -> Option<Action> {
+        use Command as C;
+        use KeyCode::*;
+        Some(Action::ProjectCommand(match key {
+            Esc => C::Back,
+            F(6) => C::Cancel,
+            Enter => C::Open,
+            Tab | BackTab => C::Toggle,
+            Char('b') => C::Build,
+            Char('a') => C::Analyze,
+            Char('p') => C::Publish,
+            Char('o') => C::Browse,
+            Up => C::Move(-1),
+            Down => C::Move(1),
+            Home => C::Move(isize::MIN),
+            End => C::Move(isize::MAX),
+            PageUp => C::Move(-8),
+            PageDown => C::Move(8),
+            _ => return None,
+        }))
+    }
+}
+
+impl App {
+    pub fn load_project(&mut self, path: PathBuf) {
+        self.project = Project::default();
+        self.project.status = "Reading SQL project…";
+        self.project.loading = Some(start(move || build::open(path)));
+        self.dialog = Some(Dialog::Project);
+        self.last_click = None;
+    }
+    pub fn project_action(&mut self, cmd: Command) {
+        use Command as C;
+        let p = &mut self.project;
+        if p.busy() {
+            if matches!(cmd, C::Back | C::Cancel) {
+                if p.loading.take().is_some() {
+                    self.dialog = None;
+                    return;
+                }
+                p.stop.cancel();
+                p.status = "Cancelling…";
+            }
+            return;
+        }
+        match cmd {
+            C::Back => self.dialog = None,
+            C::Browse => self.dialog = Some(Dialog::Path(false, String::new())),
+            C::Move(d) => {
+                p.selected = p
+                    .selected
+                    .saturating_add_signed(d)
+                    .min(p.count().saturating_sub(1))
+            }
+            C::Select(i) if i < p.count() => p.selected = i,
+            C::Toggle => {
+                p.selected = 0;
+                p.diagnostics = !p.diagnostics;
+            }
+            C::Open => {
+                let Some(files) = &p.files else { return };
+                let (path, jump) = if p.diagnostics {
+                    let Some((path, line, col)) =
+                        p.issues.get(p.selected).and_then(|i| i.location.clone())
+                    else {
+                        p.status = "No project script at this location.";
+                        return;
+                    };
+                    (path, Some((line, col)))
+                } else {
+                    let Some(path) = files.scripts.get(p.selected) else {
+                        return;
+                    };
+                    (path.clone(), None)
+                };
+                if self.opening.is_some() {
+                    p.status = "Wait for the file to open.";
+                    return;
+                }
+                p.jump = jump;
+                self.dialog = None;
+                self.open(path);
+            }
+            C::Build | C::Analyze | C::Publish => {
+                let Some(files) = &p.files else { return };
+                let project = files.project.clone();
+                let dir = project.parent().unwrap();
+                if cmd != C::Publish {
+                    p.package = None;
+                }
+                if self.tabs.iter().any(|t| {
+                    t.file.as_ref().is_some_and(|f| f.path.starts_with(dir))
+                        && (t.editor.dirty() || t.saving.is_some())
+                }) {
+                    p.status = "Save project scripts with Ctrl+S before building or publishing.";
+                    return;
+                }
+                if cmd == C::Publish {
+                    let Some(package) = p.package.clone() else {
+                        p.status = "Build successfully before publishing.";
+                        return;
+                    };
+                    let Some(db) = self
+                        .databases
+                        .as_ref()
+                        .and_then(|dbs| dbs.entries.get(self.table))
+                        .filter(|db| db.accessible && db.change_key.is_some())
+                    else {
+                        p.status = "Esc → Objects → d DBs. Select a user database, then Ctrl+B.";
+                        return;
+                    };
+                    let source = &self.sources[self.target];
+                    if source.retired
+                        || !matches!(source.profile.environment.as_str(), "DEV" | "LOCAL")
+                    {
+                        p.status = "Select a LOCAL or DEV profile and a user database in DBs.";
+                        return;
+                    }
+                    self.review_project(package, db.clone());
+                    return;
+                }
+                p.selected = 0;
+                p.diagnostics = false;
+                p.issues.clear();
+                let analyze = cmd == C::Analyze;
+                p.status = if analyze {
+                    "Analyzing SQL project…"
+                } else {
+                    "Building SQL project…"
+                };
+                p.progress.clear();
+                p.started = Some(Instant::now());
+                p.stop = CancellationToken::new();
+                let stop = p.stop.clone();
+                let (tx, rx) = mpsc::sync_channel(32);
+                p.updates = Some(rx);
+                p.build = Some(start(move || build::run(project, analyze, stop, tx)));
+            }
+            _ => {}
+        }
+    }
+}

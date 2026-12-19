@@ -90,6 +90,8 @@ pub enum Action {
     ProfileQuery,
     PlanTree,
     PlanCommand(crate::plan::Command),
+    Project,
+    ProjectCommand(crate::project::Command),
     NewCsv,
     CsvCommand(crate::csv_create::Command),
     Designer,
@@ -182,6 +184,7 @@ pub enum Dialog {
     Compare(Box<crate::compare::Panel>),
     Summary(Option<Job<String>>, String),
     Tools(crate::editor::commands::Panel),
+    Project,
     NewCsv(Box<crate::csv_create::Panel>),
     Designer(Box<crate::designer::Panel>),
     Schema(Box<crate::schema_compare::Panel>),
@@ -378,6 +381,7 @@ pub struct App {
     pub databases: Option<Databases>,
     pub quick: radverk::storage::Result<crate::library::quick::Bindings>,
     pub library_root: radverk::storage::Result<PathBuf>,
+    pub project: crate::project::Project,
     pub(crate) opening: Option<Job<(usize, Document)>>,
     pub tabs: Vec<Tab>,
     pub current: usize,
@@ -423,6 +427,7 @@ impl App {
             databases: None,
             quick: Ok(Default::default()),
             library_root: radverk::storage::Profiles::path().map(|p| p.with_file_name("library")),
+            project: Default::default(),
             opening: None,
             tabs: vec![
                 active,
@@ -557,6 +562,13 @@ impl App {
         if self.opening.is_some() {
             return;
         }
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("sqlproj"))
+        {
+            self.load_project(path);
+            return;
+        }
         let target = self.target;
         self.opening = Some(start(move || files::load(path).map(|d| (target, d))));
     }
@@ -616,6 +628,7 @@ impl App {
             || self.exporting.is_some()
             || matches!(self.dialog, Some(Dialog::Checking(_)))
             || matches!(&self.dialog, Some(Dialog::Metadata(panel)) if panel.job.is_some())
+            || self.project.busy()
             || self.opening.is_some()
             || self.sources.iter().any(|s| s.job.is_some())
             || self.tabs.iter().any(|t| {
@@ -628,6 +641,7 @@ impl App {
     }
     pub fn tick(&mut self) {
         self.poll_profiles();
+        self.project.tick();
         self.poll_csv();
         if let Some(Dialog::Designer(p)) = &mut self.dialog {
             p.tick();
@@ -724,6 +738,7 @@ impl App {
         if self.dialog.is_none()
             && let Some(result) = poll(&mut self.opening)
         {
+            let jump = self.project.jump.take();
             match result {
                 Ok((target, doc)) => {
                     self.drag = None;
@@ -741,6 +756,10 @@ impl App {
                         });
                     self.tab_cursor = self.current;
                     self.focus(3);
+                    if let Some((line, column)) = jump {
+                        self.active().editor.jump_to_location(line, column);
+                        self.act(Action::Editor);
+                    }
                 }
                 Err(e) => self.notice = e.into(),
             }
@@ -792,6 +811,12 @@ impl App {
         self.notice.clear();
         if matches!(self.dialog, Some(Dialog::Layout(_))) {
             self.layout_action(a);
+            return;
+        }
+        if matches!(self.dialog, Some(Dialog::Project)) {
+            if let ProjectCommand(cmd) = a {
+                self.project_action(cmd);
+            }
             return;
         }
         if matches!(self.dialog, Some(Dialog::NewCsv(_))) {
@@ -873,7 +898,15 @@ impl App {
         if self.dialog.is_some() {
             if matches!(
                 a,
-                Open | OpenXel | Save | SaveAs | Quit | History | Export | Library | Profiles
+                Open | OpenXel
+                    | Project
+                    | Save
+                    | SaveAs
+                    | Quit
+                    | History
+                    | Export
+                    | Library
+                    | Profiles
             ) && matches!(self.dialog, Some(Dialog::Help(_)))
             {
                 self.dialog = None;
@@ -964,6 +997,7 @@ impl App {
                     | Dialog::History(_)
                     | Dialog::Profiler(_)
                     | Dialog::Database(_)
+                    | Dialog::Project
                     | Dialog::NewCsv(_)
                     | Dialog::Designer(_)
                     | Dialog::Schema(_)
@@ -1112,6 +1146,14 @@ impl App {
             TogglePublishMode | DatabaseField(_) | ScrollActivity(_) | ToggleActivity
             | ToggleDisconnect | ToggleHistoryCleanup | DeleteOptions | AcknowledgeDrop
             | PreviewDrop | DropFocus(_) => {}
+            Project => {
+                self.dialog = Some(if self.project.files.is_some() {
+                    Dialog::Project
+                } else {
+                    Dialog::Path(false, String::new())
+                });
+            }
+            ProjectCommand(_) => {}
             NewCsv => self.new_csv(),
             CsvCommand(_) => {}
             Designer => self.designer(),

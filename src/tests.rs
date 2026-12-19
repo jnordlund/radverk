@@ -3442,6 +3442,7 @@ mod history;
 mod layout;
 mod live;
 mod profiles;
+mod project;
 mod results;
 mod schema_compare;
 mod sqlcmd;
