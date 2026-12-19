@@ -1,0 +1,277 @@
+use super::*;
+
+impl Canvas<'_, '_> {
+    pub(super) fn results(&mut self, app: &mut App) {
+        let r = app.panels[4];
+        let mut area = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
+        if app.tab().preview && app.tab().cell.object.is_some() && !app.tab().grid.messages {
+            self.preview_bar(app.tab(), area);
+            area.y += 1;
+            area.height -= 1;
+        }
+        app.page = (area.height - 2) as usize;
+        let live = app.live();
+        let source = app.sources.get(app.tab().target).map(|s| {
+            let p = &s.profile;
+            format!(
+                "{} · {}:{} / {}",
+                p.environment,
+                p.host,
+                p.port,
+                app.tab().query.database.as_ref().unwrap_or(&p.database)
+            )
+        });
+        let t = &mut app.tabs[app.current];
+        let stats = t.query.stats.is_some();
+        let editable = t.editable().is_ok();
+        let plan = t.has_plan();
+        let g = &mut t.grid;
+        if (!g.detail || g.visible.is_empty() || g.messages) && !app.inspector.busy() {
+            app.inspector = Default::default();
+        }
+        self.button(
+            r.x + 7,
+            r.y,
+            "Results ",
+            ink(if g.messages || stats { DIM } else { CYAN }).bold(),
+            Results,
+        );
+        self.button(
+            r.x + 15,
+            r.y,
+            "│ Messages ",
+            ink(if g.messages && !stats { CYAN } else { DIM }),
+            Messages,
+        );
+        let count = if g.filter.is_empty() {
+            format!("{}", g.rows.len())
+        } else {
+            format!("{}/{}", g.visible.len(), g.rows.len())
+        };
+        let label = if t.preview {
+            "Table preview"
+        } else {
+            "Read-only grid"
+        };
+        let ms = if t.read.is_some() || t.cell.pending.is_some() {
+            t.start.elapsed().as_millis()
+        } else {
+            t.ms
+        };
+        let status = if t.status == "Simulated" {
+            if r.width > 65 {
+                format!("{label} · {count} rows · {}", query_time(ms))
+            } else {
+                format!("{label} · {count}")
+            }
+        } else if live && t.query.has_output() {
+            let status = if t.status == "Partial" && !g.partial && !g.messages {
+                "Other results partial"
+            } else {
+                t.status
+            };
+            let partial = if g.partial && status != "Partial" {
+                " · Partial"
+            } else {
+                ""
+            };
+            let unit = if count == "1" { "row" } else { "rows" };
+            format!("{status}{partial} · {count} {unit} · {}", query_time(ms))
+        } else if live && ms >= 1000 {
+            format!("{} · {count} · {}", t.status, query_time(ms))
+        } else {
+            format!("{} · {count}", t.status)
+        };
+        let reserved = if t.query.can_monitor() && t.status != "Cancelling" {
+            self.button(
+                r.x + 26,
+                r.y,
+                "│ u Live stats ",
+                ink(if stats { MINT } else { CYAN }).bold(),
+                LiveStats,
+            );
+            if let Some(monitor) = &t.query.stats {
+                app.page = (area.height - 3) as usize;
+                self.live_stats(area, monitor, &mut t.query.stats_top, ms);
+                return;
+            }
+            46
+        } else if plan {
+            self.button(r.x + 26, r.y, " t Tree ", ink(MINT).bold(), PlanTree);
+            39
+        } else if t.origin.is_some() {
+            self.button(r.x + 27, r.y, " b Back ", ink(CYAN).bold(), BackToSource);
+            40
+        } else {
+            31
+        };
+        let status = if t.query.can_monitor() && r.width < 66 {
+            query_time(ms)
+        } else {
+            clip(&status, r.width - reserved)
+        };
+        let sx = r.right() - 4 - status.width() as u16;
+        self.put(sx, r.y, r.width - 28, &format!(" {status} "), ink(GOLD));
+        if t.query.sets.len() > 1 {
+            let x = r.right() - 29;
+            let y = r.bottom() - 1;
+            self.button(x, y, " [ ", ink(CYAN), ChangeResult(-1));
+            self.put(
+                x + 3,
+                y,
+                9,
+                &format!(
+                    "{:^9}",
+                    format!("{}/{}", t.query.current + 1, t.query.sets.len())
+                ),
+                ink(FG).bold(),
+            );
+            self.button(x + 12, y, " ] ", ink(CYAN), ChangeResult(1));
+        }
+        if g.messages {
+            if t.cell.object.is_some() && t.read.is_none() && t.cell.pending.is_none() {
+                self.button(
+                    r.x + 2,
+                    r.bottom() - 1,
+                    " r  Reload preview ",
+                    ink(CYAN),
+                    Reload,
+                );
+            }
+            let text = if t.query.has_output() {
+                format!(
+                    "{} · {} · {} result sets\n{}\n{}",
+                    t.status,
+                    query_time(ms),
+                    t.query.sets.len(),
+                    t.query.messages,
+                    t.last_sql
+                )
+            } else if let Some(name) = source {
+                format!(
+                    "{name} · {} · {}\n{} {} · {}\n{}\n{}",
+                    t.status,
+                    query_time(ms),
+                    g.rows.len(),
+                    if g.rows.len() == 1 { "row" } else { "rows" },
+                    t.cell.message(),
+                    t.cell.read_error.unwrap_or(""),
+                    t.last_sql
+                )
+            } else {
+                format!(
+                    "Simulation only · {} / Demo · {} · {}\nFixture data · {} rows\n\n{}",
+                    demo::ENV[t.target],
+                    t.status,
+                    query_time(ms),
+                    g.rows.len(),
+                    t.last_sql
+                )
+            };
+            let p = Paragraph::new(text.as_str())
+                .style(ink(FG))
+                .wrap(Wrap { trim: false });
+            t.query.scroll = t.query.scroll.min(
+                p.line_count(area.width)
+                    .saturating_sub(area.height as usize)
+                    .min(u16::MAX as usize) as u16,
+            );
+            self.f.render_widget(p.scroll((t.query.scroll, 0)), area);
+            if t.query.has_output() && !t.query.errors.is_empty() {
+                self.error_links(t, r, area, &text);
+            }
+            return;
+        }
+        let mut data = area;
+        if g.detail && !g.visible.is_empty() {
+            let width = if area.width < 74 {
+                area.width
+            } else {
+                (area.width / 4).clamp(30, 40)
+            };
+            data.width -= width;
+            self.detail(
+                Rect::new(data.right(), data.y, width, data.height),
+                g,
+                &mut app.inspector,
+            );
+        }
+        if data.width > 0 {
+            // The narrower split must not permanently shift the full-width viewport.
+            let left = g.left;
+            self.grid(data, g, live, !t.cell.page.filters.is_empty());
+            if g.detail {
+                g.left = left;
+            }
+            if g.cols.len() > 4 {
+                self.button(
+                    r.right() - 10,
+                    r.bottom() - 1,
+                    " ← ",
+                    ink(CYAN),
+                    Move(-1, 0),
+                );
+                self.button(r.right() - 6, r.bottom() - 1, " → ", ink(CYAN), Move(1, 0));
+            }
+        }
+        if live && t.preview && t.origin.is_none() {
+            self.button(
+                r.right() - 37,
+                r.bottom() - 1,
+                " l Related ",
+                ink(if g.visible.is_empty() { DIM } else { CYAN }),
+                Relations,
+            );
+            self.button(
+                r.right() - 26,
+                r.bottom() - 1,
+                " c Import CSV ",
+                ink(
+                    if t.cell
+                        .table
+                        .as_ref()
+                        .is_some_and(|t| t.as_ref().is_ok_and(|t| t.can_insert()))
+                    {
+                        CYAN
+                    } else {
+                        DIM
+                    },
+                ),
+                ImportCsv,
+            );
+        }
+        if live && t.preview && g.filter.is_empty() {
+            self.button(
+                r.x + 2,
+                r.bottom() - 1,
+                if editable {
+                    " e  Edit cell "
+                } else {
+                    " e  Read only "
+                },
+                ink(if editable { MINT } else { DIM }),
+                Edit,
+            );
+        }
+        if live && g.filter.is_empty() && t.query.has_output() && !t.query.sets.is_empty() {
+            self.put(r.x + 2, r.bottom() - 1, 18, " Read-only grid ", ink(DIM));
+        }
+        if !g.filter.is_empty() {
+            let text = format!(
+                " Filter: {} × ",
+                clip(
+                    &g.filter,
+                    r.width
+                        - if live && t.preview {
+                            52
+                        } else if t.query.sets.len() > 1 {
+                            45
+                        } else {
+                            20
+                        }
+                )
+            );
+            self.button(r.x + 2, r.bottom() - 1, &text, ink(GOLD), Action::Clear)
+        }
+    }
+}

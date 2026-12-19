@@ -1,0 +1,227 @@
+use super::*;
+
+impl Canvas<'_, '_> {
+    pub(super) fn queries(&mut self, app: &App, c: Rect) {
+        if app.tabs.len() > (c.height - 2) as usize {
+            self.button(c.right() - 14, c.y, " ↑ ", ink(CYAN), ScrollTabs(-1));
+            self.button(c.right() - 11, c.y, " ↓ ", ink(CYAN), ScrollTabs(1));
+        }
+        self.button(c.right() - 8, c.y, " + ", ink(MINT).bold(), New);
+        self.button(c.right() - 5, c.y, " × ", ink(DIM), Close);
+        let height = (c.height - 2) as usize;
+        let start = (app.tab_cursor + 1).saturating_sub(height);
+        for (j, tab) in app.tabs.iter().enumerate().skip(start).take(height) {
+            let label = format!(
+                "{} {}{}{}",
+                if tab.job.is_some()
+                    || tab.query.run.is_some()
+                    || tab.read.is_some()
+                    || tab.cell.pending.is_some()
+                    || tab.saving.is_some()
+                {
+                    "◌"
+                } else if tab.query.transaction {
+                    "TX"
+                } else if app.current == j {
+                    "●"
+                } else {
+                    " "
+                },
+                tab.name,
+                if tab.editor.dirty() { " *" } else { "" },
+                if app
+                    .sources
+                    .get(tab.target)
+                    .map_or(tab.target == 3, |s| s.profile.environment == "PROD")
+                {
+                    " PROD"
+                } else {
+                    ""
+                }
+            );
+            let style = if app.focus == 2 && j == app.tab_cursor {
+                selected()
+            } else if j == app.current {
+                ink(MINT).bold()
+            } else {
+                ink(FG)
+            };
+            self.item(c, c.y + 1 + (j - start) as u16, &label, style, Switch(j))
+        }
+    }
+
+    // A selection frees the Run current slot below the editor. Use it for the
+    // inactive toggle on narrow panels so the database stays visible above.
+    fn sqlcmd_below(app: &App, r: Rect) -> bool {
+        app.live()
+            && !app.tab().sqlcmd
+            && app.tab().editor.has_selection()
+            && r.width < 65
+            && r.height > 1
+    }
+
+    pub(super) fn query_header(&mut self, app: &App, r: Rect) -> Action {
+        let (target, color, marker) = if let Some(source) = app.sources.get(app.tab().target) {
+            let p = &source.profile;
+            let marker = app.connections.marker(p);
+            (
+                format!(
+                    " {}{} / {} · {} ",
+                    if marker.is_some() { "◆ " } else { "" },
+                    p.environment,
+                    app.tab().query.database.as_ref().unwrap_or(&p.database),
+                    p.name
+                ),
+                env_color(&p.environment),
+                marker,
+            )
+        } else {
+            (
+                format!(" {} / Demo ", demo::ENV[app.tab().target]),
+                ENV_COLORS[app.tab().target],
+                None,
+            )
+        };
+        let t = app.tab();
+        let (button, action) = if t.job.is_some() || t.query.run.is_some() {
+            (" Cancel F6 ", Cancel)
+        } else if t.editor.has_selection() && t.sqlcmd && r.width < 65 {
+            (" Sel F5 ", Run)
+        } else if t.editor.has_selection() {
+            (" Run selection F5 ", Run)
+        } else {
+            (" Run F5 ", Run)
+        };
+        let end = r.right() - button.len() as u16 - 2;
+        self.button(
+            end,
+            r.y,
+            button,
+            ink(if action == Cancel { RED } else { MINT }).bold(),
+            action,
+        );
+        let mut name_x = r.x + 14;
+        // The compact footer also hosts panel shortcuts. Keep room for the target.
+        if app.live() && (r.height > 1 || t.sqlcmd) && !Self::sqlcmd_below(app, r) {
+            let (label, color) = if t.sqlcmd {
+                (" SQLCMD ON ", GOLD)
+            } else {
+                (" SQLCMD ", DIM)
+            };
+            self.button(name_x, r.y, label, ink(color).bold(), ToggleSqlcmd);
+            name_x += label.len() as u16;
+        }
+        let target = clip(&target, end - name_x - 1);
+        let x = end - target.width() as u16 - 1;
+        self.put(x, r.y, target.width() as u16, &target, ink(color).bold());
+        self.profile_marker(x + 1, r.y, marker);
+        if x > name_x + 5 {
+            let name = format!(" {}{} ", t.name, if t.editor.dirty() { " *" } else { "" });
+            self.put(
+                name_x,
+                r.y,
+                x - name_x - 1,
+                &clip(&name, x - name_x - 1),
+                ink(DIM),
+            );
+        }
+        action
+    }
+
+    pub(super) fn editor(&mut self, app: &mut App) {
+        let r = app.panels[3];
+        let edit = app.editing;
+        let live = app.live();
+        let action = self.query_header(app, r);
+        let t = app.active();
+        let area = Rect::new(r.x + 7, r.y + 1, r.width - 9, r.height - 2);
+        t.editor.draw(self.f, area, edit, ink(FG), MINT);
+        self.hits.push((area, Editor));
+        let t = app.tab();
+        for (i, error) in app.syntax.errors.iter().enumerate().rev() {
+            if let Some(row) = t.editor.mark_syntax(self.f, area, error, RED) {
+                self.button(area.x - 1, row, "!", ink(RED).bold(), SyntaxJump(i));
+            }
+        }
+        let tools = r.x
+            + if edit && self.f.area().width < 110 {
+                23
+            } else {
+                2
+            };
+        let y = r.bottom() - 1;
+        if !t.sqlcmd {
+            self.button(tools, y, " F7 Format ", ink(CYAN), FormatSql);
+        }
+        let sqlcmd_below = Self::sqlcmd_below(app, r);
+        if sqlcmd_below {
+            self.button(tools + 11, y, " SQLCMD ", ink(DIM).bold(), ToggleSqlcmd);
+        } else if !t.sqlcmd && !t.editor.has_selection() && action != Cancel {
+            let label = if r.right() - tools >= 39 {
+                " F8 Run current "
+            } else {
+                " F8 Run 1 "
+            };
+            self.button(tools + 11, y, label, ink(CYAN), RunStatement);
+        }
+        if live && action != Cancel {
+            let end = r.right() - if edit { 10 } else { 1 };
+            let left = tools
+                + if t.sqlcmd {
+                    0
+                } else if sqlcmd_below {
+                    19
+                } else if t.editor.has_selection() {
+                    11
+                } else if r.right() - tools >= 39 {
+                    27
+                } else {
+                    21
+                };
+            let (plan, profile) = if end.saturating_sub(left) >= 22 {
+                (" F9 Plan ", " F10 Profile ")
+            } else {
+                (" F9 ", " F10 ")
+            };
+            if end.saturating_sub(left) >= (plan.len() + profile.len()) as u16 {
+                self.button(left, y, plan, ink(CYAN), Estimate);
+                self.button(
+                    left + plan.len() as u16,
+                    y,
+                    profile,
+                    ink(GOLD),
+                    ProfileQuery,
+                );
+                let x = left + (plan.len() + profile.len()) as u16;
+                let space = end.saturating_sub(x);
+                if space >= 5 {
+                    self.button(
+                        x,
+                        y,
+                        if space >= 15 {
+                            " F11 Run large "
+                        } else {
+                            " F11 "
+                        },
+                        ink(GOLD),
+                        RunLarge,
+                    );
+                }
+            }
+        }
+        if edit {
+            if self.f.area().width < 110 {
+                self.button(r.x + 2, r.bottom() - 1, " Undo ", ink(CYAN), Undo);
+                self.button(r.x + 9, r.bottom() - 1, " Redo ", ink(CYAN), Redo);
+                self.button(r.x + 16, r.bottom() - 1, " Copy ", ink(CYAN), Copy);
+            }
+            self.put(
+                r.right() - 10,
+                r.bottom() - 1,
+                8,
+                " INSERT ",
+                ink(MINT).bold(),
+            )
+        }
+    }
+}

@@ -1,0 +1,208 @@
+use super::*;
+use crate::grid::Value;
+
+impl Canvas<'_, '_> {
+    pub(super) fn grid(&mut self, r: Rect, g: &mut Grid, live: bool, server_filter: bool) {
+        let h = (r.height - 2) as usize;
+        g.top = g
+            .top
+            .min(g.row)
+            .max((g.row + 1).saturating_sub(h))
+            .min(g.visible.len().saturating_sub(h));
+        let (cols, hidden) = g.layout(r.width - 6);
+        let (rows, selection) = g.selection();
+        self.put(
+            r.x,
+            r.y + 1,
+            r.width,
+            &"─".repeat(r.width as usize),
+            ink(LINE),
+        );
+        self.put(r.x, r.y, 6, "    # ", ink(DIM));
+        for i in g.top..g.visible.len().min(g.top + h) {
+            let y = r.y + 2 + (i - g.top) as u16;
+            let bg = if i == g.row { ROW } else { BG };
+            self.f
+                .buffer_mut()
+                .set_style(Rect::new(r.x, y, r.width, 1), ink(FG).bg(bg));
+            self.put(r.x, y, 6, &format!("{:>5}", i + 1), ink(DIM).bg(bg));
+        }
+        let mut x = r.x + 6;
+        for (c, w) in cols {
+            let col = &g.cols[c];
+            let dir = match g.sort {
+                Some((i, down)) if i == c => {
+                    if down {
+                        " ↓"
+                    } else {
+                        " ↑"
+                    }
+                }
+                _ => "",
+            };
+            let prefix = if col.pinned { "◆" } else { " " };
+            let label = format!(
+                "{prefix}{}{dir}",
+                clip(
+                    &display_text(&col.name),
+                    w.saturating_sub(1 + dir.width() as u16)
+                )
+            );
+            self.put(x, r.y, w, &label, ink(CYAN).bold());
+            self.hits.push((Rect::new(x, r.y, w, 1), Sort(c)));
+            for (i, &id) in g.visible.iter().enumerate().skip(g.top).take(h) {
+                let y = r.y + 2 + (i - g.top) as u16;
+                let v = &g.rows[id][c];
+                let mut style = match v {
+                    v if v.is_numeric() => ink(GOLD),
+                    Value::Null => ink(DIM).italic(),
+                    _ => ink(FG),
+                };
+                if i == g.row && c == g.col {
+                    style = style.fg(BG).bg(MINT).bold()
+                } else if rows.contains(&i) && selection.contains(&c) {
+                    style = style.bg(RANGE)
+                } else if i == g.row {
+                    style = style.bg(ROW)
+                }
+                let cell = Rect::new(x, y, w, 1);
+                self.f.buffer_mut().set_style(cell, style);
+                // The inspector and clipboard retain the full value. Keep frame cost
+                // independent of a multi-megabyte text or binary cell.
+                let short = match v {
+                    Value::Text(s) if s.len() > 512 => {
+                        let mut prefix = s[..s.floor_char_boundary(512)].to_owned();
+                        prefix.push('…');
+                        prefix
+                    }
+                    _ => v.label(),
+                };
+                let label = clip(&display_text(&short), w.saturating_sub(2));
+                let at = if v.is_numeric() {
+                    x + w - 1 - label.width() as u16
+                } else {
+                    x + 1
+                };
+                self.put(at, y, w, &label, style);
+                self.hits.push((cell, Cell(i, c)));
+            }
+            x += w;
+            if x + 1 == r.right() && g.cols[c].width > w {
+                break;
+            }
+            for y in r.y..r.bottom() {
+                self.put(x, y, 1, if y == r.y + 1 { "┼" } else { "│" }, ink(LINE))
+            }
+            self.hits.push((Rect::new(x, r.y, 1, r.height), Divider(c)));
+            x += 1;
+        }
+        if hidden > 0 {
+            self.put(
+                r.x + 1,
+                r.bottom(),
+                24,
+                &format!(" {hidden} pins hidden "),
+                ink(GOLD),
+            )
+        }
+        if g.visible.is_empty() {
+            if g.rows.is_empty() && server_filter {
+                self.button(
+                    r.x + 2,
+                    r.y + 3,
+                    "No matching rows · f Server filter",
+                    ink(GOLD),
+                    ServerFilter,
+                )
+            } else if g.filter.is_empty() {
+                self.put(
+                    r.x + 2,
+                    r.y + 3,
+                    r.width - 3,
+                    if live {
+                        "No rows"
+                    } else {
+                        "No rows · F5 to simulate"
+                    },
+                    ink(DIM),
+                )
+            } else {
+                self.button(
+                    r.x + 2,
+                    r.y + 3,
+                    "No matching rows · Clear filter",
+                    ink(GOLD),
+                    Action::Clear,
+                )
+            }
+        }
+    }
+
+    pub(super) fn detail(
+        &mut self,
+        r: Rect,
+        g: &mut Grid,
+        inspector: &mut crate::inspector::Inspector,
+    ) {
+        self.hits.push((r, Inspector));
+        for y in r.y..r.bottom() {
+            self.put(r.x, y, 1, "│", ink(EDGE))
+        }
+        self.put(r.x + 2, r.y, r.width - 6, "Row detail", ink(CYAN).bold());
+        self.button(r.right() - 4, r.y, " × ", ink(MINT), Detail);
+        self.put(
+            r.x + 1,
+            r.y + 1,
+            r.width - 1,
+            &"─".repeat(r.width as usize),
+            ink(LINE),
+        );
+        let body = Rect::new(r.x + 2, r.y + 2, r.width - 3, r.height - 2);
+        let height = body.height as usize;
+        let Some(doc) = inspector.prepare(g, body.width) else {
+            self.put(body.x, body.y, body.width, "Preparing row…", ink(DIM));
+            return;
+        };
+        let order = g.order();
+        let active = order.iter().position(|&c| c == g.col).unwrap();
+        let last = doc.lines.saturating_sub(height);
+        let top = g
+            .scroll
+            .unwrap_or_else(|| doc.initial(active, height))
+            .min(last);
+        g.scroll = Some(top);
+        if let Some(thumb) = (top * (height - 1)).checked_div(last) {
+            self.button(
+                r.right() - 15,
+                r.y,
+                " Top ",
+                ink(CYAN),
+                ScrollDetail(isize::MIN),
+            );
+            self.button(
+                r.right() - 10,
+                r.y,
+                " End ",
+                ink(CYAN),
+                ScrollDetail(isize::MAX),
+            );
+            self.put(r.right() - 1, body.y + thumb as u16, 1, "┃", ink(MINT));
+        }
+        for (i, (header, line)) in doc.page(top, height).enumerate() {
+            let y = body.y + i as u16;
+            let style = match header {
+                Some(c) if c == active => ink(MINT).bold(),
+                Some(_) => ink(CYAN).bold(),
+                None => ink(FG),
+            };
+            self.put(body.x, y, body.width, line, style);
+            if let Some(c) = header {
+                let kind = &g.cols[order[c]].kind;
+                if let Some(name) = line.strip_suffix(kind) {
+                    let offset = name.width() as u16;
+                    self.put(body.x + offset, y, body.width - offset, kind, ink(DIM));
+                }
+            }
+        }
+    }
+}
