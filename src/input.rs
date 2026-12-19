@@ -8,7 +8,6 @@ impl Dialog {
     fn text_field(&mut self) -> Option<&mut String> {
         match self {
             Self::Profiler(p) => p.field(),
-            Self::Library(p) => p.field(),
             Self::Tools(p) => p.field(),
             Self::Database(f) => f.field(),
             Self::Metadata(panel) => {
@@ -89,10 +88,8 @@ impl App {
                     p.paste(radverk::storage::Secret::new(s));
                     return;
                 }
-                if let Some(Dialog::Library(p)) = &mut self.dialog
-                    && s.chars().any(char::is_control)
-                {
-                    p.message = "Paste a single line.";
+                if let Some(Dialog::Library(p)) = &mut self.dialog {
+                    p.paste(&s);
                     return;
                 }
                 if let Some(Dialog::Tools(p)) = &mut self.dialog
@@ -306,55 +303,10 @@ impl App {
                 return;
             }
             if let Dialog::Library(p) = dialog {
-                use crate::library::{Command as C, Section, quick};
-                if p.slot.is_some() {
-                    if k.kind == KeyEventKind::Repeat && !matches!(k.code, Up | Down) {
-                        return;
-                    }
-                    return self.act(match k.code {
-                        Esc => Dismiss,
-                        Enter => Confirm,
-                        Char('r') if ctrl => LibraryCommand(C::Remove),
-                        Up => LibraryCommand(C::Move(-1)),
-                        Down => LibraryCommand(C::Move(1)),
-                        _ => LibraryCommand(quick::slot(k).map_or(C::Reserved, C::Slot)),
-                    });
+                if let Some(action) = p.key(k) {
+                    self.act(action);
                 }
-                let cmd = match k.code {
-                    Tab | BackTab => {
-                        let sections = Section::ALL;
-                        let i = sections.iter().position(|s| *s == p.section).unwrap();
-                        let delta = if shift || k.code == BackTab { 2 } else { 1 };
-                        C::Section(sections[(i + delta) % 3])
-                    }
-                    Up => C::Move(-1),
-                    Down => C::Move(1),
-                    Home => C::Move(isize::MIN),
-                    End => C::Move(isize::MAX),
-                    PageUp => C::Move(-8),
-                    PageDown => C::Move(8),
-                    Char('k') if ctrl => C::Shortcuts,
-                    Char('n') if ctrl => C::Save,
-                    Char('r') if ctrl => C::Remove,
-                    Char('o') if ctrl => C::Edit,
-                    Char('u') if ctrl => C::Clear,
-                    Char(c) if !ctrl => {
-                        if let Some(f) = p.field() {
-                            f.push(c);
-                        }
-                        return;
-                    }
-                    Backspace => {
-                        if let Some(f) = p.field() {
-                            f.pop();
-                        }
-                        return;
-                    }
-                    Enter if k.kind == KeyEventKind::Press => return self.act(Confirm),
-                    Esc => return self.act(Dismiss),
-                    _ => return,
-                };
-                return self.act(LibraryCommand(cmd));
+                return;
             }
             if let Dialog::Profiler(p) = dialog {
                 use crate::profiler::{Command as C, Form};
