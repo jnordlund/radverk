@@ -4,7 +4,7 @@
 
 Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. You can also use [Kerberos](#sign-in-with-kerberos) on macOS and Linux and [Microsoft Entra ID](#sign-in-with-microsoft-entra-id) for Azure SQL.
 
-Run `radverk` with no saved profiles. Press `Enter` for **Connect to SQL Server** or `i` to import an ADO.NET string. In the demo, press `Esc` to leave text input, then `c` to open setup. If you have edited SQL, save or close those tabs first.
+Run `radverk` with no saved profiles. Press `Enter` for **Connect to SQL Server** or `i` to import an ADO.NET string.
 
 <div class="walkthrough">
 <ol>
@@ -20,7 +20,18 @@ Run `radverk` with no saved profiles. Press `Enter` for **Connect to SQL Server*
 - For import, paste into **ADO.NET string** and press `Ctrl+S` to parse it. Check the destination and certificate settings before testing.
 - Press `Ctrl+T` to make a real connection. If the test fails, check the server, port, certificate, database and login. Select a field, press `Ctrl+U` to clear it and enter the correction. The other fields stay filled. Retry with `Ctrl+T`.
 - After a successful test, press `Esc` to edit or `y` to **Save and open**. Check **LIVE SQL** and the target in **Query**. Demo tabs and sample results stay out of the new workspace.
-- Next time, use `radverk lab` to open that profile. With saved profiles, `radverk` alone opens the demo without connecting.
+
+## Open a saved profile
+
+Run `radverk` again. The picker lists saved profiles without connecting or asking for credentials.
+
+1. Click a row or use `↑` and `↓`. For longer lists, use the mouse wheel, `Page Up`, `Page Down`, `Home` or `End`. Check the environment, server and database before opening a profile.
+2. Click **Open** or press `Enter`. Sign in as you would with `radverk lab` or `radverk --profile lab`. Radverk restores that profile’s saved workspace when available. Restored SQL files open without running.
+3. Check **LIVE SQL** and the active tab’s target. If the restored workspace says **Enter to connect**, focus **Connections** with `1` and press `Enter`.
+
+Choose **Add** (`a`) or **Import** (`i`) to set up another profile. Press `Esc` in the form to go back. From the list, `d` or `Esc` opens the offline demo and `q` quits.
+
+In the demo, save or close edited tabs, finish running tasks and disconnect agents. Click **Connect** or press `Esc` then `c` to reopen the picker. Demo tabs, results and query history stay out of the live workspace. **Profiles** (`1` then `p`) manages settings and tests connections while the editor stays simulated.
 
 ## Create a profile from the command line
 
@@ -244,7 +255,7 @@ Press `Ctrl+P`, search for **Docker** and choose **Local SQL Server containers**
 
 1. Choose **New** (`n`). Enter a unique container name, an unused host port and a strong, unique test password for `sa`. Only `127.0.0.1` is published.
 2. Use `Tab` to move and `Space` or a click to switch between the Microsoft SQL Server 2022 and 2025 Developer images. **Container only** loses data on removal. **Named volume** keeps it by default. Review and accept the [Microsoft license](https://go.microsoft.com/fwlink/?linkid=857698) before pressing `Ctrl+S` to create and start the server. Docker may download the image.
-3. When **Ready** appears, press `p` to review a LOCAL profile for `master`. It uses TLS and trusts the loopback server's certificate. Press `Ctrl+T` to test, then `Ctrl+S` to review and `y` to save. The demo stays simulated. Open the saved profile with `radverk <profile-name>`.
+3. When **Ready** appears, press `p` to review a LOCAL profile for `master`. It uses TLS and trusts the loopback server's certificate. Press `Ctrl+T` to test, then `Ctrl+S` to review and `y` to save. In the demo, close **Profiles** and press `c` to open the saved profile, or run `radverk <profile-name>` directly.
 
 Radverk masks the password and passes it through the Docker client's environment. Anyone with Docker access can inspect the container environment. Radverk never reads the password back from Docker. Re-enter it if you reopen the panel before saving the profile.
 

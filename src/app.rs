@@ -8,7 +8,7 @@ pub use action::Action;
 pub use tab::Tab;
 
 use crate::{
-    cli::Launch,
+    cli::{Launch, NextLaunch},
     demo,
     files::{self, Document},
     grid::Grid,
@@ -44,7 +44,7 @@ pub struct App {
     pub dialog: Option<Dialog>,
     pub dialog_scroll: u16,
     pub quit: bool,
-    pub next_launch: Option<Launch>,
+    pub next_launch: Option<NextLaunch>,
     pub notice: String,
     pub clipboard: Option<Job<()>>,
     pub exporting: Option<Job<String>>,

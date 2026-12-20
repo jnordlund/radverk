@@ -40,6 +40,103 @@ impl Modal for kind::Profiles {
 }
 
 impl Canvas<'_, '_> {
+    fn picker(&mut self, p: &Panel, r: Rect) {
+        let count = p.profiles.len();
+        let w = (r.width - 4).min(100);
+        let h = count.min(PAGE) as u16 + 12;
+        let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
+        self.f
+            .render_widget(Block::bordered().style(ink(FG)).border_style(ink(EDGE)), b);
+        let x = b.x + 2;
+        let y = b.y + 2;
+        let width = w - 4;
+        self.put(x, y, width, "Open a saved profile", ink(MINT).bold());
+        self.put(
+            x + 27,
+            y,
+            width - 27,
+            &format!("↑ ↓  Select     {} / {count}", p.selected + 1),
+            ink(DIM),
+        );
+
+        let name = (width - 10) / 3;
+        let server = (width - 10 - name) * 3 / 5;
+        let columns = [
+            (2, 6, "Env"),
+            (10, name, "Profile"),
+            (10 + name, server, "Server"),
+            (10 + name + server, width - 10 - name - server, "Database"),
+        ];
+        for (offset, size, label) in columns {
+            self.put(x + offset, y + 2, size, label, ink(DIM));
+        }
+        let start = (p.selected + 1).saturating_sub(PAGE);
+        for (i, profile) in p.profiles.iter().enumerate().skip(start).take(PAGE) {
+            let line = y + 3 + (i - start) as u16;
+            let active = i == p.selected;
+            let style = if active { selected() } else { ink(FG) };
+            self.item(
+                b,
+                line,
+                if active { "›" } else { "" },
+                style,
+                ProfileCommand(C::Select(i)),
+            );
+            let endpoint = profile.endpoint();
+            let values = [
+                &profile.environment,
+                &profile.name,
+                &endpoint,
+                &profile.database,
+            ];
+            for ((offset, size, _), value) in columns.into_iter().zip(values) {
+                self.put(x + offset, line, size, &clip(value, size - 1), style);
+            }
+            self.f.buffer_mut().set_style(
+                Rect::new(x + 2, line, 6, 1),
+                style.fg(env_color(&profile.environment)),
+            );
+        }
+
+        let bottom = b.bottom() - 3;
+        let profile = &p.profiles[p.selected];
+        let target = format!(
+            "{} / {}  ·  {}",
+            profile.environment, profile.database, profile.name
+        );
+        self.put(
+            x,
+            bottom - 3,
+            width,
+            &clip(&target, width),
+            ink(env_color(&profile.environment)),
+        );
+        self.put(
+            x,
+            bottom - 2,
+            width,
+            &clip(&profile.endpoint(), width),
+            ink(FG),
+        );
+        self.button(
+            x,
+            bottom,
+            " Enter Open ",
+            selected(),
+            ProfileCommand(C::Open),
+        );
+        self.button(x + 14, bottom, " a Add ", ink(CYAN), ProfileCommand(C::Add));
+        self.button(
+            x + 23,
+            bottom,
+            " i Import ",
+            ink(CYAN),
+            ProfileCommand(C::Import),
+        );
+        self.button(x + 35, bottom, " d Try the demo ", ink(CYAN), Dismiss);
+        self.button(x + width - 8, bottom, " q Quit ", ink(FG), Quit);
+    }
+
     fn welcome(&mut self, p: &Panel, r: Rect) {
         let b = Rect::new((r.width - 68) / 2, (r.height - 17) / 2, 68, 17);
         self.f
@@ -88,6 +185,9 @@ impl Canvas<'_, '_> {
             self.f.render_widget(Clear, r);
             self.f.buffer_mut().set_style(r, ink(FG));
             if p.form.is_none() {
+                if p.loaded && !p.profiles.is_empty() {
+                    return self.picker(p, r);
+                }
                 return self.welcome(p, r);
             }
         }

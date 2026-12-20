@@ -10,7 +10,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const HELP: &str = "radverk                         Connect to SQL Server or try the demo
+const HELP: &str = "radverk                         Choose a profile, connect or try the demo
 radverk --help | -h             Show this help
 radverk --version | -V          Show the installed version
 radverk [--profile] NAME [-d DATABASE] [--file FILE] [--local-history]
@@ -50,6 +50,12 @@ ENV is LOCAL, DEV, STAGE or PROD. SQL passwords and ADO.NET strings are
 prompted without echo. TLS is required. Only LOCAL and DEV loopback profiles
 can skip certificate verification with TrustServerCertificate=True or the flag.";
 
+pub enum NextLaunch {
+    Saved(Box<Profile>),
+    Verified(Launch),
+}
+
+#[derive(Default)]
 pub struct Launch {
     pub local_history: bool,
     pub profiles: Vec<Profile>,
@@ -57,6 +63,39 @@ pub struct Launch {
     pub target: usize,
     pub database: Option<String>,
     pub file: Option<PathBuf>,
+}
+
+impl Launch {
+    pub fn saved(mut settings: Profiles, name: &str) -> Result<Self> {
+        settings
+            .profiles
+            .sort_by(|a, b| (&a.group, &a.name).cmp(&(&b.group, &b.name)));
+        let target = settings.find(name)?;
+        Ok(Self {
+            profiles: settings.profiles,
+            group_colors: settings.group_colors,
+            target,
+            ..Self::default()
+        })
+    }
+}
+
+impl NextLaunch {
+    // Interactive sign-in needs the normal terminal back. Setup has already
+    // authenticated a newly saved profile, so never prompt for it again.
+    pub fn prepare(self) -> Result<Launch> {
+        match self {
+            Self::Verified(launch) => Ok(launch),
+            Self::Saved(selected) => {
+                let launch = Launch::saved(Profiles::load()?, &selected.name)?;
+                if launch.profiles[launch.target] != *selected {
+                    return Err("The selected profile changed. Restart Radverk to review it.");
+                }
+                authenticate(&selected, &Diagnostics::default(), false)?;
+                Ok(launch)
+            }
+        }
+    }
 }
 
 fn print_info(text: &str) -> Result<()> {
@@ -103,13 +142,11 @@ Use --session-only on launch or profile test for a temporary override."
     }
     let (mut name, mut file, mut database) = (None, None, None);
     let mut local_history = false;
-    #[cfg(target_os = "linux")]
     let mut session_only = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            #[cfg(target_os = "linux")]
-            "--session-only" if !session_only => session_only = true,
+            "--session-only" if cfg!(target_os = "linux") && !session_only => session_only = true,
             "--local-history" if !local_history => local_history = true,
             "--profile" if name.is_none() => name = Some(it.next().ok_or(HELP)?),
             "--file" if file.is_none() => file = Some(PathBuf::from(it.next().ok_or(HELP)?)),
@@ -120,33 +157,28 @@ Use --session-only on launch or profile test for a temporary override."
             _ => return Err(HELP),
         }
     }
-    let mut settings = Profiles::default();
-    let mut target = 0;
-    if let Some(name) = name {
-        settings = Profiles::load()?;
-        settings
-            .profiles
-            .sort_by(|a, b| (&a.group, &a.name).cmp(&(&b.group, &b.name)));
-        target = settings.find(name)?;
+    let mut launch = if let Some(name) = name {
+        let launch = Launch::saved(Profiles::load()?, name)?;
         if let Some(db) = database {
-            let mut profile = settings.profiles[target].clone();
+            let mut profile = launch.profiles[launch.target].clone();
             profile.database = db.clone();
             profile.validate()?;
         }
-        prepare_identity(&settings.profiles[target], &Diagnostics::default())?;
-        #[cfg(target_os = "linux")]
-        sign_in(&settings.profiles[target], session_only)?;
+        authenticate(
+            &launch.profiles[launch.target],
+            &Diagnostics::default(),
+            session_only,
+        )?;
+        launch
     } else if database.is_some() {
         return Err(HELP);
-    }
-    Ok(Some(Launch {
-        local_history,
-        profiles: settings.profiles,
-        group_colors: settings.group_colors,
-        target,
-        database: database.cloned(),
-        file,
-    }))
+    } else {
+        Launch::default()
+    };
+    launch.local_history = local_history;
+    launch.database = database.cloned();
+    launch.file = file;
+    Ok(Some(launch))
 }
 
 fn hidden(text: &str) -> Result<Secret> {
@@ -255,12 +287,17 @@ fn prepare_identity(p: &Profile, diagnostics: &Diagnostics) -> Result<()> {
     })
 }
 
-fn test_profile(p: &Profile, diag: &Diagnostics, session_only: bool) -> Result<()> {
+fn authenticate(p: &Profile, diag: &Diagnostics, session_only: bool) -> Result<()> {
     #[cfg(not(target_os = "linux"))]
     let _ = session_only;
     prepare_identity(p, diag)?;
     #[cfg(target_os = "linux")]
     sign_in(p, session_only)?;
+    Ok(())
+}
+
+fn test_profile(p: &Profile, diag: &Diagnostics, session_only: bool) -> Result<()> {
+    authenticate(p, diag, session_only)?;
     let count = match db::read_cancellable(
         p,
         |profile| db::profile_test_login(profile, diag),

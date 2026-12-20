@@ -4,6 +4,7 @@ use crate::{
         Action::{self, *},
         App, Dialog,
     },
+    cli::{Launch, NextLaunch},
     connections::{self, Edit as GroupEdit},
     query::ReviewBody,
     workspace::{Job, Source, poll, start},
@@ -20,6 +21,7 @@ use zeroize::Zeroize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Select(usize),
+    Open,
     Step(isize),
     Add,
     Import,
@@ -446,18 +448,7 @@ fn change(
     if open && let Some(p) = &next {
         // Use the settings just saved under the lock, including any concurrent
         // changes to other profiles. Never fall back to a positional selection.
-        settings
-            .profiles
-            .sort_by(|a, b| (&a.group, &a.name).cmp(&(&b.group, &b.name)));
-        let target = settings.find(&p.name)?;
-        return Ok(Update::Launch(crate::cli::Launch {
-            local_history: false,
-            profiles: settings.profiles,
-            group_colors: settings.group_colors,
-            target,
-            database: None,
-            file: None,
-        }));
+        return Launch::saved(settings, &p.name).map(Update::Launch);
     }
     Ok(Update::Changed(Box::new(Change { old, next, message })))
 }
@@ -480,6 +471,19 @@ fn change_group(
     Ok(Update::Group(edit, settings.group_colors))
 }
 
+fn navigation(code: crossterm::event::KeyCode) -> Option<Command> {
+    use Command as C;
+    Some(match code {
+        Up => C::Step(-1),
+        Down => C::Step(1),
+        PageUp => C::Step(-(PAGE as isize)),
+        PageDown => C::Step(PAGE as isize),
+        Home => C::Step(isize::MIN),
+        End => C::Step(isize::MAX),
+        _ => return None,
+    })
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub setup: bool,
@@ -498,13 +502,15 @@ pub struct Panel {
 }
 impl Panel {
     pub fn welcome(settings: Profiles) -> Self {
-        Self {
+        let mut panel = Self {
             setup: true,
             loaded: true,
             profiles: settings.profiles,
             colors: settings.group_colors,
             ..Self::default()
-        }
+        };
+        panel.sort(None);
+        panel
     }
 
     pub fn local(name: String, port: u16, password: Secret) -> Self {
@@ -593,11 +599,13 @@ impl Panel {
                 return None;
             }
             return match k.code {
+                Enter if !self.profiles.is_empty() => Some(ProfileCommand(C::Open)),
+                Char('a') if !self.profiles.is_empty() => Some(ProfileCommand(C::Add)),
                 Enter | Char('c') => Some(ProfileCommand(C::Add)),
                 Char('i') => Some(ProfileCommand(C::Import)),
                 Char('d') => Some(Dismiss),
                 Char('q') => Some(Quit),
-                _ => None,
+                _ => navigation(k.code).map(ProfileCommand),
             };
         }
         let cmd = if let Some(form) = &mut self.form {
@@ -631,12 +639,6 @@ impl Panel {
             }
         } else {
             match k.code {
-                Up => C::Step(-1),
-                Down => C::Step(1),
-                PageUp => C::Step(-(PAGE as isize)),
-                PageDown => C::Step(PAGE as isize),
-                Home => C::Step(isize::MIN),
-                End => C::Step(isize::MAX),
                 Char('a') => C::Add,
                 Char('i') => C::Import,
                 Char('t') => C::Test,
@@ -648,7 +650,7 @@ impl Panel {
                 }
                 Char('e') | Enter => C::Edit,
                 Delete => C::Remove,
-                _ => return None,
+                _ => navigation(k.code)?,
             }
         };
         Some(ProfileCommand(cmd))
@@ -912,6 +914,15 @@ impl App {
                 panel.message = "";
             }
             Dismiss => self.dialog = None,
+            ProfileCommand(Command::Open)
+                if panel.setup && panel.loaded && panel.form.is_none() =>
+            {
+                if let Some(profile) = panel.profiles.get(panel.selected) {
+                    self.next_launch = Some(NextLaunch::Saved(Box::new(profile.clone())));
+                    self.dialog = None;
+                    self.quit = true;
+                }
+            }
             ProfileCommand(cmd) if panel.loaded => {
                 if let Err(e) = panel.command(cmd) {
                     panel.fail(e);
@@ -1015,7 +1026,7 @@ impl App {
                 panel.message = "";
             }
             Ok(Update::Launch(launch)) => {
-                self.next_launch = Some(launch);
+                self.next_launch = Some(NextLaunch::Verified(launch));
                 self.dialog = None;
                 self.quit = true;
             }
