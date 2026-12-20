@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn arrows_and_tab_switch_only_editable_database_fields() {
+    let mut app = query_fixture("DEV");
+    app.sources[0].login = |_| Err("Fixture only");
+    app.act(ListDatabases);
+    settle(&mut app);
+    app.databases
+        .as_mut()
+        .unwrap()
+        .entries
+        .push(radverk::db::Database {
+            name: "sample".into(),
+            accessible: true,
+            change_key: Some("A".repeat(64)),
+            owner: "test_owner".into(),
+            status: "Normal".into(),
+        });
+    for action in [
+        RestoreDatabase,
+        ImportBacpac,
+        PublishDacpac,
+        CompareSchema(0),
+    ] {
+        app.act(action);
+        assert!(paint(&mut app, 80, 24).contains("Tab / ↑ ↓"));
+        assert_no_modified_arrow_actions(&mut app, [Up, Down]);
+        for (code, file) in [(Down, false), (Up, true), (Tab, false), (BackTab, true)] {
+            key(&mut app, code);
+            assert!(matches!(&app.dialog, Some(Dialog::Database(f)) if f.editing_file == file));
+        }
+        if action == PublishDacpac {
+            key(&mut app, F(3));
+            key(&mut app, Down);
+            assert!(
+                matches!(&app.dialog, Some(Dialog::Database(f)) if f.selected.is_some() && f.editing_file)
+            );
+        }
+        key(&mut app, Esc);
+        assert!(app.dialog.is_none() && !app.busy());
+    }
+}
+
+#[test]
 fn schema_and_trace_reviews_reject_changed_database_identity() {
     for action in [ExtractDacpac(0), CompareSchema(0), LiveProfiler] {
         let mut app = query_fixture("PROD");

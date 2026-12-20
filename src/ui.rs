@@ -94,6 +94,9 @@ fn display_text(s: &str) -> String {
         .map(|c| if c.is_control() { '�' } else { c })
         .collect()
 }
+fn choice_value(value: &str) -> String {
+    format!("◀  {value}  ▶")
+}
 fn input_tail(value: &str, width: usize) -> String {
     if width == 0 {
         return String::new();

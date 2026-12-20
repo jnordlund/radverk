@@ -13,8 +13,15 @@ fn review(path: &std::path::Path) -> App {
     key(&mut app, Tab);
     app.input(Event::Paste("New]Items".into()));
     key(&mut app, Tab);
+    assert_no_modified_arrow_actions(&mut app, [Left, Right]);
+    key(&mut app, Left);
+    assert!(paint(&mut app, 80, 24).contains("◀  Pipe (|)  ▶"));
+    key(&mut app, Right);
+    assert!(paint(&mut app, 80, 24).contains("◀  Comma (,)  ▶"));
     key(&mut app, Char(' '));
     key(&mut app, Tab);
+    key(&mut app, Right);
+    assert!(matches!(&app.dialog, Some(Dialog::NewCsv(p)) if p.header));
     key(&mut app, Char(' '));
     key(&mut app, Enter);
     settle(&mut app);
@@ -23,6 +30,11 @@ fn review(path: &std::path::Path) -> App {
         screen.contains("Column1") && screen.contains("nvarchar(3)") && screen.contains("001"),
         "{screen}"
     );
+    assert_no_modified_arrow_actions(&mut app, [Left, Right]);
+    for (code, column) in [(Right, 1), (Right, 1), (Left, 0), (Down, 1), (Up, 0)] {
+        key(&mut app, code);
+        assert!(matches!(&app.dialog, Some(Dialog::NewCsv(p)) if p.selected == column));
+    }
     click(&mut app, CsvCommand(C::Select(1)));
     key(&mut app, Enter);
     ctrl(&mut app, 'u');

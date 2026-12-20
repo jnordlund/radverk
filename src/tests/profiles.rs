@@ -277,6 +277,10 @@ fn secret_service_requires_explicit_selection_and_a_new_password() {
     click(&mut app, ProfileCommand(C::Field(STORAGE)));
     let screen = paint(&mut app, 80, 24);
     assert!(screen.contains("Secret Service") && screen.contains("desktop keyring"));
+    key(&mut app, Left);
+    assert!(paint(&mut app, 80, 24).contains("◀  Session only  ▶"));
+    key(&mut app, Right);
+    assert!(paint(&mut app, 80, 24).contains("◀  Secret Service  ▶"));
     ctrl(&mut app, 's');
     assert!(panel(&app).message.contains("Enter a password"));
     click(&mut app, ProfileCommand(C::Field(PASSWORD)));
@@ -651,6 +655,69 @@ fn first_launch() -> App {
         Default::default(),
     ))));
     app
+}
+
+#[test]
+fn welcome_arrows_move_the_highlight_and_enter_opens_only_that_choice() {
+    let mut app = first_launch();
+    assert_no_modified_arrow_actions(&mut app, [Up, Down]);
+    for (code, marked) in [
+        (Up, "› c     Connect to SQL Server"),
+        (Down, "› i     Import a connection string"),
+        (Down, "› d     Try the demo"),
+        (Down, "› d     Try the demo"),
+        (Up, "› i     Import a connection string"),
+    ] {
+        key(&mut app, code);
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains(marked));
+        assert_eq!(screen.matches('›').count(), 1);
+        assert!(panel(&app).form.is_none() && !app.busy());
+    }
+    mouse(&mut app, Mouse::ScrollDown, 30, 10);
+    key(&mut app, Enter);
+    assert!(panel(&app).form.as_ref().unwrap().import);
+    key(&mut app, Esc);
+    assert!(paint(&mut app, 120, 34).contains("› i     Import"));
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    assert!(app.dialog.is_none() && !app.live() && !app.quit);
+}
+
+#[test]
+fn profile_arrows_cycle_options_in_both_directions_without_leaving_the_field() {
+    let mut app = first_launch();
+    key(&mut app, Char('i'));
+    key(&mut app, Right);
+    key(&mut app, Down);
+    assert_no_modified_arrow_actions(&mut app, [Left, Right]);
+    for (code, value) in [
+        (Left, "LOCAL"),
+        (Left, "PROD"),
+        (Right, "LOCAL"),
+        (Char(' '), "DEV"),
+        (Right, "STAGE"),
+    ] {
+        key(&mut app, code);
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains("› Environment"));
+        assert!(screen.contains(&format!("◀  {value}  ▶")));
+    }
+    key(&mut app, Esc);
+    key(&mut app, Char('c'));
+    key(&mut app, BackTab);
+    key(&mut app, Left);
+    assert!(paint(&mut app, 80, 24).contains("◀  Kerberos  ▶"));
+    key(&mut app, Right);
+    assert!(paint(&mut app, 80, 24).contains("◀  SQL password  ▶"));
+    key(&mut app, Up);
+    key(&mut app, Up);
+    for code in [Left, Right] {
+        key(&mut app, code);
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains("› Trust certificate"));
+        assert!(screen.contains("[ ] Verify server certificate"));
+    }
 }
 
 #[test]
