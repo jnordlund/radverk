@@ -95,6 +95,10 @@ pub async fn generate(client: &mut Client, object: &Object, action: Script) -> R
             )
         }
     };
+    validate_script(sql)
+}
+
+fn validate_script(sql: String) -> Result<String> {
     if sql.len() > 1024 * 1024
         || sql
             .chars()
@@ -102,8 +106,8 @@ pub async fn generate(client: &mut Client, object: &Object, action: Script) -> R
     {
         return Err("Script too large or contains unsupported control characters.".into());
     }
-    let sql = sql.replace("\r\n", "\n");
-    if sql.contains('\r') {
+    // CRLF can be part of a SQL literal. Reject bare CR without rewriting the script.
+    if sql.split('\r').skip(1).any(|tail| !tail.starts_with('\n')) {
         return Err(UNSUPPORTED.into());
     }
     Ok(sql)
@@ -269,6 +273,35 @@ async fn table(client: &mut Client, id: i32, name: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_scripts_keep_mixed_line_endings_in_literals() {
+        let sql = "SET ANSI_NULLS ON;\nGO\nALTER VIEW [s].[v] AS\r\nSELECT N'A\r\nB\nC' AS v;\r\n";
+        assert_eq!(validate_script(sql.into()).unwrap(), sql);
+    }
+
+    #[test]
+    fn generated_script_limit_counts_both_bytes_of_crlf() {
+        let mut sql = " ".repeat(1024 * 1024 - 2);
+        sql.push_str("\r\n");
+        assert!(validate_script(sql.clone()).is_ok());
+        sql.push(' ');
+        assert!(validate_script(sql).is_err());
+    }
+
+    #[test]
+    fn generated_scripts_reject_unpaired_cr_and_unsupported_controls() {
+        for sql in [
+            "SELECT 1\r",
+            "A\rB",
+            "A\r\r\nB",
+            "A\r\nB\rC",
+            "A\0B",
+            "A\u{1b}B",
+        ] {
+            assert!(validate_script(sql.into()).is_err(), "{sql:?}");
+        }
+    }
 
     #[test]
     fn rewrite_only_the_module_declaration() {

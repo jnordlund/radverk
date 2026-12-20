@@ -30,7 +30,17 @@ CREATE VIEW reports.VisibleView AS SELECT 1 AS id;
 GO
 CREATE VIEW dbo.SecretView WITH ENCRYPTION AS SELECT 1 AS id;
 GO
-GRANT SELECT ON dbo.SecretView TO radverk_probe;""")
+GRANT SELECT ON dbo.SecretView TO radverk_probe;
+GO
+-- Build mixed line endings on the server so sqlcmd cannot translate the fixture.
+DECLARE @literal nvarchar(32) = N'N''A' + NCHAR(13) + NCHAR(10) + N'B' + NCHAR(10) + N'C''';
+EXEC(N'CREATE VIEW reports.LineView AS SELECT ' + @literal + N' AS v;');
+EXEC(N'CREATE PROCEDURE reports.LineProc AS SELECT ' + @literal + N' AS v;');
+EXEC(N'CREATE FUNCTION reports.LineFn() RETURNS nvarchar(32) AS BEGIN RETURN ' + @literal + N'; END;');
+EXEC(N'ALTER TABLE reports.Example ADD marker nvarchar(32) DEFAULT ' + @literal + N';');
+GRANT ALTER ON reports.LineView TO radverk_probe;
+GRANT ALTER ON reports.LineProc TO radverk_probe;
+GRANT ALTER ON reports.LineFn TO radverk_probe;""")
     binary = path / "cargo/bin/radverk"
     settings = path / "settings"
     with profile(binary, settings, port, password), installed_terminal(binary, settings) as t:
@@ -49,7 +59,8 @@ GRANT SELECT ON dbo.SecretView TO radverk_probe;""")
             t.expect("Save SQL as")
             t.send(filename + "\r")
             t.expect("Saved " + filename)
-            return (settings / filename).read_text()
+            # Text mode would silently turn CRLF into LF.
+            return (settings / filename).read_bytes().decode("utf-8")
 
         menu("SecretView")
         t.send("a")
@@ -89,6 +100,27 @@ THROW 51011, 'ALTER did not run', 1;""")
         view = save("view.sql")
         if "ALTER VIEW [reports].[VisibleView]" not in view:
             raise RuntimeError("Missing view definition")
+        value = "A\r\nB\nC"
+        literal = f"N'{value}'"
+        expected = "0x" + value.encode("utf-16le").hex()
+        for name in ("LineView", "LineProc", "LineFn"):
+            for action in ("CREATE", "ALTER"):
+                menu(name)
+                t.send(action[0].lower())
+                generated = save(f"{name}-{action}.sql")
+                if literal not in generated:
+                    raise RuntimeError(f"{action} changed line endings in {name}")
+                if action == "ALTER":
+                    t.send(F5)
+                    t.expect("Done", "0 result sets")
+        sql(f"""DECLARE @values TABLE (v nvarchar(32));
+INSERT @values SELECT v FROM reports.LineView;
+INSERT @values EXEC reports.LineProc;
+INSERT @values SELECT reports.LineFn();
+IF (SELECT COUNT(*) FROM @values WHERE CONVERT(varbinary(64),v)={expected}) <> 3
+    THROW 51013, 'ALTER changed a string literal', 1;""")
+        print("PASS  Mixed line endings in saved CREATE and ALTER scripts and executed modules", flush=True)
+
         menu("Example")
         t.expect("c  CREATE", absent=("a  ALTER", "e  EXEC"))
         t.click("c  CREATE")
@@ -96,7 +128,12 @@ THROW 51011, 'ALTER did not run', 1;""")
         if not all(s in table for s in ("IDENTITY(3,2)", "[n]]ote] [nvarchar](36)", "DEFAULT",
                                         "[id] DESC, [other] ASC", "PERSISTED", "CHECK", "FOREIGN KEY")):
             raise RuntimeError("Incomplete table template")
+        if literal not in table:
+            raise RuntimeError("CREATE TABLE changed line endings in a default")
         sql("DROP TABLE reports.Example; SET QUOTED_IDENTIFIER OFF;\nGO\n" + table)
+        sql(f"""INSERT reports.Example (other) VALUES (1);
+IF NOT EXISTS (SELECT 1 FROM reports.Example WHERE CONVERT(varbinary(64),marker)={expected})
+    THROW 51014, 'CREATE TABLE changed a default literal', 1;""")
         t.resize(80, 24)
         t.send("2/Example\rs")
         t.expect("c  CREATE", "d  DROP")
