@@ -80,7 +80,7 @@ fn discards_broken_streams_and_recovers_on_the_next_request() {
     for action in ["crash", "invalid", "oversized", "stale", "wrong", "stall"] {
         assert_eq!(
             ask(&mut worker, Operation::Statement, action).unwrap_err(),
-            FAILED
+            FAILED.into()
         );
         assert!(ask(&mut worker, Operation::Diagnostics, "x").is_ok());
     }
@@ -119,7 +119,7 @@ fn rejects_oversized_sql_and_escaped_frames_before_launch() {
     for sql in ["x".repeat(MAX_FRAME + 1), "\n".repeat(MAX_FRAME / 2)] {
         assert_eq!(
             ask(&mut worker, Operation::Format, &sql).unwrap_err(),
-            TOO_LARGE
+            TOO_LARGE.into()
         );
     }
     assert!(!dir.path().join("helper.events").exists());

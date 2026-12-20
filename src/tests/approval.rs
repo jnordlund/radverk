@@ -234,7 +234,7 @@ fn prod_review_needs_a_visible_page_and_sends_the_original_text() {
     use radverk::db::execution::Session;
     let mut app = query_fixture("PROD");
     let session = Session::with_login(app.sources[0].profile.clone(), |_| {
-        Err("Synthetic login stopped")
+        Err("Synthetic login stopped".into())
     });
     app.active().query.session = Some(session);
     let sql = format!("SELECT\tN'{}';", "å".repeat(200));
@@ -258,7 +258,7 @@ fn prod_review_ignores_pasted_repeated_and_released_confirmation() {
     use crossterm::event::KeyEventKind;
 
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Unexpected SQL request");
+    app.sources[0].login = |_| Err("Unexpected SQL request".into());
     app.active().editor.insert("SELECT 1;");
     key(&mut app, F(5));
     assert!(paint(&mut app, 80, 24).contains("y  Run SQL"));
@@ -284,7 +284,7 @@ fn prod_dispatches_only_after_explicit_approval() {
         let (tx, rx) = std::sync::mpsc::channel();
         let session = Session::with_login(app.sources[0].profile.clone(), move |_| {
             tx.send(()).unwrap();
-            Err("Synthetic login stopped before network access")
+            Err("Synthetic login stopped before network access".into())
         });
         app.active().query.session = Some(session);
         app.input(Event::Paste("SELECT 1;".into()));

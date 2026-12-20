@@ -124,7 +124,7 @@ impl Panel {
                     self.board = Some(board);
                 }
                 Ok(Loaded::Detail(doc)) => self.detail = Some(doc),
-                Err(msg) => self.message = msg,
+                Err(msg) => self.message = msg.message(),
             }
         }
     }

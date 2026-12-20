@@ -168,7 +168,7 @@ fn review_binds_target_and_draft_without_replaying() {
     let mut source = Source::new(profile.clone());
     source.login = |_| {
         LOGINS.fetch_add(1, Ordering::SeqCst);
-        Err("Offline test login")
+        Err("Offline test login".into())
     };
     let mut app = App::new();
     app.sources = vec![source];

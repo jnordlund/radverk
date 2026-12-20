@@ -145,7 +145,7 @@ fn compare_steps(t: &mut DefaultTerminal) -> io::Result<()> {
     use crate::{compare::Command, grid::Value::Number};
     let result = |qty| grid(&["Id", "Qty"], vec![vec![Number(1), Number(qty)]]);
     let mut app = pair(result(7), result(9));
-    app.sources[0].login = |_| Err("Offline mouse check");
+    app.sources[0].login = |_| Err("Offline mouse check".into());
     step(
         t,
         &mut app,
@@ -185,7 +185,7 @@ fn compare_steps(t: &mut DefaultTerminal) -> io::Result<()> {
 fn script_steps(t: &mut DefaultTerminal) -> io::Result<()> {
     use radverk::db::{Kind, Object, script::Script};
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Offline mouse check");
+    app.sources[0].login = |_| Err("Offline mouse check".into());
     app.sources[0].install(
         vec![Object {
             schema: "dbo".into(),
@@ -254,7 +254,7 @@ fn guided() -> io::Result<()> {
         script_steps(t)?;
 
         let mut app = query_fixture("PROD");
-        app.sources[0].login = |_| Err("Offline mouse check");
+        app.sources[0].login = |_| Err("Offline mouse check".into());
         let script = format!("{FIRST}\n{}SELECT 908 AS Tail;", "-- review\n".repeat(300));
         app.active().editor = Editor::new(&script);
         app.focus(Pane::Connections);

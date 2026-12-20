@@ -19,20 +19,25 @@ pub enum Field {
 
 #[derive(Debug)]
 pub struct Failure {
-    pub message: &'static str,
+    pub reason: crate::storage::Error,
     pub field: Option<Field>,
     pub stage: &'static str,
     pub code: String,
 }
 
 impl Failure {
-    pub fn other(message: &'static str) -> Self {
+    pub fn other(message: impl Into<crate::storage::Error>) -> Self {
         Self::new(message, None, "Connection", "No specific code")
     }
 
-    fn new(message: &'static str, field: Option<Field>, stage: &'static str, code: &str) -> Self {
+    fn new(
+        message: impl Into<crate::storage::Error>,
+        field: Option<Field>,
+        stage: &'static str,
+        code: &str,
+    ) -> Self {
         Self {
-            message,
+            reason: message.into(),
             field,
             stage,
             code: code.into(),
@@ -41,7 +46,9 @@ impl Failure {
 
     fn timeout() -> Self {
         Self::new(
-            "Connection timed out. Check the server, network and firewall.",
+            crate::storage::Error::Timeout(
+                "Connection timed out. Check the server, network and firewall.",
+            ),
             None,
             "Connection",
             "Timeout",
@@ -55,23 +62,23 @@ impl Failure {
                 let errors = &diagnostics.errors;
                 let has = |number| errors.iter().any(|e| e.number == number);
                 // A failed database selection can also emit the general login error.
-                let (message, field, stage) = if let Some(reason) = password::reason(error) {
+                let (reason, field, stage) = if let Some(reason) = password::reason(error) {
                     (reason, Some(Password), "Login")
                 } else if has(4060) || has(916) {
                     (
-                        "Cannot open database. Check its name and your access permissions.",
+                        crate::storage::Error::DatabaseUnavailable,
                         Some(Database),
                         "Database",
                     )
                 } else if has(18456) {
                     (
-                        "Login rejected. Check the SQL user, password and login access.",
+                        "Login rejected. Check the SQL user, password and login access.".into(),
                         Some(Password),
                         "Login",
                     )
                 } else {
                     (
-                        "SQL Server rejected the connection. Check the login and database.",
+                        "SQL Server rejected the connection. Check the login and database.".into(),
                         None,
                         "Login",
                     )
@@ -83,7 +90,7 @@ impl Failure {
                     .collect::<Vec<_>>()
                     .join(", ");
                 Self {
-                    message,
+                    reason,
                     field,
                     stage,
                     code,
@@ -97,33 +104,12 @@ impl Failure {
             ),
             Error::Io(e) if e.kind() == ErrorKind::TimedOut => Self::timeout(),
             Error::TimeoutError(_) => Self::timeout(),
-            // The resolver and native TLS engines wrap these causes in opaque errors.
-            // Match only known signals. Never render the source or the server name.
-            Error::Io(e)
-                if e.to_string()
-                    .starts_with("failed to lookup address information") =>
-            {
-                Self::new(
-                    "Cannot resolve server name. Check the spelling and DNS.",
-                    Some(Server),
-                    "DNS",
-                    "Name resolution failed",
-                )
-            }
             Error::CertificateExpired | Error::CertificateMismatch => Self::new(
                 kerberos::tds_error(false, error, ""),
                 Some(Certificate),
                 "TLS",
                 "Certificate pin check failed",
             ),
-            Error::TlsHandshakeError { source, .. } if certificate_failure(&source.to_string()) => {
-                Self::new(
-                    "TLS certificate verification failed. Check the server name and trusted issuer.",
-                    Some(Certificate),
-                    "TLS",
-                    "Certificate verification failed",
-                )
-            }
             Error::NoServerCertificate => Self::new(
                 "No server certificate received. Check SQL Server TLS settings.",
                 Some(Certificate),
@@ -131,7 +117,7 @@ impl Failure {
                 "Missing certificate",
             ),
             Error::TlsHandshakeError { .. } | Error::TlsError(_) => Self::new(
-                "TLS handshake failed. Check the server's TLS configuration.",
+                "TLS handshake failed. Check the server name, certificate issuer and TLS settings.",
                 None,
                 "TLS",
                 "Handshake failed",
@@ -141,20 +127,27 @@ impl Failure {
     }
 }
 
-fn certificate_failure(source: &str) -> bool {
-    let source = source.to_ascii_lowercase();
-    [
-        "certificate verify failed",
-        "certificate verification failed",
-        "certificate is not trusted",
-        "certificate has expired",
-        "hostname mismatch",
-        "errsectrustnotavailable",
-        "errsecnottrusted",
-        "errsechostnamemismatch",
-    ]
-    .iter()
-    .any(|marker| source.contains(marker))
+// The driver wraps resolver failures as I/O errors without a DNS code.
+// Confirm the lookup only after an ambiguous failure, within the login deadline.
+async fn login_failure(error: &Error, address: &str) -> Failure {
+    if let Error::Io(e) = error
+        && e.raw_os_error().is_none()
+        && !matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::ConnectionRefused)
+        && let Some((host, _)) = address.rsplit_once(':')
+        && host.parse::<std::net::IpAddr>().is_err()
+        && matches!(
+            tokio::time::timeout(Duration::from_secs(2), tokio::net::lookup_host((host, 0))).await,
+            Ok(Err(_))
+        )
+    {
+        return Failure::new(
+            "Cannot resolve server name. Check the spelling and DNS.",
+            Some(Field::Server),
+            "DNS",
+            "Name resolution failed",
+        );
+    }
+    Failure::classify(error)
 }
 
 // A manual test is one login. The driver's normal reconnect delay can hide
@@ -198,11 +191,12 @@ pub fn databases(mut config: Config, stop: CancellationToken) -> Result<Vec<Stri
         Ok(names)
     })
     .map_err(|mut failure| {
-        if failure.stage == "Database" {
-            failure.message = "Cannot open master. Enter the database name directly.";
-        } else if failure.field == Some(Field::Password) && !password::required(failure.message) {
-            failure.message =
-                "Login to master rejected. Check your login or enter the database name directly.";
+        if failure.field == Some(Field::Database) {
+            failure.reason = "Cannot open master. Enter the database name directly.".into();
+        } else if failure.field == Some(Field::Password) && !password::required(failure.reason) {
+            failure.reason =
+                "Login to master rejected. Check your login or enter the database name directly."
+                    .into();
         }
         failure
     })
@@ -220,8 +214,11 @@ fn with_login<T>(
         .map_err(|_| Failure::other("Cannot start SQL worker."))?
         .block_on(async {
             let work = async {
-                let mut client = execution::connect_once(config, None)
-                    .await.map_err(|error| Failure::classify(&error))?;
+                let address = config.get_addr();
+                let mut client = match execution::connect_once(config, None).await {
+                    Ok(client) => client,
+                    Err(error) => return Err(login_failure(&error, &address).await),
+                };
                 if !client.database().eq_ignore_ascii_case(database) {
                     return Err(Failure::new(
                         "Unexpected database after login. Check the database name.",
@@ -256,6 +253,7 @@ mod tests {
             (vec![18456, 18488], Some(Field::Password), "18456, 18488"),
             (vec![50001], None, "50001"),
         ] {
+            let requires_change = numbers.contains(&18488);
             let error = Error::from_sql_errors(
                 numbers
                     .into_iter()
@@ -270,9 +268,26 @@ mod tests {
             let failure = Failure::classify(&error);
             assert_eq!(failure.field, field);
             assert_eq!(failure.code, code);
-            assert_eq!(password::required(failure.message), code.ends_with("18488"));
+            assert_eq!(password::required(failure.reason), requires_change);
             assert!(!format!("{failure:?}").contains("private"));
         }
+    }
+
+    #[test]
+    fn a_driver_timeout_has_a_typed_cause() {
+        let failure = Failure::classify(&Error::Io(ErrorKind::TimedOut.into()));
+        assert!(matches!(failure.reason, crate::storage::Error::Timeout(_)));
+    }
+
+    #[tokio::test]
+    async fn dns_diagnosis_requires_a_failed_lookup() {
+        let error = Error::Io(io::Error::other("private"));
+        let failure = login_failure(&error, "invalid\0name:1433").await;
+        assert_eq!(failure.stage, "DNS");
+        assert_eq!(failure.field, Some(Field::Server));
+        assert!(!format!("{failure:?}").contains("private"));
+        let failure = login_failure(&error, "127.0.0.1:1433").await;
+        assert_eq!(failure.field, None);
     }
 
     #[test]
@@ -286,8 +301,8 @@ mod tests {
                 Error::Io(io::Error::other(
                     "failed to lookup address information: private",
                 )),
-                "DNS",
-                Some(Field::Server),
+                "Connection",
+                None,
             ),
             (
                 Error::Io(io::Error::new(ErrorKind::ConnectionRefused, "private")),
@@ -299,11 +314,7 @@ mod tests {
                 "Connection",
                 None,
             ),
-            (
-                tls("certificate verify failed: private"),
-                "TLS",
-                Some(Field::Certificate),
-            ),
+            (tls("certificate verify failed: private"), "TLS", None),
             (tls("private"), "TLS", None),
             (Error::CertificateMismatch, "TLS", Some(Field::Certificate)),
             (

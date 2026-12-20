@@ -19,7 +19,7 @@ impl SaveProblem {
             } else {
                 "No profile was added."
             },
-            reason: error.message(),
+            reason: error.cause().message(),
             help: "Check write access to the settings folder and available disk space.",
             retry: true,
             session: false,
@@ -30,12 +30,14 @@ impl SaveProblem {
                 problem.help = "Go back and check the profile settings.";
             }
             SaveError::Write(_) => {}
-            SaveError::Credential(_) if persistent => {
+            SaveError::Credential(cause) if persistent => {
                 problem.reason = "Could not save the password in Secret Service.";
-                problem.help = error.message();
-                if problem.help.starts_with("Secret Service unavailable") {
-                    problem.help = "Check that your desktop keyring is unlocked and your D-Bus session is available. Session only keeps the password in memory until exit.";
-                }
+                problem.help = match cause {
+                    radverk::storage::Error::SecretServiceUnavailable => {
+                        "Check that your desktop keyring is unlocked and your D-Bus session is available. Session only keeps the password in memory until exit."
+                    }
+                    _ => cause.message(),
+                };
                 problem.session = true;
             }
             SaveError::Credential(_) => {
@@ -59,22 +61,26 @@ impl SaveProblem {
     }
 
     // A lock or load failure cannot establish the previous profile state.
-    pub(super) fn unavailable(reason: &'static str) -> Self {
+    pub(super) fn unavailable(reason: radverk::storage::Error) -> Self {
         let mut problem = Self {
             title: "Profile not saved",
             summary: "Radverk could not update the profile settings.",
-            reason,
+            reason: reason.message(),
             help: "Check file permissions and close other settings editors.",
             retry: true,
             session: false,
         };
-        if reason == CHANGED {
-            problem.retry = false;
-            problem.help = "Reopen Profiles to review the latest saved settings.";
-        } else if reason == "Worker stopped." {
-            problem.title = "Profile save status unknown";
-            problem.summary = "Check the saved profile before making another change.";
-            problem.retry = false;
+        match reason {
+            CHANGED => {
+                problem.retry = false;
+                problem.help = "Reopen Profiles to review the latest saved settings.";
+            }
+            radverk::storage::Error::WorkerStopped => {
+                problem.title = "Profile save status unknown";
+                problem.summary = "Check the saved profile before making another change.";
+                problem.retry = false;
+            }
+            _ => {}
         }
         problem
     }
@@ -103,26 +109,27 @@ mod tests {
 
     #[test]
     fn only_a_failed_write_can_claim_the_existing_profile_is_unchanged() {
-        let failed = SaveProblem::failed(SaveError::Write("Write denied"), true, false);
+        let failed = SaveProblem::failed(SaveError::Write("Write denied".into()), true, false);
         assert!(failed.summary.contains("unchanged") && failed.retry && !failed.session);
         let keychain = SaveProblem::failed(
-            SaveError::Credential("Keychain access denied"),
+            SaveError::Credential("Keychain access denied".into()),
             false,
             false,
         );
         assert!(keychain.retry && !keychain.session && keychain.summary.contains("No profile"));
-        let previous = SaveProblem::failed(SaveError::Previous("Keyring locked"), true, true);
+        let previous =
+            SaveProblem::failed(SaveError::Previous("Keyring locked".into()), true, true);
         assert!(previous.summary.contains("restored") && !previous.session);
-        let locked = SaveProblem::unavailable("Settings locked");
+        let locked = SaveProblem::unavailable("Settings locked".into());
         assert!(locked.retry && !locked.summary.contains("unchanged"));
     }
 
     #[test]
     fn incomplete_cleanup_and_uncertain_outcomes_cannot_repeat_the_save() {
         for problem in [
-            SaveProblem::failed(SaveError::Cleanup("Check credentials"), true, true),
+            SaveProblem::failed(SaveError::Cleanup("Check credentials".into()), true, true),
             SaveProblem::unavailable(CHANGED),
-            SaveProblem::unavailable("Worker stopped."),
+            SaveProblem::unavailable(radverk::storage::Error::WorkerStopped),
             SaveProblem::saved("Previous credential still present"),
         ] {
             let mut app = App::new();
@@ -152,7 +159,7 @@ mod tests {
         form.secret.push_str("synthetic107");
         panel.form = Some(form);
         panel.save_problem = Some(SaveProblem::failed(
-            SaveError::Write("Write denied"),
+            SaveError::Write("Write denied".into()),
             false,
             false,
         ));

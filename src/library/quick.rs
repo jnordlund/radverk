@@ -6,6 +6,7 @@ use crate::{
     workspace::{Job, poll, start},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use radverk::storage::IoContext;
 use radverk::storage::{Profile, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -55,7 +56,7 @@ impl Bindings {
         let text = match fs::read_to_string(root.join(CONFIG)) {
             Ok(s) => s,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok((Self::default(), None)),
-            Err(_) => return Err(READ),
+            Err(e) => return Err(radverk::storage::Error::io(READ, e)),
         };
         let bindings: Self = serde_json::from_str(&text).map_err(|_| READ)?;
         for (i, item) in bindings.0.iter().enumerate() {
@@ -63,7 +64,7 @@ impl Bindings {
                 && (store::file_name(&b.file).as_ref() != Ok(&b.file)
                     || bindings.assigned(&b.file) != Some(i))
             {
-                return Err(READ);
+                return Err(READ.into());
             }
         }
         Ok((bindings, Some(text)))
@@ -78,15 +79,15 @@ impl Bindings {
             .create(true)
             .append(true)
             .open(root.join("quick-queries.lock"))
-            .map_err(|_| WRITE)?;
-        lock.try_lock().map_err(|_| "Shortcuts busy. Try again.")?;
+            .io_context(WRITE)?;
+        lock.try_lock().io_context("Shortcuts busy. Try again.")?;
         let (current, previous) = Self::read(root)?;
         if self != current {
-            return Err(STALE);
+            return Err(STALE.into());
         }
         self.0[slot] = if let Some(file) = file {
             if self.file(slot).is_some_and(|other| other != file) {
-                return Err(CONFLICT);
+                return Err(CONFLICT.into());
             }
             let (_, digest) = read_query(root, &file)?;
             if let Some(old) = self.assigned(&file) {
@@ -109,13 +110,11 @@ fn read_query(root: &Path, file: &str) -> Result<(String, String)> {
             .iter()
             .any(|e| e.label == file)
     {
-        return Err(MISSING);
+        return Err(MISSING.into());
     }
-    let sql = files::load(root.join("queries").join(file))
-        .map_err(|_| MISSING)?
-        .original;
+    let sql = files::load(root.join("queries").join(file))?.original;
     if sql.trim().is_empty() {
-        return Err("Saved query is empty.");
+        return Err("Saved query is empty.".into());
     }
     let digest = format!("{:x}", Sha256::digest(sql.as_bytes()));
     Ok((sql, digest))
@@ -144,7 +143,7 @@ impl Panel {
         if action == Cmd(Reserved) || (self.rejected_key && matches!(action, Confirm | Cmd(Remove)))
         {
             self.rejected_key = true;
-            return Err("Reserved or unsupported key. Choose a number from 1 to 9.");
+            return Err("Reserved or unsupported key. Choose a number from 1 to 9.".into());
         }
         self.rejected_key = false;
         let slot = match action {
@@ -163,7 +162,7 @@ impl Panel {
                 let file = if action == Confirm {
                     let file = self.query_name().ok_or("Choose a saved query first.")?;
                     if self.conflict(bindings, current) {
-                        return Err(CONFLICT);
+                        return Err(CONFLICT.into());
                     }
                     Some(file.to_owned())
                 } else {
@@ -190,7 +189,7 @@ impl Panel {
         };
         self.slot = Some(slot);
         if self.conflict(bindings, slot) && self.query_name().is_some() {
-            return Err(CONFLICT);
+            return Err(CONFLICT.into());
         }
         Ok(())
     }
@@ -294,7 +293,7 @@ impl App {
             .filter(|s| !s.retired && self.databases.is_none())
             .ok_or(UNAVAILABLE)?;
         if self.opening.is_some() {
-            return Err("Wait for the file to open.");
+            return Err("Wait for the file to open.".into());
         }
         let root = self.library_root.clone()?;
         let binding = self
@@ -311,11 +310,11 @@ impl App {
             file: binding.file.clone(),
             job: Some(start(move || {
                 if Bindings::load(&root)?.0[slot].as_ref() != Some(&binding) {
-                    return Err(STALE);
+                    return Err(STALE.into());
                 }
                 let (sql, digest) = read_query(&root, &binding.file)?;
                 if digest != binding.digest {
-                    return Err("Query changed. Rebind in F3 → Queries.");
+                    return Err("Query changed. Rebind in F3 → Queries.".into());
                 }
                 Ok(sql)
             })),

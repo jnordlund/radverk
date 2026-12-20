@@ -1,4 +1,5 @@
 //! Opening reads XML and file names only. MSBuild evaluates trusted code on request.
+use radverk::storage::IoContext;
 use radverk::storage::Result;
 use sha2::{Digest, Sha256};
 use std::{
@@ -29,12 +30,12 @@ pub struct Files {
 }
 
 fn index(dir: &Path, depth: usize, files: &mut Files, remaining: &mut usize) -> Result<()> {
-    for entry in fs::read_dir(dir).map_err(|_| READ)? {
+    for entry in fs::read_dir(dir).io_context(READ)? {
         *remaining = remaining
             .checked_sub(1)
             .ok_or("Project exceeds 10,000 entries.")?;
-        let entry = entry.map_err(|_| READ)?;
-        let ty = entry.file_type().map_err(|_| READ)?;
+        let entry = entry.io_context(READ)?;
+        let ty = entry.file_type().io_context(READ)?;
         let path = entry.path();
         if ty.is_dir() {
             if matches!(
@@ -44,7 +45,7 @@ fn index(dir: &Path, depth: usize, files: &mut Files, remaining: &mut usize) -> 
                 continue;
             }
             if depth >= 40 {
-                return Err("Project directory nesting exceeds 40 levels.");
+                return Err("Project directory nesting exceeds 40 levels.".into());
             }
             index(&path, depth + 1, files, remaining)?;
         } else if ty.is_file() {
@@ -70,18 +71,18 @@ fn index(dir: &Path, depth: usize, files: &mut Files, remaining: &mut usize) -> 
 pub fn open(path: PathBuf) -> Result<Files> {
     let project = radverk::expand_home(path)?
         .canonicalize()
-        .map_err(|_| READ)?;
+        .io_context(READ)?;
     if !project
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("sqlproj"))
     {
-        return Err(UNSUPPORTED);
+        return Err(UNSUPPORTED.into());
     }
-    let meta = project.metadata().map_err(|_| READ)?;
+    let meta = project.metadata().io_context(READ)?;
     if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
-        return Err("Choose a regular .sqlproj up to 2 MiB.");
+        return Err("Choose a regular .sqlproj up to 2 MiB.".into());
     }
-    let xml = fs::read_to_string(&project).map_err(|_| READ)?;
+    let xml = fs::read_to_string(&project).io_context(READ)?;
     let doc = roxmltree::Document::parse(&xml)
         .map_err(|_| "Invalid project XML. Check the .sqlproj file.")?;
     let root = doc.root_element();
@@ -96,7 +97,7 @@ pub fn open(path: PathBuf) -> Result<Files> {
                 .children()
                 .any(|n| n.has_tag_name("Sdk") && n.attribute("Name").is_some_and(sdk)))
     {
-        return Err(UNSUPPORTED);
+        return Err(UNSUPPORTED.into());
     }
     let dir = project.parent().ok_or(READ)?.to_owned();
     let mut files = Files {
@@ -113,8 +114,8 @@ pub fn open(path: PathBuf) -> Result<Files> {
 
 fn digest(path: &Path) -> Result<DigestKey> {
     let mut hash = Sha256::new();
-    let mut file = fs::File::open(path).map_err(|_| READ)?;
-    std::io::copy(&mut file, &mut hash).map_err(|_| READ)?;
+    let mut file = fs::File::open(path).io_context(READ)?;
+    std::io::copy(&mut file, &mut hash).io_context(READ)?;
     Ok(hash.finalize().into())
 }
 
@@ -139,7 +140,7 @@ impl Artifact {
         if fingerprint(&open(self.project.clone())?)? != self.source
             || digest(&self.path)? != self.hash
         {
-            return Err(STALE);
+            return Err(STALE.into());
         }
         Ok(())
     }
@@ -238,9 +239,9 @@ fn run_with(
     let output = tempfile::Builder::new()
         .prefix("radverk-build-")
         .tempdir()
-        .map_err(|_| "Cannot create build directory.")?;
+        .io_context("Cannot create build directory.")?;
     if stop.is_cancelled() {
-        return Err(CANCELLED);
+        return Err(CANCELLED.into());
     }
 
     command
@@ -283,14 +284,14 @@ fn run_with(
             let _ = child.kill();
             let _ = child.wait();
             return Err(if stop.is_cancelled() {
-                CANCELLED
+                CANCELLED.into()
             } else {
-                "Build timed out after 10 minutes."
+                "Build timed out after 10 minutes.".into()
             });
         }
         if let Some(status) = child
             .try_wait()
-            .map_err(|_| "Cannot monitor dotnet build.")?
+            .io_context("Cannot monitor dotnet build.")?
         {
             break status;
         }
@@ -299,7 +300,7 @@ fn run_with(
     let mut lines = out.join().unwrap_or_default();
     lines.extend(err.join().unwrap_or_default());
     if stop.is_cancelled() {
-        return Err(CANCELLED);
+        return Err(CANCELLED.into());
     }
     let mut diagnostics = Vec::new();
     for line in &lines {
@@ -341,9 +342,9 @@ fn run_with(
         }
     } else {
         let mut packages = Vec::new();
-        for entry in fs::read_dir(output.path()).map_err(|_| READ)? {
-            let entry = entry.map_err(|_| READ)?;
-            if entry.file_type().map_err(|_| READ)?.is_file()
+        for entry in fs::read_dir(output.path()).io_context(READ)? {
+            let entry = entry.io_context(READ)?;
+            if entry.file_type().io_context(READ)?.is_file()
                 && entry
                     .path()
                     .extension()
@@ -353,11 +354,13 @@ fn run_with(
             }
         }
         if packages.len() != 1 {
-            return Err("Expected one new DACPAC. Check project references and output settings.");
+            return Err(
+                "Expected one new DACPAC. Check project references and output settings.".into(),
+            );
         }
         let path = packages.pop().unwrap();
-        if path.metadata().map_err(|_| READ)?.len() == 0 {
-            return Err("Empty DACPAC. Check build output.");
+        if path.metadata().io_context(READ)?.len() == 0 {
+            return Err("Empty DACPAC. Check build output.".into());
         }
         let package = Artifact {
             _output: output,
@@ -394,6 +397,18 @@ mod tests {
     }
 
     #[test]
+    fn missing_project_retains_the_io_category() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            open(dir.path().join("missing.sqlproj")),
+            Err(radverk::storage::Error::Io {
+                kind: std::io::ErrorKind::NotFound,
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn only_diagnostics_inside_the_script_index_are_navigable() {
         let (_dir, files) = fixture();
         let item = Item::parse("A view.sql(12,3): Build error SQL71501: bad view", &files);
@@ -423,7 +438,10 @@ mod tests {
                 stop,
                 std::sync::mpsc::sync_channel(1).0,
             );
-            assert_eq!(result.err(), Some(if cancelled { CANCELLED } else { SDK }));
+            assert_eq!(
+                result.err().map(radverk::storage::Error::message),
+                Some(if cancelled { CANCELLED } else { SDK })
+            );
         }
     }
 
@@ -442,9 +460,9 @@ mod tests {
         };
         assert_eq!(package.check(), Ok(()));
         fs::write(&files.scripts[0], "select 2").unwrap();
-        assert_eq!(package.check(), Err(STALE));
+        assert_eq!(package.check(), Err(STALE.into()));
         fs::write(&files.scripts[0], "select 1").unwrap();
         fs::write(&package.path, "replaced").unwrap();
-        assert_eq!(package.check(), Err(STALE));
+        assert_eq!(package.check(), Err(STALE.into()));
     }
 }

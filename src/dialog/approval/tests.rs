@@ -15,7 +15,7 @@ fn paint(app: &mut App, width: u16) -> bool {
 
 fn fixture() -> App {
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Offline fixture");
+    app.sources[0].login = |_| Err("Offline fixture".into());
     app.active().editor.insert("SELECT 17;");
     app
 }

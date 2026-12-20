@@ -156,11 +156,12 @@ async fn observe(
     let row = probe.first().ok_or(BAD)?;
     if row.get::<i32, _>(0).is_none() {
         return Err(
-            "Live profiles unavailable. Requires SQL Server 2014+ and access to query profiles.",
+            "Live profiles unavailable. Requires SQL Server 2014+ and access to query profiles."
+                .into(),
         );
     }
     if !(1..=2).any(|i| row.get::<i32, _>(i) == Some(1)) {
-        return Err(ACCESS);
+        return Err(ACCESS.into());
     }
     loop {
         let sample = timeout(Duration::from_secs(5), sample(&mut db, &tag))
@@ -200,7 +201,7 @@ async fn sample(db: &mut Client, tag: &str) -> Result<Option<Snapshot>> {
     };
     for row in rows.iter().take(LIMIT) {
         if row.get(0) != Some(snapshot.session) || row.get(1) != Some(snapshot.request) {
-            return Err("Cannot uniquely identify the running request.");
+            return Err("Cannot uniquely identify the running request.".into());
         }
         let Some(node) = row.get(5) else {
             continue;

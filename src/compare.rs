@@ -190,7 +190,7 @@ impl Panel {
                 self.detail = Some(doc);
                 self.top = 0;
             }
-            Some(Err(e)) => self.message = e,
+            Some(Err(e)) => self.message = e.message(),
             None => {}
         }
     }
@@ -239,7 +239,9 @@ impl Panel {
             ) {
                 Ok(pair) => {
                     self.job = Some(start(move || {
-                        pair.compare().map(|r| Output::Compared(Arc::new(r)))
+                        pair.compare()
+                            .map(|r| Output::Compared(Arc::new(r)))
+                            .map_err(Into::into)
                     }))
                 }
                 Err(e) => self.message = e,

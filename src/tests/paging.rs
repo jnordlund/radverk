@@ -4,7 +4,7 @@ use super::*;
 fn server_filter_shortcuts_stay_inside_the_dialog() {
     use radverk::db::{Kind, Object, browse::Operator};
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Unexpected read");
+    app.sources[0].login = |_| Err("Unexpected read".into());
     let tab = app.active();
     tab.preview = true;
     tab.status = "Table preview";

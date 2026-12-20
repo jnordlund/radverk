@@ -395,7 +395,7 @@ impl Panel {
     fn send(&mut self, req: Request, progress: &'static str) {
         if let Err(e) = self.session.as_ref().unwrap().request(req) {
             self.reset();
-            self.message = e;
+            self.message = e.message();
         } else {
             self.progress = progress;
         }
@@ -424,7 +424,7 @@ impl Panel {
                     self.stage = Stage::Script;
                     self.message = "SQL saved. No changes applied.";
                 }
-                Err(e) => self.message = e,
+                Err(e) => self.message = e.message(),
             }
         }
         let Some(result) = self.session.as_ref().and_then(Session::poll) else {
@@ -434,7 +434,7 @@ impl Panel {
         match result {
             Err(e) => {
                 self.reset();
-                self.message = e;
+                self.message = e.message();
             }
             Ok(Event::Phase { phase }) => {
                 self.progress = match phase.as_str() {

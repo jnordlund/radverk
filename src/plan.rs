@@ -110,13 +110,13 @@ impl Panel {
                     self.refresh();
                 }
                 Ok(_) => self.message = "No operators captured.",
-                Err(e) => self.message = e,
+                Err(e) => self.message = e.message(),
             }
         }
         if let Some(result) = poll(&mut self.preparing) {
             match result {
                 Ok(doc) => self.detail = Some(doc),
-                Err(e) => self.message = e,
+                Err(e) => self.message = e.message(),
             }
         }
     }

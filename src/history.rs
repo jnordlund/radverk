@@ -297,7 +297,7 @@ impl Panel {
             Some(Ok((query, hits))) if query == self.query => self.matches = hits,
             Some(_) if self.query.trim().is_empty() => {}
             Some(Ok(_)) => self.filter(),
-            Some(Err(reason)) => self.error = Some(reason),
+            Some(Err(reason)) => self.error = Some(reason.message()),
             None => {}
         }
     }

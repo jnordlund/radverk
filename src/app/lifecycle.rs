@@ -1,6 +1,5 @@
 use super::{Action, App, Dialog, Pane, Tab};
 use crate::workspace::poll;
-use radverk::db;
 
 #[cfg(test)]
 mod tests;
@@ -62,7 +61,7 @@ impl App {
             if self.dialog.is_none()
                 && !source.retired
                 && source.profile.uses_password()
-                && db::password::required(source.status)
+                && source.password_required
             {
                 let change = crate::change_password::Change::new(
                     source.profile.clone(),

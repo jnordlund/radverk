@@ -6,6 +6,7 @@ pub mod progress;
 pub mod publish;
 use super::{CHANGE_KEY, Database, Login, quote, server_host, with_connection};
 use crate::diagnostics::Diagnostics;
+use crate::storage::IoContext;
 use crate::storage::{Profile, Result};
 use progress::Progress;
 use serde::Serialize;
@@ -37,7 +38,10 @@ const DENIED: &str = "CREATE DATABASE permission denied.";
 const UNKNOWN: &str = "Outcome unknown. Check the server before retrying.";
 const CANCELLED: &str = "Import cancelled. Check for a partially created database.";
 const EXPORT_CANCELLED: &str = "Export cancelled. No BACPAC saved.";
-const FILE_EXISTS: &str = "File already exists. Choose a new file name.";
+const FILE_EXISTS: crate::storage::Error = crate::storage::Error::Io {
+    operation: "Cannot save package.",
+    kind: std::io::ErrorKind::AlreadyExists,
+};
 const HELPER: &str = "Cannot start the BACPAC helper. Reinstall Radverk or see README.";
 
 fn validate_name(name: &str) -> Result<()> {
@@ -46,7 +50,7 @@ fn validate_name(name: &str) -> Result<()> {
         || name.encode_utf16().count() > 128
         || name.chars().any(char::is_control)
     {
-        return Err("Use 1–128 characters without surrounding whitespace.");
+        return Err("Use 1–128 characters without surrounding whitespace.".into());
     }
     Ok(())
 }
@@ -56,7 +60,7 @@ pub fn create_sql(name: &str) -> Result<String> {
     Ok(format!("CREATE DATABASE {};", quote(name)))
 }
 
-pub const BUSY: &str = "Database in use. Close its sessions or review options.";
+pub const BUSY: crate::storage::Error = crate::storage::Error::DatabaseBusy;
 const CHECK_ACCESS: &str = "Drop failed. Check the database access mode before retrying.";
 
 #[derive(Default, Clone, Copy)]
@@ -81,7 +85,7 @@ impl Change {
     pub fn rename(db: &Database, new_name: &str) -> Result<Self> {
         validate_name(new_name)?;
         if new_name == db.name {
-            return Err("Choose a different database name.");
+            return Err("Choose a different database name.".into());
         }
         Self::new(
             db,
@@ -95,7 +99,7 @@ impl Change {
 
     pub fn delete(db: &Database, confirmation: &str, options: DeleteOptions) -> Result<Self> {
         if confirmation != db.name {
-            return Err("Database name changed. Start again.");
+            return Err("Database name changed. Start again.".into());
         }
         let quoted = quote(&db.name);
         let mut change = Self::new(db, format!("DROP DATABASE {quoted};"))?;
@@ -231,19 +235,24 @@ fn execute(mut profile: Profile, login: Login, sql: String, creating: bool) -> R
             Ok(_) => Ok(()),
             Err(mssql_rs::Error::Tds(mssql_tds::error::Error::SqlServerError { diagnostics })) => {
                 Err(match diagnostics.errors.first().map(|e| e.number) {
-                    Some(1801) => EXISTS,
-                    Some(262) if creating => DENIED,
-                    Some(51031) => "Database changed or access lost. Review the refreshed list.",
-                    Some(51034) => CHECK_ACCESS,
                     Some(3702 | 5030 | 5061 | 924 | 1222) => BUSY,
-                    Some(3701 | 5011 | 262 | 229) => "Database unavailable or permission denied.",
+                    Some(1801) => EXISTS.into(),
+                    Some(262) if creating => DENIED.into(),
+                    Some(51031) => {
+                        "Database changed or access lost. Review the refreshed list.".into()
+                    }
+                    Some(51034) => CHECK_ACCESS.into(),
+                    Some(3701 | 5011 | 262 | 229) => {
+                        "Database unavailable or permission denied.".into()
+                    }
                     _ if creating => {
                         "SQL Server rejected CREATE DATABASE. Check the name and permissions."
+                            .into()
                     }
-                    _ => "SQL Server rejected the change. Check access and active sessions.",
+                    _ => "SQL Server rejected the change. Check access and active sessions.".into(),
                 })
             }
-            Err(_) => Err(UNKNOWN),
+            Err(_) => Err(UNKNOWN.into()),
         },
     )
 }
@@ -341,9 +350,12 @@ pub fn import(
     if !path
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("bacpac"))
-        || !path.is_file()
+        || !path
+            .metadata()
+            .io_context("Choose an existing .bacpac file.")?
+            .is_file()
     {
-        return Err("Choose an existing .bacpac file.");
+        return Err("Choose an existing .bacpac file.".into());
     }
     run_helper(profile, name, Package::Import(path), stop, progress).map(|_| ())
 }
@@ -390,9 +402,12 @@ pub fn compare(
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("dacpac"))
-        || !path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+        || !path
+            .symlink_metadata()
+            .io_context("Choose an existing .dacpac file.")?
+            .is_file()
     {
-        return Err("Choose an existing .dacpac file.");
+        return Err("Choose an existing .dacpac file.".into());
     }
     let run = |output: Option<&Path>| {
         run_helper(
@@ -402,7 +417,7 @@ pub fn compare(
             stop.clone(),
             progress,
         )
-        .and_then(|r| r.ok_or("Missing schema comparison report."))
+        .and_then(|r| r.ok_or("Missing schema comparison report.".into()))
     };
     match script {
         Some(dest) => save_package(dest, ".sql", &stop, |temp| run(Some(temp))),
@@ -422,12 +437,17 @@ fn save_package<T>(
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case(&suffix[1..]))
     {
-        return Err("Choose the requested package extension.");
+        return Err("Choose the requested package extension.".into());
     }
     match path.symlink_metadata() {
         Ok(_) => return Err(FILE_EXISTS),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err("Cannot check export destination."),
+        Err(e) => {
+            return Err(crate::storage::Error::io(
+                "Cannot check export destination.",
+                e,
+            ));
+        }
     }
     let parent = path
         .parent()
@@ -442,11 +462,11 @@ fn save_package<T>(
     }
     let dir = builder
         .tempdir_in(parent)
-        .map_err(|_| "Choose an existing, writable export folder.")?;
+        .io_context("Choose an existing, writable export folder.")?;
     let temp = tempfile::Builder::new()
         .suffix(suffix)
         .tempfile_in(dir.path())
-        .map_err(|_| "Cannot create temporary package.")?;
+        .io_context("Cannot create temporary package.")?;
     let cancelled = match suffix {
         ".dacpac" => "Export cancelled. No DACPAC saved.",
         ".sql" => "Comparison cancelled. No script saved.",
@@ -454,23 +474,26 @@ fn save_package<T>(
     };
     let result = write(temp.path());
     if stop.is_cancelled() {
-        return Err(cancelled);
+        return Err(cancelled.into());
     }
     let result = result?;
-    if !temp.as_file().metadata().is_ok_and(|m| m.len() > 0) {
-        return Err("No output received. Update the DacFx helper.");
+    if temp
+        .as_file()
+        .metadata()
+        .io_context("Cannot check package.")?
+        .len()
+        == 0
+    {
+        return Err("No output received. Update the DacFx helper.".into());
     }
     temp.as_file()
         .sync_all()
-        .map_err(|_| "Cannot flush package to disk.")?;
+        .io_context("Cannot flush package to disk.")?;
     if stop.is_cancelled() {
-        return Err(cancelled);
+        return Err(cancelled.into());
     }
     temp.persist_noclobber(path)
-        .map_err(|e| match e.error.kind() {
-            std::io::ErrorKind::AlreadyExists => FILE_EXISTS,
-            _ => "Cannot save package. Check the destination.",
-        })?;
+        .io_context("Cannot save package.")?;
     Ok(result)
 }
 
@@ -539,9 +562,9 @@ fn run_helper(
     drop(password);
     if stop.is_cancelled() {
         return Err(if dacpac {
-            "Schema operation cancelled."
+            "Schema operation cancelled.".into()
         } else {
-            CANCELLED
+            CANCELLED.into()
         });
     }
     let mut child = Command::new(executable)
@@ -555,7 +578,7 @@ fn run_helper(
     if input.as_mut().unwrap().write_all(&bytes).is_err() {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(HELPER);
+        return Err(HELPER.into());
     }
     drop(bytes);
     // Only relay known messages. Never surface provider diagnostics or raw stdout.
@@ -655,7 +678,9 @@ fn run_helper(
         diagnose::exit(&diagnostics, code);
     }
     if status.is_some_and(|s| s.code() == Some(10)) && prepared.certificate.is_some() {
-        return Err("Check the package and update the DacFx helper for certificate pinning.");
+        return Err(
+            "Check the package and update the DacFx helper for certificate pinning.".into(),
+        );
     }
     if deployment {
         return match status.and_then(|s| s.code()) {
@@ -663,47 +688,55 @@ fn run_helper(
                 Ok(complete.flatten())
             }
             _ if stop.is_cancelled() && publishing => {
-                Err("Publish cancelled. Changes may have been applied. Check the target.")
+                Err("Publish cancelled. Changes may have been applied. Check the target.".into())
             }
-            _ if stop.is_cancelled() => Err("Review cancelled. No changes applied."),
-            Some(10) => Err("Update the DacFx helper for DACPAC publishing."),
-            Some(30) => Err("Cannot read DACPAC. Choose a valid package up to 128 MiB."),
-            Some(31) => Err("Packages with scripts or table data are blocked."),
-            Some(32) => Err("Cannot open target. Check database, login, TLS and permissions."),
-            Some(33) => Err("Package or target changed. Check the database and review again."),
-            Some(34) => Err("Cannot generate deployment report. Check package and permissions."),
-            Some(35) => Err("Deployment report too large. No changes applied."),
+            _ if stop.is_cancelled() => Err("Review cancelled. No changes applied.".into()),
+            Some(10) => Err("Update the DacFx helper for DACPAC publishing.".into()),
+            Some(30) => Err("Cannot read DACPAC. Choose a valid package up to 128 MiB.".into()),
+            Some(31) => Err("Packages with scripts or table data are blocked.".into()),
+            Some(32) => {
+                Err("Cannot open target. Check database, login, TLS and permissions.".into())
+            }
+            Some(33) => {
+                Err("Package or target changed. Check the database and review again.".into())
+            }
+            Some(34) => {
+                Err("Cannot generate deployment report. Check package and permissions.".into())
+            }
+            Some(35) => Err("Deployment report too large. No changes applied.".into()),
             _ if publishing => {
-                Err("Publish failed. Changes may have been applied. Check the target.")
+                Err("Publish failed. Changes may have been applied. Check the target.".into())
             }
-            _ => Err("Review failed. No changes applied. Check the DacFx helper."),
+            _ => Err("Review failed. No changes applied. Check the DacFx helper.".into()),
         };
     }
     if dacpac && stop.is_cancelled() {
-        return Err("Schema operation cancelled.");
+        return Err("Schema operation cancelled.".into());
     }
     match status.and_then(|s| s.code()) {
         Some(0) if complete.is_some() => Ok(complete.flatten()),
-        Some(10) if dacpac => Err("Update the DacFx helper for DACPAC support. See README."),
-        Some(19) => Err("Extraction failed. Check access and schema. No DACPAC saved."),
-        Some(21) => Err("Cannot create a single script. Compare without saving SQL."),
-        Some(20) => Err("Comparison failed. Check the package, connection and permissions."),
-        Some(14) => Err(CANCELLED),
-        None if stop.is_cancelled() => Err(UNKNOWN),
+        Some(10) if dacpac => Err("Update the DacFx helper for DACPAC support. See README.".into()),
+        Some(19) => Err("Extraction failed. Check access and schema. No DACPAC saved.".into()),
+        Some(21) => Err("Cannot create a single script. Compare without saving SQL.".into()),
+        Some(20) => Err("Comparison failed. Check the package, connection and permissions.".into()),
+        Some(14) => Err(CANCELLED.into()),
+        None if stop.is_cancelled() => Err(UNKNOWN.into()),
         Some(10) if matches!(package, Package::Export(_)) => {
-            Err("Update the BACPAC helper for export. See README.")
+            Err("Update the BACPAC helper for export. See README.".into())
         }
-        Some(10) => Err("Cannot read BACPAC. Check the file and format."),
-        Some(11) => Err("Connection failed. Check host, TLS and login."),
-        Some(12) => Err("CREATE DATABASE failed. Check the server before retrying."),
+        Some(10) => Err("Cannot read BACPAC. Check the file and format.".into()),
+        Some(11) => Err("Connection failed. Check host, TLS and login.".into()),
+        Some(12) => Err("CREATE DATABASE failed. Check the server before retrying.".into()),
         Some(13) => {
-            Err("Import failed after creation. Check permissions and the partial database.")
+            Err("Import failed after creation. Check permissions and the partial database.".into())
         }
-        Some(15) => Err(EXISTS),
-        Some(16) => Err(DENIED),
-        Some(17) => Err("Export failed. Check login, TLS, permissions, schema and disk space."),
-        Some(18) => Err("Cannot reopen the exported BACPAC. No file saved."),
-        _ => Err("BACPAC helper stopped. Check .NET 10 and the target database."),
+        Some(15) => Err(EXISTS.into()),
+        Some(16) => Err(DENIED.into()),
+        Some(17) => {
+            Err("Export failed. Check login, TLS, permissions, schema and disk space.".into())
+        }
+        Some(18) => Err("Cannot reopen the exported BACPAC. No file saved.".into()),
+        _ => Err("BACPAC helper stopped. Check .NET 10 and the target database.".into()),
     }
 }
 
@@ -750,7 +783,7 @@ mod tests {
             tx,
         )
         .unwrap_err();
-        assert!(err.contains("changed"));
+        assert!(err.to_string().contains("changed"));
         for package in [
             Package::Import(Path::new("sample.bacpac")),
             Package::Export(Path::new("sample.bacpac")),
@@ -779,9 +812,9 @@ mod tests {
         assert_eq!(
             save_package(&path, ".bacpac", &stop, |file| {
                 write(file)?;
-                Err::<(), _>("provider failed")
+                Err::<(), _>("provider failed".into())
             }),
-            Err("provider failed")
+            Err("provider failed".into())
         );
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
         assert_eq!(
@@ -790,7 +823,7 @@ mod tests {
                 stop.cancel();
                 Ok(())
             }),
-            Err(EXPORT_CANCELLED)
+            Err(EXPORT_CANCELLED.into())
         );
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
         let stop = CancellationToken::new();

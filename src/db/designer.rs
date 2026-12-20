@@ -40,7 +40,7 @@ fn identifier(s: &str) -> Result<()> {
         || s.encode_utf16().count() > 128
         || s.chars().any(char::is_control)
     {
-        return Err("Use names of 1–128 characters without surrounding whitespace.");
+        return Err("Use names of 1–128 characters without surrounding whitespace.".into());
     }
     Ok(())
 }
@@ -55,7 +55,7 @@ pub(super) fn datatype(text: &str) -> Result<String> {
             | "smalldatetime" | "money" | "smallmoney" | "real" | "float" | "uniqueidentifier"
             | "xml" => Ok(lower),
             "datetime2" | "datetimeoffset" | "time" => Ok(format!("{lower}(7)")),
-            _ => Err(TYPE),
+            _ => Err(TYPE.into()),
         };
     };
     let number = |s: &str| s.trim().parse::<u16>().map_err(|_| TYPE);
@@ -64,7 +64,7 @@ pub(super) fn datatype(text: &str) -> Result<String> {
         "char" | "varchar" | "nchar" | "nvarchar" | "binary" | "varbinary" => {
             let n = number(args)?;
             if !(1..=if base.starts_with('n') { 4000 } else { 8000 }).contains(&n) {
-                return Err(TYPE);
+                return Err(TYPE.into());
             }
             n.to_string()
         }
@@ -72,12 +72,12 @@ pub(super) fn datatype(text: &str) -> Result<String> {
             let (p, s) = args.split_once(',').unwrap_or((args, "0"));
             let (p, s) = (number(p)?, number(s)?);
             if !(1..=38).contains(&p) || s > p {
-                return Err(TYPE);
+                return Err(TYPE.into());
             }
             format!("{p},{s}")
         }
         "datetime2" | "datetimeoffset" | "time" if number(args)? <= 7 => number(args)?.to_string(),
-        _ => return Err(TYPE),
+        _ => return Err(TYPE.into()),
     };
     Ok(format!("{base}({params})"))
 }
@@ -130,13 +130,13 @@ impl Column {
                 || self.nullable
                 || !self.default.is_empty())
         {
-            return Err("Identity needs a non-null integer without a default.");
+            return Err("Identity needs a non-null integer without a default.".into());
         }
         if self.primary && (self.nullable || ty.ends_with("(max)") || ty == "xml") {
-            return Err("Keys require NOT NULL and cannot use MAX or XML.");
+            return Err("Keys require NOT NULL and cannot use MAX or XML.".into());
         }
         if !simple_default(&self.default) {
-            return Err("Use a number, quoted string or supported function for Default.");
+            return Err("Use a number, quoted string or supported function for Default.".into());
         }
         Ok(())
     }
@@ -187,7 +187,7 @@ impl Table {
         identifier(&self.schema)?;
         identifier(&self.name)?;
         if self.name.starts_with('#') {
-            return Err("Temporary tables are not supported.");
+            return Err("Temporary tables are not supported.".into());
         }
         Ok(())
     }
@@ -199,15 +199,15 @@ impl Table {
         self.check_change(i, &column)?;
         for (_, other) in self.columns.iter().enumerate().filter(|(j, _)| *j != i) {
             if column.name.to_lowercase() == other.name.to_lowercase() {
-                return Err("Duplicate column name.");
+                return Err("Duplicate column name.".into());
             }
             if column.identity && other.identity {
-                return Err("A table can have only one identity column.");
+                return Err("A table can have only one identity column.".into());
             }
         }
         if i == self.columns.len() {
             if i >= 1024 {
-                return Err("Maximum 1,024 columns.");
+                return Err("Maximum 1,024 columns.".into());
             }
             self.columns.push(column);
         } else {
@@ -219,7 +219,7 @@ impl Table {
     fn check_change(&self, i: usize, c: &Column) -> Result<()> {
         let old = self.original.get(i);
         if self.key_locked() && c.primary != old.is_some_and(|o| o.primary) {
-            return Err("Existing keys and dependencies are protected.");
+            return Err("Existing keys and dependencies are protected.".into());
         }
         if let Some(old) = old
             && (old.name != c.name
@@ -228,7 +228,7 @@ impl Table {
                 || (old.primary || old.identity)
                     && (old.datatype != c.datatype || old.nullable != c.nullable || c.dropped))
         {
-            return Err("Existing identity, key or dependent column is protected.");
+            return Err("Existing identity, key or dependent column is protected.".into());
         }
         Ok(())
     }
@@ -269,20 +269,20 @@ impl Table {
         let table = self.qualified();
         let alter = format!("ALTER TABLE {table}");
         if self.columns.len() < self.original.len() || self.columns.len() > 1024 {
-            return Err(UNSUPPORTED);
+            return Err(UNSUPPORTED.into());
         }
         for (i, c) in self.columns.iter().enumerate() {
             self.check_change(i, c)?;
             if c.dropped && !self.loaded(i) {
-                return Err(UNSUPPORTED);
+                return Err(UNSUPPORTED.into());
             }
             if !c.dropped {
                 c.validate()?;
                 if datatype(&c.datatype)? != c.datatype {
-                    return Err(TYPE);
+                    return Err(TYPE.into());
                 }
                 if !names.insert(c.name.to_lowercase()) {
-                    return Err("Duplicate column name.");
+                    return Err("Duplicate column name.".into());
                 }
                 identities += usize::from(c.identity);
                 keys += usize::from(c.primary);
@@ -322,10 +322,10 @@ impl Table {
             }
         }
         if names.is_empty() {
-            return Err("A table needs at least one column.");
+            return Err("A table needs at least one column.".into());
         }
         if identities > 1 || keys > 16 {
-            return Err("Use at most one identity and 16 primary key columns.");
+            return Err("Use at most one identity and 16 primary key columns.".into());
         }
         if keys > 0 && self.key.is_empty() {
             let key = format!("PRIMARY KEY ({})", self.primary_key());
@@ -337,7 +337,7 @@ impl Table {
         }
         let sql = if let Some((id, modified)) = &self.version {
             if fields.is_empty() {
-                return Err("No changes to script.");
+                return Err("No changes to script.".into());
             }
             let warning = if risky {
                 "-- WARNING: Possible data loss or constraint changes. Review before running.\n"
@@ -368,7 +368,7 @@ END CATCH;")
 
 pub async fn load(client: &mut Client, object: &Object) -> Result<Table> {
     if object.kind != Kind::Table {
-        return Err("Select a table in Objects.");
+        return Err("Select a table in Objects.".into());
     }
     let mut table = Table {
         schema: object.schema.clone(),
@@ -386,12 +386,12 @@ pub async fn load(client: &mut Client, object: &Object) -> Result<Table> {
         .map_err(|_| "Cannot read table metadata. Check permissions.")?
         .into_first_result();
     if rows.is_empty() {
-        return Err("Table unavailable. Check VIEW DEFINITION and refresh Objects.");
+        return Err("Table unavailable. Check VIEW DEFINITION and refresh Objects.".into());
     }
     let mut keys = Vec::new();
     for row in rows {
         if row.get::<i32, _>(9) != Some(0) {
-            return Err(UNSUPPORTED);
+            return Err(UNSUPPORTED.into());
         }
         table.additive_only |= row.get::<i32, _>(10) != Some(0);
         let text = |i: usize| row.get::<&str, _>(i).ok_or(UNSUPPORTED);

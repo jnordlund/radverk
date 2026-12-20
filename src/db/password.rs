@@ -1,22 +1,43 @@
 //! SQL Server password changes are LOGIN7 operations, never SQL batches.
-use crate::storage::{Profile, Result, Secret};
+use crate::storage::{Error as AppError, Profile, Result, Secret};
 use mssql_tds::{
     connection_provider::tds_connection_provider::TdsConnectionProvider, error::Error,
 };
 use std::time::Duration;
 
-pub const EXPIRED: &str = "Your SQL password has expired (18487).";
-pub const REQUIRED: &str = "SQL Server requires a password change before sign-in (18488).";
-pub const UNKNOWN: &str = "Password change unconfirmed. Verify the login before trying again.";
-pub const SAVE_FAILED: &str = "Password changed on the server. Update the local password manually.";
-pub const REUSED: &str = "Choose a password different from your current one.";
-pub const POLICY: &str = "SQL Server rejected the new password. Check the password policy.";
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Failure {
+    Expired,
+    Required,
+    Reused,
+    Policy,
+    Unknown,
+}
 
-pub fn required(reason: &str) -> bool {
+impl Failure {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::Expired => "Your SQL password has expired (18487).",
+            Self::Required => "SQL Server requires a password change before sign-in (18488).",
+            Self::Reused => "Choose a password different from your current one.",
+            Self::Policy => "SQL Server rejected the new password. Check the password policy.",
+            Self::Unknown => "Password change unconfirmed. Verify the login before trying again.",
+        }
+    }
+}
+
+pub const EXPIRED: AppError = AppError::Password(Failure::Expired);
+pub const REQUIRED: AppError = AppError::Password(Failure::Required);
+pub const UNKNOWN: AppError = AppError::Password(Failure::Unknown);
+pub const SAVE_FAILED: &str = "Password changed on the server. Update the local password manually.";
+pub const REUSED: AppError = AppError::Password(Failure::Reused);
+pub const POLICY: AppError = AppError::Password(Failure::Policy);
+
+pub fn required(reason: AppError) -> bool {
     matches!(reason, EXPIRED | REQUIRED)
 }
 
-pub(crate) fn reason(error: &Error) -> Option<&'static str> {
+pub(crate) fn reason(error: &Error) -> Option<AppError> {
     let Error::SqlServerError { diagnostics } = error else {
         return None;
     };
@@ -29,30 +50,32 @@ pub(crate) fn reason(error: &Error) -> Option<&'static str> {
 
 pub fn validate(new: &str, confirm: &str) -> Result<()> {
     if confirm.is_empty() || new.is_empty() {
-        return Err("Enter the new password twice.");
+        return Err("Enter the new password twice.".into());
     }
     if new != confirm {
-        return Err("Passwords do not match.");
+        return Err("Passwords do not match.".into());
     }
     validate_value(new)
 }
 
 fn validate_value(new: &str) -> Result<()> {
     if new.is_empty() || new.chars().any(char::is_control) || new.encode_utf16().count() > 128 {
-        return Err("Use at most 128 UTF-16 units without control characters.");
+        return Err("Use at most 128 UTF-16 units without control characters.".into());
     }
     Ok(())
 }
 
-fn rejection(error: &Error) -> &'static str {
+fn rejection(error: &Error) -> AppError {
     let Error::SqlServerError { diagnostics } = error else {
         return UNKNOWN;
     };
     for e in &diagnostics.errors {
         match e.number {
             15114..=15119 | 18462..=18468 => return POLICY,
-            18471 => return "This login cannot change its password. Contact your administrator.",
-            18456 => return "Login failed. Check the current password.",
+            18471 => {
+                return "This login cannot change its password. Contact your administrator.".into();
+            }
+            18456 => return "Login failed. Check the current password.".into(),
             _ => {}
         }
     }
@@ -90,13 +113,13 @@ pub fn change(profile: &Profile, draft: Option<&Secret>, new: &Secret) -> Result
                 .await
                 .map_err(|_| UNKNOWN)?
                 .map_err(|e| rejection(&e))?;
-            Ok::<_, &'static str>(client.database().eq_ignore_ascii_case(&profile.database))
+            Ok::<_, AppError>(client.database().eq_ignore_ascii_case(&profile.database))
         })?;
     if draft.is_none() {
         profile.replace_password(new).map_err(|_| SAVE_FAILED)?;
     }
     if !database_matches {
-        return Err("Password changed. Unexpected database after login.");
+        return Err("Password changed. Unexpected database after login.".into());
     }
     Ok(())
 }
@@ -132,7 +155,7 @@ mod tests {
             UNKNOWN
         );
         assert_eq!(rejection(&error(&[4060])), UNKNOWN);
-        assert!(!rejection(&error(&[18471])).contains("private"));
+        assert!(!rejection(&error(&[18471])).message().contains("private"));
     }
 
     #[test]

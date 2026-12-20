@@ -91,7 +91,7 @@ impl Change {
 
     fn submit(&mut self) {
         if let Err(message) = password::validate(&self.secrets[0], &self.secrets[1]) {
-            self.error = message;
+            self.error = message.message();
             self.field = usize::from(!self.secrets[0].is_empty());
             self.secrets[1].zeroize();
             return;
@@ -140,13 +140,13 @@ impl App {
         };
         if let Err(message @ (password::POLICY | password::REUSED)) = result {
             change.field = 0;
-            change.error = message;
+            change.error = message.message();
             return;
         }
         let message = match &result {
             Ok(_) => SUCCESS,
-            Err("Worker stopped.") => password::UNKNOWN,
-            Err(e) => e,
+            Err(radverk::storage::Error::WorkerStopped) => password::UNKNOWN.message(),
+            Err(e) => e.message(),
         };
         if let Some(mut panel) = change.parent.take() {
             panel.error = result.is_err();
@@ -178,9 +178,9 @@ mod tests {
     fn successful_change_refreshes_metadata_without_submitting_editor_text() {
         let mut app = query_fixture("DEV");
         let p = app.sources[0].profile.clone();
-        app.sources[0].login = |_| Err("Catalog requested");
+        app.sources[0].login = |_| Err("Catalog requested".into());
         app.active().editor.insert("SELECT 123;");
-        let mut change = Change::new(p, password::EXPIRED, None);
+        let mut change = Change::new(p, password::EXPIRED.message(), None);
         change.job = Some(start(|| Ok(Secret::new("changed".into()))));
         app.dialog = Some(Dialog::ChangePassword(Box::new(change)));
         app.act(Dismiss);
@@ -205,7 +205,7 @@ mod tests {
             panic!()
         };
         parent.form.as_mut().unwrap().secret = Secret::new("original".into());
-        let mut change = Change::new(profile, password::REQUIRED, Some(parent));
+        let mut change = Change::new(profile, password::REQUIRED.message(), Some(parent));
         change.job = Some(start(|| Ok(Secret::new("changed".into()))));
         app.dialog = Some(Dialog::ChangePassword(Box::new(change)));
         settle(&mut app);
@@ -217,13 +217,34 @@ mod tests {
     }
 
     #[test]
+    fn disconnected_worker_leaves_the_password_change_unconfirmed() {
+        let mut app = query_fixture("DEV");
+        let mut change = Change::new(
+            app.sources[0].profile.clone(),
+            password::REQUIRED.message(),
+            None,
+        );
+        let (sender, receiver) = std::sync::mpsc::channel();
+        change.job = Some(receiver);
+        drop(sender);
+        app.dialog = Some(Dialog::ChangePassword(Box::new(change)));
+        settle(&mut app);
+        assert!(app.dialog.is_none() && !app.busy());
+        assert_eq!(app.notice, password::UNKNOWN.message());
+    }
+
+    #[test]
     fn unconfirmed_change_stops_without_a_refresh() {
         let mut app = query_fixture("DEV");
-        let mut change = Change::new(app.sources[0].profile.clone(), password::REQUIRED, None);
+        let mut change = Change::new(
+            app.sources[0].profile.clone(),
+            password::REQUIRED.message(),
+            None,
+        );
         change.job = Some(start(|| Err(password::UNKNOWN)));
         app.dialog = Some(Dialog::ChangePassword(Box::new(change)));
         settle(&mut app);
         assert!(app.dialog.is_none() && !app.busy());
-        assert_eq!(app.notice, password::UNKNOWN);
+        assert_eq!(app.notice, password::UNKNOWN.message());
     }
 }

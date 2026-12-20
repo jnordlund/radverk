@@ -92,8 +92,8 @@ pub(super) fn device(diag: &Diagnostics, stage: &'static str, codes: &[u32]) {
     diag.record(PROVIDER, stage, code, next);
 }
 
-pub(super) fn fallback(diag: &Diagnostics, error: &str) {
-    let (stage, code, next) = match error {
+pub(super) fn fallback(diag: &Diagnostics, error: &crate::storage::Error) {
+    let (stage, code, next) = match *error {
         MISSING => (
             "Azure CLI startup",
             "Cannot start az",

@@ -38,7 +38,7 @@ fn palette_captures_text_without_editing_or_running() {
 #[test]
 fn palette_uses_the_tab_and_preserves_prod_review() {
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Unexpected SQL request");
+    app.sources[0].login = |_| Err("Unexpected SQL request".into());
     app.sources.push(query_fixture("DEV").sources.remove(0));
     app.select_target(1);
     app.active().editor.insert("SELECT 76");
@@ -74,7 +74,7 @@ fn palette_uses_the_tab_and_preserves_prod_review() {
 #[test]
 fn switching_from_palette_to_sql_review_replaces_mouse_targets() {
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Unexpected SQL request");
+    app.sources[0].login = |_| Err("Unexpected SQL request".into());
     app.active().editor.insert("SELECT 1;");
     paint(&mut app, 120, 34);
     click(&mut app, Palette);
@@ -141,7 +141,7 @@ fn palette_mouse_and_keyboard_share_grid_actions() {
 #[test]
 fn database_choices_respect_access_and_open_only_the_form() {
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Unexpected SQL request");
+    app.sources[0].login = |_| Err("Unexpected SQL request".into());
     app.databases = Some(Databases {
         entries: vec![radverk::db::Database {
             name: "radverk_test".into(),
@@ -214,7 +214,7 @@ fn palette_distinguishes_the_active_tab_from_the_selected_object() {
     use radverk::db::{Kind, Object, metadata::Section};
     let mut app = query_fixture("PROD");
     let mut source = query_fixture("DEV").sources.remove(0);
-    source.login = |_| Err("Unexpected connection");
+    source.login = |_| Err("Unexpected connection".into());
     source.install(
         [Kind::Table, Kind::View, Kind::Procedure]
             .into_iter()

@@ -140,7 +140,7 @@ pub struct Trace {
 impl Trace {
     pub fn new(database: &Database) -> Result<Self> {
         if !database.accessible || database.change_key.is_none() {
-            return Err("Choose an accessible user database.");
+            return Err("Choose an accessible user database.".into());
         }
         Ok(Self {
             name: format!("Radverk_{}", uuid::Uuid::new_v4().simple()),
@@ -161,7 +161,7 @@ impl Trace {
         mut publish: impl FnMut(Snapshot) -> bool,
     ) -> Result<()> {
         if !(1..=900).contains(&settings.seconds) || !(1..=1000).contains(&settings.limit) {
-            return Err("Invalid capture limits.");
+            return Err("Invalid capture limits.".into());
         }
         profile.database.clone_from(&self.database.name);
         let name = &self.name;
@@ -226,7 +226,7 @@ impl Trace {
                     .first()
                     .and_then(|row| row.get::<i32, _>(0));
                 if owned.is_none() {
-                    return Err(UNKNOWN);
+                    return Err(UNKNOWN.into());
                 }
                 if stop.is_cancelled() {
                     return Ok(());
@@ -278,7 +278,7 @@ impl Trace {
                     .map_err(|_| UNKNOWN)?
                     .into_first_result();
                 if !check.is_empty() {
-                    return Err(UNKNOWN);
+                    return Err(UNKNOWN.into());
                 }
                 Ok(())
             })

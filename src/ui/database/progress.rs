@@ -154,13 +154,15 @@ impl Canvas<'_, '_> {
                 MINT,
             ),
             Ok(()) if operation == Operation::Delete => ("Database deleted", MINT),
-            Err(crate::provision::HISTORY_WARNING) => (crate::provision::HISTORY_WARNING, GOLD),
+            Err(crate::provision::HISTORY_WARNING) => {
+                (crate::provision::HISTORY_WARNING.message(), GOLD)
+            }
             Ok(()) if operation == Operation::Publish => ("DACPAC published", MINT),
             Ok(()) if operation == Operation::Extract => ("DACPAC exported", MINT),
             Ok(()) if operation == Operation::Export => ("BACPAC exported", MINT),
             Ok(()) if operation == Operation::Import => ("BACPAC imported", MINT),
             Ok(()) => ("Database created", MINT),
-            Err(e) => (e, RED),
+            Err(e) => (e.message(), RED),
         };
         if form.activity.is_none() {
             self.put(x, y + 3, width, &clip(&form.name, width), ink(FG));

@@ -118,6 +118,28 @@ fn export_matches_the_filtered_sorted_view_and_freezes_it() {
 }
 
 #[test]
+fn export_cause_is_visible_at_minimum_width() {
+    use radverk::storage::Error;
+    use std::io::ErrorKind;
+    let mut app = App::new();
+    for (kind, reason) in [
+        (ErrorKind::PermissionDenied, "Permission denied"),
+        (ErrorKind::NotFound, "File or directory not found"),
+        (ErrorKind::AlreadyExists, "File already exists"),
+        (ErrorKind::StorageFull, "Disk full"),
+    ] {
+        app.exporting = Some(crate::workspace::start(move || {
+            Err(Error::Io {
+                operation: "Cannot create temporary export file.",
+                kind,
+            })
+        }));
+        settle(&mut app);
+        assert!(paint(&mut app, 80, 24).contains(reason));
+    }
+}
+
+#[test]
 fn overwrite_needs_explicit_consent_and_unchanged_destination() {
     use std::fs;
     let dir = tempfile::tempdir().unwrap();

@@ -56,7 +56,7 @@ WHERE o.object_id=OBJECT_ID(@P1) AND o.is_ms_shipped=0
 
 pub async fn generate(client: &mut Client, object: &Object, action: Script) -> Result<String> {
     if !Script::options(object.kind).contains(&action) {
-        return Err(UNSUPPORTED);
+        return Err(UNSUPPORTED.into());
     }
     let name = format!("{}.{}", quote(&object.schema), quote(&object.name));
     let rows = client
@@ -71,7 +71,7 @@ pub async fn generate(client: &mut Client, object: &Object, action: Script) -> R
         | (Kind::View, "V")
         | (Kind::Procedure, "P" | "PC")
         | (Kind::Function, "FN" | "IF" | "TF" | "FS" | "FT") => {}
-        _ => return Err(UNAVAILABLE),
+        _ => return Err(UNAVAILABLE.into()),
     }
     let sql = match action {
         Script::Drop => format!("DROP {} {name};", kind_name(object.kind)),
@@ -79,7 +79,7 @@ pub async fn generate(client: &mut Client, object: &Object, action: Script) -> R
         Script::Create if object.kind == Kind::Table => table(client, id, &name).await?,
         Script::Create | Script::Alter => {
             if row.get::<i64, _>(5).is_some_and(|n| n > 1048576) {
-                return Err("Definition exceeds 1 MiB.");
+                return Err("Definition exceeds 1 MiB.".into());
             }
             let definition = row.get::<&str, _>(2).ok_or(DEFINITION)?;
             let setting = |i: usize| {
@@ -100,11 +100,11 @@ pub async fn generate(client: &mut Client, object: &Object, action: Script) -> R
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
     {
-        return Err("Script too large or contains unsupported control characters.");
+        return Err("Script too large or contains unsupported control characters.".into());
     }
     let sql = sql.replace("\r\n", "\n");
     if sql.contains('\r') {
-        return Err(UNSUPPORTED);
+        return Err(UNSUPPORTED.into());
     }
     Ok(sql)
 }
@@ -119,19 +119,19 @@ fn module(text: &str, kind: Kind, name: &str, action: Script) -> Result<String> 
         if next.eq_ignore_ascii_case("OR") {
             let (alter, tail) = token(after)?;
             if !alter.eq_ignore_ascii_case("ALTER") {
-                return Err(UNSUPPORTED);
+                return Err(UNSUPPORTED.into());
             }
             rest = tail;
         }
     } else if !verb.eq_ignore_ascii_case("ALTER") {
-        return Err(UNSUPPORTED);
+        return Err(UNSUPPORTED.into());
     }
     let (keyword, rest) = token(rest)?;
     let expected = kind_name(kind);
     if !(keyword.eq_ignore_ascii_case(expected)
         || kind == Kind::Procedure && keyword.eq_ignore_ascii_case("PROC"))
     {
-        return Err(UNSUPPORTED);
+        return Err(UNSUPPORTED.into());
     }
     let (_, mut body) = token(rest)?;
     if let Some(after_dot) = trivia(body)?.strip_prefix('.') {
@@ -139,7 +139,7 @@ fn module(text: &str, kind: Kind, name: &str, action: Script) -> Result<String> 
     }
     let tail = trivia(body)?;
     if tail.starts_with('.') || tail.starts_with(';') || tail.is_empty() {
-        return Err(UNSUPPORTED);
+        return Err(UNSUPPORTED.into());
     }
     let prefix = &text[..text.len() - start.len()];
     Ok(format!(
@@ -186,11 +186,11 @@ fn token(text: &str) -> Result<(&str, &str)> {
                 return Ok(text.split_at(i + 1));
             }
         }
-        return Err(UNSUPPORTED);
+        return Err(UNSUPPORTED.into());
     }
     let end = text.find(|c: char| !ident(c)).unwrap_or(text.len());
     if end == 0 {
-        return Err(UNSUPPORTED);
+        return Err(UNSUPPORTED.into());
     }
     Ok(text.split_at(end))
 }
@@ -212,7 +212,7 @@ async fn arguments(client: &mut Client, id: i32, name: &str) -> Result<String> {
         let param = row.get::<&str, _>(0).ok_or(PARAMETERS)?;
         let ty = row.get::<&str, _>(1).ok_or(PARAMETERS)?;
         if !param.starts_with('@') || !param.chars().all(ident) {
-            return Err(PARAMETERS);
+            return Err(PARAMETERS.into());
         }
         let output = row.get::<bool, _>(2).ok_or(PARAMETERS)?;
         declarations.push_str(&format!("DECLARE {param} {ty};\n"));
@@ -244,7 +244,7 @@ async fn table(client: &mut Client, id: i32, name: &str) -> Result<String> {
         .map_err(|_| METADATA)?
         .into_first_result();
     if rows.is_empty() {
-        return Err(TABLE);
+        return Err(TABLE.into());
     }
     let mut fields = Vec::new();
     for row in rows {

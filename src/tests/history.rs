@@ -177,6 +177,22 @@ fn local_history_requires_opt_in_and_never_retargets_another_profile() {
 }
 
 #[test]
+fn local_history_reports_an_invalid_parent_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    fs::write(&path, "").unwrap();
+    let mut app = App::new();
+    assert!(matches!(
+        Store::open(&path, &mut app, 0),
+        Err(radverk::storage::Error::Io {
+            kind: std::io::ErrorKind::NotADirectory,
+            ..
+        })
+    ));
+    assert!(app.history_store.is_none());
+}
+
+#[test]
 fn local_history_preserves_corrupt_files_and_concurrent_changes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("demo.json");

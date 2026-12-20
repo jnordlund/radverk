@@ -186,7 +186,7 @@ impl App {
             } else {
                 match result {
                     Ok(hits) => p.hits = hits,
-                    Err(msg) => p.message = Some(msg),
+                    Err(msg) => p.message = Some(msg.message()),
                 }
                 if p.confirm {
                     self.object_search_action(Confirm);

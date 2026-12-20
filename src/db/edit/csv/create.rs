@@ -128,7 +128,7 @@ impl Kind {
                 let (p, s) = args.and_then(|s| s.split_once(',')).ok_or(TYPES)?;
                 Self::Decimal(p.parse().map_err(|_| TYPES)?, s.parse().map_err(|_| TYPES)?)
             }
-            _ => return Err(TYPES),
+            _ => return Err(TYPES.into()),
         })
     }
     fn check(&self, value: Option<&str>, nullable: bool) -> Result<()> {
@@ -136,11 +136,11 @@ impl Kind {
             return if nullable {
                 Ok(())
             } else {
-                Err("NULL is not allowed.")
+                Err("NULL is not allowed.".into())
             };
         };
         if !matches!(self, Self::Text(_) | Self::Date) && leading_zero(s) {
-            return Err("Use nvarchar to preserve leading zeroes.");
+            return Err("Use nvarchar to preserve leading zeroes.".into());
         }
         let valid = match self {
             Self::Int => s.parse::<i32>().is_ok(),
@@ -155,7 +155,7 @@ impl Kind {
         if valid {
             Ok(())
         } else {
-            Err("Value does not fit.")
+            Err("Value does not fit.".into())
         }
     }
 }
@@ -271,12 +271,13 @@ impl Snapshot {
         {
             return Err("Unexpected CSV column definition.".into());
         }
-        let definition = draft.script()?.sql;
+        let definition = draft.script().map_err(crate::storage::Error::message)?.sql;
         let kinds = draft
             .columns
             .iter()
             .map(|c| Kind::parse(&c.datatype))
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Vec<_>>>()
+            .map_err(crate::storage::Error::message)?;
         for (r, row) in self.rows.iter().enumerate() {
             for (i, (kind, c)) in kinds.iter().zip(&draft.columns).enumerate() {
                 kind.check(row[i].as_deref(), c.nullable)
@@ -315,13 +316,13 @@ impl Import {
     }
     pub fn save(self, profile: &Profile, login: Login) -> Result<()> {
         if read(&self.snapshot.path)? != self.snapshot.source {
-            return Err("CSV changed. Nothing sent. Reload and review again.");
+            return Err("CSV changed. Nothing sent. Reload and review again.".into());
         }
         write_once(profile, login, async move |db| {
             if db.inner_mut().database() != profile.database
                 || db.inner_mut().has_active_transaction()
             {
-                return Err("Unexpected session. Nothing sent.");
+                return Err("Unexpected session. Nothing sent.".into());
             }
             // CREATE is the exclusivity check, even for an object created
             // after review. Never drop, replace or append to an existing table.
@@ -355,7 +356,7 @@ END CATCH"#,
                     {
                         Ok(())
                     } else {
-                        Err(UNKNOWN)
+                        Err(UNKNOWN.into())
                     }
                 }
                 Ok(Err(mssql_rs::Error::Tds(mssql_tds::error::Error::SqlServerError {
@@ -367,8 +368,9 @@ END CATCH"#,
                     }
                     Some(208) => "Check OPENJSON support (compatibility 130+).",
                     _ => "CSV import failed. Check the target and permissions.",
-                }),
-                _ => Err(UNKNOWN),
+                }
+                .into()),
+                _ => Err(UNKNOWN.into()),
             }
         })
     }

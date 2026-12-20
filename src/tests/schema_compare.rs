@@ -3,7 +3,7 @@ use crate::schema_compare::{Command, Stage};
 
 fn fixture() -> App {
     let mut app = query_fixture("DEV");
-    app.sources[0].login = |_| Err("Fixture only");
+    app.sources[0].login = |_| Err("Fixture only".into());
     app.act(ListDatabases);
     settle(&mut app);
     app.databases

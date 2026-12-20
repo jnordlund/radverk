@@ -185,19 +185,20 @@ impl Processor {
         if self.stack.len() >= MAX_DEPTH || self.sources.includes.len() >= MAX_FILES {
             return Err("SQLCMD include limit reached (32 levels, 256 files)".into());
         }
-        let unreadable = || format!("Cannot read UTF-8 file {}", path.display());
-        let path = path.canonicalize().map_err(|_| unreadable())?;
+        let unreadable =
+            |e| crate::storage::Error::io("Cannot read UTF-8 include file.", e).to_string();
+        let path = path.canonicalize().map_err(unreadable)?;
         if self.stack.contains(&path) {
             return Err(format!("Circular include: {}", path.display()));
         }
-        if !path.is_file() {
-            return Err(unreadable());
+        if !path.metadata().map_err(unreadable)?.is_file() {
+            return Err("Choose a regular SQLCMD include file.".into());
         }
         let mut text = String::new();
         let mut reader = File::open(&path)
-            .map_err(|_| unreadable())?
+            .map_err(unreadable)?
             .take((MAX_BYTES - self.bytes + 1) as u64);
-        self.bytes += reader.read_to_string(&mut text).map_err(|_| unreadable())?;
+        self.bytes += reader.read_to_string(&mut text).map_err(unreadable)?;
         if self.bytes > MAX_BYTES {
             return Err("SQLCMD input exceeds 8 MiB".into());
         }
@@ -297,7 +298,7 @@ mod tests {
         for (tail, expected) in [
             (":r a.sql", "Circular"),
             (":r bad.sql", "UTF-8"),
-            (":r missing", "missing"),
+            (":r missing", "File or directory not found"),
             (":connect elsewhere", "Unsupported"),
             ("GO 2 -- repeat", "Unsupported"),
             ("EXIT(SELECT 1)", "Unsupported"),

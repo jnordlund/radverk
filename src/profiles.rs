@@ -103,7 +103,7 @@ pub const CLIENT: usize = 14;
 const KERBEROS: &str = "Kerberos";
 const SQL: &str = "SQL password";
 pub const PAGE: usize = 9;
-const CHANGED: &str = "Profiles changed elsewhere. Close and reopen Profiles.";
+const CHANGED: radverk::storage::Error = radverk::storage::Error::ProfilesChanged;
 
 pub struct Form {
     pub original: Option<Profile>,
@@ -314,7 +314,9 @@ impl Form {
             && !connections::valid(&f[GROUP])
             && self.original.as_ref().is_none_or(|p| p.group != f[GROUP])
         {
-            return Err("Use a path like Team/Operations or clear Group to move to the root.");
+            return Err(
+                "Use a path like Team/Operations or clear Group to move to the root.".into(),
+            );
         }
         let (host, port, instance) =
             Profile::parse_server(&f[HOST], (!f[PORT].is_empty()).then_some(f[PORT].as_str()))?;
@@ -498,7 +500,7 @@ enum Update {
 }
 
 fn start_test(test: impl FnOnce() -> Result<Update> + Send + 'static) -> Job<Update> {
-    start(move || Ok(test().unwrap_or_else(|message| Update::TestFailed(Failure::other(message)))))
+    start(move || Ok(test().unwrap_or_else(|reason| Update::TestFailed(Failure::other(reason)))))
 }
 
 struct Change {
@@ -900,7 +902,7 @@ impl Panel {
             return Ok(());
         }
         if self.setup && cmd == Save && self.form.as_ref().is_some_and(|f| !f.import) {
-            return Err("Press Ctrl+T to test before saving.");
+            return Err("Press Ctrl+T to test before saving.".into());
         }
         self.clear_feedback();
         if (self.setup && matches!(cmd, Test | Save) || cmd == Databases)
@@ -917,9 +919,9 @@ impl Panel {
         {
             f.field = field;
             return Err(if self.setup {
-                "Fill in the highlighted field. * marks required fields."
+                "Fill in the highlighted field. * marks required fields.".into()
             } else {
-                "Fill in the highlighted field to list databases."
+                "Fill in the highlighted field to list databases.".into()
             });
         }
         let current = self.profiles.get(self.selected);
@@ -1000,7 +1002,7 @@ impl Panel {
                         .iter()
                         .any(|p| p.name == next.name && Some(p) != f.original.as_ref())
                     {
-                        return Err("Profile name already in use.");
+                        return Err("Profile name already in use.".into());
                     }
                     self.review = Some(Review::new(f.original.clone(), Some(next)));
                 }
@@ -1010,7 +1012,7 @@ impl Panel {
             Test | Diagnose | Databases => {
                 let (p, secret) = if let Some(f) = &self.form {
                     if f.import {
-                        return Err("Parse the connection string first.");
+                        return Err("Parse the connection string first.".into());
                     }
                     let profile = if cmd == Databases && f.fields[DATABASE].trim().is_empty() {
                         // Check the saved credential binding before switching to master.
@@ -1019,7 +1021,7 @@ impl Panel {
                         f.profile()?
                     };
                     if self.setup && self.profiles.iter().any(|p| p.name == profile.name) {
-                        return Err("Profile name already in use.");
+                        return Err("Profile name already in use.".into());
                     }
                     (profile, f.secret.clone())
                 } else if let Some(p) = current {
@@ -1064,12 +1066,12 @@ impl Panel {
                         };
                         Ok(match db::connection_test::databases(cfg, stop) {
                             Ok(names) => Update::Databases(names),
-                            Err(e) if p.uses_password() && db::password::required(e.message) => {
-                                Update::PasswordRequired(Box::new(p), e.message)
+                            Err(e) if p.uses_password() && db::password::required(e.reason) => {
+                                Update::PasswordRequired(Box::new(p), e.reason.message())
                             }
                             Err(mut e) => {
                                 if !p.uses_password() && e.field == Some(TestField::Password) {
-                                    e.message = "Login rejected. Check your account and access to master, or enter a database name directly.";
+                                    e.reason = "Login rejected. Check your account and access to master, or enter a database name directly.".into();
                                 }
                                 Update::TestFailed(e)
                             }
@@ -1111,8 +1113,8 @@ impl Panel {
                     };
                     let cfg = db::config(&p, &password)?;
                     Ok(match db::connection_test::run(cfg, &p.database) {
-                        Err(e) if db::password::required(e.message) => {
-                            Update::PasswordRequired(Box::new(p), e.message)
+                        Err(e) if db::password::required(e.reason) => {
+                            Update::PasswordRequired(Box::new(p), e.reason.message())
                         }
                         Err(e) => Update::TestFailed(e),
                         Ok(()) => Update::Connected(Box::new(p)),
@@ -1260,7 +1262,7 @@ impl App {
                     {
                         f.advanced = true;
                     }
-                    panel.fail(e);
+                    panel.fail(e.message());
                 }
             }
             _ => {}
@@ -1307,7 +1309,7 @@ impl App {
                 panel.picker = Some(DatabasePicker::new(names, &f.fields[DATABASE]));
             }
             Ok(Update::TestFailed(failure)) => {
-                panel.fail(failure.message);
+                panel.fail(failure.reason.message());
                 if let Some(f) = &mut panel.form {
                     f.field = match failure.field {
                         Some(TestField::Server) => HOST,
@@ -1333,7 +1335,7 @@ impl App {
                     panel.failure = Some(failure);
                 }
             }
-            Err(e) => panel.fail(e),
+            Err(e) => panel.fail(e.message()),
             Ok(Update::PasswordRequired(profile, reason)) => {
                 panel.fail(reason);
                 let Some(Dialog::Profiles(parent)) = self.dialog.take() else {
@@ -1465,7 +1467,7 @@ impl App {
                 s.retired = true;
                 s.job = None;
                 s.install(Default::default());
-                s.login = |_| Err("Profile changed. Open a new tab.");
+                s.login = |_| Err("Profile changed. Open a new tab.".into());
                 s.status = "Profile changed. Choose another profile.";
                 for t in self.tabs.iter_mut().filter(|t| t.target == i) {
                     t.query.session = None;
@@ -1563,6 +1565,20 @@ mod setup_tests {
     }
 
     #[test]
+    fn setup_can_retry_a_timeout_regardless_of_its_wording() {
+        let mut app = App::new();
+        let mut panel = Panel::welcome(Profiles::default());
+        panel.command(Command::Add).unwrap();
+        panel.job = Some(start_test(|| {
+            Err(radverk::storage::Error::Timeout("Test deadline exceeded."))
+        }));
+        app.dialog = Some(Dialog::Profiles(Box::new(panel)));
+        settle(&mut app);
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains("Test deadline exceeded.") && screen.contains("Retry connection"));
+    }
+
+    #[test]
     fn failed_test_keeps_draft_and_only_a_painted_success_can_be_approved() {
         let mut app = App::new();
         let mut panel = Panel::welcome(Profiles::default());
@@ -1576,7 +1592,7 @@ mod setup_tests {
         f.field = PASSWORD;
         panel.job = Some(start(|| {
             Ok(Update::TestFailed(Failure {
-                message: "Cannot open database. Check its name and your access permissions.",
+                reason: radverk::storage::Error::DatabaseUnavailable,
                 field: Some(TestField::Database),
                 stage: "Database",
                 code: "4060, 18456".into(),

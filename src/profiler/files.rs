@@ -1,4 +1,5 @@
 use super::{Filter, Snapshot};
+use radverk::storage::IoContext;
 use radverk::{helper::Helper, storage::Result};
 use std::{
     io::{Read, Write},
@@ -15,7 +16,7 @@ pub fn save(path: &Path, snapshot: &Snapshot, filter: &Filter) -> Result<()> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut file =
-        tempfile::NamedTempFile::new_in(parent).map_err(|_| "Cannot create export file.")?;
+        tempfile::NamedTempFile::new_in(parent).io_context("Cannot create export file.")?;
     let events = snapshot
         .events
         .iter()
@@ -23,9 +24,10 @@ pub fn save(path: &Path, snapshot: &Snapshot, filter: &Filter) -> Result<()> {
         .collect::<Vec<_>>();
     let data = serde_json::json!({"events":events,"dropped":snapshot.dropped,"dropped_buffers":snapshot.dropped_buffers,
         "omitted":snapshot.omitted,"truncated":snapshot.truncated});
-    serde_json::to_writer_pretty(&mut file, &data).map_err(|_| "Cannot write events.")?;
+    serde_json::to_writer_pretty(&mut file, &data)
+        .map_err(|e| radverk::storage::Error::io("Cannot write events.", e.into()))?;
     file.persist_noclobber(path)
-        .map_err(|_| "Cannot save. Choose a new writable path.")?;
+        .io_context("Cannot save. Choose a new writable path.")?;
     Ok(())
 }
 
@@ -35,11 +37,12 @@ pub fn open(path: &Path, stop: CancellationToken) -> Result<Snapshot> {
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("xel"))
-        || !path
-            .metadata()
-            .is_ok_and(|m| m.is_file() && (1..=64 * 1024 * 1024).contains(&m.len()))
     {
-        return Err("Choose a local .xel file up to 64 MiB.");
+        return Err("Choose a local .xel file up to 64 MiB.".into());
+    }
+    let meta = path.metadata().io_context("Cannot open XEL file.")?;
+    if !meta.is_file() || !(1..=64 * 1024 * 1024).contains(&meta.len()) {
+        return Err("Choose a local .xel file up to 64 MiB.".into());
     }
     let program = Helper::Bacpac
         .executable()
@@ -74,11 +77,11 @@ pub fn open(path: &Path, stop: CancellationToken) -> Result<Snapshot> {
         let _ = child.kill();
         let _ = child.wait();
         return Err(if stop.is_cancelled() {
-            "XEL read cancelled."
+            "XEL read cancelled.".into()
         } else {
-            FAILED
+            FAILED.into()
         });
     }
     let bytes = output.join().map_err(|_| FAILED)?.map_err(|_| FAILED)?;
-    serde_json::from_slice(&bytes).map_err(|_| FAILED)
+    serde_json::from_slice(&bytes).map_err(|_| FAILED.into())
 }

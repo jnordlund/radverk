@@ -150,7 +150,7 @@ impl App {
                     }
                     .into();
                 }
-                Err(e) => p.error = e,
+                Err(e) => p.error = e.message(),
             },
             _ => p.command(cmd),
         }
@@ -168,7 +168,7 @@ impl Panel {
                     self.table = table;
                     self.stage = Stage::List;
                 }
-                Err(e) => self.error = e,
+                Err(e) => self.error = e.message(),
             }
         }
     }
@@ -281,7 +281,7 @@ impl Panel {
                 if let Err(e) = self.table.validate_name() {
                     self.table.schema = old;
                     self.table.name = name;
-                    self.error = e;
+                    self.error = e.message();
                 } else {
                     self.stage = Stage::List;
                 }
@@ -330,7 +330,7 @@ impl Panel {
             }
             (Stage::List, C::Remove) => {
                 if let Err(e) = self.table.remove(self.selected) {
-                    self.error = e;
+                    self.error = e.message();
                 }
                 self.selected = self
                     .selected
@@ -342,7 +342,7 @@ impl Panel {
                     self.selected = self.edit;
                     self.stage = Stage::List;
                 }
-                Err(e) => self.error = e,
+                Err(e) => self.error = e.message(),
             },
             (Stage::Column | Stage::Name, C::Move(delta)) => {
                 let n = if self.stage == Stage::Name { 2 } else { 6 };

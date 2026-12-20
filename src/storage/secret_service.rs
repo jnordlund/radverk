@@ -6,8 +6,7 @@ use secret_service::{
 };
 use std::collections::HashMap;
 
-const UNAVAILABLE: &str =
-    "Secret Service unavailable. Check your desktop keyring and D-Bus session.";
+const UNAVAILABLE: crate::storage::Error = crate::storage::Error::SecretServiceUnavailable;
 const LOCKED: &str = "Secret Service is locked. Unlock your desktop keyring and retry.";
 const MISSING: &str = "Password missing from Secret Service. Edit the profile to save it again.";
 const AMBIGUOUS: &str = "Multiple Secret Service entries match this profile. Check your keyring.";
@@ -27,10 +26,10 @@ fn find<'a>(service: &'a SecretService<'_>, account: &str) -> Result<Option<Item
         .search_items(attributes(account))
         .map_err(|_| UNAVAILABLE)?;
     if items.unlocked.len() + items.locked.len() > 1 {
-        return Err(AMBIGUOUS);
+        return Err(AMBIGUOUS.into());
     }
     if !items.locked.is_empty() {
-        return Err(LOCKED);
+        return Err(LOCKED.into());
     }
     Ok(items.unlocked.pop())
 }
@@ -38,20 +37,20 @@ fn find<'a>(service: &'a SecretService<'_>, account: &str) -> Result<Option<Item
 pub(super) fn set(account: &str, password: &Secret) -> Result<()> {
     let service = service()?;
     if find(&service, account)?.is_some() {
-        return Err("A Secret Service entry already exists for this account.");
+        return Err("A Secret Service entry already exists for this account.".into());
     }
     let collection = service
         .get_default_collection()
         .map_err(|_| "Secret Service needs a default keyring. Configure one and retry.")?;
     match service.get_collection_by_alias("session") {
         Ok(session) if session.collection_path == collection.collection_path => {
-            return Err("Choose a persistent default keyring in Secret Service.");
+            return Err("Choose a persistent default keyring in Secret Service.".into());
         }
         Ok(_) | Err(Error::NoResult) => {}
         Err(_) => return Err(UNAVAILABLE),
     }
     if collection.is_locked().map_err(|_| UNAVAILABLE)? {
-        return Err(LOCKED);
+        return Err(LOCKED.into());
     }
     collection
         .create_item(
@@ -73,7 +72,7 @@ pub(super) fn get(account: &str) -> Result<Secret> {
         .map_err(|_| "Secret Service denied password access.")?;
     let password = Secret::new(String::from_utf8(bytes).map_err(|_| MISSING)?);
     if password.is_empty() {
-        return Err(MISSING);
+        return Err(MISSING.into());
     }
     Ok(password)
 }
@@ -83,7 +82,7 @@ pub(super) fn replace(account: &str, password: &Secret) -> Result<()> {
     find(&service, account)?
         .ok_or(MISSING)?
         .set_secret(password.as_bytes(), "text/plain")
-        .map_err(|_| "Secret Service could not update the password.")
+        .map_err(|_| "Secret Service could not update the password.".into())
 }
 
 pub(super) fn remove(account: &str) -> Result<()> {

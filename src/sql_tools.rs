@@ -86,7 +86,7 @@ impl App {
                 self.notice = match self.active().editor.apply_format(&formatted, cursor) {
                     Ok(true) => "SQL formatted. Ctrl+Z in editor to undo.",
                     Ok(false) => "SQL already formatted.",
-                    Err(message) => message,
+                    Err(message) => message.message(),
                 }
                 .into();
             }
@@ -158,13 +158,13 @@ mod tests {
             let pos = text.find(marker).unwrap();
             assert_eq!(
                 analyze(text, pos..pos, false).unwrap_err(),
-                expected,
+                expected.into(),
                 "{text}"
             );
         }
         assert_eq!(
             analyze("SELECT N'select 1';", 9..17, true).unwrap_err(),
-            "Cannot format safely. SQL unchanged."
+            "Cannot format safely. SQL unchanged.".into()
         );
         // Both directions exceed a pipe buffer. Earlier SQL errors must not
         // leave the parser or the stream in a failed state.

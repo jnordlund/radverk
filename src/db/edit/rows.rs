@@ -56,7 +56,7 @@ impl Table {
         for f in self.writable_inputs() {
             let optional = f.has_default || f.nullable;
             if !f.supported() && !optional {
-                return Err("Unsupported required column. Cannot insert.");
+                return Err("Unsupported required column. Cannot insert.".into());
             }
             if f.supported() {
                 columns.push(InputColumn {
@@ -75,7 +75,7 @@ impl Table {
         self: &Arc<Self>,
         values: &[InputColumn],
     ) -> std::result::Result<RowPlan, (usize, &'static str)> {
-        self.insert.map_err(|e| (0, e))?;
+        self.insert.map_err(|e| (0, e.message()))?;
         let mut params = vec![];
         let mut columns = vec![];
         let mut placeholders = vec![];
@@ -105,7 +105,7 @@ impl Table {
                 }
                 Input::Text(s) => Some(s.as_str()),
             };
-            params.push(f.bind(text).map_err(|e| (index, e))?);
+            params.push(f.bind(text).map_err(|e| (index, e.message()))?);
             let param = format!("@P{}", params.len());
             let shown = text.map_or("NULL".to_owned(), |s| format!("{s:?}"));
             lines.push(format!("{name} = {shown} ({param})"));

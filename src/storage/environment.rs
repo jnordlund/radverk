@@ -31,12 +31,12 @@ impl fmt::Display for Environment {
 }
 
 impl FromStr for Environment {
-    type Err = &'static str;
+    type Err = super::Error;
 
     fn from_str(value: &str) -> Result<Self> {
         Self::ALL
             .into_iter()
             .find(|env| env.as_str() == value)
-            .ok_or("Invalid environment. Use LOCAL, DEV, STAGE or PROD.")
+            .ok_or("Invalid environment. Use LOCAL, DEV, STAGE or PROD.".into())
     }
 }

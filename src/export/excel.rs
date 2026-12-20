@@ -6,13 +6,14 @@ use unicode_width::UnicodeWidthStr;
 impl View {
     pub(super) fn excel(&self, out: &mut (impl Write + Send)) -> Result<()> {
         if self.cols.is_empty() || self.cols.len() > 16_384 || self.rows.len() >= 1_048_576 {
-            return Err("Result exceeds Excel sheet limits or has no columns.");
+            return Err("Result exceeds Excel sheet limits or has no columns.".into());
         }
         self.write_book(out).map_err(|err| match err {
+            XlsxError::IoError(e) => crate::storage::Error::io("Cannot write Excel workbook.", e),
             XlsxError::MaxStringLengthExceeded => {
-                "Excel cell exceeds 32,767 characters. Try CSV or JSON."
+                "Excel cell exceeds 32,767 characters. Try CSV or JSON.".into()
             }
-            _ => "Cannot write Excel workbook.",
+            _ => "Cannot write Excel workbook.".into(),
         })
     }
 
@@ -136,6 +137,7 @@ mod tests {
                 .unwrap()
                 .save(View::all(&grid))
                 .unwrap_err()
+                .to_string()
                 .contains("32,767")
         );
         assert_eq!(fs::read(path).unwrap(), b"original");

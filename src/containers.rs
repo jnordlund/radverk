@@ -42,13 +42,17 @@ pub struct Form {
 impl Form {
     fn validate(&self) -> Result<u16> {
         if !self.accepted {
-            return Err("Accept the Microsoft SQL Server Developer license to create a server.");
+            return Err(
+                "Accept the Microsoft SQL Server Developer license to create a server.".into(),
+            );
         }
         if !docker::valid_name(&self.name) {
-            return Err("Use 2–40 letters, digits, dots, _ or - and begin with a letter or digit.");
+            return Err(
+                "Use 2–40 letters, digits, dots, _ or - and begin with a letter or digit.".into(),
+            );
         }
         if !self.port.bytes().all(|b| b.is_ascii_digit()) {
-            return Err("Use digits for the host port.");
+            return Err("Use digits for the host port.".into());
         }
         let port = self
             .port
@@ -67,7 +71,9 @@ impl Form {
             || p.chars().any(char::is_control)
             || classes.into_iter().filter(|v| *v).count() < 3
         {
-            return Err("Use 8–128 characters with at least three of a–z, A–Z, 0–9 and symbols.");
+            return Err(
+                "Use 8–128 characters with at least three of a–z, A–Z, 0–9 and symbols.".into(),
+            );
         }
         Ok(port)
     }

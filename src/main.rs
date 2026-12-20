@@ -77,7 +77,7 @@ fn main() -> io::Result<()> {
         }
         return Ok(());
     }
-    let Some(launch) = cli::parse(&args).map_err(io::Error::other)? else {
+    let Some(launch) = cli::parse(&args)? else {
         return Ok(());
     };
     let local = launch.local_history.then_some(launch.target);
@@ -93,10 +93,8 @@ fn main() -> io::Result<()> {
         }
     }
     if let Some(target) = local {
-        let root = radverk::storage::Profiles::path()
-            .map_err(io::Error::other)?
-            .with_file_name("history");
-        history::Store::open(&root, &mut app, target).map_err(io::Error::other)?;
+        let root = radverk::storage::Profiles::path()?.with_file_name("history");
+        history::Store::open(&root, &mut app, target)?;
     }
     run_ui(app)
 }
@@ -109,7 +107,7 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
         };
         // Finish the demo (including its optional local history) before opening
         // a fresh workspace. Never assign a real target to a demo tab.
-        app = app::App::launch(launch.prepare().map_err(io::Error::other)?);
+        app = app::App::launch(launch.prepare()?);
     }
 }
 
@@ -171,9 +169,9 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
         .map(|store| store.save(&app.history))
         .transpose();
     if let Some(workspace) = &app.workspace {
-        workspace.save(app).map_err(io::Error::other)?;
+        workspace.save(app)?;
     }
-    history.map_err(io::Error::other)?;
+    history?;
     Ok(())
 }
 

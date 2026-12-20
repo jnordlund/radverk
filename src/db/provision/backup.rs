@@ -23,7 +23,7 @@ const CHANGED: &str = "Backup changed. Reopen Restore and inspect the file again
 const VERIFY: &str = "Verification failed. Check the backup, permissions and disk space.";
 const UNVERIFIED: &str =
     "Backup written but not verified. Check the file and VERIFYONLY permission.";
-const CANCEL: &str = "Cancellation requested. Check the server for partial files or a database.";
+const CANCEL: crate::storage::Error = crate::storage::Error::BackupCancelled;
 const JOB_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn literal(value: &str) -> String {
@@ -48,7 +48,7 @@ fn disk(path: &str) -> Result<String> {
             .split(['/', '\\'])
             .any(|part| matches!(part, "" | "." | ".."))
     {
-        return Err(PATH);
+        return Err(PATH.into());
     }
     Ok(literal(path))
 }
@@ -105,7 +105,7 @@ impl Backup {
             phase(&progress, "Verifying backup…");
             execute(db, self.verify, &stop)
                 .await
-                .map_err(|_| UNVERIFIED)
+                .map_err(|_| UNVERIFIED.into())
         })
     }
 }
@@ -145,7 +145,7 @@ struct Header {
 }
 
 fn value<'a, T: FromSql<'a>>(row: &'a Row, field: &str) -> Result<T> {
-    row.try_get_ci(field).ok().flatten().ok_or(READ)
+    row.try_get_ci(field).ok().flatten().ok_or(READ.into())
 }
 
 async fn header(db: &mut Client, path: &str) -> Result<Header> {
@@ -155,18 +155,18 @@ async fn header(db: &mut Client, path: &str) -> Result<Header> {
         .map_err(|_| READ)?
         .into_first_result();
     let [row] = rows.as_slice() else {
-        return Err(FULL);
+        return Err(FULL.into());
     };
     if value::<i32>(row, "BackupType")? != 1
         || value::<i32>(row, "Position")? != 1
         || value::<bool>(row, "IsDamaged")?
         || value::<bool>(row, "IsSnapshot")?
     {
-        return Err(FULL);
+        return Err(FULL.into());
     }
     let database = value::<&str>(row, "DatabaseName")?;
     if database.chars().any(char::is_control) {
-        return Err(READ);
+        return Err(READ.into());
     }
     Ok(Header {
         id: value(row, "BackupSetGUID")?,
@@ -210,9 +210,9 @@ impl Restore {
                 literal(&name)
             );
             execute(db, guard.clone(), &stop).await?;
-            let check = async |db: &mut Client| {
+            let check = async |db: &mut Client| -> Result<()> {
                 if self.header != header(db, &path).await? {
-                    return Err(CHANGED);
+                    return Err(CHANGED.into());
                 }
                 Ok(())
             };
@@ -234,7 +234,7 @@ impl Restore {
             phase(&progress, "Verifying backup…");
             execute(db, format!("RESTORE VERIFYONLY {options}"), &stop)
                 .await
-                .map_err(|e| if e == CANCEL { CANCEL } else { VERIFY })?;
+                .map_err(|e| if e == CANCEL { CANCEL } else { VERIFY.into() })?;
             phase(&progress, "Rechecking backup identity…");
             tokio::select! {
                 _ = stop.cancelled() => return Err(CANCEL),
@@ -274,7 +274,7 @@ async fn file_moves(db: &mut Client, path: &str) -> Result<String> {
     let mut files = Vec::new();
     for row in &rows {
         if !value::<bool>(row, "IsPresent")? {
-            return Err(FILES);
+            return Err(FILES.into());
         }
         files.push((
             value::<&str>(row, "LogicalName")?,
@@ -299,20 +299,20 @@ fn moves(files: &[(&str, &str)], data: &str, log: &str) -> Result<String> {
                 has_log = true;
                 (log, "ldf")
             }
-            _ => return Err(FILES),
+            _ => return Err(FILES.into()),
         };
         let sep = if dir.starts_with('/') { '/' } else { '\\' };
         if !dir.ends_with(sep) || dir.is_empty() || name.is_empty() {
-            return Err(FILES);
+            return Err(FILES.into());
         }
         let dest = format!("{dir}radverk_{id}_{i}.{ext}");
         if dest.encode_utf16().count() > 259 {
-            return Err(FILES);
+            return Err(FILES.into());
         }
         moves.push(format!("MOVE {} TO {}", literal(name), literal(&dest)));
     }
     if !has_data || !has_log {
-        return Err(FILES);
+        return Err(FILES.into());
     }
     Ok(moves.join(", "))
 }
@@ -336,7 +336,7 @@ async fn execute(db: &mut Client, sql: String, stop: &CancellationToken) -> Resu
                 StatementResult::NoRows { .. } => {
                     state = client.advance().await.map_err(failure)?
                 }
-                StatementResult::Rows => return Err(UNKNOWN),
+                StatementResult::Rows => return Err(UNKNOWN.into()),
             }
         }
     };
@@ -345,12 +345,12 @@ async fn execute(db: &mut Client, sql: String, stop: &CancellationToken) -> Resu
         result = &mut operation => result,
         _ = stop.cancelled() => {
             handle.cancel();
-            tokio::time::timeout(Duration::from_secs(6),operation).await.unwrap_or(Err(UNKNOWN))
+            tokio::time::timeout(Duration::from_secs(6),operation).await.unwrap_or(Err(UNKNOWN.into()))
         }
     }
 }
 
-fn failure(error: Error) -> &'static str {
+fn failure(error: Error) -> crate::storage::Error {
     match error {
         Error::SqlServerError { diagnostics } => match diagnostics.errors.first().map(|e| e.number)
         {
@@ -361,9 +361,10 @@ fn failure(error: Error) -> &'static str {
                 "Check backup permissions and SQL Server's access to the path."
             }
             _ => "SQL Server rejected the operation. Check for partial files or a database.",
-        },
+        }
+        .into(),
         Error::OperationCancelledError(_) => CANCEL,
-        _ => UNKNOWN,
+        _ => UNKNOWN.into(),
     }
 }
 
@@ -392,7 +393,7 @@ mod tests {
             "/a.bacpac",
             "/a\nb.bak",
         ] {
-            assert_eq!(disk(path), Err(PATH), "{path}");
+            assert_eq!(disk(path), Err(PATH.into()), "{path}");
         }
         assert!(RestoreRequest::new(" ", "/mnt/test.bak").is_err());
     }

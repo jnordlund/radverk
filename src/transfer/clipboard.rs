@@ -51,7 +51,7 @@ fn linux_helper<T>(
             match launch(program, args) {
                 Ok(child) => return Ok(child),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(_) => return Err(FAILED),
+                Err(_) => return Err(FAILED.into()),
             }
         }
     }
@@ -61,7 +61,8 @@ fn linux_helper<T>(
         "Install xclip or xsel to copy"
     } else {
         "Clipboard needs Wayland or X11"
-    })
+    }
+    .into())
 }
 
 impl Clipboard {
@@ -91,9 +92,12 @@ impl Clipboard {
         let start = Instant::now();
         let error = loop {
             match child.try_wait() {
-                Ok(Some(status)) if !status.success() => return Err(FAILED),
+                Ok(Some(status)) if !status.success() => return Err(FAILED.into()),
                 Ok(Some(_)) if writer.is_finished() => {
-                    return writer.join().map_err(|_| FAILED)?.map_err(|_| FAILED);
+                    return writer
+                        .join()
+                        .map_err(|_| FAILED)?
+                        .map_err(|_| FAILED.into());
                 }
                 Err(_) => break FAILED,
                 _ if start.elapsed() >= timeout => break "Clipboard timed out",
@@ -102,7 +106,7 @@ impl Clipboard {
         };
         let _ = child.kill();
         let _ = child.wait();
-        Err(error)
+        Err(error.into())
     }
 }
 
@@ -137,11 +141,13 @@ mod tests {
         assert!(
             select(true, false, &["xclip"])
                 .unwrap_err()
+                .to_string()
                 .contains("wl-clipboard")
         );
         assert!(
             select(false, true, &["wl-copy"])
                 .unwrap_err()
+                .to_string()
                 .contains("xclip or xsel")
         );
         assert!(select(false, false, all).is_err());
@@ -153,7 +159,7 @@ mod tests {
             assert_eq!(program, "wl-copy");
             Err::<(), _>(io::ErrorKind::PermissionDenied.into())
         });
-        assert_eq!(result, Err(FAILED));
+        assert_eq!(result, Err(FAILED.into()));
     }
 
     #[test]
@@ -169,7 +175,7 @@ mod tests {
         let child = spawn("false", &[]).unwrap();
         assert_eq!(
             Clipboard::Sql(sql.into()).send(child, Duration::from_secs(5)),
-            Err(FAILED)
+            Err(FAILED.into())
         );
     }
 
@@ -179,7 +185,7 @@ mod tests {
         let data = Clipboard::Sql("x".repeat(2 * 1024 * 1024));
         assert_eq!(
             data.send(child, Duration::from_millis(50)),
-            Err("Clipboard timed out")
+            Err("Clipboard timed out".into())
         );
     }
 }

@@ -16,7 +16,9 @@ pub use environment::Environment;
 mod secret_service;
 pub use certificate::ServerCertificate;
 
-pub type Result<T> = std::result::Result<T, &'static str>;
+mod error;
+pub use error::{Error, IoContext};
+pub type Result<T> = std::result::Result<T, Error>;
 pub type Secret = Zeroizing<String>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,12 +26,12 @@ pub type Secret = Zeroizing<String>;
 pub struct ProfileColor(pub u8, pub u8, pub u8);
 
 impl TryFrom<String> for ProfileColor {
-    type Error = &'static str;
+    type Error = Error;
 
     fn try_from(value: String) -> Result<Self> {
         let hex = value.strip_prefix('#').unwrap_or(&value);
         if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Use six hexadecimal digits such as A78BFA, or default.");
+            return Err("Use six hexadecimal digits such as A78BFA, or default.".into());
         }
         let [_, r, g, b] = u32::from_str_radix(hex, 16).unwrap().to_be_bytes();
         Ok(Self(r, g, b))
@@ -95,14 +97,15 @@ impl Profile {
         port: Option<&str>,
     ) -> Result<(String, Option<u16>, Option<String>)> {
         let (server, port) = match server.split_once(',') {
-            Some(_) if port.is_some() => return Err("Specify the TCP port only once."),
+            Some(_) if port.is_some() => return Err("Specify the TCP port only once.".into()),
             Some((host, value)) => (host.trim(), Some(value.trim())),
             None => (server, port),
         };
         if let Some((host, instance)) = server.split_once('\\') {
             if port.is_some() {
                 return Err(
-                    "Specify either an instance or a TCP port. Clear Port for a named instance.",
+                    "Specify either an instance or a TCP port. Clear Port for a named instance."
+                        .into(),
                 );
             }
             Ok((host.into(), None, Some(instance.into())))
@@ -192,11 +195,15 @@ impl Profile {
                 .iter()
                 .any(|s| s.trim().is_empty() || s.chars().any(char::is_control))
         {
-            return Err("Invalid profile. Check name, environment, host, port, database and user.");
+            return Err(
+                "Invalid profile. Check name, environment, host, port, database and user.".into(),
+            );
         }
         if let Some(name) = &self.instance {
             if self.entra.is_some() || crate::entra::Cloud::for_host(&self.host).is_some() {
-                return Err("Entra and Azure SQL require a TCP port instead of an instance name.");
+                return Err(
+                    "Entra and Azure SQL require a TCP port instead of an instance name.".into(),
+                );
             }
             if name.len() > 16
                 || !name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
@@ -206,44 +213,47 @@ impl Profile {
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
                 || (self.host.contains(':') && self.host.parse::<IpAddr>().is_err())
             {
-                return Err("Invalid SQL Server host or instance name.");
+                return Err("Invalid SQL Server host or instance name.".into());
             }
         }
         if self.kerberos {
             if !cfg!(any(target_os = "macos", target_os = "linux")) {
-                return Err("Kerberos profiles require macOS or Linux.");
+                return Err("Kerberos profiles require macOS or Linux.".into());
             }
             if self.entra.is_some()
                 || !self.user.is_empty()
                 || self.trust_server_certificate
                 || self.uses_secret_service()
             {
-                return Err("Kerberos requires verified TLS and the current ticket only.");
+                return Err("Kerberos requires verified TLS and the current ticket only.".into());
             }
             if !fqdn(&self.host) {
-                return Err("Use the fully qualified SQL Server DNS name for Kerberos and TLS.");
+                return Err(
+                    "Use the fully qualified SQL Server DNS name for Kerberos and TLS.".into(),
+                );
             }
         }
         if let Some(auth) = &self.entra {
             if self.trust_server_certificate || self.uses_secret_service() || !fqdn(&self.host) {
                 return Err(
-                    "Entra requires verified TLS and a fully qualified SQL Server DNS name.",
+                    "Entra requires verified TLS and a fully qualified SQL Server DNS name.".into(),
                 );
             }
             if auth.client_id.is_some() && auth.method != crate::entra::Method::DeviceCode {
-                return Err("A client ID is only valid for Entra MFA.");
+                return Err("A client ID is only valid for Entra MFA.".into());
             }
             if Uuid::parse_str(&auth.tenant).is_err()
                 || !self.user.contains('@')
                 || self.user.contains(char::is_whitespace)
             {
-                return Err("Enter the Entra account (name@domain) and tenant ID (GUID).");
+                return Err("Enter the Entra account (name@domain) and tenant ID (GUID).".into());
             }
         }
         if let Some(pin) = &self.server_certificate {
             if self.trust_server_certificate {
                 return Err(
-                    "A pinned certificate cannot be combined with TrustServerCertificate=True.",
+                    "A pinned certificate cannot be combined with TrustServerCertificate=True."
+                        .into(),
                 );
             }
             pin.validate()?;
@@ -254,12 +264,13 @@ impl Profile {
                 Environment::Local if self.is_loopback() => {}
                 Environment::Local => {
                     return Err(
-                        "LOCAL requires localhost or a loopback IP to skip certificate verification.",
+                        "LOCAL requires localhost or a loopback IP to skip certificate verification.".into(),
                     );
                 }
                 Environment::Stage | Environment::Prod => {
                     return Err(
-                        "STAGE and PROD require verified TLS. Enable certificate verification.",
+                        "STAGE and PROD require verified TLS. Enable certificate verification."
+                            .into(),
                     );
                 }
             }
@@ -302,7 +313,7 @@ impl Profile {
     pub fn password(&self) -> Result<Secret> {
         self.validate()?;
         if !self.uses_password() {
-            return Err("This operation requires a SQL login with a password.");
+            return Err("This operation requires a SQL login with a password.".into());
         }
         let account = self.account();
         #[cfg(target_os = "linux")]
@@ -317,7 +328,7 @@ impl Profile {
         self.validate()?;
         const UNAVAILABLE: &str = "Saved SQL password unavailable.";
         if !self.uses_password() {
-            return Err(UNAVAILABLE);
+            return Err(UNAVAILABLE.into());
         }
         #[cfg(target_os = "linux")]
         if self.secret_service {
@@ -334,7 +345,7 @@ impl Profile {
             vault::get(&self.account())
         }
         #[cfg(not(target_os = "macos"))]
-        Err(UNAVAILABLE)
+        Err(UNAVAILABLE.into())
     }
     // A session override must never overwrite a desktop keyring entry.
     pub(crate) fn replace_password(&self, password: &Secret) -> Result<()> {
@@ -376,7 +387,7 @@ impl Profile {
     ) -> Result<(Self, Secret)> {
         let (profile, password) = Self::parse_connection(name, environment, group, input)?;
         if password.is_empty() {
-            return Err("Missing SQL password.");
+            return Err("Missing SQL password.".into());
         }
         Ok((profile, password))
     }
@@ -426,12 +437,12 @@ impl Profile {
                         .filter(|s| s.eq_ignore_ascii_case("tcp:"))
                         .map_or(value.as_str(), |_| &value[4..]);
                     if !profile.host.is_empty() {
-                        return Err(INVALID);
+                        return Err(INVALID.into());
                     }
                     (profile.host, profile.port, profile.instance) =
                         Self::parse_server(host.trim(), None)?;
                     if profile.host.is_empty() {
-                        return Err(INVALID);
+                        return Err(INVALID.into());
                     }
                     continue;
                 }
@@ -448,19 +459,19 @@ impl Profile {
                 }
                 "servercertificate" | "server certificate" => {
                     if profile.server_certificate.is_some() {
-                        return Err(INVALID);
+                        return Err(INVALID.into());
                     }
                     profile.server_certificate = Some(ServerCertificate::from_file(&value)?);
                     continue;
                 }
                 "trustservercertificate" | "trust server certificate" => {
                     if trust.is_some() {
-                        return Err(INVALID);
+                        return Err(INVALID.into());
                     }
                     trust = Some(match value.to_ascii_lowercase().as_str() {
                         "true" | "yes" => true,
                         "false" | "no" => false,
-                        _ => return Err(INVALID),
+                        _ => return Err(INVALID.into()),
                     });
                     continue;
                 }
@@ -471,34 +482,37 @@ impl Profile {
                 }
                 "multipleactiveresultsets" | "multiple active result sets" => {
                     return Err(
-                        "Unsupported connection option: MultipleActiveResultSets. Remove it before importing.",
+                        "Unsupported connection option: MultipleActiveResultSets. Remove it before importing.".into(),
                     );
                 }
                 "application name" | "app" => {
                     return Err(
-                        "Unsupported connection option: Application Name. Remove it before importing.",
+                        "Unsupported connection option: Application Name. Remove it before importing.".into(),
                     );
                 }
                 "connect timeout" | "connection timeout" | "timeout" => {
                     return Err(
-                        "Unsupported connection option: Connect Timeout. Remove it before importing.",
+                        "Unsupported connection option: Connect Timeout. Remove it before importing.".into(),
                     );
                 }
-                "encrypt" => return Err("TLS is required. Set Encrypt=True before importing."),
+                "encrypt" => {
+                    return Err("TLS is required. Set Encrypt=True before importing.".into());
+                }
                 "integrated security" => {
-                    return Err("Use SQL login for import or set up Kerberos separately.");
+                    return Err("Use SQL login for import or set up Kerberos separately.".into());
                 }
                 "persist security info" => {
-                    return Err("Set Persist Security Info=False before importing.");
+                    return Err("Set Persist Security Info=False before importing.".into());
                 }
                 _ => {
                     return Err(
-                        "Unsupported connection option. Check the settings before importing.",
+                        "Unsupported connection option. Check the settings before importing."
+                            .into(),
                     );
                 }
             };
             if !dest.is_empty() || value.is_empty() {
-                return Err(INVALID);
+                return Err(INVALID.into());
             }
             dest.push_str(&value);
         }
@@ -520,7 +534,7 @@ fn fields(mut input: &str) -> Result<Vec<(String, Secret)>> {
         }
         let (key, rest) = input.split_once('=').ok_or(INVALID)?;
         if key.contains(';') {
-            return Err(INVALID);
+            return Err(INVALID.into());
         }
         input = rest.trim_start();
         let mut val = Secret::default();
@@ -535,7 +549,7 @@ fn fields(mut input: &str) -> Result<Vec<(String, Secret)>> {
                 } else {
                     input = rest.trim_start();
                     if !input.is_empty() && !input.starts_with(';') {
-                        return Err(INVALID);
+                        return Err(INVALID.into());
                     }
                     break;
                 }
@@ -564,15 +578,15 @@ pub struct Profiles {
 /// A failure cleaning up credentials can still require manual intervention.
 #[derive(Clone, Copy, Debug)]
 pub enum SaveError {
-    Rejected(&'static str),
-    Credential(&'static str),
-    Write(&'static str),
-    Previous(&'static str),
-    Cleanup(&'static str),
+    Rejected(Error),
+    Credential(Error),
+    Write(Error),
+    Previous(Error),
+    Cleanup(Error),
 }
 
 impl SaveError {
-    pub fn message(self) -> &'static str {
+    pub fn cause(self) -> Error {
         match self {
             Self::Rejected(s)
             | Self::Credential(s)
@@ -588,7 +602,7 @@ impl Profiles {
         if let Some(dir) = std::env::var_os("RADVERK_CONFIG_DIR") {
             let dir = PathBuf::from(dir);
             if !dir.is_absolute() {
-                return Err("RADVERK_CONFIG_DIR must be an absolute path.");
+                return Err("RADVERK_CONFIG_DIR must be an absolute path.".into());
             }
             return Ok(dir.join("config.toml"));
         }
@@ -610,7 +624,7 @@ impl Profiles {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            Err(_) => return Err("Cannot read Radverk settings."),
+            Err(e) => return Err(Error::io("Cannot read Radverk settings.", e)),
         };
         let settings: Self = toml::from_str(&text).map_err(|_| "Invalid Radverk config.toml.")?;
         for (i, p) in settings.profiles.iter().enumerate() {
@@ -619,7 +633,7 @@ impl Profiles {
                 .iter()
                 .any(|q| q.id == p.id || q.name == p.name)
             {
-                return Err("Duplicate profile.");
+                return Err("Duplicate profile.".into());
             }
         }
         Ok(settings)
@@ -628,7 +642,7 @@ impl Profiles {
         self.profiles
             .iter()
             .position(|p| p.name == name)
-            .ok_or("Unknown profile. Use radverk profile list.")
+            .ok_or("Unknown profile. Use radverk profile list.".into())
     }
     // The caller holds the settings lock. Never replace a credential in place:
     // a failed file write must leave the old profile usable.
@@ -639,7 +653,7 @@ impl Profiles {
         password: Option<&Secret>,
     ) -> Result<Option<&'static str>> {
         self.put_checked(existing, next, password)
-            .map_err(SaveError::message)
+            .map_err(SaveError::cause)
     }
 
     pub fn put_checked(
@@ -656,12 +670,12 @@ impl Profiles {
             .enumerate()
             .any(|(i, p)| p.name == next.name && Some(i) != existing)
         {
-            return Err(SaveError::Rejected("Profile name already in use."));
+            return Err(SaveError::Rejected("Profile name already in use.".into()));
         }
         let new_id = !self.profiles.iter().any(|p| p.id == next.id);
         if let Some(secret) = password {
             if !next.uses_password() || secret.is_empty() || !new_id {
-                return Err(SaveError::Rejected("Expected a new credential."));
+                return Err(SaveError::Rejected("Expected a new credential.".into()));
             }
             next.save_password(secret).map_err(SaveError::Credential)?;
         } else if !old.is_some_and(|p| p.id == next.id && p.same_connection(&next))
@@ -672,7 +686,7 @@ impl Profiles {
             // Linux CLI profiles can be saved before the first password prompt.
             // Never reuse an existing ID for a different connection.
             return Err(SaveError::Rejected(
-                "Enter a password for a new or changed connection.",
+                "Enter a password for a new or changed connection.".into(),
             ));
         }
         let old = existing.map(|i| self.profiles.remove(i));
@@ -684,7 +698,7 @@ impl Profiles {
             }
             if password.is_some() {
                 next.remove_password().map_err(|_| {
-                    SaveError::Cleanup("Save failed. Could not clean up new credential.")
+                    SaveError::Cleanup("Save failed. Could not clean up new credential.".into())
                 })?;
             }
             return Err(SaveError::Write(error));
@@ -709,7 +723,9 @@ impl Profiles {
                 }
                 if password.is_some() {
                     next.remove_password().map_err(|_| {
-                        SaveError::Cleanup("Settings restored. Could not clean up new credential.")
+                        SaveError::Cleanup(
+                            "Settings restored. Could not clean up new credential.".into(),
+                        )
                     })?;
                 }
                 return Err(SaveError::Previous(error));
@@ -742,21 +758,21 @@ impl Profiles {
         let dir = path.parent().unwrap();
         let text = toml::to_string(self).map_err(|_| "Cannot encode settings.")?;
         let err = "Cannot save Radverk settings.";
-        let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| err)?;
-        file.write_all(text.as_bytes()).map_err(|_| err)?;
-        file.persist(path).map_err(|_| err)?;
+        let mut file = tempfile::NamedTempFile::new_in(dir).io_context(err)?;
+        file.write_all(text.as_bytes()).io_context(err)?;
+        file.persist(path).io_context(err)?;
         Ok(())
     }
     pub fn lock() -> Result<fs::File> {
         let path = Self::path()?;
         let err = "Settings locked or unavailable.";
-        fs::create_dir_all(path.parent().unwrap()).map_err(|_| err)?;
+        fs::create_dir_all(path.parent().unwrap()).io_context(err)?;
         let file = fs::File::options()
             .create(true)
             .append(true)
             .open(path.with_extension("lock"))
-            .map_err(|_| err)?;
-        file.try_lock().map_err(|_| err)?;
+            .io_context(err)?;
+        file.try_lock().io_context(err)?;
         Ok(file)
     }
 }
@@ -768,17 +784,19 @@ pub mod vault {
     const SERVICE: &str = "radverk.sql-login";
     const ERROR: &str = "Keychain access denied or password unavailable.";
     pub fn set(account: &str, secret: &Secret) -> Result<()> {
-        set_generic_password(SERVICE, account, secret.as_bytes()).map_err(|_| ERROR)
+        set_generic_password(SERVICE, account, secret.as_bytes()).map_err(|_| ERROR.into())
     }
     pub fn get(account: &str) -> Result<Secret> {
         let bytes = get_generic_password(SERVICE, account).map_err(|_| ERROR)?;
-        String::from_utf8(bytes).map(Secret::new).map_err(|_| ERROR)
+        String::from_utf8(bytes)
+            .map(Secret::new)
+            .map_err(|_| ERROR.into())
     }
     pub fn remove(account: &str) -> Result<()> {
         match delete_generic_password(SERVICE, account) {
             Ok(()) => Ok(()),
             Err(e) if e.code() == -25300 => Ok(()),
-            Err(_) => Err(ERROR),
+            Err(_) => Err(ERROR.into()),
         }
     }
 }
@@ -804,7 +822,7 @@ pub mod vault {
 
     pub fn set(account: &str, secret: &Secret) -> Result<()> {
         if secret.is_empty() {
-            return Err("Enter a password.");
+            return Err("Enter a password.".into());
         }
         PASSWORDS
             .lock()
@@ -818,7 +836,7 @@ pub mod vault {
             .map_err(|_| ERROR)?
             .get(account)
             .cloned()
-            .ok_or("Select the profile in Connections and press Enter to sign in.")
+            .ok_or("Select the profile in Connections and press Enter to sign in.".into())
     }
     pub fn contains(account: &str) -> bool {
         PASSWORDS
@@ -836,13 +854,13 @@ pub mod vault {
     use super::*;
     const ERROR: &str = "No password storage available on this platform.";
     pub fn get(_: &str) -> Result<Secret> {
-        Err(ERROR)
+        Err(ERROR.into())
     }
     pub fn set(_: &str, _: &Secret) -> Result<()> {
-        Err(ERROR)
+        Err(ERROR.into())
     }
     pub fn remove(_: &str) -> Result<()> {
-        Err(ERROR)
+        Err(ERROR.into())
     }
 }
 
@@ -851,6 +869,21 @@ mod tests {
     use super::*;
     fn imported(input: &str) -> Result<(Profile, Secret)> {
         Profile::import("fixture".into(), Environment::Dev, "Test".into(), input)
+    }
+
+    #[test]
+    fn settings_distinguish_missing_files_from_an_invalid_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert!(Profiles::read_from(&path).unwrap().profiles.is_empty());
+        fs::write(&path, "").unwrap();
+        assert!(matches!(
+            Profiles::read_from(&path.join("config.toml")),
+            Err(Error::Io {
+                kind: std::io::ErrorKind::NotADirectory,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -1154,7 +1187,7 @@ mod tests {
         ] {
             let error = imported(&format!("{base}{option};")).err().unwrap();
             assert_eq!(
-                error,
+                error.to_string(),
                 format!("Unsupported connection option: {name}. Remove it before importing.")
             );
         }
@@ -1166,7 +1199,7 @@ mod tests {
         ] {
             let error = imported(&format!("{base}{option};")).err().unwrap();
             assert!(matches!(
-                error,
+                error.message(),
                 INVALID | "Unsupported connection option. Check the settings before importing."
             ));
         }
@@ -1222,7 +1255,7 @@ mod tests {
             ";Pwd='bad",
         ] {
             let error = imported(&format!("{conn}{extra}")).err().unwrap();
-            assert!(!error.contains(&token));
+            assert!(!error.to_string().contains(&token));
         }
     }
 

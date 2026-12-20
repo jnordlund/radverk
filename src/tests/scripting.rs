@@ -4,7 +4,7 @@ use super::*;
 fn script_menu_routes_to_a_new_target_bound_tab_with_prod_review() {
     use radverk::db::{Kind, Object, script::Script};
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Synthetic login error");
+    app.sources[0].login = |_| Err("Synthetic login error".into());
     app.sources[0].install(
         vec![Object {
             schema: "dbo".into(),
@@ -57,7 +57,7 @@ fn script_menu_routes_to_a_new_target_bound_tab_with_prod_review() {
 fn table_script_menu_ignores_invalid_actions_and_late_results() {
     use radverk::db::{Kind, Object, script::Script};
     let mut app = query_fixture("DEV");
-    app.sources[0].login = |_| Err("No connection");
+    app.sources[0].login = |_| Err("No connection".into());
     app.sources[0].install(
         vec![Object {
             schema: "dbo".into(),

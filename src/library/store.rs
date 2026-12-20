@@ -1,6 +1,7 @@
 //! The only index is the object list. SQL stays in ordinary UTF-8 files.
 use super::Section;
 use crate::files;
+use radverk::storage::IoContext;
 use radverk::{
     db::{Kind, Object},
     storage::{Profile, Result},
@@ -68,23 +69,23 @@ fn favorites(root: &Path) -> Result<(Vec<Favorite>, Option<String>)> {
     match fs::read_to_string(root.join("favorites.json")) {
         Ok(s) => Ok((serde_json::from_str(&s).map_err(|_| READ)?, Some(s))),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok((vec![], None)),
-        _ => Err(READ),
+        Err(e) => Err(radverk::storage::Error::io(READ, e)),
     }
 }
 
 pub fn update(root: &Path, favorite: Favorite, add: bool) -> Result<()> {
-    fs::create_dir_all(root).map_err(|_| WRITE)?;
+    fs::create_dir_all(root).io_context(WRITE)?;
     let lock = fs::File::options()
         .create(true)
         .append(true)
         .open(root.join("favorites.lock"))
-        .map_err(|_| WRITE)?;
+        .io_context(WRITE)?;
     lock.try_lock()
-        .map_err(|_| "Favorites are busy. Try again.")?;
+        .io_context("Favorites are busy. Try again.")?;
     let (mut entries, previous) = favorites(root)?;
     if add {
         if entries.contains(&favorite) {
-            return Err("Already a favorite.");
+            return Err("Already a favorite.".into());
         }
         entries.push(favorite);
     } else {
@@ -114,11 +115,11 @@ pub fn list(root: &Path, section: Section, scope: Option<(String, String)>) -> R
         let files = match fs::read_dir(dir) {
             Ok(files) => files,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(entries),
-            _ => return Err(error),
+            Err(e) => return Err(radverk::storage::Error::io(error, e)),
         };
         for item in files {
-            let item = item.map_err(|_| error)?;
-            if item.file_type().map_err(|_| error)?.is_file()
+            let item = item.io_context(error)?;
+            if item.file_type().io_context(error)?.is_file()
                 && let Ok(name) = item.file_name().into_string()
                 && !name.chars().any(char::is_control)
                 && name.to_ascii_lowercase().ends_with(".sql")
@@ -141,7 +142,7 @@ pub fn file_name(input: &str) -> Result<String> {
         || name.contains(['/', '\\'])
         || input.chars().any(char::is_control)
     {
-        return Err("Enter a file name without directories or a leading dot.");
+        return Err("Enter a file name without directories or a leading dot.".into());
     }
     Ok(if name.to_ascii_lowercase().ends_with(".sql") {
         name.into()
@@ -152,7 +153,7 @@ pub fn file_name(input: &str) -> Result<String> {
 
 pub fn save(dir: &Path, name: &str, sql: String) -> Result<()> {
     let name = file_name(name)?;
-    fs::create_dir_all(dir).map_err(|_| "Cannot create library folder.")?;
+    fs::create_dir_all(dir).io_context("Cannot create library folder.")?;
     files::save(dir.join(name), None, sql)?;
     Ok(())
 }

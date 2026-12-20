@@ -83,7 +83,7 @@ impl Filter {
     // Unicode parameter. In particular, hex display text is not binary data.
     pub fn related(column: &str, kind: &str, value: &Value) -> Result<Self> {
         if matches!(value, Value::Null) {
-            return Err("No related rows. A key column is SQL NULL.");
+            return Err("No related rows. A key column is SQL NULL.".into());
         }
         let ty = kind
             .split_whitespace()
@@ -96,7 +96,7 @@ impl Filter {
             | "smallmoney" | "bit" | "uniqueidentifier" | "varchar" | "nvarchar" | "char"
             | "nchar" | "date" | "time" | "datetimeoffset" => {}
             "datetime" | "smalldatetime" | "datetime2" => raw = raw.replacen(' ', "T", 1),
-            _ => return Err("This key type cannot be used for a related preview."),
+            _ => return Err("This key type cannot be used for a related preview.".into()),
         }
         let filter = Self {
             column: column.to_owned(),
@@ -112,10 +112,10 @@ impl Filter {
             && (self.value.chars().any(char::is_control)
                 || self.value.encode_utf16().count() > 4000)
         {
-            return Err("Use a single line of up to 4,000 UTF-16 units.");
+            return Err("Use a single line of up to 4,000 UTF-16 units.".into());
         }
         if self.op == Operator::Contains && self.value.is_empty() {
-            return Err("Enter text to find or remove the filter.");
+            return Err("Enter text to find or remove the filter.".into());
         }
         Ok(())
     }
@@ -162,7 +162,7 @@ impl Page {
 
     pub fn step(&self, forward: bool) -> Result<Self> {
         if !self.pageable() {
-            return Err(NO_ORDER);
+            return Err(NO_ORDER.into());
         }
         let offset = if forward {
             self.offset.checked_add(SIZE).ok_or("Page limit reached.")?
@@ -188,7 +188,7 @@ impl Page {
             format!("SELECT TOP ({SIZE}) *\nFROM {name}")
         } else {
             if !self.pageable() {
-                return Err(NO_ORDER);
+                return Err(NO_ORDER.into());
             }
             format!("SELECT *\nFROM {name}")
         };
@@ -218,7 +218,7 @@ impl Page {
         for (i, sort) in self.sorts.iter().enumerate() {
             check_column(&sort.column)?;
             if self.sorts[..i].iter().any(|s| s.column == sort.column) {
-                return Err("Choose a sort direction only once per column.");
+                return Err("Choose a sort direction only once per column.".into());
             }
             let direction = if sort.descending { "DESC" } else { "ASC" };
             keys.push(format!("{} {direction}", quote(&sort.column)));
@@ -263,7 +263,7 @@ impl Page {
             .collect::<Option<Vec<_>>>()
             .unwrap_or_default();
         if self.offset != 0 && self.order != order {
-            return Err(KEY_CHANGED);
+            return Err(KEY_CHANGED.into());
         }
         self.order = order;
         let sql = self.sql(object, false)?;
@@ -280,9 +280,9 @@ impl Page {
         }
         .map_err(|e| {
             if !self.sorts.is_empty() && e == PREVIEW {
-                "Preview failed. Check sort columns, filters and SELECT access."
+                "Preview failed. Check sort columns, filters and SELECT access.".into()
             } else if !self.filters.is_empty() && e == PREVIEW {
-                "Server filter failed. Check column type, value and SELECT access."
+                "Server filter failed. Check column type, value and SELECT access.".into()
             } else {
                 e
             }

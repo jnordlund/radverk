@@ -100,19 +100,19 @@ impl Comparison {
                     self.selected = index;
                 }
                 Ok(_) => self.error = Some("Plan unavailable."),
-                Err(e) => self.error = Some(e),
+                Err(e) => self.error = Some(e.message()),
             }
         }
         if let Some(result) = poll(&mut self.comparing) {
             match result {
                 Ok(items) => self.changes = items,
-                Err(e) => self.error = Some(e),
+                Err(e) => self.error = Some(e.message()),
             }
         }
         if let Some(result) = poll(&mut self.preparing) {
             match result {
                 Ok(doc) => self.detail = Some(doc),
-                Err(e) => self.error = Some(e),
+                Err(e) => self.error = Some(e.message()),
             }
         }
     }

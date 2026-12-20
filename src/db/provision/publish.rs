@@ -1,6 +1,7 @@
 //! An approval is valid only for the package, profile, database and report
 //! captured by this deployment. The helper rechecks them before writing.
 use super::{Database, Package, PackageProgress, Profile, Result, run_helper, validate_name};
+use crate::storage::IoContext;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
@@ -42,15 +43,18 @@ impl Deployment {
         if !file
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("dacpac"))
-            || !file.symlink_metadata().is_ok_and(|meta| meta.is_file())
+            || !file
+                .symlink_metadata()
+                .io_context("Choose an existing .dacpac file.")?
+                .is_file()
         {
-            return Err("Choose an existing .dacpac file.");
+            return Err("Choose an existing .dacpac file.".into());
         }
         let key = match selected {
             Some(db) if db.accessible && db.name == name => {
                 Some(db.change_key.ok_or("Protected database.")?)
             }
-            Some(_) => return Err("Target changed. Start again."),
+            Some(_) => return Err("Target changed. Start again.".into()),
             None => None,
         };
         let request = Publication {
@@ -89,7 +93,7 @@ impl Deployment {
         progress: impl Into<PackageProgress>,
     ) -> Result<()> {
         if self.blocked() {
-            return Err("Publication blocked. Check the deployment report.");
+            return Err("Publication blocked. Check the deployment report.".into());
         }
         let request = Publication {
             file: &self.file,

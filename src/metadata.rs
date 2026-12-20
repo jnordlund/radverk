@@ -56,7 +56,7 @@ impl Panel {
         if let Some(result) = poll(&mut self.job) {
             match result {
                 Ok(items) => self.entries = items,
-                Err(reason) => self.error = Some(reason),
+                Err(reason) => self.error = Some(reason.message()),
             }
         }
     }

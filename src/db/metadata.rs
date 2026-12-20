@@ -17,7 +17,7 @@ impl Section {
 
     pub async fn read(self, client: &mut Client, object: &Object) -> Result<Vec<String>> {
         if !self.supports(object.kind) {
-            return Err("Select a supported object.");
+            return Err("Select a supported object.".into());
         }
         let query = match self {
             Self::Keys => return keys(client, object).await,
@@ -79,14 +79,14 @@ WHERE t.parent_class=1 AND t.parent_id=@id AND t.is_ms_shipped=0
 ORDER BY t.name;"#;
 
 fn flag(row: &Row, i: usize) -> Result<bool> {
-    row.get::<bool, _>(i).ok_or(METADATA)
+    row.get::<bool, _>(i).ok_or(METADATA.into())
 }
 
 fn name(row: &Row) -> Result<String> {
     row.get::<&str, _>(0)
         .filter(|s| !s.chars().any(char::is_control))
         .map(quote)
-        .ok_or(METADATA)
+        .ok_or(METADATA.into())
 }
 
 fn index(row: &Row) -> Result<String> {

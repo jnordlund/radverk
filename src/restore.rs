@@ -4,6 +4,7 @@ use crate::{
     files,
     workspace::Source,
 };
+use radverk::storage::IoContext;
 use radverk::storage::{Profiles, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -106,7 +107,7 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(data) => Ok(Some(data)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(READ),
+        Err(e) => Err(radverk::storage::Error::io(READ, e)),
     }
 }
 
@@ -132,7 +133,7 @@ impl Workspace {
         if let Some(data) = &previous {
             let snapshot: Snapshot = serde_json::from_slice(data).map_err(|_| READ)?;
             if snapshot.active >= snapshot.tabs.len() {
-                return Err(READ);
+                return Err(READ.into());
             }
             snapshot.apply(app, load);
         }
@@ -175,19 +176,19 @@ impl Workspace {
             return Ok(());
         }
         let dir = self.path.parent().ok_or(WRITE)?;
-        fs::create_dir_all(dir).map_err(|_| WRITE)?;
-        let mut next = tempfile::NamedTempFile::new_in(dir).map_err(|_| WRITE)?;
-        next.write_all(&bytes).map_err(|_| WRITE)?;
+        fs::create_dir_all(dir).io_context(WRITE)?;
+        let mut next = tempfile::NamedTempFile::new_in(dir).io_context(WRITE)?;
+        next.write_all(&bytes).io_context(WRITE)?;
         let lock = fs::File::options()
             .create(true)
             .append(true)
             .open(self.path.with_extension("lock"))
-            .map_err(|_| WRITE)?;
-        lock.try_lock().map_err(|_| CHANGED)?;
+            .io_context(WRITE)?;
+        lock.try_lock().io_context(CHANGED)?;
         if read(&self.path)? != self.previous {
-            return Err(CHANGED);
+            return Err(CHANGED.into());
         }
-        next.persist(&self.path).map_err(|_| WRITE)?;
+        next.persist(&self.path).io_context(WRITE)?;
         Ok(())
     }
 }

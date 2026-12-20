@@ -1,5 +1,6 @@
 //! Build one parameterized, all-or-nothing insert from a bounded CSV snapshot.
 use super::*;
+use crate::storage::IoContext;
 pub mod create;
 use std::{
     fmt::Write,
@@ -16,18 +17,18 @@ const FILE_ERROR: &str = "Cannot read CSV file.";
 const CSV_ERROR: &str = "Invalid CSV quoting or delimiter.";
 
 fn read(path: &Path) -> Result<String> {
-    let meta = fs::symlink_metadata(path).map_err(|_| FILE_ERROR)?;
+    let meta = fs::symlink_metadata(path).io_context(FILE_ERROR)?;
     if !meta.is_file() {
-        return Err("Choose a regular CSV file.");
+        return Err("Choose a regular CSV file.".into());
     }
     let mut data = String::new();
     fs::File::open(path)
-        .map_err(|_| FILE_ERROR)?
+        .io_context(FILE_ERROR)?
         .take(MAX_BYTES + 1)
         .read_to_string(&mut data)
-        .map_err(|_| "Cannot read CSV as UTF-8.")?;
+        .io_context("Cannot read CSV as UTF-8.")?;
     if data.len() as u64 > MAX_BYTES {
-        return Err("CSV exceeds 8 MiB.");
+        return Err("CSV exceeds 8 MiB.".into());
     }
     Ok(data)
 }
@@ -105,7 +106,7 @@ impl CsvPlan {
 
     pub fn save(self, profile: &Profile, login: Login) -> Result<()> {
         if read(&self.path)? != self.source {
-            return Err("CSV changed. Nothing sent. Reload and review again.");
+            return Err("CSV changed. Nothing sent. Reload and review again.".into());
         }
         write_once(profile, login, async move |db| self.apply(db).await)
     }

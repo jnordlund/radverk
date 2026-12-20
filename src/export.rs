@@ -1,5 +1,6 @@
 //! Immutable views of loaded results. File and clipboard writers never query SQL Server.
 mod excel;
+use crate::storage::IoContext;
 use crate::{
     grid::{Grid, Row, Value},
     storage::Result,
@@ -211,12 +212,12 @@ fn stamp(path: &Path) -> Result<Option<Stamp>> {
     let err = "Cannot check export path.";
     let meta = match fs::symlink_metadata(path) {
         Ok(m) if m.is_file() => m,
-        Ok(_) => return Err("Choose a regular file, not a link or directory."),
+        Ok(_) => return Err("Choose a regular file, not a link or directory.".into()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(err),
+        Err(e) => return Err(crate::storage::Error::io(err, e)),
     };
     Ok(Some(Stamp {
-        modified: meta.modified().map_err(|_| err)?,
+        modified: meta.modified().io_context(err)?,
         size: meta.len(),
         #[cfg(unix)]
         inode: {
@@ -245,7 +246,7 @@ impl Destination {
             Some(ext) if ext.eq_ignore_ascii_case("csv") => Format::Csv,
             Some(ext) if ext.eq_ignore_ascii_case("json") => Format::Json,
             Some(ext) if ext.eq_ignore_ascii_case("xlsx") => Format::Excel,
-            _ => return Err("Use a .csv, .json or .xlsx file name."),
+            _ => return Err("Use a .csv, .json or .xlsx file name.".into()),
         };
         let before = stamp(&path)?;
         Ok(Self {
@@ -266,29 +267,25 @@ impl Destination {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let err = "Cannot write export file.";
-        let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => "Export folder does not exist.",
-            io::ErrorKind::NotADirectory => "Invalid export folder.",
-            io::ErrorKind::PermissionDenied => "No write access to export folder.",
-            _ => err,
-        })?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)
+            .io_context("Cannot create temporary export file.")?;
         {
             let mut out = BufWriter::new(&mut file);
             match self.format {
-                Format::Csv => view.delimited(&mut out, true).map_err(|_| err)?,
-                Format::Json => view.json(&mut out).map_err(|_| err)?,
+                Format::Csv => view.delimited(&mut out, true).io_context(err)?,
+                Format::Json => view.json(&mut out).io_context(err)?,
                 Format::Excel => view.excel(&mut out)?,
             }
-            out.flush().map_err(|_| err)?;
+            out.flush().io_context(err)?;
         }
         if self.exists() {
             if stamp(&self.path)? != self.before {
-                return Err("File changed. Export again.");
+                return Err("File changed. Export again.".into());
             }
-            file.persist(self.path).map_err(|_| err)?;
+            file.persist(self.path).io_context(err)?;
         } else {
             file.persist_noclobber(self.path)
-                .map_err(|_| "Cannot create file. Check path and retry.")?;
+                .io_context("Cannot create file.")?;
         }
         Ok(view.rows.len())
     }
@@ -331,6 +328,22 @@ mod tests {
     }
 
     #[test]
+    fn missing_export_directory_is_reported_without_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = Destination::check(dir.path().join("private-folder/report.csv")).unwrap();
+        let grid = Grid::new(vec![Column::new("Id", "int", 4)], vec![]);
+        let error = dest.save(View::all(&grid)).unwrap_err();
+        assert!(matches!(
+            error,
+            crate::storage::Error::Io {
+                kind: io::ErrorKind::NotFound,
+                ..
+            }
+        ));
+        assert!(!error.to_string().contains("private-folder"));
+    }
+
+    #[test]
     fn a_new_file_cannot_clobber_a_late_arrival() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("report.csv");
@@ -338,7 +351,15 @@ mod tests {
         assert!(!dest.exists());
         fs::write(&path, "external data").unwrap();
         let grid = Grid::new(vec![Column::new("Id", "int", 4)], vec![]);
-        assert!(dest.save(View::all(&grid)).is_err());
+        let error = dest.save(View::all(&grid)).unwrap_err();
+        assert!(matches!(
+            error,
+            crate::storage::Error::Io {
+                kind: io::ErrorKind::AlreadyExists,
+                ..
+            }
+        ));
+        assert!(error.to_string().contains("already exists"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "external data");
         assert!(Destination::check(dir.path().join("test.sql")).is_err());
         #[cfg(unix)]

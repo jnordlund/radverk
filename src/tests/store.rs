@@ -22,7 +22,7 @@ fn isolated_store() {
         )
         .err()
         .unwrap();
-        assert!(got.contains(message), "{got}");
+        assert!(got.to_string().contains(message), "{got}");
     }
     source.profile.database = "radverk_store".into();
     let run =
@@ -62,7 +62,7 @@ fn isolated_store() {
     stop.cancel();
     assert_eq!(
         store::fetch(&source.profile, source.login, stop, Request::Rank(filter)).err(),
-        Some("SQL read cancelled.")
+        Some("SQL read cancelled.".into())
     );
 
     // Cancel a blocked read on a real connection, well before its deadline.
@@ -82,7 +82,7 @@ fn isolated_store() {
         Ok(())
     });
     worker.join().unwrap();
-    assert_eq!(result, Err("SQL read cancelled."));
+    assert_eq!(result, Err("SQL read cancelled.".into()));
 
     // Multiple plans and two active fragments for plan 7, with unequal counts.
     radverk::db::read_using(&source.profile, source.login, async |db| {
@@ -110,7 +110,7 @@ fn comparison() -> App {
     let mut profile = app.sources[0].profile.clone();
     profile.name = "Analytics".into();
     profile.database = "Shop".into();
-    let mut panel = Panel::new(profile, |_| Err("Offline fixture"));
+    let mut panel = Panel::new(profile, |_| Err("Offline fixture".into()));
     let windows = Windows {
         start: "2026-12-16T12:00:00Z".parse().unwrap(),
         split: "2026-12-17T12:00:00Z".parse().unwrap(),

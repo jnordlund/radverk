@@ -28,7 +28,7 @@ impl Canvas<'_, '_> {
             Err(message) => {
                 self.put(x, y, w, "Live statistics unavailable", ink(GOLD).bold());
                 self.f.render_widget(
-                    Paragraph::new(*message)
+                    Paragraph::new(message.to_string())
                         .style(ink(FG))
                         .wrap(Wrap { trim: true }),
                     Rect::new(x, y + 2, w, area.height - 3),

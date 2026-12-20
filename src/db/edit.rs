@@ -89,7 +89,7 @@ pub async fn load_page(db: &mut Client, object: &Object, mut page: Page) -> Resu
     let (grid, sql) = page.fetch(db, object).await?;
     let table = table.and_then(|t| {
         if !t.matches(&grid) {
-            return Err(STALE);
+            return Err(STALE.into());
         }
         Ok(Arc::new(t))
     });
@@ -102,7 +102,7 @@ pub async fn load_page(db: &mut Client, object: &Object, mut page: Page) -> Resu
 
 async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
     if obj.kind != super::Kind::Table {
-        return Err("Views are read only.");
+        return Err("Views are read only.".into());
     }
     let name = format!("{}.{}", quote(&obj.schema), quote(&obj.name));
     let rows = db
@@ -112,7 +112,7 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
         .into_first_result();
     let first = rows.first().ok_or(METADATA)?;
     if first.get::<i32, _>(9).ok_or(METADATA)? != 0 {
-        return Err("Table has an UPDATE trigger.");
+        return Err("Table has an UPDATE trigger.".into());
     }
     let mut table = Table {
         object: obj.clone(),
@@ -123,25 +123,25 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
         fields: vec![],
         version: None,
         insert: if first.get::<i32, _>(13) != Some(1) {
-            Err("No INSERT permission.")
+            Err("No INSERT permission.".into())
         } else if first.get::<i32, _>(15) != Some(0) {
-            Err("Cannot insert with an INSERT trigger.")
+            Err("Cannot insert with an INSERT trigger.".into())
         } else {
             Ok(())
         },
         delete: if first.get::<i32, _>(14) != Some(1) {
-            Err("No DELETE permission.")
+            Err("No DELETE permission.".into())
         } else if first.get::<i32, _>(16) != Some(0) {
-            Err("Cannot delete with a DELETE trigger.")
+            Err("Cannot delete with a DELETE trigger.".into())
         } else if first.get::<i32, _>(17) != Some(0) {
-            Err("Delete blocked. Another foreign key references this table.")
+            Err("Delete blocked. Another foreign key references this table.".into())
         } else {
             Ok(())
         },
     };
     for row in rows {
         if row.get::<bool, _>(11) != Some(false) {
-            return Err("Hidden, masked or protected columns.");
+            return Err("Hidden, masked or protected columns.".into());
         }
         let field = Field {
             name: row.get::<&str, _>(2).ok_or(METADATA)?.into(),
@@ -155,7 +155,7 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
             permitted: row.get::<i32, _>(10) == Some(1),
         };
         if field.name.chars().any(char::is_control) {
-            return Err(METADATA);
+            return Err(METADATA.into());
         }
         if matches!(field.kind.as_str(), "timestamp" | "rowversion") {
             table.version = Some(table.fields.len());
@@ -163,14 +163,14 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
         table.fields.push(field);
     }
     if !table.fields.iter().any(|c| c.key) {
-        return Err("No primary key.");
+        return Err("No primary key.".into());
     }
     for field in &table.fields {
         if field.key && (!field.supported() || field.computed) {
-            return Err("Unsupported primary key.");
+            return Err("Unsupported primary key.".into());
         }
         if table.version.is_none() && !field.computed && !field.supported() {
-            return Err("Cannot compare full row safely. No rowversion.");
+            return Err("Cannot compare full row safely. No rowversion.".into());
         }
     }
     Ok(table)
@@ -187,7 +187,7 @@ impl Field {
     }
     fn bind(&self, text: Option<&str>) -> Result<Param> {
         if text.is_none() && !self.nullable {
-            return Err("This column does not allow NULL.");
+            return Err("This column does not allow NULL.".into());
         }
         macro_rules! parsed {
             ($ty:ty) => {
@@ -208,13 +208,13 @@ impl Field {
                 None => None,
                 Some("true" | "1") => Some(true),
                 Some("false" | "0") => Some(false),
-                _ => return Err("Use 0, 1, true or false."),
+                _ => return Err("Use 0, 1, true or false.".into()),
             }),
             "nvarchar" => {
                 if self.bytes >= 0
                     && text.is_some_and(|s| s.encode_utf16().count() > self.bytes as usize / 2)
                 {
-                    return Err("Text exceeds the column length.");
+                    return Err("Text exceeds the column length.".into());
                 }
                 Box::new(text.map(String::from))
             }
@@ -226,10 +226,10 @@ impl Field {
                 let bytes = (0..16)
                     .step_by(2)
                     .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| STALE))
-                    .collect::<Result<Vec<_>>>()?;
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
                 Box::new(bytes)
             }
-            _ => return Err("Unsupported column type."),
+            _ => return Err("Unsupported column type.".into()),
         })
     }
     fn condition(&self, value: &Value, params: &mut Vec<Param>) -> Result<String> {
@@ -239,7 +239,7 @@ impl Field {
                 || !self.nullable
                 || matches!(self.kind.as_str(), "timestamp" | "rowversion")
             {
-                return Err(STALE);
+                return Err(STALE.into());
             }
             return Ok(format!("{name} IS NULL"));
         }
@@ -303,23 +303,23 @@ impl Table {
     pub fn column(&self, index: usize) -> Result<String> {
         let f = self.fields.get(index).ok_or(STALE)?;
         if f.key {
-            return Err("Primary key columns are read only.");
+            return Err("Primary key columns are read only.".into());
         }
         if f.computed || f.generated || Some(index) == self.version {
-            return Err("Generated column is read only.");
+            return Err("Generated column is read only.".into());
         }
         if !f.permitted {
-            return Err("No UPDATE permission on this column.");
+            return Err("No UPDATE permission on this column.".into());
         }
         if !f.supported() {
-            return Err("Unsupported column type.");
+            return Err("Unsupported column type.".into());
         }
         Ok(format!("{} · {} ({})", self.name, quote(&f.name), f.kind))
     }
 
     fn predicate(&self, row: &Row, replacement: Option<Param>) -> Result<Predicate> {
         if row.len() != self.fields.len() {
-            return Err(STALE);
+            return Err(STALE.into());
         }
         let mut params = vec![];
         let mut conditions = vec![];
@@ -357,14 +357,14 @@ impl Table {
     pub fn plan(self: &Arc<Self>, row: &Row, index: usize, new: Option<&str>) -> Result<Plan> {
         let label = self.column(index)?;
         if row.len() != self.fields.len() {
-            return Err(STALE);
+            return Err(STALE.into());
         }
         let f = &self.fields[index];
         let old = &row[index];
         if (*old == Value::Null && new.is_none())
             || (*old != Value::Null && new == Some(&old.raw()))
         {
-            return Err("Value unchanged.");
+            return Err("Value unchanged.".into());
         }
         let Predicate {
             key,
@@ -459,7 +459,7 @@ impl Plan {
         .map_err(|_| RELOAD)?
         .map_err(|_| RELOAD)?;
         if grid.rows.len() != 1 || !t.matches(&grid) {
-            return Err(RELOAD);
+            return Err(RELOAD.into());
         }
         Ok(grid.rows.into_iter().next().unwrap())
     }
@@ -467,7 +467,7 @@ impl Plan {
         if db.inner_mut().database() != self.table.database
             || db.inner_mut().has_active_transaction()
         {
-            return Err("Unexpected session. Nothing sent.");
+            return Err("Unexpected session. Nothing sent.".into());
         }
         let t = &self.table;
         let mut params: Vec<&dyn ToSql> = self.params.iter().map(|p| p.as_ref()).collect();
@@ -533,9 +533,10 @@ END CATCH"#,
                     Some(547) => "Constraint violation. Reload preview.",
                     Some(1222) => "Lock timed out. Reload preview.",
                     _ => "SQL Server rejected the change. Reload preview.",
-                });
+                }
+                .into());
             }
-            Err(_) => return Err(UNKNOWN),
+            Err(_) => return Err(UNKNOWN.into()),
         };
         if sets.len() != 2
             || sets[0].len() != expected
@@ -545,7 +546,7 @@ END CATCH"#,
                 .flatten()
                 .all(|row| row.get::<i32, _>(0) == Some(1))
         {
-            return Err(UNKNOWN);
+            return Err(UNKNOWN.into());
         }
         Ok(())
     }

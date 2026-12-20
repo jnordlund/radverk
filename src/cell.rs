@@ -37,9 +37,9 @@ impl State {
     pub fn message(&self) -> &'static str {
         match self.last_update {
             Some(Ok(message)) => message,
-            Some(Err(reason)) => reason,
+            Some(Err(reason)) => reason.message(),
             None => match self.table {
-                Some(Err(reason)) => reason,
+                Some(Err(reason)) => reason.message(),
                 _ => "Table preview",
             },
         }
@@ -156,17 +156,17 @@ pub struct Review {
 impl Tab {
     pub fn write_table(&self) -> Result<&Arc<Table>> {
         if !self.preview || self.query.session.is_some() {
-            return Err("Read-only grid. Open a table from Objects.");
+            return Err("Read-only grid. Open a table from Objects.".into());
         }
         if self.query.transaction
             || self.cell.pending.is_some()
             || self.read.is_some()
             || self.query.run.is_some()
         {
-            return Err("Wait for the current operation.");
+            return Err("Wait for the current operation.".into());
         }
         if self.grid.messages || self.grid.partial {
-            return Err("Select a complete table preview.");
+            return Err("Select a complete table preview.".into());
         }
         if let Some(Err(reason)) = self.cell.last_update {
             return Err(reason);
@@ -183,10 +183,10 @@ impl Tab {
     pub fn editable(&self) -> Result<&Arc<Table>> {
         let table = self.write_table()?;
         if self.grid.visible.is_empty() {
-            return Err("No selected row.");
+            return Err("No selected row.".into());
         }
         if self.grid.anchor.is_some() {
-            return Err("Select one cell.");
+            return Err("Select one cell.".into());
         }
         table.column(self.grid.col)?;
         Ok(table)
@@ -204,7 +204,7 @@ impl App {
         let null = row[col] == Value::Null;
         let text = if null { String::new() } else { row[col].raw() };
         if text.len() > 8192 || text.chars().any(char::is_control) {
-            return Err("Only short, single-line values can be edited.");
+            return Err("Only short, single-line values can be edited.".into());
         }
         Ok(Draft {
             profile: self.sources[tab.target].profile.clone(),
@@ -233,13 +233,13 @@ impl App {
         self.dialog_scroll = 0;
         let text = (!draft.null).then_some(draft.text.as_str());
         let plan = if text.is_some_and(|s| s.len() > 8192) {
-            Err("Value exceeds 8192 bytes.")
+            Err("Value exceeds 8192 bytes.".into())
         } else {
             draft.table.plan(&draft.row, draft.col, text)
         };
         self.dialog = Some(match plan {
             Err(e) => {
-                draft.error = e;
+                draft.error = e.message();
                 Dialog::Cell(draft)
             }
             Ok(plan) => Dialog::Write(Box::new(Review { draft, plan })),

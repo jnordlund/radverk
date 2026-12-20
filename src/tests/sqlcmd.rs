@@ -50,7 +50,7 @@ fn failed_preflight_and_cancelled_review_never_submit_even_the_first_batch() {
         app.sources[0].profile.clone(),
         move |_| {
             tx.send(()).unwrap();
-            Err("Unexpected login")
+            Err("Unexpected login".into())
         },
     ));
     app.act(ToggleSqlcmd);
@@ -85,7 +85,7 @@ fn frozen_expansion_is_reviewed_on_dev_and_stale_approvals_are_refused() {
     let path = temp.path().join("seed file.sql");
     let mut app = query_fixture("DEV");
     app.active().query.session = Some(Session::with_login(app.sources[0].profile.clone(), |_| {
-        Err("Offline")
+        Err("Offline".into())
     }));
     app.act(ToggleSqlcmd);
     let sql = format!(":r \"{}\"", path.display());

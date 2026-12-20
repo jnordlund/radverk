@@ -147,7 +147,7 @@ impl Panel {
             return Ok(());
         }
         if app.tab().read.is_some() {
-            return Err("Wait for the preview to finish.");
+            return Err("Wait for the preview to finish.".into());
         }
         let Some(name) = &self.name else {
             self.name = Some(String::new());
@@ -161,7 +161,7 @@ impl Panel {
             e.text()
         };
         if sql.trim().is_empty() {
-            return Err("Enter SQL in the editor first.");
+            return Err("Enter SQL in the editor first.".into());
         }
         let dir = self.root.join(self.section.folder());
         self.writing = true;
@@ -255,12 +255,12 @@ impl Panel {
                     return Ok(true);
                 }
                 if app.tab().read.is_some() {
-                    return Err("Wait for the preview to finish.");
+                    return Err("Wait for the preview to finish.".into());
                 }
                 self.job = Some(start(move || {
                     let doc = files::load(path)?;
                     if doc.original.trim().is_empty() {
-                        return Err("The snippet is empty.");
+                        return Err("The snippet is empty.".into());
                     }
                     Ok(Output::Insert(doc.original))
                 }));
@@ -318,7 +318,7 @@ impl App {
         match p.handle(self, action) {
             Ok(true) => return,
             Ok(false) => {}
-            Err(e) => p.message = e,
+            Err(e) => p.message = e.message(),
         }
         self.dialog = Some(Dialog::Library(p));
     }
@@ -332,7 +332,7 @@ impl App {
         };
         p.writing = false;
         match result {
-            Err(error) => p.message = error,
+            Err(error) => p.message = error.message(),
             Ok(Output::Shortcuts(bindings, message)) => {
                 self.quick = Ok(bindings);
                 p.slot = None;
@@ -342,7 +342,7 @@ impl App {
                 if let Some(bindings) = bindings {
                     self.quick = bindings;
                     if let Err(msg) = self.quick {
-                        p.message = msg;
+                        p.message = msg.message();
                     }
                 }
                 if let Some(label) = p.highlight.take()

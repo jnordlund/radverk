@@ -71,7 +71,7 @@ impl Project {
                     self.files = Some(files);
                     self.status = "Project opened. No build started.";
                 }
-                Err(e) => self.status = e,
+                Err(e) => self.status = e.message(),
             }
         }
         if let Some(rx) = &self.updates {
@@ -88,7 +88,7 @@ impl Project {
                 return;
             }
             match result {
-                Err(e) => self.status = e,
+                Err(e) => self.status = e.message(),
                 Ok(report) => {
                     self.files = Some(report.files);
                     self.issues = report.diagnostics;

@@ -52,7 +52,7 @@ fn closing_a_pending_summary_keeps_the_tab_job_running() {
 fn large_run_always_reviews_the_selection_and_rejects_a_changed_snapshot() {
     for env in ["DEV", "PROD"] {
         let mut app = query_fixture(env);
-        app.sources[0].login = |_| Err("Unexpected SQL request");
+        app.sources[0].login = |_| Err("Unexpected SQL request".into());
         app.active().editor.insert("SELECT 78;");
         ctrl(&mut app, 'a');
         key(&mut app, F(11));

@@ -230,9 +230,9 @@ fn session_sign_in_refreshes_only_the_selected_profile() {
     let mut second = query_fixture("LOCAL").sources.remove(0);
     second.login = |p| {
         if p.password().is_ok_and(|s| *s == "second") {
-            Err("Got second password")
+            Err("Got second password".into())
         } else {
-            Err("Wrong password")
+            Err("Wrong password".into())
         }
     };
     let other = second.profile.clone();
@@ -310,7 +310,7 @@ fn stored_profiles_skip_the_session_prompt_but_allow_temporary_overrides() {
     let mut app = query_fixture("DEV");
     app.prompt_passwords = true;
     app.sources[0].profile.secret_service = true;
-    app.sources[0].login = |_| Err("Synthetic connection");
+    app.sources[0].login = |_| Err("Synthetic connection".into());
     app.act(Refresh);
     settle(&mut app);
     assert!(app.dialog.is_none());
@@ -458,7 +458,7 @@ fn interactive_groups() {
         .map(crate::workspace::Source::new)
         .collect();
     for s in &mut app.sources {
-        s.login = |_| Err("Unexpected connection");
+        s.login = |_| Err("Unexpected connection".into());
     }
     app.connections.colors = settings.group_colors;
     app.select_target(target);
@@ -556,7 +556,9 @@ fn password_change_masks_validates_and_cancels_without_running_sql() {
         settle(&mut app);
         let s = paint(&mut app, 80, 24);
         assert!(
-            s.contains(reason) && s.contains("radverk_probe") && s.contains("Change SQL password")
+            s.contains(reason.message())
+                && s.contains("radverk_probe")
+                && s.contains("Change SQL password")
         );
         click(&mut app, Confirm);
         assert!(paint(&mut app, 80, 24).contains("Enter the new password twice"));

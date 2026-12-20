@@ -96,7 +96,7 @@ impl App {
         let sql = match result {
             Ok(sql) => sql,
             Err(error) => {
-                menu.error = Some(error);
+                menu.error = Some(error.message());
                 return;
             }
         };

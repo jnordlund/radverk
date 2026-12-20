@@ -9,7 +9,7 @@ fn row_commands_cannot_write_editor_results_or_replay_failed_reads() {
         assert!(app.dialog.is_none() && !app.busy());
         assert!(app.notice.contains("Read-only grid"));
     }
-    app.sources[0].login = |_| Err("Synthetic read failure");
+    app.sources[0].login = |_| Err("Synthetic read failure".into());
     let tab = app.active();
     tab.preview = true;
     tab.cell.object = Some(radverk::db::Object {
@@ -47,7 +47,7 @@ fn row_commands_cannot_write_editor_results_or_replay_failed_reads() {
 fn failed_preview_retries_preserve_an_unknown_write_outcome() {
     use radverk::db::{Kind, Object};
     let mut app = query_fixture("DEV");
-    app.sources[0].login = |_| Err("Synthetic read failure");
+    app.sources[0].login = |_| Err("Synthetic read failure".into());
     let tab = app.active();
     tab.preview = true;
     tab.cell.object = Some(Object {
@@ -56,7 +56,7 @@ fn failed_preview_retries_preserve_an_unknown_write_outcome() {
         kind: Kind::Table,
         columns: vec![],
     });
-    tab.cell.pending = Some(crate::workspace::start(|| Err("Outcome unknown.")));
+    tab.cell.pending = Some(crate::workspace::start(|| Err("Outcome unknown.".into())));
     settle(&mut app);
     for _ in 0..2 {
         app.act(Reload);
@@ -65,7 +65,7 @@ fn failed_preview_retries_preserve_an_unknown_write_outcome() {
         assert!(screen.contains("Synthetic read failure") && screen.contains("Outcome unknown."));
         assert!(!screen.contains("Committed"));
         app.act(Results);
-        assert_eq!(app.tab().editable().unwrap_err(), "Outcome unknown.");
+        assert_eq!(app.tab().editable().unwrap_err(), "Outcome unknown.".into());
     }
 }
 

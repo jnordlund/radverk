@@ -18,7 +18,7 @@ pub fn run(
     policy::check(source, database, false)?;
     policy::check(target, None, false)?;
     let pair = crate::db::provision::HelperProfile::pair([source, target])
-        .map_err(|message| Error::new("comparison_failed", message))?;
+        .map_err(|message| Error::new("comparison_failed", message.guidance()))?;
     let secrets = [
         policy::authorize(source, database, false)?,
         policy::authorize(target, None, false)?,
@@ -27,9 +27,13 @@ pub fn run(
         return Err(Error::new("cancelled", "Comparison cancelled."));
     }
     let changes = report(pair, secrets, stop).map_err(|e| match e {
-        "cancelled" => Error::new("cancelled", "Comparison cancelled."),
-        "timeout" => Error::new("timeout", "Comparison timed out."),
-        "VIEW DEFINITION required on both databases." => Error::new("permission_denied", e),
+        crate::storage::Error::ComparisonCancelled => {
+            Error::new("cancelled", "Comparison cancelled.")
+        }
+        crate::storage::Error::Timeout(_) => Error::new("timeout", "Comparison timed out."),
+        crate::storage::Error::ViewDefinitionRequired => {
+            Error::new("permission_denied", e.message())
+        }
         _ => Error::new(
             "comparison_failed",
             "Check the DacFx helper, SQL logins and VIEW DEFINITION on both databases.",

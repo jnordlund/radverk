@@ -84,11 +84,11 @@ fn source_index(tab: &Tab, catalog: &Catalog) -> Result<usize> {
         || tab.grid.partial
         || matches!(tab.cell.last_update, Some(Err(_)))
     {
-        return Err("Select a loaded table preview or reload with r.");
+        return Err("Select a loaded table preview or reload with r.".into());
     }
     let g = &tab.grid;
     if g.anchor.is_some() || g.visible.get(g.row).is_none() {
-        return Err("Select one row to follow its relations.");
+        return Err("Select one row to follow its relations.".into());
     }
     catalog
         .objects
@@ -99,7 +99,7 @@ fn source_index(tab: &Tab, catalog: &Catalog) -> Result<usize> {
                 && o.name == obj.name
                 && o.columns == obj.columns
         })
-        .ok_or(REFRESH)
+        .ok_or(REFRESH.into())
 }
 
 impl Panel {
@@ -117,7 +117,7 @@ impl Panel {
             }
         }
         if links.is_empty() {
-            return Err("No visible active foreign keys for this table.");
+            return Err("No visible active foreign keys for this table.".into());
         }
         links.sort_by_key(|l| {
             let rel = &catalog.relations[l.relation];
@@ -155,12 +155,12 @@ impl Panel {
         let origin = app.tab();
         let source = &app.sources[origin.target];
         if !Arc::ptr_eq(&self.catalog, &source.catalog) {
-            return Err(REFRESH);
+            return Err(REFRESH.into());
         }
         let link = &self.links[self.selected];
         let rel = &self.catalog.relations[link.relation];
         if rel.protected {
-            return Err("Cannot follow a masked or encrypted key.");
+            return Err("Cannot follow a masked or encrypted key.".into());
         }
         let obj = &self.catalog.objects[link.target(rel)];
         let g = &origin.grid;
@@ -223,7 +223,7 @@ impl App {
 
     pub fn follow(&mut self, mut panel: Panel) {
         if let Err(error) = panel.open(self) {
-            panel.error = error;
+            panel.error = error.message();
             self.dialog = Some(Dialog::Relations(panel));
         }
     }

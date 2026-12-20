@@ -206,7 +206,7 @@ impl Editor {
     ) -> radverk::storage::Result<bool> {
         const INVALID: &str = "Invalid SQL formatting result.";
         if formatted.trim().is_empty() {
-            return Err(INVALID);
+            return Err(INVALID.into());
         }
         let mut text = self.text();
         let selected = self.has_selection();

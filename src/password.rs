@@ -98,7 +98,7 @@ impl App {
     pub fn accept_password(&mut self, mut prompt: Prompt) {
         let profile = &self.sources[prompt.target].profile;
         if let Err(message) = vault::set(&profile.account(), &prompt.secret) {
-            prompt.error = message;
+            prompt.error = message.message();
             self.dialog = Some(Dialog::Password(prompt));
         } else if let Some(action) = prompt.resume {
             self.act(action);

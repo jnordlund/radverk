@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn arrows_and_tab_switch_only_editable_database_fields() {
     let mut app = query_fixture("DEV");
-    app.sources[0].login = |_| Err("Fixture only");
+    app.sources[0].login = |_| Err("Fixture only".into());
     app.act(ListDatabases);
     settle(&mut app);
     app.databases
@@ -46,7 +46,7 @@ fn arrows_and_tab_switch_only_editable_database_fields() {
 fn schema_and_trace_reviews_reject_changed_database_identity() {
     for action in [ExtractDacpac(0), CompareSchema(0), LiveProfiler] {
         let mut app = query_fixture("PROD");
-        app.sources[0].login = |_| Err("Fixture only");
+        app.sources[0].login = |_| Err("Fixture only".into());
         app.act(ListDatabases);
         settle(&mut app);
         app.databases
@@ -93,7 +93,7 @@ fn schema_and_trace_reviews_reject_changed_database_identity() {
 fn database_review_is_modal_and_never_retargets_a_query() {
     for (w, h) in [(80, 24), (120, 34)] {
         let mut app = query_fixture("PROD");
-        app.sources[0].login = |_| Err("Fixture only");
+        app.sources[0].login = |_| Err("Fixture only".into());
         app.act(ListDatabases);
         settle(&mut app);
         let page = paint(&mut app, w, h);
@@ -142,7 +142,7 @@ fn database_commands_require_a_live_database_list_and_validate_input() {
     app.act(CreateDatabase);
     assert!(app.dialog.is_none());
     let mut app = query_fixture("DEV");
-    app.sources[0].login = |_| Err("Fixture only");
+    app.sources[0].login = |_| Err("Fixture only".into());
     app.act(ImportBacpac);
     assert!(app.dialog.is_none());
     app.act(ListDatabases);
@@ -164,7 +164,7 @@ fn database_commands_require_a_live_database_list_and_validate_input() {
     key(&mut app, Esc);
     assert!(app.dialog.is_some());
     settle(&mut app);
-    assert!(paint(&mut app, 80, 24).contains("Choose an existing .bacpac"));
+    assert!(paint(&mut app, 80, 24).contains("File or directory not found"));
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn bacpac_export_uses_the_selected_accessible_database_and_requires_approval() {
     use radverk::db::Database;
     for (w, h) in [(80, 24), (120, 34)] {
         let mut app = query_fixture("PROD");
-        app.sources[0].login = |_| Err("Fixture only");
+        app.sources[0].login = |_| Err("Fixture only".into());
         app.act(ListDatabases);
         settle(&mut app);
         let dbs = app.databases.as_mut().unwrap();
@@ -228,7 +228,7 @@ fn bacpac_export_uses_the_selected_accessible_database_and_requires_approval() {
 #[test]
 fn database_changes_require_a_visible_current_target_and_acknowledgement() {
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Fixture only");
+    app.sources[0].login = |_| Err("Fixture only".into());
     app.act(ListDatabases);
     settle(&mut app);
     app.databases.as_mut().unwrap().entries = vec![
@@ -300,7 +300,7 @@ fn database_changes_require_a_visible_current_target_and_acknowledgement() {
 #[test]
 fn drop_options_are_checked_and_require_new_acknowledgement_on_change_or_retry() {
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Offline");
+    app.sources[0].login = |_| Err("Offline".into());
     app.act(ListDatabases);
     settle(&mut app);
     app.databases
@@ -371,7 +371,7 @@ fn drop_options_are_checked_and_require_new_acknowledgement_on_change_or_retry()
 #[test]
 fn long_database_review_requires_scrolling_to_the_end() {
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Fixture only");
+    app.sources[0].login = |_| Err("Fixture only".into());
     app.act(ListDatabases);
     settle(&mut app);
     app.databases.as_mut().unwrap().entries = vec![radverk::db::Database {
@@ -415,7 +415,7 @@ fn long_database_review_requires_scrolling_to_the_end() {
 #[test]
 fn database_change_keeps_sql_but_invalidates_the_old_tab_and_schema() {
     let mut app = query_fixture("DEV");
-    app.sources[0].login = |_| Err("Fixture only");
+    app.sources[0].login = |_| Err("Fixture only".into());
     app.active().editor.insert("SELECT 42");
     let sql = app.tab().editor.text();
     app.act(ListDatabases);
@@ -455,7 +455,7 @@ fn native_backup_requires_a_reviewed_server_path_and_never_uses_editor_sql() {
     use radverk::db::Database;
     for (w, h) in [(80, 24), (120, 34)] {
         let mut app = query_fixture("PROD");
-        app.sources[0].login = |_| Err("Fixture only");
+        app.sources[0].login = |_| Err("Fixture only".into());
         app.active().editor.insert("SELECT 123");
         app.act(BackupDatabase(0));
         assert!(app.dialog.is_none());

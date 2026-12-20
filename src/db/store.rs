@@ -55,7 +55,7 @@ pub struct Windows {
 impl Windows {
     fn new(now: DateTime<Utc>, minutes: i64, filter: Filter) -> Result<Self> {
         if !(1..=1440).contains(&minutes) || !matches!(filter.hours, 1 | 6 | 24 | 168) {
-            return Err(BAD);
+            return Err(BAD.into());
         }
         let seconds = minutes * 60;
         let end = match filter.end {
@@ -172,10 +172,12 @@ async fn load(db: &mut Client, request: Request) -> Result<Response> {
         .into_first_result();
     let probe = probe.first().ok_or(BAD)?;
     if probe.get::<i32, _>(0).is_none() {
-        return Err("Query Store unavailable. Requires SQL Server 2016+ and a user database.");
+        return Err(
+            "Query Store unavailable. Requires SQL Server 2016+ and a user database.".into(),
+        );
     }
     if !(1..=2).any(|i| probe.get::<i32, _>(i) == Some(1)) {
-        return Err(ACCESS);
+        return Err(ACCESS.into());
     }
     let options = db
         .simple_query(OPTIONS)
@@ -190,9 +192,13 @@ async fn load(db: &mut Client, request: Request) -> Result<Response> {
         .get::<&str, _>("query_capture_mode_desc")
         .unwrap_or("unknown");
     let state = match mode {
-        "OFF" => return Err("Query Store OFF · Collection disabled. Ask the database owner."),
+        "OFF" => {
+            return Err("Query Store OFF · Collection disabled. Ask the database owner.".into());
+        }
         "ERROR" => {
-            return Err("Query Store ERROR · Collection stopped. Contact the database owner.");
+            return Err(
+                "Query Store ERROR · Collection stopped. Contact the database owner.".into(),
+            );
         }
         "READ_ONLY" => format!(
             "READ_ONLY · Collection paused (reason {})",

@@ -1,5 +1,6 @@
 //! A single private DacFx process owns both models for the lifetime of the review.
 use super::{Endpoint, HELPER, HelperProfile, Profile, Result, save_package};
+use crate::storage::IoContext;
 use crate::{diagnostics::Diagnostics, helper::Helper, storage::Secret};
 use serde::Deserialize;
 use std::{
@@ -79,13 +80,13 @@ impl Session {
         Self { commands, events }
     }
     pub fn request(&self, req: Request) -> Result<()> {
-        self.commands.send(req).map_err(|_| FAILED)
+        self.commands.send(req).map_err(|_| FAILED.into())
     }
     pub fn poll(&self) -> Option<Result<Event>> {
         match self.events.try_recv() {
             Ok(event) => Some(event),
             Err(mpsc::TryRecvError::Empty) => None,
-            Err(_) => Some(Err(FAILED)),
+            Err(_) => Some(Err(FAILED.into())),
         }
     }
 }
@@ -132,15 +133,15 @@ pub(crate) fn report(
         let deadline = std::time::Instant::now() + Duration::from_secs(90);
         let result = loop {
             if stop.is_cancelled() {
-                break Err("cancelled");
+                break Err(crate::storage::Error::ComparisonCancelled);
             }
             if std::time::Instant::now() >= deadline {
-                break Err("timeout");
+                break Err(crate::storage::Error::Timeout("timeout"));
             }
             match events.recv_timeout(Duration::from_millis(40)) {
                 Ok(Ok(Event::Report { changes })) => break Ok(changes),
                 Ok(Ok(Event::Phase { .. })) | Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                _ => break Err(FAILED),
+                _ => break Err(FAILED.into()),
             }
         };
         drop(commands);
@@ -191,7 +192,7 @@ fn run(
                 continue;
             }
             let Ok(event) = serde_json::from_slice::<Event>(&line) else {
-                let _ = tx.send(Err(FAILED));
+                let _ = tx.send(Err(FAILED.into()));
                 break;
             };
             if tx.send(Ok(event)).is_err() {
@@ -200,7 +201,7 @@ fn run(
         }
     });
     let mut exit = None;
-    let outcome = (|| {
+    let outcome: Result<()> = (|| {
         input.write_all(&bytes).map_err(|_| FAILED)?;
         drop(bytes);
         loop {
@@ -213,10 +214,13 @@ fn run(
                         return Err(match status.code() {
                             Some(23) => {
                                 "Comparison exceeds 10,000 changes or 32 MiB. No script saved."
+                                    .into()
                             }
-                            Some(22) => "VIEW DEFINITION required on both databases.",
-                            Some(10) => "Update the DacFx helper for live schema comparison.",
-                            _ => FAILED,
+                            Some(22) => crate::storage::Error::ViewDefinitionRequired,
+                            Some(10) => {
+                                "Update the DacFx helper for live schema comparison.".into()
+                            }
+                            _ => FAILED.into(),
                         });
                     }
                     continue;
@@ -248,7 +252,7 @@ fn run(
 pub fn save(path: &Path, script: &str, stop: &CancellationToken) -> Result<()> {
     let path = crate::expand_home(path.into())?;
     save_package(&path, ".sql", stop, |temp| {
-        std::fs::write(temp, script).map_err(|_| "Cannot write SQL script.")
+        std::fs::write(temp, script).io_context("Cannot write SQL script.")
     })
 }
 

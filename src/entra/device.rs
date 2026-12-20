@@ -11,8 +11,8 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const DENIED: &str = "Entra sign-in denied. Check device sign-in policy and consent.";
-const CODE_EXPIRED: &str = "Entra device code expired. Start sign-in again.";
+const DENIED: super::AppError = super::AppError::Entra(super::Failure::Denied);
+const CODE_EXPIRED: super::AppError = super::AppError::Entra(super::Failure::DeviceCodeExpired);
 const MAX_BODY: usize = 256 * 1024;
 const MAX_DEVICE_SECS: u64 = 960;
 const ID_TOKEN_LEEWAY_SECS: u64 = 60;

@@ -8,7 +8,7 @@ use std::sync::mpsc;
 
 fn fixture() -> (App, Progress) {
     let mut app = query_fixture("LOCAL");
-    app.sources[0].login = |_| Err("Offline");
+    app.sources[0].login = |_| Err("Offline".into());
     app.databases = Some(Databases {
         entries: vec![],
         status: "",
@@ -80,7 +80,7 @@ fn follows_then_preserves_position_through_resize_and_finish() {
     let (done, rx) = mpsc::channel();
     *job = Some(rx);
     send(&tx, 32);
-    done.send(Err("Outcome unknown.")).unwrap();
+    done.send(Err("Outcome unknown.".into())).unwrap();
     app.tick();
     let screen = paint(&mut app, 80, 24);
     assert!(
@@ -154,7 +154,7 @@ fn interactive() {
     *job = Some(crate::workspace::start(move || {
         for i in 1..=300 {
             if cancel.is_cancelled() {
-                return Err("Import cancelled. Check for a partially created database.");
+                return Err("Import cancelled. Check for a partially created database.".into());
             }
             send(&tx, i);
             std::thread::sleep(Duration::from_millis(100));

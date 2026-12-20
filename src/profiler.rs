@@ -43,13 +43,13 @@ impl Filter {
     fn validate(&self) -> Result<()> {
         let [session, _, ms, _] = &self.0;
         if self.0.iter().any(|field| field.len() > 1024) {
-            return Err("Use at most 1024 bytes per filter.");
+            return Err("Use at most 1024 bytes per filter.".into());
         }
         if !session.is_empty() && !session.parse::<i32>().is_ok_and(|id| id > 0) {
-            return Err("Use a positive session ID.");
+            return Err("Use a positive session ID.".into());
         }
         if !ms.is_empty() && ms.parse::<u32>().is_err() {
-            return Err("Use whole milliseconds.");
+            return Err("Use whole milliseconds.".into());
         }
         Ok(())
     }
@@ -181,7 +181,10 @@ impl Capture {
         }
         if let Some(result) = poll(&mut self.job) {
             self.elapsed = Some(self.seconds());
-            self.status = result.err().unwrap_or("Stopped · Session removed");
+            self.status = result.err().map_or(
+                "Stopped · Session removed",
+                radverk::storage::Error::message,
+            );
             self.updates = None;
         }
         if let Some(Ok(view)) = poll(&mut self.rendering) {
@@ -275,7 +278,7 @@ impl Panel {
                     self.form = None;
                     self.message = "";
                 }
-                Err(msg) => self.message = msg,
+                Err(msg) => self.message = msg.message(),
             }
         }
         if let Some(result) = poll(&mut self.saving) {
@@ -284,7 +287,7 @@ impl Panel {
                     self.form = None;
                     "Exported filtered snapshot."
                 }
-                Err(msg) => msg,
+                Err(msg) => msg.message(),
             };
         }
     }
@@ -316,7 +319,7 @@ impl Panel {
             Form::Filter(filter, i) => {
                 if let Err(msg) = filter.validate() {
                     self.form = Some(Form::Filter(filter, i));
-                    self.message = msg;
+                    self.message = msg.message();
                     return;
                 }
                 if self.review.is_some() {

@@ -151,21 +151,23 @@ pub struct Edit {
 impl Edit {
     pub fn validate(&self, profiles: &[Profile], colors: &GroupColors) -> Result<usize> {
         if self.from.is_empty() || !valid(&self.to) {
-            return Err("Use a path like Team/Operations with no empty names or outer spaces.");
+            return Err(
+                "Use a path like Team/Operations with no empty names or outer spaces.".into(),
+            );
         }
         let count = profiles
             .iter()
             .filter(|p| under(&p.group, &self.from))
             .count();
         if count == 0 {
-            return Err("Group no longer exists.");
+            return Err("Group no longer exists.".into());
         }
         if self.from != self.to
             && (under(&self.to, &self.from)
                 || profiles.iter().any(|p| under(&p.group, &self.to))
                 || colors.keys().any(|p| under(p, &self.to)))
         {
-            return Err("Choose a new path outside this group and existing destinations.");
+            return Err("Choose a new path outside this group and existing destinations.".into());
         }
         Ok(count)
     }

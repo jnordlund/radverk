@@ -47,7 +47,7 @@ pub fn poll(job: &mut Job) -> Option<Result<Output>> {
     match job.try_recv() {
         Ok(result) => Some(result),
         Err(oneshot::error::TryRecvError::Empty) => None,
-        Err(oneshot::error::TryRecvError::Closed) => Some(Err(FAILED)),
+        Err(oneshot::error::TryRecvError::Closed) => Some(Err(FAILED.into())),
     }
 }
 
@@ -73,7 +73,7 @@ impl Worker {
     pub fn submit(&mut self, operation: Operation, sql: String, range: Range<usize>) -> Job {
         let (reply, job) = oneshot::channel();
         if sql.len() > MAX_FRAME {
-            let _ = reply.send(Err(TOO_LARGE));
+            let _ = reply.send(Err(TOO_LARGE.into()));
             return job;
         }
         let worker = self.0.get_or_insert_with(|| {
@@ -88,7 +88,7 @@ impl Worker {
             reply,
         };
         if let Err(err) = worker.queue.try_send(request) {
-            let _ = err.into_inner().reply.send(Err(FAILED));
+            let _ = err.into_inner().reply.send(Err(FAILED.into()));
         }
         job
     }
@@ -198,7 +198,7 @@ async fn serve(
         request.id = id;
         let mut remaining = buffer.as_mut_slice();
         if serde_json::to_writer(&mut remaining, &request).is_err() {
-            let _ = request.reply.send(Err(TOO_LARGE));
+            let _ = request.reply.send(Err(TOO_LARGE.into()));
             continue;
         }
         let size = MAX_FRAME - remaining.len();
@@ -207,7 +207,7 @@ async fn serve(
             *child = program().and_then(Process::spawn);
         }
         let Some(process) = child.as_mut() else {
-            let _ = request.reply.send(Err(SETUP));
+            let _ = request.reply.send(Err(SETUP.into()));
             continue;
         };
         let result = timeout(deadline, exchange(process, frame, id, request.operation)).await;
@@ -218,7 +218,7 @@ async fn serve(
             _ => {
                 let _ = process.child.kill().await;
                 *child = None;
-                Err(FAILED)
+                Err(FAILED.into())
             }
         };
         let _ = request.reply.send(answer);
@@ -250,10 +250,10 @@ async fn exchange(
         (0, Some(data @ Output::Diagnostics(_)), Operation::Diagnostics)
         | (0, Some(data @ Output::Statement { .. }), Operation::Statement)
         | (0, Some(data @ Output::Format { .. }), Operation::Format) => Ok(data),
-        (2, None, _) => Err("No SQL statement here."),
-        (3, None, _) => Err("Cannot parse SQL. Check the syntax."),
-        (4, None, Operation::Format) => Err("Cannot format safely. SQL unchanged."),
-        (5, None, Operation::Statement) => Err("Nested SQL. Select text and use F5."),
+        (2, None, _) => Err("No SQL statement here.".into()),
+        (3, None, _) => Err("Cannot parse SQL. Check the syntax.".into()),
+        (4, None, Operation::Format) => Err("Cannot format safely. SQL unchanged.".into()),
+        (5, None, Operation::Statement) => Err("Nested SQL. Select text and use F5.".into()),
         _ => return Err(ErrorKind::InvalidData.into()),
     })
 }

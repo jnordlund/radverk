@@ -8,7 +8,7 @@ use radverk::db::{
 
 fn fixture() -> App {
     let mut app = query_fixture("DEV");
-    app.sources[0].login = |_| Err("Unexpected read");
+    app.sources[0].login = |_| Err("Unexpected read".into());
     let object = |schema: &str, name: &str, kind, columns| Object {
         schema: schema.into(),
         name: name.into(),

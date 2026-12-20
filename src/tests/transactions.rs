@@ -3,7 +3,7 @@ use radverk::db::execution::{Mode, Session, Transaction::*};
 
 fn offline_session(app: &App) -> Session {
     Session::with_login(app.sources[0].profile.clone(), |_| {
-        Err("No SQL in this test")
+        Err("No SQL in this test".into())
     })
 }
 
@@ -40,7 +40,7 @@ fn transaction_shortcuts_and_review_require_separate_unmodified_presses() {
 fn begin_uses_the_editor_tab_and_never_sends_its_selected_text() {
     for env in ["DEV", "PROD"] {
         let mut app = query_fixture(env);
-        app.sources[0].login = |_| Err("Unexpected login");
+        app.sources[0].login = |_| Err("Unexpected login".into());
         app.sources.push(query_fixture("LOCAL").sources.remove(0));
         app.select_target(1);
         app.active().query.database = Some("other_db".into());
@@ -122,7 +122,7 @@ fn transaction_approval_rejects_changed_tab_session_database_and_state() {
 #[test]
 fn failed_begin_never_retries_or_reports_an_open_transaction() {
     let mut app = query_fixture("DEV");
-    app.sources[0].login = |_| Err("Synthetic login failure");
+    app.sources[0].login = |_| Err("Synthetic login failure".into());
     app.act(ReviewTransaction(Begin));
     paint(&mut app, 80, 24);
     key(&mut app, Char('y'));
@@ -138,7 +138,7 @@ fn failed_begin_never_retries_or_reports_an_open_transaction() {
 #[test]
 fn transaction_actions_never_connect_to_resolve_missing_or_separate_sessions() {
     let mut app = query_fixture("DEV");
-    app.sources[0].login = |_| Err("Unexpected login");
+    app.sources[0].login = |_| Err("Unexpected login".into());
     for action in [Commit, Rollback] {
         app.act(ReviewTransaction(action));
         assert!(app.dialog.is_none());

@@ -60,7 +60,7 @@ impl Object {
     }
     fn qualified_name(&self) -> Result<String> {
         if !matches!(self.kind, Kind::Table | Kind::View) {
-            return Err("Only tables and views support previews.");
+            return Err("Only tables and views support previews.".into());
         }
         Ok(format!("{}.{}", quote(&self.schema), quote(&self.name)))
     }
@@ -115,7 +115,7 @@ fn server_host(p: &Profile) -> &str {
 
 pub fn config(p: &Profile, password: &Secret) -> Result<Config> {
     if !p.uses_password() {
-        return Err("This authentication method cannot use SQL passwords.");
+        return Err("This authentication method cannot use SQL passwords.".into());
     }
     authenticated(
         p,
@@ -248,7 +248,7 @@ ORDER BY 1,2,3;"#;
 
 pub async fn keys(client: &mut Client, object: &Object) -> Result<Vec<String>> {
     if object.kind != Kind::Table {
-        return Err("Select a table.");
+        return Err("Select a table.".into());
     }
     let name = format!("{}.{}", quote(&object.schema), quote(&object.name));
     let rows = client
@@ -269,7 +269,7 @@ pub async fn keys(client: &mut Client, object: &Object) -> Result<Vec<String>> {
         let label = if kind == "F" { "FK" } else { kind };
         let line = format!("{label}  {}  {}{reference}", quote(name), quote(column));
         if line.chars().any(char::is_control) {
-            return Err(METADATA);
+            return Err(METADATA.into());
         }
         keys.push(line);
     }
@@ -277,9 +277,9 @@ pub async fn keys(client: &mut Client, object: &Object) -> Result<Vec<String>> {
 }
 
 const METADATA: &str = "Cannot read schema. Check metadata permissions.";
-const PREVIEW: &str = "Preview failed. Check SELECT access and refresh Objects.";
+const PREVIEW: crate::storage::Error = crate::storage::Error::Preview;
 const VALUE: &str = "Cannot display a value of this type.";
-pub(crate) const LIMIT: &str = "Preview exceeds 64 MiB. No rows retained.";
+pub(crate) const LIMIT: crate::storage::Error = crate::storage::Error::PreviewLimit;
 
 pub async fn catalog(client: &mut Client) -> Result<Vec<Object>> {
     catalog_with_details(client, None).await
@@ -365,7 +365,7 @@ pub(crate) fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<V
         Cell::Float(v) => Value::Float(*v),
         Cell::Decimal(v) | Cell::Numeric(v) => {
             if v.scale > 38 || v.magnitude() >= 10_u128.pow(38) {
-                return Err(VALUE);
+                return Err(VALUE.into());
             }
             let units = v.magnitude() as i128;
             Value::Decimal {
@@ -406,7 +406,7 @@ pub(crate) fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<V
             }
             Text(s)
         }
-        _ => return Err(VALUE),
+        _ => return Err(VALUE.into()),
     })
 }
 
@@ -501,7 +501,7 @@ pub fn read_cancellable<T>(
 pub fn test_profile(profile: &Profile, password: &Secret) -> Result<()> {
     if profile.uses_password() {
         return connection_test::run(config(profile, password)?, &profile.database)
-            .map_err(|failure| failure.message);
+            .map_err(|failure| failure.reason);
     }
     with_connection(
         profile,
@@ -538,7 +538,7 @@ pub(crate) fn with_connection_until<T>(
     action: impl AsyncFnOnce(&mut Client) -> Result<T>,
 ) -> Result<T> {
     if stop.is_cancelled() {
-        return Err("SQL read cancelled.");
+        return Err("SQL read cancelled.".into());
     }
     let cfg = login(profile)?;
     tokio::runtime::Builder::new_current_thread()
@@ -563,21 +563,21 @@ pub(crate) fn with_connection_until<T>(
                         profile.kerberos,
                         e,
                         "Connection failed. Check host, TLS, database and login.",
-                    )
+                    ).into()
                 })?;
                 if !db
                     .inner_mut()
                     .database()
                     .eq_ignore_ascii_case(&profile.database)
                 {
-                    return Err("Unexpected database after login.");
+                    return Err("Unexpected database after login.".into());
                 }
                 action(&mut db).await
             };
             tokio::select! {
                 biased;
-                _ = stop.cancelled() => Err("SQL read cancelled."),
-                result = tokio::time::timeout(limit, work) => result.map_err(|_|timeout)?,
+                _ = stop.cancelled() => Err("SQL read cancelled.".into()),
+                result = tokio::time::timeout(limit, work) => result.map_err(|_|crate::storage::Error::Timeout(timeout))?,
             }
         })
 }

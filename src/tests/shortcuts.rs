@@ -4,7 +4,7 @@ use crate::workspace::Databases;
 
 fn fixture() -> App {
     let mut app = query_fixture("PROD");
-    app.sources[0].login = |_| Err("Offline shortcut fixture");
+    app.sources[0].login = |_| Err("Offline shortcut fixture".into());
     app.databases = Some(Databases {
         entries: vec![],
         status: "",

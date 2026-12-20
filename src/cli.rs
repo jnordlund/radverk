@@ -90,7 +90,9 @@ impl NextLaunch {
             Self::Saved(selected) => {
                 let launch = Launch::saved(Profiles::load()?, &selected.name)?;
                 if launch.profiles[launch.target] != *selected {
-                    return Err("The selected profile changed. Restart Radverk to review it.");
+                    return Err(
+                        "The selected profile changed. Restart Radverk to review it.".into(),
+                    );
                 }
                 authenticate(&selected, &Diagnostics::default(), false)?;
                 Ok(launch)
@@ -104,7 +106,7 @@ fn print_info(text: &str) -> Result<()> {
         Ok(()) => Ok(()),
         // A reader such as grep -q may have already found its match.
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        Err(_) => Err("Cannot write to standard output."),
+        Err(_) => Err("Cannot write to standard output.".into()),
     }
 }
 
@@ -152,10 +154,10 @@ Use --session-only on launch or profile test for a temporary override."
             "--profile" if name.is_none() => name = Some(it.next().ok_or(HELP)?),
             "--file" if file.is_none() => file = Some(PathBuf::from(it.next().ok_or(HELP)?)),
             "-d" if database.is_none() => database = Some(it.next().ok_or(HELP)?),
-            s if s.starts_with('-') => return Err(HELP),
+            s if s.starts_with('-') => return Err(HELP.into()),
             s if file.is_none() && is_document(s) => file = Some(PathBuf::from(s)),
             _ if name.is_none() => name = Some(arg),
-            _ => return Err(HELP),
+            _ => return Err(HELP.into()),
         }
     }
     let mut launch = if let Some(name) = name {
@@ -172,7 +174,7 @@ Use --session-only on launch or profile test for a temporary override."
         )?;
         launch
     } else if database.is_some() {
-        return Err(HELP);
+        return Err(HELP.into());
     } else {
         Launch::default()
     };
@@ -185,13 +187,13 @@ Use --session-only on launch or profile test for a temporary override."
 fn hidden(text: &str) -> Result<Secret> {
     rpassword::prompt_password(text)
         .map(Secret::new)
-        .map_err(|_| "Cannot read hidden input.")
+        .map_err(|_| "Cannot read hidden input.".into())
 }
 
 fn prompt(text: &str) -> Result<Secret> {
     let s = hidden(text)?;
     if s.is_empty() {
-        return Err("Empty input.");
+        return Err("Empty input.".into());
     }
     Ok(s)
 }
@@ -231,7 +233,7 @@ fn change_password(p: &Profile, reason: &str) -> Result<()> {
     loop {
         let new = hidden("New password (empty to cancel): ")?;
         if new.is_empty() {
-            return Err("Password change cancelled.");
+            return Err("Password change cancelled.".into());
         }
         let confirm = hidden("Confirm new password: ")?;
         if let Err(message) = password::validate(&new, &confirm) {
@@ -244,7 +246,7 @@ fn change_password(p: &Profile, reason: &str) -> Result<()> {
             .read_line(&mut answer)
             .map_err(|_| "Cannot read confirmation.")?;
         if !answer.trim().eq_ignore_ascii_case("y") {
-            return Err("Password change cancelled.");
+            return Err("Password change cancelled.".into());
         }
         match password::change(p, None, &new) {
             Err(message @ (password::POLICY | password::REUSED)) => eprintln!("{message}"),
@@ -270,7 +272,7 @@ fn prepare_identity(p: &Profile, diagnostics: &Diagnostics) -> Result<()> {
     }
     let Some(a) = &p.entra else { return Ok(()) };
     if a.method == Method::DeviceCode && !io::stderr().is_terminal() {
-        return Err("Use an interactive terminal to keep the device code out of logs.");
+        return Err("Use an interactive terminal to keep the device code out of logs.".into());
     }
     eprintln!(
         "{} · {} · tenant {} · {}",
@@ -311,7 +313,7 @@ fn test_profile(p: &Profile, diag: &Diagnostics, session_only: bool) -> Result<(
                 && io::stdin().is_terminal()
                 && io::stderr().is_terminal() =>
         {
-            change_password(p, reason)?;
+            change_password(p, reason.message())?;
             db::read(p, db::catalog)?.len()
         }
         result => result?.len(),
@@ -398,7 +400,7 @@ fn profile(args: &[String]) -> Result<()> {
                 "--session-only" if cfg!(target_os = "linux") && !session_only => {
                     session_only = true
                 }
-                _ => return Err(HELP),
+                _ => return Err(HELP.into()),
             }
         }
         if diagnostic
@@ -406,7 +408,7 @@ fn profile(args: &[String]) -> Result<()> {
                 && io::stdout().is_terminal()
                 && io::stderr().is_terminal())
         {
-            return Err("Diagnostics require an interactive terminal without redirection.");
+            return Err("Diagnostics require an interactive terminal without redirection.".into());
         }
         let settings = Profiles::load()?;
         let p = &settings.profiles[settings.find(name)?];
@@ -425,7 +427,7 @@ fn profile(args: &[String]) -> Result<()> {
     let existing = settings.find(name).ok();
     if command == "repin" {
         let [path, expected] = &args[2..] else {
-            return Err(HELP);
+            return Err(HELP.into());
         };
         let current = &settings.profiles[existing.ok_or("Unknown profile.")?];
         let next = current.repin(path, expected)?;
@@ -435,7 +437,7 @@ fn profile(args: &[String]) -> Result<()> {
         );
         let password = new_profile_password(&next)?;
         if let Some(warning) = settings.put(existing, next, password.as_ref())? {
-            return Err(warning);
+            return Err(warning.into());
         }
         println!(
             "Pinned SHA-256 {expected}. Review agent grants and test with radverk profile test {name}"
@@ -444,7 +446,7 @@ fn profile(args: &[String]) -> Result<()> {
     }
     if command == "color" {
         if args.len() != 3 {
-            return Err(HELP);
+            return Err(HELP.into());
         }
         let p = &mut settings.profiles[existing.ok_or("Unknown profile.")?];
         p.color = match args[2].as_str() {
@@ -462,8 +464,8 @@ fn profile(args: &[String]) -> Result<()> {
         return Ok(());
     }
     match (command, existing) {
-        ("edit", None) => return Err("Unknown profile."),
-        ("add" | "import", Some(_)) => return Err("Profile exists. Use profile edit."),
+        ("edit", None) => return Err("Unknown profile.".into()),
+        ("add" | "import", Some(_)) => return Err("Profile exists. Use profile edit.".into()),
         _ => {}
     }
     let mut trust_server_certificate = false;
@@ -521,7 +523,7 @@ fn profile(args: &[String]) -> Result<()> {
             {
                 storage = Some(flag == "--secret-service");
             }
-            _ => return Err(HELP),
+            _ => return Err(HELP.into()),
         }
         args = &args[..args.len() - 1];
     }
@@ -541,7 +543,7 @@ fn profile(args: &[String]) -> Result<()> {
                 | "--kerberos"
         )
     }) {
-        return Err(HELP);
+        return Err(HELP.into());
     }
     #[cfg(target_os = "linux")]
     let persistent =
@@ -549,7 +551,7 @@ fn profile(args: &[String]) -> Result<()> {
     if (kerberos && entra.is_some())
         || ((kerberos || entra.is_some()) && (storage.is_some() || trust_server_certificate))
     {
-        return Err(HELP);
+        return Err(HELP.into());
     }
     let env = args
         .get(2)
@@ -560,7 +562,9 @@ fn profile(args: &[String]) -> Result<()> {
         && entra.is_none()
         && !kerberos
     {
-        return Err("Specify --kerberos or an Entra method. Use Profiles to switch to SQL login.");
+        return Err(
+            "Specify --kerberos or an Entra method. Use Profiles to switch to SQL login.".into(),
+        );
     }
     let group_index = if kerberos { 5 } else { 6 };
     let (mut p, password) = match command {
@@ -573,10 +577,10 @@ fn profile(args: &[String]) -> Result<()> {
         {
             let mut profile = settings.profiles[existing.unwrap()].clone();
             if !profile.uses_password() {
-                return Err("Only SQL logins use password storage.");
+                return Err("Only SQL logins use password storage.".into());
             }
             if !persistent && !profile.secret_service {
-                return Err("This profile already uses session passwords.");
+                return Err("This profile already uses session passwords.".into());
             }
             profile.id = Uuid::new_v4().to_string();
             profile.secret_service = persistent;
@@ -644,11 +648,11 @@ fn profile(args: &[String]) -> Result<()> {
                 (p, Some(secret))
             }
         }
-        _ => return Err(HELP),
+        _ => return Err(HELP.into()),
     };
     if let Some(pin) = certificate {
         if p.server_certificate.is_some() {
-            return Err("Specify the server certificate only once.");
+            return Err("Specify the server certificate only once.".into());
         }
         p.server_certificate = Some(pin);
         p.validate()?;
@@ -663,7 +667,7 @@ fn profile(args: &[String]) -> Result<()> {
         eprintln!("TLS encryption is required. The server certificate will NOT be verified.");
     }
     if let Some(warning) = settings.put(existing, p, password.as_ref())? {
-        return Err(warning);
+        return Err(warning.into());
     }
     #[cfg(target_os = "linux")]
     if kerberos || entra.is_some() {

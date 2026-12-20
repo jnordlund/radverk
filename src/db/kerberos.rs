@@ -70,7 +70,7 @@ fn check_ticket(cmd: &mut Command, diag: &Diagnostics) -> Result<()> {
                             "Run klist here and check the ticket lifetime.",
                         );
                     }
-                    Err(TICKET)
+                    Err(TICKET.into())
                 };
             }
             Ok(None) if start.elapsed() < Duration::from_secs(5) => {
@@ -85,48 +85,46 @@ fn check_ticket(cmd: &mut Command, diag: &Diagnostics) -> Result<()> {
                     "klist did not finish",
                     "Run klist in this terminal.",
                 );
-                return Err("Cannot check the Kerberos ticket. Run klist in this terminal.");
+                return Err("Cannot check the Kerberos ticket. Run klist in this terminal.".into());
             }
         }
     }
 }
 
-// GSSAPI minor status text can contain domain, account and server details.
-// Classify it locally and return only fixed guidance.
-fn context_error(message: &str) -> &'static str {
-    let message = message.to_ascii_lowercase();
-    if [
-        "expired",
-        "no credentials",
-        "no kerberos credentials",
-        "credentials cache",
-        "credential cache",
-        "no ticket",
-        "no valid credentials",
-    ]
-    .iter()
-    .any(|s| message.contains(s))
-    {
-        TICKET
-    } else if [
-        "server not found",
-        "principal unknown",
-        "target unknown",
-        "service principal",
-        "not found in kerberos database",
-        "spn",
-    ]
-    .iter()
-    .any(|s| message.contains(s))
-    {
-        SPN
-    } else {
-        "Kerberos failed. Check klist, realm, clock, DNS and MSSQLSvc/fqdn:port SPN."
+enum Failure {
+    Library,
+    Ticket,
+    Spn,
+    Context,
+    Denied,
+    Other,
+}
+
+// GSS-API major status contains a routine error in bits 16..23.
+// The optional provider message is localized and can contain private names.
+fn context_failure(major: u32) -> Failure {
+    match (major >> 16) & 0xff {
+        2 | 3 => Failure::Spn,          // BAD_NAME, BAD_NAMETYPE
+        7 | 10..=12 => Failure::Ticket, // NO_CRED, defective or expired credentials/context
+        _ => Failure::Context,
+    }
+}
+
+fn classify(error: &SecurityError) -> Failure {
+    use SecurityError::*;
+    match error {
+        LoadLibraryFailed(_) | NotSupported(_) => Failure::Library,
+        CredentialsExpired | NoCredentials | AcquireCredentialsFailed { .. } => Failure::Ticket,
+        TargetUnknown(_) | InvalidSpnFormat(_) => Failure::Spn,
+        InitContextFailed { code, .. } => context_failure(*code),
+        #[cfg(unix)]
+        GssapiError { major, .. } => context_failure(*major),
+        AuthenticationDenied(_) => Failure::Denied,
+        _ => Failure::Other,
     }
 }
 
 pub(super) fn tds_error(kerberos: bool, error: &Error, default: &'static str) -> &'static str {
-    use SecurityError::*;
     match error {
         Error::CertificateMismatch => {
             return "Server certificate does not match the profile pin. Verify the server and certificate.";
@@ -142,17 +140,19 @@ pub(super) fn tds_error(kerberos: bool, error: &Error, default: &'static str) ->
     let Error::Security(error) = error else {
         return default;
     };
-    match error {
-        LoadLibraryFailed(_) | NotSupported(_) => LIBRARY,
-        CredentialsExpired | NoCredentials | AcquireCredentialsFailed { .. } => TICKET,
-        TargetUnknown(_) | InvalidSpnFormat(_) => SPN,
-        InitContextFailed { message, .. } => context_error(message),
-        #[cfg(unix)]
-        GssapiError { message, .. } => context_error(message),
-        AuthenticationDenied(_) => {
+    match classify(error) {
+        Failure::Library => LIBRARY,
+        Failure::Ticket => TICKET,
+        Failure::Spn => SPN,
+        Failure::Context => {
+            "Kerberos failed. Check klist, realm, clock, DNS and MSSQLSvc/fqdn:port SPN."
+        }
+        Failure::Denied => {
             "Kerberos login denied. Check the current principal and SQL permissions."
         }
-        _ => "Kerberos login failed. Check your ticket, SQL Server SPN and permissions.",
+        Failure::Other => {
+            "Kerberos login failed. Check your ticket, SQL Server SPN and permissions."
+        }
     }
 }
 pub(super) fn diagnose(diag: &Diagnostics, error: &Error) {
@@ -177,10 +177,10 @@ pub(super) fn diagnose(diag: &Diagnostics, error: &Error) {
         CredentialsExpired | NoCredentials => ("Acquire credentials", "No valid ticket".into()),
         _ => ("Authentication", "Security context failed".into()),
     };
-    let next = match tds_error(true, error, "") {
-        SPN => "Verify DNS, realm and MSSQLSvc/fqdn:port with your admin.",
-        TICKET => "Run klist here and check the default principal and expiry.",
-        LIBRARY => "Check that libgssapi_krb5 is installed and accessible.",
+    let next = match classify(reason) {
+        Failure::Spn => "Verify DNS, realm and MSSQLSvc/fqdn:port with your admin.",
+        Failure::Ticket => "Run klist here and check the default principal and expiry.",
+        Failure::Library => "Check that libgssapi_krb5 is installed and accessible.",
         _ => "Check the realm, clock, SPN and SQL login permissions.",
     };
     diag.record("Kerberos", stage, code, next);
@@ -224,7 +224,10 @@ kerberos=true
         let mut p = fixture();
         assert!(p.password().is_err());
         assert!(crate::db::config(&p, &Secret::new("unused".into())).is_err());
-        assert!(matches!(config(&p, || Err(TICKET)), Err(TICKET)));
+        assert!(matches!(
+            config(&p, || Err(TICKET.into())),
+            Err(crate::storage::Error::Message(TICKET))
+        ));
         let ctx = config(&p, || Ok(())).unwrap().to_client_context();
         assert!(matches!(
             ctx.tds_authentication_method,
@@ -289,15 +292,15 @@ kerberos=true
             (TargetUnknown("private host".into()), SPN),
             (
                 InitContextFailed {
-                    code: 0,
-                    message: "Server not found in Kerberos database (private host)".into(),
+                    code: 2 << 16,
+                    message: "private host".into(),
                 },
                 SPN,
             ),
             (
                 InitContextFailed {
-                    code: 0,
-                    message: "Ticket expired for private user".into(),
+                    code: 11 << 16,
+                    message: "private user".into(),
                 },
                 TICKET,
             ),
@@ -317,13 +320,13 @@ kerberos=true
         for enabled in [false, true] {
             let diag = Diagnostics::new(enabled);
             let error = Error::Security(SecurityError::InitContextFailed {
-                code: 123,
-                message: "Server not found for private-host/private-user".into(),
+                code: 2 << 16,
+                message: "private-host/private-user".into(),
             });
             diagnose(&diag, &error);
             assert_eq!(diag.detail().is_some(), enabled);
             if let Some(detail) = diag.detail() {
-                assert_eq!(detail.code, "GSSAPI 123");
+                assert_eq!(detail.code, "GSSAPI 131072");
                 assert!(detail.next.contains("MSSQLSvc"));
                 assert!(!format!("{detail:?}").contains("private"));
             }
@@ -333,7 +336,7 @@ kerberos=true
                     Command::new("sh").args(["-c", "echo private >&2; exit 7"]),
                     &diag
                 ),
-                Err(TICKET)
+                Err(TICKET.into())
             );
             assert_eq!(
                 diag.detail().map(|d| d.code.as_str()),
@@ -349,14 +352,14 @@ kerberos=true
                 &mut Command::new("/nonexistent/radverk-test/klist"),
                 &Diagnostics::default()
             ),
-            Err(KLIST)
+            Err(KLIST.into())
         );
         assert_eq!(
             check_ticket(
                 Command::new("sh").args(["-c", "echo private >&2; exit 1"]),
                 &Diagnostics::default()
             ),
-            Err(TICKET)
+            Err(TICKET.into())
         );
     }
 }

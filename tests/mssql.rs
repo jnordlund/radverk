@@ -260,7 +260,7 @@ mod microsoft {
         assert!(empty.rows.is_empty());
         assert_eq!(empty.cols[0].name, "id");
         assert!(
-            matches!(db::preview(&mut conn,lookup("Restricted")).await, Err(e) if e.contains("SELECT access"))
+            matches!(db::preview(&mut conn,lookup("Restricted")).await, Err(e) if e.to_string().contains("SELECT access"))
         );
         Ok(())
     }
@@ -319,8 +319,22 @@ mod microsoft {
         for (name, reason) in [("GuardRows", "trigger"), ("ReadOnlyTest", "permission")] {
             let (_, table) = load(&mut conn, obj(name)).await?;
             let table = table?;
-            assert!(table.input_columns().err().unwrap().contains(reason));
-            assert!(table.delete_row(&vec![]).err().unwrap().contains(reason));
+            assert!(
+                table
+                    .input_columns()
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains(reason)
+            );
+            assert!(
+                table
+                    .delete_row(&vec![])
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains(reason)
+            );
         }
         let (probe, table) = load(&mut conn, obj("Probe")).await?;
         assert!(
@@ -328,6 +342,7 @@ mod microsoft {
                 .delete_row(&probe.rows[0])
                 .err()
                 .unwrap()
+                .to_string()
                 .contains("foreign key")
         );
         let (_, table) = load(&mut conn, obj("AutoRow")).await?;
@@ -368,6 +383,7 @@ mod microsoft {
                 .apply(&mut conn)
                 .await
                 .unwrap_err()
+                .to_string()
                 .contains("changed")
         );
         table.delete_row(&fresh)?.apply(&mut conn).await?;
@@ -417,10 +433,19 @@ mod microsoft {
         ] {
             let (_, table) = load(&mut conn, obj(name)).await?;
             let reason_found = table.unwrap_err();
-            assert!(reason_found.contains(reason), "{name}: {reason_found}");
+            assert!(
+                reason_found.to_string().contains(reason),
+                "{name}: {reason_found}"
+            );
         }
         let (_, table) = load(&mut conn, obj("ReadOnlyTest")).await?;
-        assert!(table?.column(1).unwrap_err().contains("permission"));
+        assert!(
+            table?
+                .column(1)
+                .unwrap_err()
+                .to_string()
+                .contains("permission")
+        );
         assert!(
             conn.simple_query("UPDATE dbo.ReadOnlyTest SET qty=2 WHERE id=1")
                 .await
@@ -454,6 +479,7 @@ mod microsoft {
                 .apply(&mut conn)
                 .await
                 .unwrap_err()
+                .to_string()
                 .contains("changed")
         );
         let rows = db::preview(&mut other, obj("Edit]Test")).await?.rows;
@@ -474,7 +500,13 @@ mod microsoft {
         other
             .simple_query("UPDATE dbo.Plain SET note=N'text ' WHERE id=1")
             .await?;
-        assert!(plan.apply(&mut conn).await.unwrap_err().contains("changed"));
+        assert!(
+            plan.apply(&mut conn)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("changed")
+        );
         let grid = db::preview(&mut conn, obj("Plain")).await?;
         let saved = table.plan(&grid.rows[0], 1, None)?.apply(&mut conn).await?;
         assert_eq!(saved[1], radverk::grid::Value::Null);
@@ -536,7 +568,13 @@ mod microsoft {
         cfg.port(port).trust_cert_ca(env::var("RADVERK_TEST_CERT")?);
         let mut db = Client::connect(&cfg).await?;
         armed.store(true, Ordering::SeqCst);
-        assert!(plan.apply(&mut db).await.unwrap_err().contains("unknown"));
+        assert!(
+            plan.apply(&mut db)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("unknown")
+        );
         assert!(relay.await?);
         let actual = db::preview(&mut observer, obj).await?;
         assert_eq!(actual.rows[0][1].raw(), "23");

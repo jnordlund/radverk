@@ -7,7 +7,7 @@ fn fixture() -> (App, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let mut app = query_fixture("PROD");
     app.library_root = Ok(dir.path().join("library"));
-    app.sources[0].login = |_| Err("Unexpected connection");
+    app.sources[0].login = |_| Err("Unexpected connection".into());
     (app, dir)
 }
 
@@ -87,7 +87,7 @@ fn query_copies_use_regular_files_and_never_overwrite_or_execute() {
     assert_eq!(app.tab().id, id);
     fs::write(&path, "SELECT 3;").unwrap();
     save(&mut app, "År 2026.SQL");
-    assert!(paint(&mut app, 80, 24).contains("Cannot create file"));
+    assert!(paint(&mut app, 80, 24).contains("File already exists"));
     assert_eq!(fs::read_to_string(&path).unwrap(), "SELECT 3;");
     key(&mut app, Esc);
     app.input(Event::Paste("år 2".into()));
@@ -282,7 +282,7 @@ fn quick_query_restart_palette_prod_cancel_and_removal() {
     app.load_shortcuts();
     let mut prod = query_fixture("PROD").sources.remove(0);
     prod.profile.database = "Operations".into();
-    prod.login = |_| Err("Unexpected connection");
+    prod.login = |_| Err("Unexpected connection".into());
     app.sources.push(prod);
     app.select_target(1);
     app.active().editor.insert("SELECT 'draft';");

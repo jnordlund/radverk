@@ -64,7 +64,7 @@ impl App {
                 Command::Toggle(i) if i < g.cols.len() => {
                     panel.column = i;
                     if let Err(e) = g.toggle_column(i) {
-                        panel.message = e;
+                        panel.message = e.message();
                     }
                 }
                 Command::Step(d) => {
@@ -74,7 +74,7 @@ impl App {
                 }
                 Command::Move(right) => {
                     if let Err(e) = g.move_column(panel.column, right) {
-                        panel.message = e;
+                        panel.message = e.message();
                     }
                 }
                 Command::Pin => g.toggle_pin(panel.column),

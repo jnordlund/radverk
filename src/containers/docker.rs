@@ -80,7 +80,7 @@ fn run(mut command: Command, seconds: u64, error: &'static str) -> Result<String
                 let out = stdout.join().map_err(|_| error)?;
                 let err = stderr.join().map_err(|_| error)?;
                 if !status.success() {
-                    return Err(failure(&String::from_utf8_lossy(&err), error));
+                    return Err(failure(&String::from_utf8_lossy(&err), error).into());
                 }
                 return Ok(String::from_utf8(out).map_err(|_| error)?.trim().to_owned());
             }
@@ -90,7 +90,9 @@ fn run(mut command: Command, seconds: u64, error: &'static str) -> Result<String
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("Docker timed out. Refresh to check the container before retrying.");
+                return Err(
+                    "Docker timed out. Refresh to check the container before retrying.".into(),
+                );
             }
         }
     }
@@ -180,7 +182,8 @@ impl Docker {
         };
         if !host.starts_with("unix:///") {
             return Err(
-                "Choose a local Docker context with a Unix socket. Remote hosts are disabled.",
+                "Choose a local Docker context with a Unix socket. Remote hosts are disabled."
+                    .into(),
             );
         }
         let docker = Self(host);
@@ -192,7 +195,7 @@ impl Docker {
             platform.as_str(),
             "linux/x86_64" | "linux/amd64" | "linux/aarch64" | "linux/arm64"
         ) {
-            return Err(PLATFORM);
+            return Err(PLATFORM.into());
         }
         Ok(docker)
     }
@@ -215,7 +218,7 @@ impl Docker {
         let mut current = self.inspect(&server.id)?.ok_or(CHANGED)?;
         current.ready = server.ready;
         if &current != server {
-            return Err(CHANGED);
+            return Err(CHANGED.into());
         }
         Ok(())
     }
@@ -253,7 +256,7 @@ impl Docker {
     fn available(port: u16) -> Result<()> {
         TcpListener::bind(("127.0.0.1", port))
             .map(|_| ())
-            .map_err(|_| PORT)
+            .map_err(|_| PORT.into())
     }
     pub fn create(&self, form: Form) -> Result<(Server, Secret)> {
         let port = form.validate()?;
@@ -279,7 +282,7 @@ impl Docker {
                 if form.named {
                     let _ = self.delete_volume(&volume, owner);
                 }
-                return Err(result.err().unwrap_or(CHANGED));
+                return Err(result.err().unwrap_or(CHANGED.into()));
             }
         };
         let row = self
@@ -319,7 +322,7 @@ impl Docker {
     pub fn start(&self, row: &Server) -> Result<()> {
         self.verify(row)?;
         if !row.stopped() {
-            return Err(CHANGED);
+            return Err(CHANGED.into());
         }
         Self::available(row.port)?;
         self.call(
@@ -333,7 +336,8 @@ impl Docker {
         while start.elapsed() < Duration::from_secs(90) {
             if self.inspect(id)?.is_none_or(|s| s.state != "running") {
                 return Err(
-                    "SQL Server exited. Check password policy, Docker memory and amd64 support.",
+                    "SQL Server exited. Check password policy, Docker memory and amd64 support."
+                        .into(),
                 );
             }
             if self.probe(id) {
@@ -341,7 +345,7 @@ impl Docker {
             }
             thread::sleep(Duration::from_secs(1));
         }
-        Err("No SQL login after 90s. Check Docker resources and refresh to retry.")
+        Err("No SQL login after 90s. Check Docker resources and refresh to retry.".into())
     }
     pub fn stop(&self, row: &Server) -> Result<()> {
         self.verify(row)?;
@@ -363,7 +367,7 @@ impl Docker {
             CHANGED,
         )?;
         if label != owner.to_string() {
-            return Err(CHANGED);
+            return Err(CHANGED.into());
         }
         Ok(())
     }
@@ -378,7 +382,7 @@ impl Docker {
     pub fn remove(&self, row: &Server, purge: bool) -> Result<()> {
         self.verify(row)?;
         if !row.stopped() {
-            return Err(CHANGED);
+            return Err(CHANGED.into());
         }
         if purge && let Some(v) = &row.volume {
             self.check_volume(v, row.owner)?;

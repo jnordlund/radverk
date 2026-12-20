@@ -64,7 +64,7 @@ fn separate_live_targets_and_failed_refresh() {
     assert!(paint(&mut a, 80, 24).contains("PROD / Two"));
     a.act(Switch(0));
     assert_eq!(a.tab().grid.rows.len(), 1);
-    a.sources[1].job = Some(start(|| Err("Keychain access denied")));
+    a.sources[1].job = Some(start(|| Err("Keychain access denied".into())));
     settle(&mut a);
     assert!(
         a.tabs[1]
@@ -205,7 +205,7 @@ fn keychain_denied() {
     let args = ["profile", "test", "r05"].map(String::from);
     assert_eq!(
         crate::cli::parse(&args).err(),
-        Some("Keychain access denied or password unavailable.")
+        Some("Keychain access denied or password unavailable.".into())
     );
     if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         crate::run_ui(App::launch(launch)).unwrap();

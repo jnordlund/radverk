@@ -261,12 +261,12 @@ impl App {
     fn selected_row(&self) -> Result<&Arc<Row>> {
         let g = &self.tab().grid;
         if g.anchor.is_some() {
-            return Err("Select a single cell in the row to delete.");
+            return Err("Select a single cell in the row to delete.".into());
         }
         g.visible
             .get(g.row)
             .map(|&i| &g.rows[i])
-            .ok_or("No selected row.")
+            .ok_or("No selected row.".into())
     }
 
     pub fn delete_row(&mut self) {

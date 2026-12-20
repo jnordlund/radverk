@@ -239,7 +239,7 @@ mod tests {
         let tx = stale_job(&mut app);
         app.active().editor.insert("x");
         app.poll_syntax(now);
-        tx.send(Err("No helper")).unwrap();
+        tx.send(Err("No helper".into())).unwrap();
         assert!(app.poll_syntax(now));
         assert!(app.syntax.status.is_some() && app.dialog.is_none());
         app.act(Editor);

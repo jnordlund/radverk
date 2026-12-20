@@ -239,7 +239,7 @@ impl Grid {
         if !self.cols[col].hidden {
             let visible = self.order();
             if visible.len() < 2 {
-                return Err("Keep at least one column visible.");
+                return Err("Keep at least one column visible.".into());
             }
             if self.col == col {
                 let i = visible.iter().position(|&c| c == col).unwrap();
@@ -265,7 +265,7 @@ impl Grid {
             self.order[..i].iter().rposition(same_group)
         };
         let Some(j) = other else {
-            return Err("Already at the edge of this pin group.");
+            return Err("Already at the edge of this pin group.".into());
         };
         self.order.swap(i, j);
         self.layout_changed();

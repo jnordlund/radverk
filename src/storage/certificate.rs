@@ -1,5 +1,6 @@
 //! A profile authorizes one leaf certificate, never whatever happens to be at a path.
 use super::Result;
+use crate::storage::IoContext;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -24,7 +25,7 @@ pub struct ServerCertificate {
 
 fn check_path(path: &str) -> Result<()> {
     if !Path::new(path).is_absolute() || path.chars().any(char::is_control) {
-        return Err("Use an absolute path for the server certificate.");
+        return Err("Use an absolute path for the server certificate.".into());
     }
     Ok(())
 }
@@ -38,16 +39,16 @@ fn read_der(path: &str) -> Result<Vec<u8>> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let file = options.open(path).map_err(|_| READ)?;
-    if !file.metadata().map_err(|_| READ)?.is_file() {
-        return Err(READ);
+    let file = options.open(path).io_context(READ)?;
+    if !file.metadata().io_context(READ)?.is_file() {
+        return Err(READ.into());
     }
     let mut data = Vec::new();
     file.take(LIMIT + 1)
         .read_to_end(&mut data)
-        .map_err(|_| READ)?;
+        .io_context(READ)?;
     if data.len() as u64 > LIMIT {
-        return Err(INVALID);
+        return Err(INVALID.into());
     }
     if data
         .trim_ascii_start()
@@ -55,17 +56,17 @@ fn read_der(path: &str) -> Result<Vec<u8>> {
     {
         let (rest, pem) = parse_x509_pem(data.trim_ascii_start()).map_err(|_| INVALID)?;
         if !rest.trim_ascii().is_empty() || pem.label != "CERTIFICATE" {
-            return Err(INVALID);
+            return Err(INVALID.into());
         }
         data = pem.contents;
     }
     let (rest, cert) = parse_x509_certificate(&data).map_err(|_| INVALID)?;
     if !rest.is_empty() {
-        return Err(INVALID);
+        return Err(INVALID.into());
     }
     if !cert.validity().is_valid() {
         return Err(
-            "Server certificate expired or not yet valid. Check the file and system clock.",
+            "Server certificate expired or not yet valid. Check the file and system clock.".into(),
         );
     }
     Ok(data)
@@ -90,7 +91,7 @@ impl ServerCertificate {
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         {
-            return Err("Invalid server certificate fingerprint. Edit the profile.");
+            return Err("Invalid server certificate fingerprint. Edit the profile.".into());
         }
         Ok(())
     }
@@ -101,11 +102,12 @@ impl ServerCertificate {
         let der = read_der(&self.path)?;
         if format!("{:x}", Sha256::digest(&der)) != self.sha256 {
             return Err(
-                "Server certificate file changed. Verify its fingerprint and edit the profile.",
+                "Server certificate file changed. Verify its fingerprint and edit the profile."
+                    .into(),
             );
         }
-        let mut file = NamedTempFile::new().map_err(|_| SNAPSHOT)?;
-        file.write_all(&der).map_err(|_| SNAPSHOT)?;
+        let mut file = NamedTempFile::new().io_context(SNAPSHOT)?;
+        file.write_all(&der).io_context(SNAPSHOT)?;
         Ok(file)
     }
 }
@@ -120,10 +122,10 @@ impl super::Profile {
             .ok_or("This profile has no certificate pin.")?;
         let pin = ServerCertificate::from_file(path)?;
         if !pin.sha256.eq_ignore_ascii_case(expected) {
-            return Err("Certificate does not match the expected SHA-256 fingerprint.");
+            return Err("Certificate does not match the expected SHA-256 fingerprint.".into());
         }
         if pin.sha256 == current.sha256 {
-            return Err("This certificate is already pinned.");
+            return Err("This certificate is already pinned.".into());
         }
         let mut next = self.clone();
         next.id = uuid::Uuid::new_v4().to_string();
@@ -196,7 +198,9 @@ mod tests {
         edited.server_certificate.as_mut().unwrap().sha256 = "0".repeat(64);
         assert!(!edited.same_connection(&p));
         assert_ne!(edited.account(), p.account());
-        assert!(matches!(db::config(&edited, &secret), Err(e) if e.contains("changed")));
+        assert!(
+            matches!(db::config(&edited, &secret), Err(e) if e.to_string().contains("changed"))
+        );
         edited.server_certificate.as_mut().unwrap().sha256.clear();
         assert!(edited.validate().is_err());
         edited = p.clone();
@@ -217,7 +221,13 @@ mod tests {
         assert!(db::config(&p, &secret).is_err());
         fs::remove_file(&path).unwrap();
         assert!(p.validate().is_ok()); // still possible to edit or remove a broken profile
-        assert!(matches!(db::config(&p, &secret), Err(READ)));
+        assert!(matches!(
+            db::config(&p, &secret),
+            Err(super::super::Error::Io {
+                kind: std::io::ErrorKind::NotFound,
+                ..
+            })
+        ));
         assert_eq!(fs::read(&snapshot).unwrap(), der);
         drop(cfg);
         assert!(!snapshot.exists());

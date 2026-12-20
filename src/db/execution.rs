@@ -225,14 +225,14 @@ impl Session {
                             let connect = connect_once(cfg, None);
                             tokio::select! {
                                 biased;
-                                _ = request.stop.cancelled() => Err("Cancelled before sending SQL."),
+                                _ = request.stop.cancelled() => Err("Cancelled before sending SQL.".into()),
                                 result = timeout(Duration::from_secs(20), connect) =>
                                     result.map_err(|_| "Connection timed out.")?
                                         .map_err(|e| {
                                             if profile.uses_password() && let Some(message) = super::password::reason(&e) {
                                                 return message;
                                             }
-                                            super::kerberos::tds_error(profile.kerberos, &e, "Cannot connect. Check login, TLS and database.")
+                                            super::kerberos::tds_error(profile.kerberos, &e, "Cannot connect. Check login, TLS and database.").into()
                                         }),
                             }
                         })
@@ -253,7 +253,7 @@ impl Session {
                             } else {
                                 Outcome::Failed
                             };
-                            report.log(e);
+                            report.log(e.to_string());
                             report.log("No SQL sent. Open a new tab to reconnect.");
                             let _ = request.tx.blocking_send(Event::Finished(report));
                             break;
@@ -297,7 +297,7 @@ impl Session {
         first_line: usize,
     ) -> Result<Run> {
         if mode == Mode::Run {
-            return Err("Choose a diagnostic mode.");
+            return Err("Choose a diagnostic mode.".into());
         }
         Self::with_config(profile, login).enqueue(
             mode,
@@ -667,7 +667,8 @@ async fn rows(
             Err(match req.limit {
                 RowLimit::Standard => "10,000 row limit reached",
                 RowLimit::Large => "100,000 row limit reached",
-            })
+            }
+            .into())
         } else {
             convert(
                 &mssql_rs::Row::from_schema(schema.clone(), values),

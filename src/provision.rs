@@ -49,8 +49,7 @@ pub enum Operation {
     Delete,
 }
 
-pub const HISTORY_WARNING: &str =
-    "Database deleted. History cleanup unconfirmed. Check msdb permissions and history.";
+pub const HISTORY_WARNING: radverk::storage::Error = radverk::storage::Error::HistoryWarning;
 
 pub enum Output {
     Done,
@@ -216,7 +215,7 @@ impl Form {
     }
 
     fn review(&self, login: radverk::db::Login) -> Result<State> {
-        let file = || {
+        let file = || -> Result<_> {
             let path = radverk::expand_home(self.file.as_str().into())?;
             let dac = matches!(
                 self.operation,
@@ -231,9 +230,11 @@ impl Form {
                     "Enter a path ending in .dacpac."
                 } else {
                     "Enter a path ending in .bacpac."
-                });
+                }
+                .into());
             }
-            std::path::absolute(path).map_err(|_| "Cannot resolve package path.")
+            std::path::absolute(path)
+                .map_err(|e| radverk::storage::Error::io("Cannot resolve package path.", e))
         };
         let plan = match self.operation {
             Operation::Backup => Plan::Backup(backup::Backup::new(
@@ -254,7 +255,7 @@ impl Form {
             Operation::Extract => Plan::Extract(file()?),
             Operation::Publish => {
                 if self.name.is_empty() {
-                    return Err("Enter a new database name or choose Update selected.");
+                    return Err("Enter a new database name or choose Update selected.".into());
                 }
                 Plan::PreparePublish(file()?)
             }
@@ -267,7 +268,7 @@ impl Form {
                         .extension()
                         .is_some_and(|s| s.eq_ignore_ascii_case("sql"))
                     {
-                        return Err("Choose a new .sql file or leave Save SQL empty.");
+                        return Err("Choose a new .sql file or leave Save SQL empty.".into());
                     }
                     Some(std::path::absolute(path).map_err(|_| "Cannot resolve script path.")?)
                 };
@@ -290,7 +291,7 @@ impl Form {
         self.approval.invalidate();
         let State::Review { plan } = std::mem::replace(
             &mut self.state,
-            State::Done(Err("Target changed. Start again.")),
+            State::Done(Err("Target changed. Start again.".into())),
         ) else {
             return;
         };
@@ -472,7 +473,7 @@ impl App {
                         plan: Plan::Restore(restore),
                     },
                     Err(message) => {
-                        form.error = message;
+                        form.error = message.message();
                         State::Edit
                     }
                 };
@@ -502,9 +503,9 @@ impl App {
             }
             if matches!(result, Ok(Output::HistoryWarning)) {
                 activity.elapsed = Some(activity.seconds());
-                activity.push(Update::new(Kind::Warning, HISTORY_WARNING));
+                activity.push(Update::new(Kind::Warning, HISTORY_WARNING.message()));
             } else {
-                activity.finish(result.as_ref().map(|_| ()).map_err(|e| *e));
+                activity.finish(result.as_ref().map(|_| ()).map_err(|e| e.message()));
             }
             form.show_activity = !matches!(result, Ok(Output::Report(_)));
             if matches!(form.operation, Operation::Rename | Operation::Delete) && result.is_ok() {
@@ -537,7 +538,8 @@ impl App {
                             tab.query.lost = true;
                             tab.read = None;
                             tab.cell.object = None;
-                            tab.cell.table = Some(Err("Database changed. Open a new preview."));
+                            tab.cell.table =
+                                Some(Err("Database changed. Open a new preview.".into()));
                             tab.status = "Database changed";
                         }
                     }
@@ -652,7 +654,7 @@ impl App {
                 match form.review(self.sources[self.target].login) {
                     Ok(review) => form.transition(review),
                     Err(error) => {
-                        form.error = error;
+                        form.error = error.message();
                         return;
                     }
                 }
@@ -709,7 +711,7 @@ impl App {
                         form.submit(&self.sources[self.target], selected);
                     }
                 }
-                Err(error) => form.error = error,
+                Err(error) => form.error = error.message(),
             },
             (State::Review { .. }, Action::Confirm) => {
                 if !form.approval.allows(self.dialog_scroll) {

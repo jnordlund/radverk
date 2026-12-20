@@ -2,6 +2,7 @@
 //! terminal is restored. Never serialize a connection or an in-process index.
 use super::{COUNT, Entry, LIMIT};
 use crate::{app::App, demo};
+use radverk::storage::IoContext;
 use radverk::storage::Result;
 use std::{
     collections::VecDeque,
@@ -29,16 +30,17 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Ok(m) if m.is_file() && m.len() <= MAX_FILE => {}
-        _ => return Err(READ),
+        Err(e) => return Err(radverk::storage::Error::io(READ, e)),
+        Ok(_) => return Err(READ.into()),
     }
     let mut bytes = Vec::new();
     fs::File::open(path)
-        .map_err(|_| READ)?
+        .io_context(READ)?
         .take(MAX_FILE + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| READ)?;
+        .io_context(READ)?;
     if bytes.len() as u64 > MAX_FILE {
-        return Err(READ);
+        return Err(READ.into());
     }
     Ok(Some(bytes))
 }
@@ -49,7 +51,7 @@ impl Store {
         let name = match &profile {
             Some(id) => Uuid::parse_str(id).map_err(|_| READ)?.to_string(),
             None if !app.live() => "demo".into(),
-            None => return Err(READ),
+            None => return Err(READ.into()),
         };
         let path = root.join(format!("{name}.json"));
         let previous = read(&path)?;
@@ -62,7 +64,7 @@ impl Store {
         if let Some(data) = &store.previous {
             let mut entries: VecDeque<Entry> = serde_json::from_slice(data).map_err(|_| READ)?;
             if entries.len() > COUNT || entries.iter().map(|e| e.sql.len()).sum::<usize>() > LIMIT {
-                return Err(READ);
+                return Err(READ.into());
             }
             for entry in &mut entries {
                 if !store.includes(entry)
@@ -71,7 +73,7 @@ impl Store {
                     || entry.outcome.len() > 64
                     || entry.outcome.chars().any(char::is_control)
                 {
-                    return Err(READ);
+                    return Err(READ.into());
                 }
                 entry.target = if let Some(source) = app.sources.get(target) {
                     let db = entry.database.as_deref().ok_or(READ)?;
@@ -79,12 +81,12 @@ impl Store {
                         || db.trim().is_empty()
                         || db.chars().any(char::is_control)
                     {
-                        return Err(READ);
+                        return Err(READ.into());
                     }
                     target
                 } else {
                     if entry.database.is_some() {
-                        return Err(READ);
+                        return Err(READ.into());
                     }
                     demo::target(entry.environment)
                 };
@@ -119,22 +121,22 @@ impl Store {
         }
         let bytes = serde_json::to_vec(&saved).map_err(|_| WRITE)?;
         if bytes.len() as u64 > MAX_FILE {
-            return Err(WRITE);
+            return Err(WRITE.into());
         }
         let dir = self.path.parent().ok_or(WRITE)?;
-        fs::create_dir_all(dir).map_err(|_| WRITE)?;
+        fs::create_dir_all(dir).io_context(WRITE)?;
         let lock = fs::File::options()
             .create(true)
             .append(true)
             .open(self.path.with_extension("lock"))
-            .map_err(|_| WRITE)?;
-        lock.try_lock().map_err(|_| CHANGED)?;
+            .io_context(WRITE)?;
+        lock.try_lock().io_context(CHANGED)?;
         if read(&self.path)? != self.previous {
-            return Err(CHANGED);
+            return Err(CHANGED.into());
         }
-        let mut next = tempfile::NamedTempFile::new_in(dir).map_err(|_| WRITE)?;
-        next.write_all(&bytes).map_err(|_| WRITE)?;
-        next.persist(&self.path).map_err(|_| WRITE)?;
+        let mut next = tempfile::NamedTempFile::new_in(dir).io_context(WRITE)?;
+        next.write_all(&bytes).io_context(WRITE)?;
+        next.persist(&self.path).io_context(WRITE)?;
         Ok(())
     }
 }

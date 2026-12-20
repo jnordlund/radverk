@@ -18,7 +18,7 @@ pub fn start<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) 
 pub fn poll<T>(job: &mut Option<Job<T>>) -> Option<Result<T>> {
     let result = match job.as_ref()?.try_recv() {
         Err(TryRecvError::Empty) => return None,
-        Err(TryRecvError::Disconnected) => Err("Worker stopped."),
+        Err(TryRecvError::Disconnected) => Err(radverk::storage::Error::WorkerStopped),
         Ok(result) => result,
     };
     *job = None;
@@ -34,6 +34,7 @@ pub struct Source {
     pub nodes: Vec<Node>,
     pub schema: Option<usize>,
     pub found_column: Option<(usize, usize)>,
+    pub password_required: bool,
     pub status: &'static str,
     pub job: Option<Job<db::schema::Catalog>>,
 }
@@ -47,6 +48,7 @@ impl Source {
             nodes: Vec::new(),
             schema: None,
             found_column: None,
+            password_required: false,
             status: "Press Enter to connect",
             job: None,
         }
@@ -65,6 +67,7 @@ impl Source {
         let Some(result) = poll(&mut self.job) else {
             return false;
         };
+        self.password_required = matches!(result, Err(e) if db::password::required(e));
         match result {
             Ok(objects) => {
                 self.install(objects);
@@ -76,7 +79,7 @@ impl Source {
             }
             Err(msg) => {
                 self.install(Default::default());
-                self.status = msg;
+                self.status = msg.message();
             }
         }
         true
@@ -164,7 +167,7 @@ impl Databases {
                     self.entries = entries;
                     self.status = "No visible databases";
                 }
-                Err(reason) => self.status = reason,
+                Err(reason) => self.status = reason.message(),
             }
         }
     }

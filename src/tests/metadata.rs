@@ -10,7 +10,7 @@ fn metadata_branches_follow_the_clicked_object_and_preserve_the_editor() {
     source.profile.database = "other".into();
     source.login = |p| {
         assert_eq!(p.database, "other");
-        Err("Synthetic metadata denial")
+        Err("Synthetic metadata denial".into())
     };
     source.install(
         vec![

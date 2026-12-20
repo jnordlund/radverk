@@ -170,7 +170,7 @@ impl Draft {
         match &mut self.rule {
             Rule::Filter(f) => {
                 if change == Change::Save {
-                    f.validate()?;
+                    f.validate().map_err(radverk::storage::Error::message)?;
                     if !f.op.needs_value() {
                         f.value.clear();
                     }
@@ -225,15 +225,15 @@ impl Tab {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.grid.messages = true;
-                self.cell.read_error = Some(error);
+                self.cell.read_error = Some(error.message());
                 if purpose != Purpose::Navigate {
-                    self.status = error;
-                    self.cell.table = Some(Err("Reload preview before editing."));
+                    self.status = error.message();
+                    self.cell.table = Some(Err("Reload preview before editing.".into()));
                     if matches!(purpose, Purpose::AfterWrite(_)) {
-                        self.cell.last_update = Some(Err("Committed. Reload failed."));
+                        self.cell.last_update = Some(Err("Committed. Reload failed.".into()));
                     }
                 }
-                return Some(error);
+                return Some(error.message());
             }
         };
         // At an exact multiple of 100 the last page is full. Never replace it
@@ -272,7 +272,7 @@ impl Tab {
         self.cell.page = page;
         self.cell.end = grid.rows.len() < SIZE;
         self.cell.table = Some(if self.origin.is_some() {
-            Err("Related rows are read only. Open the table from Objects to edit.")
+            Err("Related rows are read only. Open the table from Objects to edit.".into())
         } else {
             table
         });

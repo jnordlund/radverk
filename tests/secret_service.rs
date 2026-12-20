@@ -127,7 +127,10 @@ fn reload() {
     let collection = service.get_default_collection().unwrap();
     collection.lock().unwrap();
     assert!(collection.is_locked().unwrap());
-    assert!(next.password().is_err_and(|e| e.contains("locked")));
+    assert!(
+        next.password()
+            .is_err_and(|e| e.to_string().contains("locked"))
+    );
     assert!(policy::authorize(&next, None, false).is_err_and(|e| e.code == "authentication"));
     let _lock = Profiles::lock().unwrap();
     let mut session = next.clone();
@@ -157,7 +160,10 @@ fn remove() {
         .unwrap();
     assert!(out.status.success());
     assert!(Profiles::load().unwrap().profiles.is_empty());
-    assert!(p.password().is_err_and(|e| e.contains("missing")));
+    assert!(
+        p.password()
+            .is_err_and(|e| e.to_string().contains("missing"))
+    );
 }
 
 // Exercise the real keyring and private helper pipe without a SQL Server.

@@ -1,7 +1,7 @@
 //! Acquire Azure SQL tokens on worker threads. Never send raw provider diagnostics to the UI.
 mod diagnose;
 use crate::diagnostics::Diagnostics;
-use crate::storage::{Profile, Result, Secret};
+use crate::storage::{Error as AppError, Profile, Result, Secret};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, BufReader, Read},
@@ -38,7 +38,7 @@ pub struct Entra {
 }
 impl Entra {
     pub fn parse_client_id(value: &str) -> Result<Uuid> {
-        Uuid::parse_str(value).map_err(|_| "Enter a public application client ID (GUID).")
+        Uuid::parse_str(value).map_err(|_| "Enter a public application client ID (GUID).".into())
     }
 }
 
@@ -99,9 +99,12 @@ impl Cloud {
             .filter(|(name, _)| host.eq_ignore_ascii_case(name));
         let (_, name) = matches.next().ok_or(UNTRUSTED)?;
         if matches.next().is_some() {
-            return Err(UNTRUSTED);
+            return Err(UNTRUSTED.into());
         }
-        CLOUDS.into_iter().find(|c| c.name == name).ok_or(UNTRUSTED)
+        CLOUDS
+            .into_iter()
+            .find(|c| c.name == name)
+            .ok_or(UNTRUSTED.into())
     }
 
     fn for_profile(p: &Profile) -> Result<Self> {
@@ -112,12 +115,45 @@ impl Cloud {
     }
 }
 
-const WRONG: &str = "Entra account or tenant differs from the profile. Check your sign-in.";
-const EXPIRED: &str = "Entra token expired. Test the profile again to sign in.";
-const CANCELLED: &str = "Entra sign-in cancelled or timed out.";
-const CLI: &str = "Azure CLI sign-in failed. Check az login and the active subscription.";
-const DEVICE: &str = "Device sign-in failed. Check the tenant, client ID and Azure SQL consent.";
-const MISSING: &str = "Install Azure CLI 2.54+ and run az login for this profile.";
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Failure {
+    Identity,
+    Expired,
+    AzureCli,
+    Device,
+    AzureCliMissing,
+    DeviceCodeExpired,
+    Denied,
+    Cancelled,
+}
+
+impl Failure {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::Identity => {
+                "Entra account or tenant differs from the profile. Check your sign-in."
+            }
+            Self::Expired => "Entra token expired. Test the profile again to sign in.",
+            Self::AzureCli => {
+                "Azure CLI sign-in failed. Check az login and the active subscription."
+            }
+            Self::Device => {
+                "Device sign-in failed. Check the tenant, client ID and Azure SQL consent."
+            }
+            Self::AzureCliMissing => "Install Azure CLI 2.54+ and run az login for this profile.",
+            Self::DeviceCodeExpired => "Entra device code expired. Start sign-in again.",
+            Self::Denied => "Entra sign-in denied. Check device sign-in policy and consent.",
+            Self::Cancelled => "Entra sign-in cancelled or timed out.",
+        }
+    }
+}
+
+const WRONG: AppError = AppError::Entra(Failure::Identity);
+const EXPIRED: AppError = AppError::Entra(Failure::Expired);
+const CANCELLED: AppError = AppError::Entra(Failure::Cancelled);
+const CLI: AppError = AppError::Entra(Failure::AzureCli);
+const DEVICE: AppError = AppError::Entra(Failure::Device);
+const MISSING: AppError = AppError::Entra(Failure::AzureCliMissing);
 
 #[derive(Clone, Default)]
 pub struct SignIn {
@@ -256,7 +292,9 @@ pub(crate) fn token(p: &Profile) -> Result<Secret> {
         return Ok(secret);
     }
     if auth.method == Method::DeviceCode {
-        return Err("Entra sign-in needed or expired. Open Profiles and press t to sign in.");
+        return Err(
+            "Entra sign-in needed or expired. Open Profiles and press t to sign in.".into(),
+        );
     }
     SignIn::default().authenticate(p, |_| {})?;
     cached().ok_or(EXPIRED)
@@ -356,7 +394,8 @@ fn acquire_cli(
         let a: Account = serde_json::from_str(&call(&["show"])?).map_err(|_| CLI)?;
         if a.environment != cloud.name {
             return Err(
-                "Azure CLI cloud differs from the profile. Check az cloud show and az login.",
+                "Azure CLI cloud differs from the profile. Check az cloud show and az login."
+                    .into(),
             );
         }
         if a.user.kind != "user"
@@ -506,7 +545,7 @@ mod tests {
             "sql.database.windows.net.example",
             "notdatabase.windows.net",
         ] {
-            assert_eq!(Cloud::resolve(host, trusted), Err(UNTRUSTED));
+            assert_eq!(Cloud::resolve(host, trusted), Err(UNTRUSTED.into()));
         }
         for invalid in [
             "",
@@ -514,7 +553,10 @@ mod tests {
             "sql.corp.test=https://example.test",
             "sql.corp.test=AzureCloud,SQL.corp.test=AzureChinaCloud",
         ] {
-            assert_eq!(Cloud::resolve("sql.corp.test", invalid), Err(UNTRUSTED));
+            assert_eq!(
+                Cloud::resolve("sql.corp.test", invalid),
+                Err(UNTRUSTED.into())
+            );
         }
     }
 

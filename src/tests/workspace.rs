@@ -291,7 +291,7 @@ fn concurrent_and_unreadable_workspaces_are_preserved() {
 #[test]
 fn reconnect_refreshes_only_the_opened_profile_and_preserves_tab_targets() {
     let mut app = query_fixture("DEV");
-    app.sources[0].login = |_| Err("Synthetic metadata login");
+    app.sources[0].login = |_| Err("Synthetic metadata login".into());
     app.sources.push(query_fixture("PROD").sources.remove(0));
     app.sources[1].login = |_| panic!("Unexpected login");
     let id = app.sources[0].profile.id.clone();

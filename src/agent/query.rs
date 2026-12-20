@@ -149,7 +149,7 @@ fn failure(error: TdsError) -> Error {
 
 fn classify(error: TdsError, batch_lines: Option<usize>) -> Error {
     if let Some(message) = db::password::reason(&error) {
-        return Error::new("authentication", message);
+        return Error::new("authentication", message.message());
     }
     match error {
         TdsError::TimeoutError(_) => TIMEOUT,

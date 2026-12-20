@@ -63,6 +63,8 @@ In a live table preview, press `l` and choose a relationship to open matching ro
 - **Edit a cell** — Open a table preview from **Objects** and press `e` on an eligible cell. Review the row and proposed change before confirming. Results from your own SQL are read-only in the grid.
 - **Export rows** — In **Results**, press `x` and enter `~/report.csv`, `~/report.json` or `~/report.xlsx`. The file includes visible columns and filtered rows in their current order. A preview exports only the current page.
 
+If the file already exists, press `y` to replace it or `Enter` to keep it. If another program creates the file while the export runs, Radverk keeps that file and reports the conflict. For **Permission denied**, choose a writable folder. For **File or directory not found**, create the destination folder first.
+
 Check for **Partial** before relying on an export. A query normally loads up to 10,000 rows per result. `F11` **runs the SQL again** after review and raises the limit to 100,000 rows for that run. Both modes have a 64 MiB limit per run.
 
 For an eligible live table preview, `i` opens a new row and `Delete` proposes deleting the current row. Review the target and values with `Enter`. Confirm a reviewed change with `y` or cancel with `Esc`. For CSV files, distinguish appending rows in Results from [creating a table in Objects](database-tools.md#create-a-table-from-csv).
