@@ -96,7 +96,7 @@ impl Canvas<'_, '_> {
                 self.button(xx, y + 3, s, ink(CYAN), ProjectCommand(C::Toggle));
             }
         }
-        self.put(x + 46, y + 3, width - 46, "Tab Switch", ink(DIM));
+        self.put(x + 46, y + 3, width - 46, "Tab / ← →  Switch", ink(DIM));
         let page = (end - y - 14) as usize;
         let first = p
             .selected

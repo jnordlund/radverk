@@ -211,10 +211,11 @@ impl Canvas<'_, '_> {
             );
         } else {
             self.button(x, footer, " Tab  Switch ", ink(CYAN), Shortcuts(SwitchPane));
+            self.put(x + 13, footer, 3, "← →", ink(DIM));
             self.button(right - 12, footer, " Esc  Close ", selected(), Dismiss);
         }
         self.put(
-            x + 17,
+            x + 18,
             footer,
             16,
             if sidebar {

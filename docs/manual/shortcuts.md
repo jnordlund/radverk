@@ -1,6 +1,8 @@
 # Keyboard shortcuts
 
-Use `Esc` to leave text input. Press `?` for help in the current panel, then `/` to search. For example, type `export` to find the shortcut for saving results. Press `Esc` twice to return.
+Use `Esc` to leave text input. Press `?` for help in the current panel. Use `Tab` to switch panes or press `→` to focus the shortcut list and `←` to return to the categories.
+
+Press `/` to search. For example, type `export` to find the shortcut for saving results. Press `Esc` twice to return.
 
 <div class="walkthrough">
 <ol>
@@ -34,6 +36,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>Ctrl+W</kbd> | Close current tab | All |
 | <kbd>h</kbd> | Query history | All |
 | <kbd>?</kbd> | Keyboard shortcuts | All |
+| <kbd>Tab</kbd> / <kbd>← →</kbd> | Switch between categories and the shortcut list | Help |
 | <kbd>q</kbd> | Quit Radverk | All |
 | <kbd>Space</kbd> | Quick Queries in navigation mode | All |
 
@@ -41,7 +44,9 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 
 | Key | Action | Context |
 | --- | --- | --- |
-| <kbd>Enter</kbd> / <kbd>i</kbd> / <kbd>d</kbd> | [Connect, import an ADO.NET string or try the demo](connections.md#connect-to-sql-server) | Welcome |
+| <kbd>↑ ↓</kbd> then <kbd>Enter</kbd> | Highlight an option and open it | Welcome |
+| <kbd>c</kbd> / <kbd>i</kbd> / <kbd>d</kbd> | [Connect, import an ADO.NET string or try the demo](connections.md#connect-to-sql-server) | Welcome |
+| <kbd>Space</kbd> / <kbd>← →</kbd> | Advance or use the arrows for the previous or next value in fields marked ◀ ▶. | Setup, import and profile forms |
 | <kbd>c</kbd> | Return to connection setup in navigation mode | Demo |
 | <kbd>Ctrl+S</kbd> | Parse the hidden connection string | Import |
 | <kbd>Ctrl+T</kbd> | Test or retry the connection, or list databases if Database is empty | Setup |
@@ -61,11 +66,12 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>p</kbd> | Manage connection profiles | All |
 | <kbd>a</kbd> | [Add a profile](connections.md#choose-an-authentication-method) | Profiles |
 | <kbd>e</kbd> | Edit the selected profile | Profiles |
-| <kbd>Space</kbd> | Choose SQL password, [Entra](connections.md#sign-in-with-microsoft-entra-id) or [Kerberos](connections.md#sign-in-with-kerberos) | Authentication field |
+| <kbd>Space</kbd> / <kbd>← →</kbd> | Choose SQL password, [Entra](connections.md#sign-in-with-microsoft-entra-id) or [Kerberos](connections.md#sign-in-with-kerberos) | Authentication field |
 | <kbd>Ctrl+T</kbd> / <kbd>t</kbd> | Sign in and test a draft / selected profile | Profiles |
 | <kbd>d</kbd> | [Test once with diagnostics](troubleshooting.md#diagnose-one-operation) | Saved Entra or Kerberos profile |
 | <kbd>Esc</kbd> | Cancel Entra sign-in | Profiles |
 | <kbd>Ctrl+P</kbd> Docker | [Manage local SQL Server containers](connections.md#run-sql-server-locally-with-docker) | All |
+| <kbd>Space</kbd> / <kbd>← →</kbd> | Change image or storage | New Docker container |
 | <kbd>n</kbd> / <kbd>Ctrl+S</kbd> | New container / create and start after license acceptance | Docker |
 | <kbd>r</kbd> / <kbd>p</kbd> | Refresh containers / review LOCAL profile when ready | Docker |
 | <kbd>s</kbd> / <kbd>t</kbd> | Start / stop container | Docker |
@@ -96,6 +102,8 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>t</kbd> | Show triggers | Live |
 | <kbd>Type</kbd> | Filter open metadata details | Live |
 | <kbd>c</kbd> | Create a new table from CSV | Live |
+| <kbd>Space</kbd> / <kbd>← →</kbd> | Change delimiter | New table from CSV |
+| <kbd>↑ ↓</kbd> / <kbd>← →</kbd> | Select a column | CSV preview |
 | <kbd>g</kbd> | Table designer · New or edit | Live |
 | <kbd>s</kbd> | Script as… | Live |
 | <kbd>c / a / d / e</kbd> | Script as · Create, alter, drop, exec | Live |
@@ -127,6 +135,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>Space</kbd> | Drop dialog · Toggle checkbox | Live |
 | <kbd>r</kbd> | Database in use · Review options | Live |
 | <kbd>Tab</kbd> | Switch fields or options | Live |
+| <kbd>Tab</kbd> / <kbd>↑ ↓</kbd> | Move between editable fields | Restore, BACPAC import, DACPAC compare or publish |
 | <kbd>y</kbd> | Confirm reviewed operation | Live |
 
 ### SQL editor
@@ -204,7 +213,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>b</kbd> | Related · Back to source tab | Live |
 | <kbd>f</kbd> | Preview · Filter on server | Live |
 | <kbd>o</kbd> | Preview · Sort on server | Live |
-| <kbd>Tab</kbd> | Server · Operator or direction | Live |
+| <kbd>Tab</kbd> / <kbd>← →</kbd> | Server · Operator or direction | Live |
 | <kbd>↑ / ↓</kbd> | Server · Select rule | Live |
 | <kbd>Ctrl+N</kbd> | Server · Add another filter | Live |
 | <kbd>Ctrl+R</kbd> | Server · Remove selected rule | Live |
@@ -242,7 +251,8 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>Ctrl+G</kbd> | Save SQL as a new file | All |
 | <kbd>Ctrl+U</kbd> | Clear file path | All |
 | <kbd>F3</kbd> | Open SQL library | All |
-| <kbd>Tab</kbd> | Library · Change section | All |
+| <kbd>Tab</kbd> / <kbd>← →</kbd> | SQL project · Scripts or Diagnostics | All |
+| <kbd>Tab</kbd> / <kbd>← →</kbd> | Library · Change section | All |
 | <kbd>Ctrl+N</kbd> | Library · Add favorite or save copy | All |
 | <kbd>Ctrl+R</kbd> | Library · Remove favorite | All |
 | <kbd>Ctrl+O</kbd> | Library · Edit snippet as a file | All |

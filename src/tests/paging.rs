@@ -17,6 +17,7 @@ fn server_filter_shortcuts_stay_inside_the_dialog() {
     app.focus(Pane::Results);
     paint(&mut app, 80, 24);
     click(&mut app, ServerFilter);
+    assert_no_modified_arrow_actions(&mut app, [Left, Right]);
     key(&mut app, Tab);
     key(&mut app, Enter);
     assert!(paint(&mut app, 80, 24).contains("Enter text to find"));
@@ -24,6 +25,9 @@ fn server_filter_shortcuts_stay_inside_the_dialog() {
     assert!(paint(&mut app, 80, 24).contains("Paste a single value"));
     key(&mut app, BackTab);
     key(&mut app, Char('2'));
+    key(&mut app, Left);
+    assert!(paint(&mut app, 80, 24).contains("No value needed"));
+    key(&mut app, Right);
     ctrl(&mut app, 'r');
     let Some(Dialog::Server(draft)) = &app.dialog else {
         panic!("Expected an open server filter");
@@ -86,10 +90,13 @@ fn preview_rules_scroll_and_cancel_without_changing_the_page() {
     assert!(paint(&mut app, 80, 24).contains("Apply adds rule 7"));
     key(&mut app, Esc);
     key(&mut app, Char('o'));
-    key(&mut app, BackTab);
-    assert!(
-        matches!(&app.dialog, Some(Dialog::Server(d)) if matches!(&d.rule, crate::browse::Rule::Sort(s) if !s.descending))
-    );
+    assert_no_modified_arrow_actions(&mut app, [Left, Right]);
+    for (code, descending) in [(Left, false), (Right, true), (BackTab, false)] {
+        key(&mut app, code);
+        assert!(
+            matches!(&app.dialog, Some(Dialog::Server(d)) if matches!(&d.rule, crate::browse::Rule::Sort(s) if s.descending == descending))
+        );
+    }
     key(&mut app, Esc);
     assert_eq!(app.tab().cell.page, original);
     assert!(!app.busy());

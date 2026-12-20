@@ -69,6 +69,11 @@ fn diagnostic_opens_the_exact_line_and_column() {
         text: "Test.sql:2:8 SQL71501".into(),
         location: Some((path, 2, 8)),
     });
+    assert_no_modified_arrow_actions(&mut app, [Left, Right]);
+    key(&mut app, Right);
+    assert!(paint(&mut app, 80, 24).contains("SQL71501"));
+    key(&mut app, Left);
+    assert!(!app.project.diagnostics);
     key(&mut app, Tab);
     key(&mut app, Enter);
     settle(&mut app);

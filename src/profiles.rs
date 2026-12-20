@@ -45,8 +45,26 @@ pub enum Command {
     Remove,
     Save,
     Field(usize),
-    Cycle,
+    Cycle(isize),
 }
+
+pub const WELCOME: [(&str, &str, Action); 3] = [
+    (
+        "c     Connect to SQL Server",
+        "Enter a server, database and sign-in details.",
+        ProfileCommand(Command::Add),
+    ),
+    (
+        "i     Import a connection string",
+        "Paste an ADO.NET string into a hidden field.",
+        ProfileCommand(Command::Import),
+    ),
+    (
+        "d     Try the demo",
+        "Explore sample rows offline. SQL is simulated.",
+        Dismiss,
+    ),
+];
 
 pub const NAME: usize = 0;
 pub const ENV: usize = 1;
@@ -228,7 +246,8 @@ impl Form {
     pub fn entra(&self) -> bool {
         self.fields[AUTH] != SQL && !self.kerberos()
     }
-    fn cycle(&mut self) {
+    fn cycle(&mut self, delta: isize) {
+        let next = |i: usize, len: usize| (i as isize + delta).rem_euclid(len as isize) as usize;
         if self.field == AUTH {
             self.secret.zeroize();
             self.fields[TRUST] = "false".into();
@@ -242,7 +261,7 @@ impl Form {
                     .iter()
                     .position(|&env| env == self.environment)
                     .unwrap();
-                self.environment = choices[(i + 1) % choices.len()];
+                self.environment = choices[next(i, choices.len())];
                 return;
             }
             TRUST => &["false", "true"],
@@ -256,7 +275,7 @@ impl Form {
             _ => return,
         };
         let i = choices.iter().position(|v| v == field).unwrap();
-        *field = choices[(i + 1) % choices.len()].into();
+        *field = choices[next(i, choices.len())].into();
     }
 
     fn input(&mut self) -> Option<&mut String> {
@@ -755,9 +774,10 @@ impl Panel {
                 return None;
             }
             return match k.code {
-                Enter if !self.profiles.is_empty() => Some(ProfileCommand(C::Open)),
+                Enter if self.profiles.is_empty() => Some(WELCOME[self.selected].2),
+                Enter => Some(ProfileCommand(C::Open)),
                 Char('a') if !self.profiles.is_empty() => Some(ProfileCommand(C::Add)),
-                Enter | Char('c') => Some(ProfileCommand(C::Add)),
+                Char('c') => Some(ProfileCommand(C::Add)),
                 Char('i') => Some(ProfileCommand(C::Import)),
                 Char('d') => Some(Dismiss),
                 Char('q') => Some(Quit),
@@ -771,7 +791,12 @@ impl Panel {
                 Tab | Down => C::Step(1),
                 BackTab | Up => C::Step(-1),
                 Enter => C::Step(1),
-                Char(' ') if matches!(form.field, AUTH | ENV | TRUST | STORAGE) => C::Cycle,
+                Left | Right
+                    if k.modifiers.is_empty() && matches!(form.field, AUTH | ENV | STORAGE) =>
+                {
+                    C::Cycle(if k.code == Left { -1 } else { 1 })
+                }
+                Char(' ') if matches!(form.field, AUTH | ENV | TRUST | STORAGE) => C::Cycle(1),
                 Char('s') if k.modifiers == Mods::CONTROL => C::Save,
                 Char('t') if k.modifiers == Mods::CONTROL => C::Test,
                 _ => {
@@ -903,10 +928,15 @@ impl Panel {
                 if let Some(f) = &mut self.form {
                     f.step(d);
                 } else {
+                    let count = if self.setup && self.profiles.is_empty() {
+                        WELCOME.len()
+                    } else {
+                        self.profiles.len()
+                    };
                     self.selected = self
                         .selected
                         .saturating_add_signed(d)
-                        .min(self.profiles.len().saturating_sub(1));
+                        .min(count.saturating_sub(1));
                 }
             }
             Select(i) if self.form.is_none() && i < self.profiles.len() => self.selected = i,
@@ -915,9 +945,9 @@ impl Panel {
                     && f.order().contains(&i) =>
             {
                 f.field = i;
-                f.cycle();
+                f.cycle(1);
             }
-            Cycle if let Some(f) = &mut self.form => f.cycle(),
+            Cycle(delta) if let Some(f) = &mut self.form => f.cycle(delta),
             Add | Import if self.form.is_none() => self.form = Some(Form::new(None, cmd == Import)),
             Edit if self.form.is_none()
                 && let Some(p) = current =>
@@ -1480,7 +1510,7 @@ mod setup_tests {
         form.field = ENV;
         form.secret = Secret::new("fixture".into());
         for env in Environment::ALL {
-            form.cycle();
+            form.cycle(1);
             assert_eq!(form.profile().unwrap().environment, env);
         }
     }
@@ -1516,7 +1546,7 @@ mod setup_tests {
         f.secret = Secret::new("hidden107".into());
         f.advanced = true;
         f.field = TRUST;
-        f.cycle();
+        f.cycle(1);
         assert!(f.profile().unwrap().trust_server_certificate);
         app.dialog = Some(Dialog::Profiles(Box::new(panel)));
         let screen = paint(&mut app, 80, 24);

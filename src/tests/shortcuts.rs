@@ -71,6 +71,9 @@ fn help_preserves_full_keys_and_descriptions_at_minimum_size() {
                 let mut count = 0;
                 loop {
                     let screen = paint(&mut app, width, height);
+                    if category == Category::General && count == 0 {
+                        assert!(screen.contains("Quit ›"), "Quit hidden at {width}x{height}");
+                    }
                     let chars: Vec<_> = screen.chars().collect();
                     let view = panel(&app);
                     for entry in entries.iter().skip(view.top).take(view.page) {
@@ -101,6 +104,8 @@ fn search_groups_matches_by_context_and_consumes_input() {
     let mut app = fixture();
     key(&mut app, Char('?'));
     key(&mut app, Char('/'));
+    key(&mut app, Right);
+    assert!(!panel(&app).list_focus);
     key(&mut app, Char('m'));
     let page = paint(&mut app, 80, 24);
     assert!(page.contains("Compare schema") && page.contains("Toggle messages"));
@@ -141,6 +146,11 @@ fn mouse_and_keys_scroll_independently_of_the_underlying_grid() {
     assert_eq!(panel(&app).category, Category::Files);
     key(&mut app, Up);
     assert_eq!(panel(&app).category, Category::Results);
+    assert_no_modified_arrow_actions(&mut app, [Left, Right]);
+    for (code, list) in [(Right, true), (Right, true), (Left, false), (Left, false)] {
+        key(&mut app, code);
+        assert_eq!(panel(&app).list_focus, list);
+    }
     key(&mut app, Tab);
     key(&mut app, Down);
     assert_eq!(panel(&app).top, 1);

@@ -2,7 +2,7 @@
 
 ## Save a query in the library
 
-In **Query**, open `F3` and use `Tab` to reach **Queries**. Press `Ctrl+N` to save the editor contents under a name such as `server-time`. Choose the saved file and press `Enter` to open it for review. Check the target before using `F5`.
+In **Query**, press `F3` to open **Queries**. Use `Tab` and `Shift+Tab` or `←` and `→` to switch between **Favorites**, **Queries** and **Snippets**. Press `Ctrl+N` to save the editor contents under a name such as `server-time`. Choose the saved file and press `Enter` to open it for review. Check the target before using `F5`.
 
 ## Assign a shortcut and run it
 

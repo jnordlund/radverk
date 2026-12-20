@@ -100,7 +100,13 @@ impl Canvas<'_, '_> {
             TogglePublishMode,
         );
         if !update {
-            self.put(x + 24, y + 7, width - 24, "Tab  Switch field", ink(DIM));
+            self.put(
+                x + 24,
+                y + 7,
+                width - 24,
+                "Tab / ↑ ↓  Switch field",
+                ink(DIM),
+            );
         }
         "Trusted schema packages only. Review does not apply changes."
     }
@@ -141,7 +147,7 @@ impl Canvas<'_, '_> {
         }
         match form.operation {
             Operation::Backup => "Choose a new .bak file. The server must be able to write there.",
-            Operation::Compare => "Trusted .dacpac only. Tab to save an optional .sql script.",
+            Operation::Compare => "Trusted .dacpac only. Tab / ↑ ↓ to set an optional .sql path.",
             Operation::Extract => "Choose a new .dacpac file. Schema only, without table data.",
             _ => "Choose a new .bacpac file. Existing files are never replaced.",
         }
@@ -164,9 +170,9 @@ impl Canvas<'_, '_> {
             y + 7,
             width,
             if restore {
-                "Tab  Switch field     Ctrl+U  Clear     Enter  Read backup header"
+                "Tab / ↑ ↓  Field    Ctrl+U  Clear    Enter  Read backup header"
             } else {
-                "Tab  Switch field     Ctrl+U  Clear     ~/  Home directory"
+                "Tab / ↑ ↓  Field    Ctrl+U  Clear    ~/  Home directory"
             },
             ink(DIM),
         );

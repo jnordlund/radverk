@@ -66,6 +66,7 @@ impl Draft {
         let ctrl = k.modifiers.contains(Mods::CONTROL);
         let command = match k.code {
             Tab | BackTab => self.cycle(k.code == BackTab || k.modifiers.contains(Mods::SHIFT)),
+            Left | Right if k.modifiers.is_empty() => self.cycle(k.code == Left),
             Char('r') if ctrl => Command::RemoveRule,
             Char('x') if ctrl => Command::ClearRules,
             Char('n') if ctrl => Command::AddFilter,

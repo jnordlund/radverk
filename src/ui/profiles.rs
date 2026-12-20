@@ -1,7 +1,7 @@
 use super::*;
 use crate::profiles::{
     AUTH, CLIENT, COLOR, Command as C, DATABASE, ENV, GROUP, HOST, LABELS, PAGE, PASSWORD, PIN,
-    PORT, Panel, STORAGE, TRUST, USER,
+    PORT, Panel, STORAGE, TRUST, USER, WELCOME,
 };
 
 impl Modal for kind::ChangePassword {
@@ -44,7 +44,9 @@ impl Modal for kind::Profiles {
     const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.busy(), App::poll_profiles);
     const KEY: Key<Self> = |p, k, _| p.key(k);
     const PASTE: Paste<Self> = |p, text| p.paste(radverk::storage::Secret::new(text));
-    const WHEEL: Wheel<Self> = |_, d, _, _| Some(ProfileCommand(C::Step(d)));
+    const WHEEL: Wheel<Self> = |p, d, _, _| {
+        (p.form.is_some() || !p.profiles.is_empty()).then_some(ProfileCommand(C::Step(d)))
+    };
     const ACTION: Actions<Self::State> = Actions::Workspace(App::profile_action);
     const DRAW: Draw<Self> = |p, ui, app, r| ui.profiles(p, r, !app.sources.is_empty());
 }
@@ -157,31 +159,16 @@ impl Canvas<'_, '_> {
         if !p.loaded {
             self.put(x, y + 2, 60, p.message, ink(GOLD));
         } else {
-            for (offset, title, detail, action, style) in [
-                (
-                    2,
-                    " Enter   Connect to SQL Server",
-                    "Enter a server, database and sign-in details.",
-                    ProfileCommand(C::Add),
-                    selected(),
-                ),
-                (
-                    5,
-                    " i       Import a connection string",
-                    "Paste an ADO.NET string into a hidden field.",
-                    ProfileCommand(C::Import),
-                    ink(CYAN).bg(ROW).bold(),
-                ),
-                (
-                    8,
-                    " d       Try the demo",
-                    "Explore sample rows offline. SQL is simulated.",
-                    Dismiss,
-                    ink(CYAN).bg(ROW).bold(),
-                ),
-            ] {
-                self.button(x, y + offset, &format!("{title:<60}"), style, action);
-                self.put(x + 9, y + offset + 1, 52, detail, ink(DIM));
+            self.put(x + 32, y, 28, "↑ ↓  Select     Enter  Open", ink(DIM));
+            for (i, (title, detail, action)) in WELCOME.into_iter().enumerate() {
+                let line = y + 2 + i as u16 * 3;
+                let (marker, style) = if i == p.selected {
+                    ("›", selected())
+                } else {
+                    (" ", ink(CYAN).bg(ROW).bold())
+                };
+                self.button(x, line, &format!(" {marker} {title:<57}"), style, action);
+                self.put(x + 9, line + 1, 51, detail, ink(DIM));
             }
         }
         if !p.busy() {
@@ -388,11 +375,11 @@ impl Canvas<'_, '_> {
                 y,
                 width,
                 if p.setup {
-                    "* Required    Tab  Next    Space  Change option    Ctrl+U  Clear"
+                    "* Required    Tab / ↑ ↓  Field    Space / ← →  Change    Ctrl+U  Clear"
                 } else if f.group_path.is_some() {
                     "Tab / ↑ ↓  Field    Ctrl+U  Clear"
                 } else {
-                    "Tab / ↑ ↓  Field    Ctrl+U  Clear    Space  Change option"
+                    "Tab / ↑ ↓  Field    Space / ← →  Change option    Ctrl+U  Clear"
                 },
                 ink(DIM),
             );
@@ -487,7 +474,7 @@ impl Canvas<'_, '_> {
                     _ => &f.fields[i],
                 };
                 let value = if matches!(i, AUTH | ENV | STORAGE) {
-                    format!("◀  {value}  ▶")
+                    choice_value(value)
                 } else if active && i != TRUST && i != PASSWORD {
                     format!("{value}▏")
                 } else {

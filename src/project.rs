@@ -112,6 +112,7 @@ impl Project {
             F(6) => C::Cancel,
             Enter => C::Open,
             Tab | BackTab => C::Toggle,
+            Left | Right if k.modifiers.is_empty() => C::Toggle,
             Char('b') => C::Build,
             Char('a') => C::Analyze,
             Char('p') => C::Publish,

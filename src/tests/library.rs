@@ -25,6 +25,24 @@ fn save(app: &mut App, name: &str) {
 }
 
 #[test]
+fn arrows_and_tabs_cycle_library_sections_without_opening_an_entry() {
+    let (mut app, _dir) = fixture();
+    library(&mut app);
+    assert_no_modified_arrow_actions(&mut app, [Left, Right]);
+    for (code, section) in [
+        (Left, Favorites),
+        (Left, Snippets),
+        (Right, Favorites),
+        (Tab, Queries),
+        (BackTab, Favorites),
+    ] {
+        key(&mut app, code);
+        settle(&mut app);
+        assert!(matches!(&app.dialog, Some(Dialog::Library(p)) if p.section == section));
+    }
+}
+
+#[test]
 fn escape_from_save_returns_to_search_then_to_the_editor_selection() {
     let (mut app, dir) = fixture();
     app.active().editor.insert("SELECT 17;");
@@ -33,6 +51,7 @@ fn escape_from_save_returns_to_search_then_to_the_editor_selection() {
     app.input(Event::Paste("orders".into()));
     ctrl(&mut app, 'n');
     key(&mut app, Char('q'));
+    key(&mut app, Right);
     app.input(Event::Paste("uery".into()));
     app.input(Event::Paste("\ny".into()));
     key(&mut app, F(5));
