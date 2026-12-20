@@ -67,7 +67,7 @@ For SQL login imports, you can instead include `ServerCertificate=/path/to/serve
 
 Radverk saves the path and SHA-256 fingerprint. Each new connection checks the file and its validity dates, then requires the server to present the exact certificate. This replaces the usual issuer and hostname checks. A CA certificate cannot authorize other certificates. The driver treats pinning and `HostNameInCertificate` as mutually exclusive. Radverk does not expose a hostname override. Kerberos still needs the correct DNS name for the SPN. Entra still requires a fully qualified DNS name and [explicit approval for custom hosts](#private-link-and-custom-dns). Prefer system trust for servers that rotate certificates automatically.
 
-**DacFx.** With a SQL login and the matching helper, you can [compare a DACPAC or two live databases](database-tools.md#certificate-pins). BACPAC import and export, DACPAC extraction and publishing require a different TLS setup.
+**DacFx.** With a SQL login and the matching helper, the same pin applies to [BACPAC transfers, DACPAC extraction and publishing, and schema comparisons](database-tools.md#certificate-pins).
 
 ### Rotate a pinned certificate
 
@@ -258,7 +258,19 @@ Before running SQL, read the environment and database in **Query**. Each tab kee
 
 Press `Esc`, then `1` and `p` to manage profiles in **Connections**, or run `radverk profile list` in your terminal. Use `LOCAL`, `DEV`, `STAGE` or `PROD` to label each environment.
 
-Radverk stores settings in `~/.config/radverk/config.toml`. Passwords stay in macOS Keychain, Linux Secret Service or session memory. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
+Radverk stores profiles in `config.toml`. Passwords stay in macOS Keychain, Linux Secret Service or session memory. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
+
+### Choose a settings directory
+
+Radverk uses the first applicable directory for profiles, workspaces, the SQL library and agent settings.
+
+1. On any platform, `RADVERK_CONFIG_DIR` selects the exact directory. It must be an absolute path.
+2. On Linux, an absolute `XDG_CONFIG_HOME` selects `$XDG_CONFIG_HOME/radverk`. Empty and relative values are ignored.
+3. Otherwise Radverk uses `~/.config/radverk`.
+
+If your profiles disappear after an upgrade, check the old location with `RADVERK_CONFIG_DIR="$HOME/.config/radverk" radverk profile list`. To keep using it, export that variable in your shell and set it for any MCP clients that launch Radverk.
+
+To switch to the Linux XDG location, close Radverk and its MCP servers, back up the old directory and move the entire `~/.config/radverk` directory to `$XDG_CONFIG_HOME/radverk`. Check that the destination does not already exist. Unset `RADVERK_CONFIG_DIR` and run `radverk profile list` to verify the move. Radverk never moves or merges settings automatically.
 
 ## Save a Linux password or connect over SSH
 

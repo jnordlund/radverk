@@ -28,6 +28,6 @@ On first launch, press `d` to **Try the demo** with sample data or `Enter` to [c
 
 ## Manual installation and development
 
-[Install offline](docs/manual/getting-started.md#install-offline) · [Build the optional SQL and BACPAC tools](docs/manual/getting-started.md#build-the-optional-tools) · [Contributing](CONTRIBUTING.md)
+[Install offline](docs/manual/getting-started.md#install-offline) · [Build the optional SQL and BACPAC tools](docs/manual/getting-started.md#build-the-optional-tools) · [Linux settings](docs/manual/connections.md#choose-a-settings-directory) · [Certificate pins for database tools](docs/manual/database-tools.md#certificate-pins) · [Contributing](CONTRIBUTING.md)
 
 [Releases](https://github.com/jnordlund/radverk/releases) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Third-party licenses](licenses)

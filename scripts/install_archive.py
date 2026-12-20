@@ -22,6 +22,7 @@ def output(*args, **kwargs):
 def check_cli(binary, version, home):
     env = dict(os.environ, HOME=str(home))
     env.pop("RADVERK_CONFIG_DIR", None)
+    env.pop("XDG_CONFIG_HOME", None)
 
     def cli(*args):
         return output(binary, *args, cwd=home, env=env,

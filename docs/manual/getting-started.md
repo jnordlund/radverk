@@ -24,6 +24,8 @@ The installer detects `x86_64` or `aarch64` and installs the matching stable rel
 
 If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 
+On Linux, Radverk uses `$XDG_CONFIG_HOME/radverk` when `XDG_CONFIG_HOME` is an absolute path. The default is `~/.config/radverk`. An explicit `RADVERK_CONFIG_DIR` takes precedence. [Keep or move existing settings](connections.md#choose-a-settings-directory).
+
 ## Start the demo
 
 Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, choose **Connect to SQL Server** (`Enter`), **Import a connection string** (`i`) or **Try the demo** (`d`).
@@ -140,7 +142,7 @@ dotnet publish tools/sql -c Release --no-restore -o "$HOME/.local/share/radverk/
 
 ### BACPAC and DACPAC
 
-Build the [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac) for [database packages and schema comparisons](database-tools.md).
+Build the [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac) for [database packages and schema comparisons](database-tools.md). With a SQL login, the matching helper enforces [certificate pins](database-tools.md#certificate-pins) for BACPAC transfers, DACPAC extraction and publishing, and schema comparisons.
 
 ```sh
 dotnet restore tools/bacpac --locked-mode

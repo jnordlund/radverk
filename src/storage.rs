@@ -527,6 +527,12 @@ impl Profiles {
             }
             return Ok(dir.join("config.toml"));
         }
+        #[cfg(target_os = "linux")]
+        if let Some(base) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+            && base.is_absolute()
+        {
+            return Ok(base.join("radverk/config.toml"));
+        }
         Ok(
             PathBuf::from(std::env::var_os("HOME").ok_or("Missing home directory.")?)
                 .join(".config/radverk/config.toml"),

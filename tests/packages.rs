@@ -60,27 +60,19 @@ fn live(a: &Profile, b: &Profile) -> bool {
 #[test]
 #[ignore = "requires scripts/test-mssql.py --packages"]
 fn package_round_trip() {
-    // Keep the original loopback-only package round trip separate from the
-    // verified comparison profiles. No pinned request may enable bypass.
-    let local = &login(None, true).0;
     let profile = &login(Some("RADVERK_TEST_CERT"), false).0;
     let wrong = &login(Some("RADVERK_TEST_WRONG_CERT"), false).0;
     let dir = tempfile::tempdir().unwrap();
     let bacpac = dir.path().join("sample data.bacpac");
     let dacpac = dir.path().join("sample schema.dacpac");
-    let (progress, _updates) = mpsc::sync_channel(256);
+    let (progress, _) = mpsc::sync_channel(1);
     let stop = CancellationToken::new();
     let source = &profile.database;
-    let refused = |e: &str| assert!(e.contains("cannot enforce a certificate pin"));
-    refused(
-        provision::export(profile, source, &bacpac, stop.clone(), progress.clone()).unwrap_err(),
-    );
-    refused(
-        provision::extract(profile, source, &dacpac, stop.clone(), progress.clone()).unwrap_err(),
-    );
+    assert!(provision::export(wrong, source, &bacpac, stop.clone(), progress.clone()).is_err());
+    assert!(provision::extract(wrong, source, &dacpac, stop.clone(), progress.clone()).is_err());
     assert!(!bacpac.exists() && !dacpac.exists());
-    provision::export(local, source, &bacpac, stop.clone(), progress.clone()).unwrap();
-    provision::extract(local, source, &dacpac, stop.clone(), progress.clone()).unwrap();
+    provision::export(profile, source, &bacpac, stop.clone(), progress.clone()).unwrap();
+    provision::extract(profile, source, &dacpac, stop.clone(), progress.clone()).unwrap();
     for file in [&bacpac, &dacpac] {
         assert_eq!(fs::metadata(file).unwrap().permissions().mode() & 0o077, 0);
     }
@@ -95,20 +87,23 @@ fn package_round_trip() {
     assert!(compare(wrong).is_err());
     assert_eq!(compare(profile).unwrap(), "No schema differences found.");
     let import = |p, name| provision::import(p, name, &bacpac, stop.clone(), progress.clone());
-    refused(import(profile, "radverk_rejected").unwrap_err());
-    import(local, "radverk_restored").unwrap();
-    refused(
+    assert!(import(wrong, "radverk_rejected").is_err());
+    import(profile, "radverk_restored").unwrap();
+    let review = |p: &Profile, name: &str| {
         Deployment::review(
-            profile.clone(),
-            "radverk_rejected".into(),
+            p.clone(),
+            name.into(),
             None,
-            dacpac,
-            stop,
-            progress,
+            dacpac.clone(),
+            stop.clone(),
+            progress.clone(),
         )
-        .err()
-        .expect("Pinned publication must be refused"),
-    );
+    };
+    assert!(review(wrong, "radverk_rejected").is_err());
+    review(profile, "radverk_published")
+        .unwrap()
+        .publish(stop, progress)
+        .unwrap();
     let mut restored = profile.clone();
     restored.database = "radverk_restored".into();
     assert!(live(profile, &restored));
@@ -125,6 +120,33 @@ fn trusted_chain_still_requires_pin() {
     let trusted = &login(None, false).0;
     let wrong = &login(Some("RADVERK_TEST_WRONG_CERT"), false).0;
     let package = dir.path().join("trusted.dacpac");
+    let data = dir.path().join("trusted.bacpac");
+    let stop = CancellationToken::new();
+    let source = &trusted.database;
+    assert!(provision::extract(wrong, source, &package, stop.clone(), progress.clone()).is_err());
+    assert!(provision::export(wrong, source, &data, stop.clone(), progress.clone()).is_err());
+    assert!(!package.exists() && !data.exists());
+    // Keep a loopback-only transfer as a control for the unpinned path.
+    let local = &login(None, true).0;
+    provision::export(local, source, &data, stop.clone(), progress.clone()).unwrap();
+    assert!(
+        provision::import(
+            wrong,
+            "radverk_rejected",
+            &data,
+            stop.clone(),
+            progress.clone()
+        )
+        .is_err()
+    );
+    provision::import(
+        local,
+        "radverk_local",
+        &data,
+        stop.clone(),
+        progress.clone(),
+    )
+    .unwrap();
     provision::extract(
         trusted,
         &trusted.database,
@@ -145,4 +167,15 @@ fn trusted_chain_still_requires_pin() {
     };
     assert!(compare(trusted).is_ok());
     assert!(compare(wrong).is_err());
+    assert!(
+        Deployment::review(
+            wrong.clone(),
+            "radverk_rejected".into(),
+            None,
+            package,
+            stop,
+            progress,
+        )
+        .is_err()
+    );
 }
