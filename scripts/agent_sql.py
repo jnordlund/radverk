@@ -91,12 +91,16 @@ def check_query_errors(call):
     for operation, number, statement in [
         ("query", 102, "SELECT 1 + )"),
         ("query", 156, "SELECT FROM dbo.Invoices"),
+        ("explain", 195, "SELECT RadverkMissingFunction(N'hidden-marker')"),
         ("explain", 207, "SELECT [hidden-marker] FROM dbo.Invoices"),
         ("explain", 208, "SELECT Id FROM dbo.[hidden-marker]"),
         ("query", 209, "SELECT Id FROM dbo.Invoices a JOIN dbo.Invoices b ON a.Id=b.Id"),
+        ("query", 241, "SELECT CONVERT(date, N'hidden-marker', 112)"),
+        ("query", 242, "SELECT CAST(CAST('17520101' AS date) AS datetime)"),
         ("query", 245, "SELECT N'hidden-marker'; SELECT CAST(N'hidden-marker' AS int)"),
         ("query", 8114, "SELECT CAST(N'hidden-marker' AS decimal(5,2))"),
         ("query", 4104, "SELECT [hidden-marker].Id FROM dbo.Invoices"),
+        ("query", 8115, "SELECT 2147483647 + 1"),
         ("query", 8120, "SELECT Id, COUNT(*) FROM dbo.Invoices"),
         ("query", 8134, "SELECT 1 / 0"),
     ]:

@@ -112,11 +112,18 @@ Use `error.batch_line` as a one-based line in the submitted batch. Radverk omits
 | SQL number | What to check |
 | --- | --- |
 | 102, 156 | SQL syntax, including commas and parentheses |
+| 105 | Closing quotes and doubled single quotes inside strings, as in `'O''Brien'` |
+| 195 | Built-in function name and availability in the target SQL Server version |
 | 207, 208 | Column (207) or object (208) names against the target schema |
 | 209, 4104 | Ambiguous columns (209) or identifiers outside the alias scope (4104) |
+| 241 | Date or time format and conversion style |
+| 242 | Date order and the range of the target date or time type |
 | 245, 8114 | Explicit and implicit type conversions |
+| 8115 | Numeric range, precision and scale of both the expression and the target type |
 | 8120 | Selected columns, aggregates and GROUP BY |
 | 8134 | Zero denominators |
+
+An unclosed string can also trigger `invalid_input` during local validation, before SQL Server can report 105.
 
 Error responses omit raw SQL Server text, server and procedure names, and row values. The audit log records the outcome code without the guidance or numbers.
 

@@ -84,11 +84,20 @@ fn validate(sql: &str) -> Result<()> {
 fn authoring_error(e: &SqlErrorInfo, lines: usize) -> Option<Error> {
     let message = match e.number {
         102 | 156 => "SQL syntax error. Check keywords, commas and parentheses.",
+        105 => {
+            "Unclosed string literal. Check closing quotes and escape embedded single quotes by doubling them."
+        }
+        195 => "Unrecognized built-in function. Check the function name and SQL Server version.",
         207 => "Invalid column name. Check column names and aliases.",
         208 => "Invalid object name. Check the database, schema and object name.",
         209 => "Ambiguous column name. Qualify the column with a table alias.",
+        241 => "Date or time conversion failed. Check the input format and conversion style.",
+        242 => "Date or time value out of range. Check the date order and the target type's range.",
         245 | 8114 => "Data type conversion failed. Check casts and implicit conversions.",
         4104 => "Unbound identifier. Check table aliases and their scope.",
+        8115 => {
+            "Arithmetic overflow. Check the numeric range, precision and scale of the expression and target type."
+        }
         8120 => "Invalid aggregation. Group by the selected column or use an aggregate.",
         8134 => "Division by zero. Check the denominator.",
         _ => return None,
@@ -591,18 +600,23 @@ mod tests {
     fn authoring_errors_only_return_fixed_guidance_and_safe_numbers() {
         for (number, guidance) in [
             (102, "syntax"),
+            (105, "Unclosed string literal"),
             (156, "syntax"),
+            (195, "Unrecognized built-in function"),
             (207, "Invalid column"),
             (208, "Invalid object"),
             (209, "Ambiguous column"),
+            (241, "Date or time conversion failed"),
+            (242, "Date or time value out of range"),
             (245, "conversion"),
             (8114, "conversion"),
             (4104, "Unbound identifier"),
+            (8115, "Arithmetic overflow"),
             (8120, "aggregation"),
             (8134, "Division by zero"),
         ] {
             let err = classify(TdsError::from_sql_errors(vec![diagnostic(number)]), Some(2));
-            assert!(err.message.contains(guidance));
+            assert!(err.message.contains(guidance), "SQL {number}: {err:?}");
             let response = json!(err);
             assert!(!response.to_string().contains("private"));
             assert_eq!(
