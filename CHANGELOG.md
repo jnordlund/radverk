@@ -1,3 +1,9 @@
+# Unreleased
+
+- Granting agent access now requires a terminal and the exact profile name. Revocation remains scriptable.
+- New saved SQL passwords are bound to the profile environment. [Re-enter older passwords](docs/manual/agent-permissions.md#upgrade-a-saved-password) before agent use. Ordinary connections can still use existing entries.
+- Agent activity under `RADVERK_CONFIG_DIR` also appears in the default audit log with the active configuration path. The local PROD label helps prevent mistakes. [Isolate agents with shell access](docs/manual/agent-permissions.md#isolate-the-agent).
+
 # Radverk 0.7.0
 
 ## Connect to SQL Server
@@ -64,7 +70,7 @@ The terminal UI now groups rendering, input handling and tests by feature. Exist
 ## Work with a coding agent
 
 - Find tables, columns and foreign keys from the command line. For example, `radverk context "customer invoice" --profile billing --budget 2000 --json` returns relevant objects and join predicates within a byte budget. Check `partial` before relying on the result.
-- Run bounded reads with `radverk query` or request an estimated plan with `radverk explain`. Both accept SQL from a file or stdin. Custom reads require a separate grant and a dedicated, restricted SQL login. Radverk blocks custom agent queries on PROD.
+- Run bounded reads with `radverk query` or request an estimated plan with `radverk explain`. Both accept SQL from a file or stdin. Custom reads require a separate grant and a dedicated, restricted SQL login. Radverk blocks custom agent queries for profiles labeled PROD locally.
 - Start a local MCP server with `radverk mcp`. It reuses catalog snapshots for related requests, supports batched object descriptions and can trace dependencies or compare two schemas. Schema comparison requires the matching DacFx helper.
 - Press `Ctrl+P` and choose **Agents** to pair a local client. Preview and share selected SQL, schema details or a plan summary. Inspect activity, cancel a request or revoke access. Review, edit or reject proposed SQL before it runs. Execution requires explicit approval in Radverk.
 

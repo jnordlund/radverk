@@ -153,8 +153,8 @@ fn audit_records_only_the_operation_target_time_and_outcome() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(AUDIT_LOG);
     let p = fixture();
-    append(&path, "query", Some(&p), "forbidden").unwrap();
-    append(&path, "list", None, "ok").unwrap();
+    append(&path, &event("query", Some(&p), "forbidden")).unwrap();
+    append(&path, &event("list", None, "ok")).unwrap();
     let text = fs::read_to_string(&path).unwrap();
     let events: Vec<serde_json::Value> = text
         .lines()
@@ -178,17 +178,17 @@ fn audit_fails_closed_for_an_unsafe_destination() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(AUDIT_LOG);
-    append(&path, "list", None, "ok").unwrap();
+    append(&path, &event("list", None, "ok")).unwrap();
     assert_eq!(fs::metadata(&path).unwrap().mode() & 0o077, 0);
     let link = dir.path().join("link");
     symlink(&path, &link).unwrap();
     assert_eq!(
-        append(&link, "list", None, "ok").unwrap_err().code,
+        append(&link, &event("list", None, "ok")).unwrap_err().code,
         "audit_error"
     );
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(
-        append(&path, "list", None, "ok").unwrap_err().code,
+        append(&path, &event("list", None, "ok")).unwrap_err().code,
         "audit_error"
     );
 }

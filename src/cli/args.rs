@@ -67,10 +67,11 @@ pub(super) enum ProfileCommand {
     /// Show or change a profile's agent grant (JSON)
     Access {
         name: String,
+        /// Grant metadata or read access by typing the profile name in a terminal. Use off to revoke without confirmation.
         #[arg(value_parser = ["off","metadata","read"])]
         mode: Option<String>,
-        /// Confirm a restricted login dedicated to agent reads
-        #[arg(long)]
+        // Retain compatibility with the old read syntax.
+        #[arg(long, hide = true)]
         dedicated_reader: bool,
         #[arg(long)]
         json: bool,

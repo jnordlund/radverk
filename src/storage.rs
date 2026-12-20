@@ -285,6 +285,12 @@ impl Profile {
 
     // Changing the destination in a config file must never redirect a stored password.
     pub fn account(&self) -> String {
+        format!("v2|{}|{}", self.environment, self.legacy_account())
+    }
+
+    // Old entries have no trustworthy environment. Only ordinary operator
+    // connections may fall back to them. Never migrate on a lookup or a grant.
+    fn legacy_account(&self) -> String {
         let destination = match &self.instance {
             Some(name) => format!("instance={name}"),
             None => self.port.unwrap_or_default().to_string(),
@@ -315,11 +321,15 @@ impl Profile {
         if !self.uses_password() {
             return Err("This operation requires a SQL login with a password.".into());
         }
+        #[cfg(not(target_os = "macos"))]
         let account = self.account();
         #[cfg(target_os = "linux")]
         if self.secret_service && !vault::contains(&account) {
-            return secret_service::get(&account);
+            return secret_service::get_for_operator(self);
         }
+        #[cfg(target_os = "macos")]
+        return vault::get_for_operator(self);
+        #[cfg(not(target_os = "macos"))]
         vault::get(&account)
     }
     // Agent clients may only use the original saved login. Never consult a
@@ -351,9 +361,12 @@ impl Profile {
     pub(crate) fn replace_password(&self, password: &Secret) -> Result<()> {
         #[cfg(target_os = "linux")]
         if self.secret_service && !vault::contains(&self.account()) {
-            return secret_service::replace(&self.account(), password);
+            return secret_service::replace(self, password);
         }
-        vault::set(&self.account(), password)
+        vault::set(&self.account(), password)?;
+        #[cfg(target_os = "macos")]
+        vault::remove(&self.legacy_account())?;
+        Ok(())
     }
 
     fn save_password(&self, password: &Secret) -> Result<()> {
@@ -374,8 +387,10 @@ impl Profile {
         let account = self.account();
         #[cfg(target_os = "linux")]
         if self.secret_service {
-            secret_service::remove(&account)?;
+            secret_service::remove(self)?;
         }
+        #[cfg(target_os = "macos")]
+        vault::remove(&self.legacy_account())?;
         // Also discard any temporary override entered with the u shortcut.
         vault::remove(&account)
     }
@@ -606,6 +621,10 @@ impl Profiles {
             }
             return Ok(dir.join("config.toml"));
         }
+        Self::default_path()
+    }
+
+    pub(crate) fn default_path() -> Result<PathBuf> {
         #[cfg(target_os = "linux")]
         if let Some(base) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
             && base.is_absolute()
@@ -786,10 +805,24 @@ pub mod vault {
     pub fn set(account: &str, secret: &Secret) -> Result<()> {
         set_generic_password(SERVICE, account, secret.as_bytes()).map_err(|_| ERROR.into())
     }
+    pub(super) fn get_for_operator(profile: &Profile) -> Result<Secret> {
+        match lookup(&profile.account())? {
+            Some(password) => Ok(password),
+            None => get(&profile.legacy_account()),
+        }
+    }
     pub fn get(account: &str) -> Result<Secret> {
-        let bytes = get_generic_password(SERVICE, account).map_err(|_| ERROR)?;
+        lookup(account)?.ok_or(ERROR.into())
+    }
+    fn lookup(account: &str) -> Result<Option<Secret>> {
+        let bytes = match get_generic_password(SERVICE, account) {
+            Ok(bytes) => bytes,
+            Err(e) if e.code() == -25300 => return Ok(None),
+            Err(_) => return Err(ERROR.into()),
+        };
         String::from_utf8(bytes)
             .map(Secret::new)
+            .map(Some)
             .map_err(|_| ERROR.into())
     }
     pub fn remove(account: &str) -> Result<()> {
@@ -1299,6 +1332,44 @@ mod tests {
             assert!(p.password().is_err());
             assert!(!toml::to_string(&p).unwrap().contains("discard-me"));
         }
+    }
+
+    #[test]
+    fn relabeling_prod_changes_the_credential_key() {
+        let (mut p, _) =
+            imported("Server=fixture.invalid;Database=One;UID=test;Pwd=discard").unwrap();
+        p.environment = Environment::Prod;
+        let prod = p.account();
+        let legacy = p.legacy_account();
+        p.environment = Environment::Dev;
+        assert_ne!(p.account(), prod);
+        assert_ne!(p.account(), legacy);
+        assert_eq!(p.legacy_account(), legacy);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "creates and removes synthetic Keychain entries"]
+    fn keychain_binds_environment_and_keeps_legacy_operator_access() {
+        let (mut p, _) =
+            imported("Server=fixture.invalid;Database=One;UID=probe;Pwd=discard").unwrap();
+        p.environment = Environment::Prod;
+        let secret = Secret::new(Uuid::new_v4().to_string());
+        let mut dev = p.clone();
+        dev.environment = Environment::Dev;
+        vault::set(&p.legacy_account(), &secret).unwrap();
+        let legacy = p.password();
+        let unbound = dev.saved_password();
+        p.remove_password().unwrap();
+        assert!(legacy.is_ok_and(|s| s == secret));
+        assert!(unbound.is_err() && p.password().is_err());
+
+        p.save_password(&secret).unwrap();
+        let original = p.saved_password();
+        let relabeled = dev.saved_password();
+        p.remove_password().unwrap();
+        assert!(original.is_ok_and(|s| s == secret));
+        assert!(relabeled.is_err() && p.saved_password().is_err());
     }
 
     #[cfg(target_os = "macos")]

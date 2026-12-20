@@ -17,7 +17,7 @@ def check_keychain(path, ui, port, password, sqlcmd):
         profile_id = re.search(rb'(?m)^id = "([0-9a-f-]{36})"$', saved)
         if not profile_id:
             raise RuntimeError("Expected a fresh profile ID")
-        account = f"{profile_id[1].decode()}|127.0.0.1|{port}|radverk_probe"
+        account = f"v2|DEV|{profile_id[1].decode()}|127.0.0.1|{port}|radverk_probe"
         lookup = ["/usr/bin/security", "find-generic-password", "-s", "radverk.sql-login", "-a", account]
         subprocess.run(lookup, capture_output=True, timeout=10, check=True)
         command = [ui, "--ignored", "--exact", "tests::connections::keychain_denied", "--nocapture"]

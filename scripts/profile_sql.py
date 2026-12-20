@@ -90,7 +90,7 @@ def check_profiles(path, binary, port, password):
         if password.encode() in data or marker.encode() in data:
             raise RuntimeError("Secret persisted in profile settings")
         profile_id = next(i for i in re.findall(rb'(?m)^id = "(.*?)"', data) if i != initial_id)
-        account = f"{profile_id.decode()}|example.invalid|1433|fixture"
+        account = f"v2|DEV|{profile_id.decode()}|example.invalid|1433|fixture"
         lookup = ["/usr/bin/security", "find-generic-password", "-s", "radverk.sql-login", "-a", account]
         subprocess.run(lookup, capture_output=True, check=True, timeout=10)
 
@@ -109,7 +109,7 @@ def check_profiles(path, binary, port, password):
         if subprocess.run(lookup, capture_output=True, timeout=10).returncode != 44:
             raise RuntimeError("Previous Keychain item remains")
         new_id = next(i for i in re.findall(rb'(?m)^id = "(.*?)"', data) if i != initial_id)
-        lookup[-1] = f"{new_id.decode()}|example.invalid|1433|fixture"
+        lookup[-1] = f"v2|DEV|{new_id.decode()}|example.invalid|1433|fixture"
         subprocess.run(lookup, capture_output=True, check=True, timeout=10)
         print("PASS  Password replacement rotated identity and removed old credential", flush=True)
 

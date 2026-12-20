@@ -19,7 +19,7 @@ radverk profile list --json
 | --- | --- |
 | `ok: true` and `data: []` from profile listing | New profiles are private. As the operator, check `radverk profile access billing` with the intended name. Confirm the same OS user, home and configuration directory in both environments. |
 | `forbidden` | Check the exact database and [access level](agent-permissions.md). A renamed profile or changed target can invalidate a grant. Metadata alone does not permit `query` or `explain`. |
-| `authentication` | Check for a saved SQL login, unlock Keychain or Secret Service and make sure the client can reach that desktop session. If the password expired, [change it interactively](connections.md#change-an-expired-sql-password). |
+| `authentication` | Check for a saved SQL login, unlock Keychain or Secret Service and make sure the client can reach that desktop session. For an older entry, [save the password again](agent-permissions.md#upgrade-a-saved-password). If the password expired, [change it interactively](connections.md#change-an-expired-sql-password). |
 | `connection_failed` | Have the operator test the same profile with `radverk profile test billing`. Check the SQL Server name, port, database, login and TLS certificate. |
 | `permission_denied` | Check the SQL login's permissions on the requested objects. An estimated plan also needs SHOWPLAN. A Radverk grant cannot add SQL Server permissions. |
 | `comparison_failed` | Verify the [matching DacFx helper](troubleshooting.md#sql-formatting-or-bacpac-tools-are-missing), both logins and database-level VIEW DEFINITION on both databases. |

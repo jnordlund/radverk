@@ -140,6 +140,8 @@ fn review_binds_target_and_draft_without_replaying() {
         let status = Command::new(env::current_exe().unwrap())
             .env("RADVERK_REVIEW_CHILD", "yes")
             .env("RADVERK_CONFIG_DIR", dir.path())
+            .env("HOME", dir.path())
+            .env_remove("XDG_CONFIG_HOME")
             .args([
                 "--exact",
                 "collab::tests::review_binds_target_and_draft_without_replaying",
@@ -163,8 +165,19 @@ fn review_binds_target_and_draft_without_replaying() {
     };
     let path = Profiles::path().unwrap();
     assert!(!path.exists());
-    fs::write(path, toml::to_string(&settings).unwrap()).unwrap();
-    policy::set(&profile, Access::Metadata).unwrap();
+    fs::write(&path, toml::to_string(&settings).unwrap()).unwrap();
+    let grant = || {
+        let grants = path.with_file_name("agent-access.toml");
+        let text = format!(
+            "[{}]\naccess = 'metadata'\ntarget = '{}'\n",
+            profile.id,
+            policy::target(&profile).unwrap()
+        );
+        let file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+        fs::write(file.path(), text).unwrap();
+        file.persist(grants).unwrap();
+    };
+    grant();
     let mut source = Source::new(profile.clone());
     source.login = |_| {
         LOGINS.fetch_add(1, Ordering::SeqCst);
@@ -239,7 +252,7 @@ fn review_binds_target_and_draft_without_replaying() {
     key(&mut app, Char('y'));
     assert_eq!(app.tabs.len(), 1);
     assert_eq!(LOGINS.load(Ordering::SeqCst), 0);
-    policy::set(&profile, Access::Metadata).unwrap();
+    grant();
     app.review_proposal(1, radverk::db::execution::Mode::Run)
         .unwrap();
     paint(&mut app);

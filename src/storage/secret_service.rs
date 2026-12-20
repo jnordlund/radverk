@@ -1,5 +1,5 @@
 //! Linux desktop credentials. Only the CLI and background workers call D-Bus.
-use super::{Result, Secret};
+use super::{Profile, Result, Secret};
 use secret_service::{
     EncryptionType, Error,
     blocking::{Item, SecretService},
@@ -64,9 +64,27 @@ pub(super) fn set(account: &str, password: &Secret) -> Result<()> {
     Ok(())
 }
 
+fn find_for_operator<'a>(
+    service: &'a SecretService<'_>,
+    profile: &Profile,
+) -> Result<Option<Item<'a>>> {
+    match find(service, &profile.account())? {
+        Some(item) => Ok(Some(item)),
+        None => find(service, &profile.legacy_account()),
+    }
+}
+
+pub(super) fn get_for_operator(profile: &Profile) -> Result<Secret> {
+    let service = service()?;
+    password(find_for_operator(&service, profile)?.ok_or(MISSING)?)
+}
+
 pub(super) fn get(account: &str) -> Result<Secret> {
     let service = service()?;
-    let item = find(&service, account)?.ok_or(MISSING)?;
+    password(find(&service, account)?.ok_or(MISSING)?)
+}
+
+fn password(item: Item<'_>) -> Result<Secret> {
     let bytes = item
         .get_secret()
         .map_err(|_| "Secret Service denied password access.")?;
@@ -77,17 +95,17 @@ pub(super) fn get(account: &str) -> Result<Secret> {
     Ok(password)
 }
 
-pub(super) fn replace(account: &str, password: &Secret) -> Result<()> {
+pub(super) fn replace(profile: &Profile, password: &Secret) -> Result<()> {
     let service = service()?;
-    find(&service, account)?
+    find_for_operator(&service, profile)?
         .ok_or(MISSING)?
         .set_secret(password.as_bytes(), "text/plain")
         .map_err(|_| "Secret Service could not update the password.".into())
 }
 
-pub(super) fn remove(account: &str) -> Result<()> {
+pub(super) fn remove(profile: &Profile) -> Result<()> {
     let service = service()?;
-    if let Some(item) = find(&service, account)? {
+    if let Some(item) = find_for_operator(&service, profile)? {
         item.delete()
             .map_err(|_| "Could not delete the Secret Service entry.")?;
     }

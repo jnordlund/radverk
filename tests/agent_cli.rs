@@ -1,4 +1,7 @@
 //! Exercise the real binary with closed stdin, isolated profiles and no SQL server.
+#[path = "support/grant.rs"]
+mod grant;
+use grant::grant;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -34,6 +37,8 @@ group = "private_group"
     fn call(&self, args: &[&str], exit: i32) -> Value {
         let out = Command::new(env!("CARGO_BIN_EXE_radverk"))
             .env("RADVERK_CONFIG_DIR", self.0.path())
+            .env("HOME", self.0.path())
+            .env_remove("XDG_CONFIG_HOME")
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -79,7 +84,7 @@ fn discovery_hides_private_targets_and_tracks_changes() {
             3
         )
     );
-    lab.call(&["profile", "access", "billing", "metadata"], 0);
+    grant(lab.0.path(), "billing", "metadata");
     assert_eq!(
         lab.call(&list, 0)["data"],
         json!([{"profile":"billing","environment":"DEV","database":"Billing","access":"metadata"}])
@@ -102,22 +107,19 @@ fn discovery_hides_private_targets_and_tracks_changes() {
 #[test]
 fn reads_require_a_separate_grant_and_never_log_sql() {
     let lab = Lab::new();
-    lab.call(&["profile", "access", "billing", "read"], 2);
+    lab.call(&["profile", "access", "billing", "read"], 3);
     lab.call(
         &["profile", "access", "private", "read", "--dedicated-reader"],
         3,
     );
-    lab.call(&["profile", "access", "billing", "metadata"], 0);
+    grant(lab.0.path(), "billing", "metadata");
     for cmd in ["query", "explain"] {
         assert_eq!(
             lab.call(&[cmd, "--profile", "billing", "--stdin"], 3)["error"]["code"],
             "forbidden"
         );
     }
-    lab.call(
-        &["profile", "access", "billing", "read", "--dedicated-reader"],
-        0,
-    );
+    grant(lab.0.path(), "billing", "read");
     lab.call(&["query", "--profile", "billing", "--stdin"], 2);
     lab.call(
         &[
@@ -240,7 +242,7 @@ fn unavailable_audit_log_blocks_new_grants_but_allows_revocation() {
     assert_eq!(lab.call(&grant, 1)["error"]["code"], "audit_error");
     fs::remove_dir(&log).unwrap();
     assert_eq!(lab.call(&list, 0)["data"], json!([]));
-    lab.call(&grant, 0);
+    grant::grant(lab.0.path(), "billing", "metadata");
     fs::remove_file(&log).unwrap();
     fs::create_dir(&log).unwrap();
     assert_eq!(
@@ -263,7 +265,7 @@ fn inspection_requires_access_and_comparison_checks_both_grants_before_credentia
         args.extend(["--profile", "billing", "--json"]);
         assert_eq!(lab.call(&args, 3)["error"]["code"], "forbidden");
     }
-    lab.call(&["profile", "access", "billing", "metadata"], 0);
+    grant(lab.0.path(), "billing", "metadata");
     for (source, target) in [
         ("billing", "private"),
         ("private", "billing"),
@@ -299,4 +301,59 @@ fn inspection_requires_access_and_comparison_checks_both_grants_before_credentia
             .unwrap()
             .contains("marker")
     );
+}
+
+#[test]
+fn grants_require_a_terminal_and_the_exact_profile_name() {
+    let lab = Lab::new();
+    for level in ["read", "metadata"] {
+        let denied = lab.call(&["profile", "access", "billing", level], 3);
+        assert_eq!(denied["error"]["code"], "forbidden");
+        assert!(!denied.to_string().contains("--dedicated-reader"));
+        assert_eq!(grant::confirm(lab.0.path(), "billing", level, "Billing"), 3);
+        assert_eq!(
+            lab.call(&["profile", "access", "billing"], 0)["data"]["access"],
+            "off"
+        );
+    }
+}
+
+#[test]
+fn shadow_config_cannot_grant_silently_and_appears_in_default_audit() {
+    let lab = Lab::new();
+    let dir = lab.0.path();
+    let shadow = dir.join("shadow");
+    fs::create_dir(&shadow).unwrap();
+    let path = shadow.join("config.toml");
+    let original = fs::read_to_string(dir.join("config.toml")).unwrap();
+    fs::write(&path, original.replace("PROD", "DEV")).unwrap();
+    for args in [
+        &["profile", "access", "private", "read", "--dedicated-reader"][..],
+        &["query", "--profile", "private", "SELECT 1"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("HOME", dir)
+            .env_remove("XDG_CONFIG_HOME")
+            .env("RADVERK_CONFIG_DIR", &shadow)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(3));
+    }
+    assert!(!shadow.join("agent-access.toml").exists());
+    let log = fs::read_to_string(dir.join(".config/radverk/agent-audit.jsonl")).unwrap();
+    assert_eq!(
+        log,
+        fs::read_to_string(shadow.join("agent-audit.jsonl")).unwrap()
+    );
+    assert!(!log.contains("SELECT"));
+    for op in ["grant_read", "query"] {
+        assert!(
+            log.lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .any(|v| v["operation"] == op
+                    && v["outcome"] == "forbidden"
+                    && v["config_path"] == path.to_str().unwrap())
+        );
+    }
 }

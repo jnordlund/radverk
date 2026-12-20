@@ -6,7 +6,7 @@ Ask an AI agent how two tables relate, trace a failed invoice or review a propos
 
 ## Set up a target
 
-Run these steps yourself. The example uses a profile called `billing` for the `Billing` database in `DEV`. Substitute your own test server, database and dedicated SQL login. If you already have a [profile with a saved SQL password](agent-permissions.md), skip profile creation.
+Run these steps yourself. The example uses a profile called `billing` for the `Billing` database in `DEV`. Substitute your own test server, database and dedicated SQL login. If you already have a [profile with a saved SQL password](agent-permissions.md), skip profile creation and [check whether the password needs upgrading](agent-permissions.md#upgrade-a-saved-password).
 
 1. Create the profile using the command for your OS. Enter the password at Radverk's hidden prompt. Keep it out of prompts to your agent.
 
@@ -22,7 +22,7 @@ Run these steps yourself. The example uses a profile called `billing` for the `B
     radverk profile add billing DEV --host sql.example.test --port 1433 --database Billing --user billing_reader --secret-service
     ```
 
-2. Test the login, then grant metadata access to this profile. Profiles start private. Metadata may include SQL definitions visible to that login.
+2. Test the login, then grant metadata access to this profile. Use an interactive terminal. Check the target and type `billing` when prompted. Profiles start private. Metadata may include SQL definitions visible to that login.
 
     ```sh
     radverk profile test billing &&

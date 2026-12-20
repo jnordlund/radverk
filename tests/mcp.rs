@@ -1,4 +1,7 @@
 //! Exercise the real stdio server with isolated settings and no SQL server.
+#[path = "support/grant.rs"]
+mod grant;
+use grant::grant;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -24,7 +27,9 @@ struct Client {
 
 fn binary(config: &TempDir) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_radverk"));
-    cmd.env("RADVERK_CONFIG_DIR", config.path());
+    cmd.env("RADVERK_CONFIG_DIR", config.path())
+        .env("HOME", config.path())
+        .env_remove("XDG_CONFIG_HOME");
     cmd
 }
 
@@ -213,7 +218,7 @@ fn discovery_and_policy_match_the_cli() {
         )
     );
 
-    mcp.cli(&["profile", "access", "billing", "metadata"], 0);
+    grant(mcp.config.path(), "billing", "metadata");
     assert_eq!(
         mcp.call(5, "list_profiles", json!({})),
         mcp.cli(&["profile", "list", "--json"], 0)
@@ -518,7 +523,7 @@ fn proposals_are_audited_and_forwarded_only_with_a_grant_and_an_explicit_pair() 
     let denied = start(&peer, "propose_change", None);
     finish(&peer, &denied, "forbidden");
 
-    mcp.cli(&["profile", "access", "billing", "metadata"], 0);
+    grant(mcp.config.path(), "billing", "metadata");
     let mut mismatch = args.clone();
     mismatch["database"] = json!("elsewhere");
     assert_eq!(

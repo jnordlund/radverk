@@ -1,5 +1,8 @@
 #![cfg(target_os = "linux")]
 //! Run the same test binary on private buses to verify persistence across logins.
+#[path = "support/grant.rs"]
+mod grant;
+use grant::grant;
 use radverk::agent::policy::{self, Access};
 use radverk::storage::Environment;
 use radverk::storage::{Profile, Profiles, SaveError, Secret, vault};
@@ -84,6 +87,29 @@ fn reload() {
     let mut settings = Profiles::load().unwrap();
     let old = settings.profiles[0].clone();
     assert!(old.password().is_ok_and(|s| *s == "Å;original  "));
+    // Simulate an existing pre-upgrade item with no environment binding.
+    let service = SecretService::connect(EncryptionType::Dh).unwrap();
+    let account = old.account();
+    let legacy = account.strip_prefix("v2|DEV|").unwrap();
+    let attrs = |account| {
+        std::collections::HashMap::from([("service", "radverk.sql-login"), ("account", account)])
+    };
+    let item = service
+        .search_items(attrs(&account))
+        .unwrap()
+        .unlocked
+        .pop()
+        .unwrap();
+    item.set_attributes(attrs(legacy)).unwrap();
+    assert!(old.password().is_ok_and(|s| *s == "Å;original  "));
+    drop(_lock);
+    grant(
+        Profiles::path().unwrap().parent().unwrap(),
+        "lab",
+        "metadata",
+    );
+    assert!(policy::authorize(&old, None, false).is_err_and(|e| e.code == "authentication"));
+    let _lock = Profiles::lock().unwrap();
     let mut redirected = old.clone();
     redirected.host = "another.invalid".into();
     assert!(redirected.password().is_err());
@@ -111,14 +137,14 @@ fn reload() {
     assert!(old.password().is_err());
     assert!(next.password().is_ok_and(|s| *s == *replacement));
     drop(_lock);
-    policy::set(&next, Access::Metadata).unwrap();
+    grant(path.parent().unwrap(), "lab", "metadata");
     vault::set(&next.account(), &Secret::new("override".into())).unwrap();
     assert!(next.password().is_ok_and(|s| *s == "override"));
     assert!(policy::authorize(&next, None, false).is_ok_and(|s| *s == *replacement));
     comparison_report();
     policy::set(&next, Access::Off).unwrap();
     assert!(policy::authorize(&next, None, false).is_err_and(|e| e.code == "forbidden"));
-    policy::set(&next, Access::Metadata).unwrap();
+    grant(path.parent().unwrap(), "lab", "metadata");
     vault::remove(&next.account()).unwrap();
     assert!(next.password().is_ok_and(|s| *s == *replacement));
 

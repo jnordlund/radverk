@@ -138,7 +138,7 @@ class Client:
 
 
 def exercise(binary, port, ca, sqlcmd, password):
-    from agent_sql import add_profile, check_query_errors
+    from agent_sql import add_profile, grant, check_query_errors
 
     os.environ["SSL_CERT_FILE"] = ca
 
@@ -156,7 +156,7 @@ def exercise(binary, port, ca, sqlcmd, password):
             assert not call("list_profiles", profile=None)["data"]
             call("describe_object", name="dbo.Invoices", error="forbidden")
             for name in ("billing", "alt"):
-                cli("profile", "access", name, "metadata")
+                grant(binary, name, "metadata")
             assert {p["profile"]: p["access"] for p in call("list_profiles", profile=None)["data"]} == {
                 "billing": "metadata", "alt": "metadata"}
             client.benchmark()
@@ -194,7 +194,7 @@ def exercise(binary, port, ca, sqlcmd, password):
             assert same["data"]["difference"]["equal"]
             sql = "SELECT Id FROM dbo.Invoices ORDER BY Id"
             call("query", sql=sql, error="forbidden")
-            cli("profile", "access", "billing", "read", "--dedicated-reader")
+            grant(binary, "billing", "read")
             rows = call("query", sql=sql, limit=1)
             assert rows["partial"] and rows == cli("query", "--profile", "billing", "--stdin", "--limit", "1", sql=sql)
             assert rows["data"]["truncated_by"] == "rows" and rows["data"]["result_sets"][0]["rows"] == [["501"]]
@@ -202,7 +202,7 @@ def exercise(binary, port, ca, sqlcmd, password):
             check_query_errors(call)
             plan = call("explain", sql=sql)["data"]["result_sets"][0]
             assert plan["rows"] and {"StmtText", "PhysicalOp"} <= {c["name"] for c in plan["columns"]}
-            cli("profile", "access", "billing", "metadata")
+            grant(binary, "billing", "metadata")
             call("query", sql=sql, error="forbidden")
             call("explain", sql=sql, error="forbidden")
             call("describe_object", name="dbo.Invoices", refresh=True)
@@ -240,7 +240,7 @@ GO
             assert call("describe_object", name="dbo.Invoices", refresh=True)["cache"]["hit"] is False
             assert call("describe_object", name="dbo.Invoices")["cache"]["hit"] is True
             cli("profile", "access", "billing", "off")
-            cli("profile", "access", "billing", "metadata")
+            grant(binary, "billing", "metadata")
             assert call("describe_object", name="dbo.Invoices")["cache"]["hit"] is False
             cli("profile", "access", "billing", "off")
             assert [p["profile"] for p in call("list_profiles", profile=None)["data"]] == ["alt"]

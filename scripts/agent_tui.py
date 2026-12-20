@@ -71,15 +71,11 @@ def session(binary, password):
 def exercise(binary, port, ca, sqlcmd, password):
     import pexpect
     import pyte
-    from agent_sql import add_profile
-
-    def access(mode):
-        subprocess.run([binary, "profile", "access", "billing", mode],
-                       check=True, capture_output=True, timeout=10)
+    from agent_sql import add_profile, grant
 
     os.environ["SSL_CERT_FILE"] = ca
     add_profile(binary, port, password, "billing", "Billing")
-    access("metadata")
+    grant(binary, "billing", "metadata")
     screen = pyte.Screen(80, 24)
     stream = pyte.Stream(screen)
     with pexpect.spawn(binary, ["billing"], encoding="utf-8", dimensions=(24, 80)) as tui, \
@@ -152,12 +148,13 @@ def exercise(binary, port, ca, sqlcmd, password):
         wait("Confirm SQL · Agent proposal")
         wait("IX_Reviewed")
         # Revoking access while review is open must block even a human confirmation.
-        access("off")
+        subprocess.run([binary, "profile", "access", "billing", "off"],
+                       check=True, capture_output=True, timeout=10)
         tui.send("y")
         wait("Profile or grant changed")
         assert first("proposal_status", id="edit")["status"] == "pending"
         verify(sqlcmd, 0)
-        access("metadata")
+        grant(binary, "billing", "metadata")
         agents()
         tui.send("3\r\x1b[15~")
         wait("Confirm SQL · Agent proposal")

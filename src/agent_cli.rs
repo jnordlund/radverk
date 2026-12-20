@@ -1,4 +1,4 @@
-//! Non-interactive commands. Keep profile launches and the TUI parser separate.
+//! Agent commands. Only grants are interactive. Keep profile launches and the TUI parser separate.
 mod args;
 pub(crate) use args::Database;
 use clap::Subcommand;
@@ -155,13 +155,8 @@ impl<'a> Agent<'a> {
                     (None, false) => None,
                     (Some("off"), false) => Some(Access::Off),
                     (Some("metadata"), false) => Some(Access::Metadata),
-                    (Some("read"), true) => Some(Access::Read),
-                    (Some("read"), false) => {
-                        return Err(Error::new(
-                            "invalid_input",
-                            "Confirm a dedicated, restricted SQL login with --dedicated-reader.",
-                        ));
-                    }
+                    // The legacy flag never substitutes for terminal confirmation.
+                    (Some("read"), _) => Some(Access::Read),
                     _ => return Err(USAGE),
                 };
                 if name.trim().is_empty() || name.starts_with('-') {

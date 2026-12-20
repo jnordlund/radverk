@@ -50,7 +50,9 @@ Use the same named options with `radverk profile edit`. The positional connectio
 
 ## Manual installation and development
 
-For CLI and MCP reads, use a [dedicated SQL login with restricted permissions](docs/manual/agent-permissions.md#enable-reads-deliberately). If you build from source, keep the optional SQL helper in sync with Radverk. An outdated helper can block `query` and `explain`.
+For CLI and MCP reads, use a [dedicated SQL login with restricted permissions](docs/manual/agent-permissions.md#enable-reads-deliberately). Grant `metadata` or `read` in a terminal and type the profile name to confirm. [Upgrade older saved passwords](docs/manual/agent-permissions.md#upgrade-a-saved-password) before agent use. The local PROD label helps prevent mistakes. [Isolate agents](docs/manual/agent-permissions.md#isolate-the-agent) that can run shell commands.
+
+If you build from source, keep the optional SQL helper in sync with Radverk. An outdated helper can block `query` and `explain`.
 
 [Install offline](docs/manual/getting-started.md#install-offline) · [Build the optional SQL and BACPAC tools](docs/manual/getting-started.md#build-the-optional-tools) · [Linux settings](docs/manual/connections.md#choose-a-settings-directory) · [Certificate pins for database tools](docs/manual/database-tools.md#certificate-pins) · [Contributing](CONTRIBUTING.md)
 

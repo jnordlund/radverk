@@ -119,6 +119,18 @@ def add_profile(binary, port, password, name, database, *, environment="DEV"):
         raise RuntimeError("Profile creation failed")
 
 
+def grant(binary, name, level):
+    import pexpect
+
+    with pexpect.spawn(str(binary), ["profile", "access", name, level],
+                       encoding="utf-8", timeout=10) as child:
+        child.expect_exact("Type the profile name to confirm: ")
+        child.sendline(name)
+        child.expect(pexpect.EOF)
+    if child.exitstatus != 0:
+        raise RuntimeError("Interactive grant failed")
+
+
 def check_query_errors(call):
     for statement, _ in NUMERIC_CASES:
         call("query", sql=statement, error="forbidden")
@@ -191,14 +203,30 @@ def exercise(binary, port, ca, password):
     if cli("profile", "list")["data"]:
         raise RuntimeError("New profiles visible before approval")
     cli("describe", "dbo.Invoices", error="forbidden")
-    cli("profile", "access", "session", "metadata")
+    grant(binary, "session", "metadata")
     cli("describe", "dbo.Invoices", profile="session", error="authentication")
     cli("profile", "access", "session", "off")
-    cli("profile", "access", "prod", "metadata")
+    grant(binary, "prod", "metadata")
     cli("profile", "access", "prod", "read", "--dedicated-reader", error="forbidden")
     cli("query", "--stdin", profile="prod", sql="SELECT 1", error="forbidden")
     cli("profile", "access", "prod", "off")
-    cli("profile", "access", "billing", "metadata")
+    # Even a new grant in a copied directory must not unlock a PROD secret.
+    shadow = config.parent / "shadow"
+    shadow.mkdir()
+    copied = shadow / "config.toml"
+    copied.write_text((config / "config.toml").read_text().replace('"PROD"', '"DEV"'))
+    os.environ["RADVERK_CONFIG_DIR"] = str(shadow)
+    try:
+        cli("profile", "access", "prod", "read", "--dedicated-reader", error="forbidden")
+        grant(binary, "prod", "read")
+        cli("query", "--stdin", profile="prod", sql="SELECT 1", error="authentication")
+    finally:
+        os.environ["RADVERK_CONFIG_DIR"] = str(config)
+    log = Path.home() / ".config/radverk/agent-audit.jsonl"
+    if not any(item.get("config_path") == str(copied) and item["operation"] == "query"
+               and item["outcome"] == "authentication" for item in map(json.loads, log.read_text().splitlines())):
+        raise RuntimeError("Missing shadow query in default audit")
+    grant(binary, "billing", "metadata")
     if cli("profile", "list")["data"] != [
         dict(profile="billing", database="Billing", environment="DEV", access="metadata")
     ]:
@@ -219,7 +247,7 @@ def exercise(binary, port, ca, password):
     if ctx["partial"] or len(ctx["data"]["joins"]) != 2:
         raise RuntimeError("Missing billing relationships")
     report("Compact discovery")
-    cli("profile", "access", "billing", "read", "--dedicated-reader")
+    grant(binary, "billing", "read")
     cli("query", "--stdin", "-d", "master", sql="SELECT 1", error="forbidden")
     measurements.clear()
     query = """SELECT q.InvoiceId, q.Attempts, q.LastError
@@ -239,7 +267,11 @@ WHERE q.InvoiceId = 501 AND i.SentAt IS NULL AND q.LastError IS NOT NULL ORDER B
     cli("query", "--stdin", sql="SELECT InternalNote AS note FROM dbo.Customers", error="permission_denied")
     cli("query", "--stdin", sql="SELECT id FROM radverk_test.dbo.Probe", error="permission_denied")
     check_query_errors(lambda operation, **kwargs: cli(operation, "--stdin", **kwargs))
-    subprocess.run(["secret-tool", "lock", "--collection=login"], check=True, timeout=10)
+    # Debian 12's secret-tool can crash on lock. Use the private bus directly.
+    subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.secrets",
+                    "/org/freedesktop/secrets", "org.freedesktop.Secret.Service.Lock",
+                    "array:objpath:/org/freedesktop/secrets/collection/login"],
+                   check=True, timeout=10, stdout=subprocess.DEVNULL)
     cli("query", "--stdin", sql="SELECT 1", error="authentication")
     cli("profile", "access", "billing", "off")
     cli("describe", "dbo.Invoices", error="forbidden")
