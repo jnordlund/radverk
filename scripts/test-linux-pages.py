@@ -76,7 +76,7 @@ class PagesTests(unittest.TestCase):
             result = subprocess.run(["/bin/sh"], input=(self.site / missing).read_text(), text=True,
                                     env=dict(HOME=str(home), PATH=""), capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 1)
-            self.assertIn(f"https://jnordlund.github.io/radverk/{other}", result.stderr)
+            self.assertIn(f"https://radverk.dev/{other}", result.stderr)
             self.assertFalse(home.exists())
 
     def test_legacy_channels_and_unsupported_hosts_refuse_before_download(self):

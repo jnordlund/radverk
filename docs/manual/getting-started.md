@@ -17,7 +17,7 @@ Homebrew includes the SQL formatting and BACPAC/DACPAC tools and downloads their
 On x86-64 or ARM64 Linux with glibc 2.34 or newer, run
 
 ```sh
-curl -fsSL https://jnordlund.github.io/radverk/install | sh
+curl -fsSL https://radverk.dev/install | sh
 ```
 
 The installer detects `x86_64` or `aarch64` and installs the matching stable release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU, OpenSSL and either unzip or Python 3.
@@ -71,7 +71,7 @@ The installer downloads a private .NET 10 runtime for your processor and [SqlPac
 To skip the extra downloads and leave existing tools in place, run
 
 ```sh
-curl -fsSL https://jnordlund.github.io/radverk/install | sh -s -- --minimal
+curl -fsSL https://radverk.dev/install | sh -s -- --minimal
 ```
 
 ## Install offline
@@ -156,7 +156,7 @@ dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radve
 **Linux** — Run the [Linux installation command](#linux) to update or switch to stable. To opt into previews, run the following command. Both channels use the same installation and profiles.
 
 ```sh
-curl -fsSL https://jnordlund.github.io/radverk/preview | sh
+curl -fsSL https://radverk.dev/preview | sh
 ```
 
 Check the installed version with `radverk --version` or `radverk -V`. A preview can be older than the stable release.

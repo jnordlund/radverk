@@ -16,11 +16,11 @@ radverk
 **Linux** · x86-64 or ARM64, glibc 2.34+
 
 ```sh
-curl -fsSL https://jnordlund.github.io/radverk/install | sh
+curl -fsSL https://radverk.dev/install | sh
 ~/.local/bin/radverk
 ```
 
-On first launch, use `↑` and `↓` to highlight an option and `Enter` to open it. You can also press `c` to [connect to SQL Server](https://jnordlund.github.io/radverk/docs/connections/), `i` to import a connection string or `d` to try the demo with sample data.
+On first launch, use `↑` and `↓` to highlight an option and `Enter` to open it. You can also press `c` to [connect to SQL Server](https://radverk.dev/docs/connections/), `i` to import a connection string or `d` to try the demo with sample data.
 
 Enter a database name or press `F3` after filling in your login details to choose an accessible database. Use `F4` for certificates, group and color. Press `Ctrl+T` to test the selected database and `y` to save and open it. After a failed test, press `F2` for details, correct the highlighted field and retry with `Ctrl+T`. For SQL password profiles, DEV can explicitly skip certificate verification on a remote server. TLS stays on, but the server’s identity is unchecked. See [connection settings and certificate options](docs/manual/connections.md#development-servers).
 
@@ -34,7 +34,7 @@ With saved profiles, `radverk` waits for you to choose one. Use `↑` and `↓` 
 
 ![Radverk previews dbo.Users, opens the fourth row and shows its formatted JSON profile.](assets/radverk-demo.gif)
 
-[User manual](https://jnordlund.github.io/radverk/docs/) · [Keyboard shortcuts](https://jnordlund.github.io/radverk/docs/shortcuts/) · [Set up an AI agent](https://jnordlund.github.io/radverk/docs/agents/) · [Troubleshooting](https://jnordlund.github.io/radverk/docs/troubleshooting/)
+[Try Radverk in your browser](https://radverk.dev/) · [User manual](https://radverk.dev/docs/) · [Keyboard shortcuts](https://radverk.dev/docs/shortcuts/) · [Set up an AI agent](https://radverk.dev/docs/agents/) · [Troubleshooting](https://radverk.dev/docs/troubleshooting/)
 
 ## Manual installation and development
 

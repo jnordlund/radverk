@@ -1,11 +1,11 @@
 [project]
 site_name = "Radverk"
 site_description = "A hands-on guide to exploring SQL Server from the terminal on macOS and Linux."
-site_url = "https://jnordlund.github.io/radverk/docs/"
+site_url = "https://radverk.dev/docs/"
 repo_url = "https://github.com/jnordlund/radverk"
 repo_name = "jnordlund/radverk"
 docs_dir = "docs/manual"
-site_dir = "target/site/radverk/docs"
+site_dir = "target/site/docs"
 extra_css = ["assets/manual.css"]
 extra_javascript = ["assets/manual.js"]
 

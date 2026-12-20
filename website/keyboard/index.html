@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radverk · Interactive terminal demo</title>
+<meta property="og:url" content="https://radverk.dev/keyboard/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Radverk">
+<meta property="og:title" content="Radverk — Interactive terminal demo">
+<meta property="og:description" content="Try Radverk in your browser. Use your keyboard to explore SQL Server tables and investigate sample data without a database.">
+<meta property="og:image" content="https://radverk.dev/radverk.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Radverk showing a SQL Server query and its results in the terminal.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../mark.svg" type="image/svg+xml">
+<style>
+  * { box-sizing:border-box }
+  :root { color-scheme:dark; background:#0b0e14; color:#fafbff }
+  body { margin:0; padding:clamp(12px,3vw,28px); font:15px/1.45 system-ui,sans-serif }
+  .embedded { background:#10141d }
+  .embedded body { padding:8px 0 14px; overflow:hidden }
+  .embedded header, .embedded #hint, .embedded footer { margin-inline:14px }
+  .embedded #terminal { border-radius:0; outline-color:#343e4f }
+  .embedded #home { display:none }
+  /* Let the page scroll until the visitor focuses the embedded terminal. */
+  .embedded #terminal:not(:focus-within) :is(.scroll, #query, #fields, #help, textarea) { overflow:hidden }
+  #home { color:#62e5ef; display:inline-block; margin-bottom:16px; text-decoration:none }
+  .reset { color:#62e5ef }
+  main { max-width:860px; margin:auto }
+  header, footer, .bar, .keys, .label, .item, .filter { display:flex; align-items:center; gap:8px }
+  header, footer, .bar, .label, .item { justify-content:space-between }
+  header { margin:0 0 12px }
+  h1 { font-size:1.15em; letter-spacing:-.02em; margin:0 }
+  button, input { font:inherit; color:inherit }
+  button { cursor:pointer; background:none; border:0; padding:0; touch-action:manipulation }
+  .reset { font-size:13px; font-weight:550; flex:none; padding:6px }
+  button:focus-visible { outline:2px solid currentColor; outline-offset:2px }
+  #terminal {
+    --base:#10141d; --line:#55657e; --mint:#69efaa; --cyan:#62e5ef; --dim:#a3b4cb;
+    color:#e3eaf5; background:var(--base); padding:16px; border-radius:12px;
+    font: 13px/1.5 ui-monospace,Menlo,Consolas,monospace;
+    outline:1px solid #37465a; outline-offset:-1px;
+  }
+  #terminal:focus-within { outline:2px solid #46c8d2; outline-offset:-2px }
+  .bar { margin-bottom:14px; font-size:12px; color:var(--dim) }
+  .bar strong { color:var(--mint); font-weight:600 }
+  #focus::after { content:"Click to use keyboard" }
+  #terminal:focus-within #focus::after { color:var(--cyan); content:"Keyboard active" }
+  @media(hover:none) and (pointer:coarse){
+    #focus::after, #terminal:focus-within #focus::after { content:"Tap the keys below" }
+  }
+  .stage { display:grid; grid-template-columns: minmax(155px,26%) minmax(0,1fr); gap:10px; height:370px }
+  .right { display:grid; grid-template-rows:auto minmax(0,1fr); gap:10px; min-width:0; min-height:0 }
+  .panel { min-width:0; min-height:0; border:1px solid var(--line); padding:0 8px 8px; display:flex; flex-direction:column }
+  .active { border-color:var(--mint) }
+  .label { margin:-.83em 0 5px; color:var(--dim); font-size:12px; font-weight:500; white-space:nowrap }
+  .label > * { background:var(--base); padding:0 5px }
+  .label button { color:#e3eaf5; font-weight:bold }
+  .active .label button, .mint { color:var(--mint) }
+  .cyan, th, dt { color:var(--cyan) }
+  .num { color:#ffda72 }
+  .sql { color:#dba5ff }
+  #query { line-height:1.55; padding:0 4px; white-space:nowrap; overflow:auto }
+  .scroll { overflow:auto; scrollbar-width:thin; scrollbar-color:#48566a transparent }
+  #tree { margin:0 -4px }
+  .item { width:100%; padding:4px; white-space:nowrap }
+  .item.chosen, tr.chosen { background:#243649 }
+  .active .item.chosen { color:var(--mint); background:#193e40 }
+  .item:hover, tbody tr:hover { background:#253e4e }
+  .field { padding:3px 4px 3px 16px; font-size:12px; color:var(--dim) }
+  #results { position:relative }
+  #grid { flex:1; margin:0 -5px; scroll-padding-top:30px }
+  table { border-spacing:0; width:100%; text-align:left; white-space:nowrap }
+  th, td { padding:4px 8px; border-right:1px solid #283748; text-align:left }
+  th { position:sticky; top:0; background:var(--base); border-bottom:1px solid var(--line); font-weight:600 }
+  th:last-child, td:last-child { border-right:0 }
+  td, th { cursor:pointer }
+  td.selected { background:#16474a }
+  .active td.cursor { color:#0d1821; background:var(--mint); font-weight:bold }
+  .error { color:#ff938c }
+  dl { margin:5px; display:grid; grid-template-columns:auto 1fr; gap:8px 18px; white-space:normal }
+  dd { margin:0; overflow-wrap:anywhere }
+  .filter { color:var(--cyan); margin-bottom:5px }
+  input { padding:3px 6px; border:1px solid var(--cyan); background:#182130; min-width:0; width:100%; outline:none; color:white }
+  .keys { flex-wrap:wrap; gap:4px; align-content:center; min-height:55px; border-top:1px solid #314052; margin-top:12px; padding-top:11px }
+  .keys button { color:var(--dim); min-height:34px; padding:2px; font-size:12px; white-space:nowrap }
+  kbd { display:inline-block; font:inherit; font-weight:600; padding:3px 7px; border:1px solid #516077; border-bottom-width:2px; border-radius:5px; color:var(--cyan); background:#192231; min-width:30px }
+  @media(min-width:601px) and (max-width:790px) {
+    .keys { gap:2px }
+    .keys button { padding:1px }
+    .keys kbd { min-width:25px; padding:3px 5px }
+  }
+  .keys button:hover kbd, .keys button.pressed kbd { color:#10141d; background:var(--cyan); border-color:var(--cyan) }
+
+  #hint { margin:12px 0 4px; font-weight:550 }
+  footer { font-size:13px; opacity:.8 }
+  #terminal [hidden] { display:none }
+  .stage.wide { grid-template-columns:1fr }
+  .wide .right { grid-template-rows:minmax(0,1fr) }
+  .wide #sql, .wide #objects:not(.active), .wide:has(#objects.active) .right { display:none }
+  #review { height:370px; padding:1px 0; overflow-wrap:anywhere }
+  #review .panel { margin-top:10px; padding:0 10px 10px }
+  #review .panel + .panel { margin-top:20px }
+  #review .label { color:var(--mint) }
+  #review .item, .heading { display:grid; grid-template-columns:1.2fr 1fr 1fr; text-align:left; padding:5px 6px; white-space:normal; gap:4px }
+  #review .proposal { grid-template-columns:1.6fr 1fr auto }
+  .heading { color:var(--cyan) }
+  #review .metrics { grid-template-columns:1.4fr 1fr 1fr 1fr; text-align:right }
+  .metrics span:first-child { text-align:left }
+  #review dl { grid-template-columns:auto minmax(0,1fr); gap:6px 14px }
+  #review pre { white-space:pre-wrap; margin:8px 4px; font:inherit }
+  #review textarea { resize:none; width:100%; font:inherit; font-size:16px; color:#dba5ff; background:var(--base); border:0; padding:4px }
+  #review textarea:focus { outline:1px solid var(--mint) }
+  #review .switch { display:flex; gap:12px; margin:4px }
+  #review .switch button { padding:5px 8px; border:1px solid var(--line) }
+  #review [aria-pressed="true"] { color:var(--mint); background:#193e40 }
+  #review button:hover { background:#253e4e }
+  #help { background:var(--base); color:#e3eaf5; padding:12px; border:1px solid var(--cyan); height:370px; overflow:auto }
+  #help button { color:var(--mint); float:right; padding:3px 6px }
+  #help dl { margin-top:14px; gap:6px 14px }
+  #help dt { white-space:nowrap }
+  @media(max-width:600px){
+    #terminal { padding:12px 10px; font-size:12px }
+    .stage { grid-template-columns:1fr; grid-template-rows: auto minmax(0,1fr); height:414px; gap:14px }
+    .stage.wide { grid-template-rows:minmax(0,1fr) }
+    #tree { display:flex; max-height:80px; flex-wrap:wrap; gap:1px }
+    .item { width:auto; font-size:11px; padding:4px }
+    .field { display:none }
+    #fields { font-size:11px; color:var(--dim); margin-top:2px; max-height:36px; overflow:auto }
+    .keys { gap:3px; min-height:90px }
+    .keys button { min-height:36px }
+
+    .bar, .label { font-size:11px }
+    #help, #review { height:414px }
+    #review .panel { padding-inline:4px }
+    #review .item, #review .heading { font-size:11px; padding-inline:3px }
+    #review dl { gap:5px 8px }
+    #review { height:354px }
+    #review .switch { gap:6px }
+    #review .switch button { padding:5px }
+    #help dl { grid-template-columns:auto 1fr; font-size:11px }
+    .filter input { font-size:16px }
+    .reset { font-size:12px }
+    footer { display:block }
+    #query { font-size:11px }
+    h1 { font-size:1.02em }
+  }
+  @media(min-width:601px){ #fields { display:none } }
+  @media(max-width:340px){
+    .embedded header, .embedded #hint, .embedded footer { margin-inline:9px }
+    .item { font-size:10px; padding:5px 2px }
+    h1 { font-size:.95em }
+  }
+</style>
+</head>
+<body>
+<main>
+  <a id="home" href="../">← Radverk</a>
+  <noscript>Enable JavaScript to use the interactive demo.</noscript>
+  <header><h1>Why did invoice 501 fail?</h1><button class="reset" id="reset">↺ Reset</button></header>
+  <div id="terminal" tabindex="0" role="group" aria-label="Radverk keyboard demo" aria-describedby="hint">
+    <div class="bar"><strong>radverk · DEMO</strong><span id="focus"></span></div>
+    <div id="stage">
+      <div id="review" class="scroll" hidden></div>
+      <div class="stage" id="tables">
+        <section class="panel" id="objects">
+          <div class="label"><button data-key="2" tabindex="-1">[2] Objects</button></div>
+          <div id="tree" class="scroll" tabindex="-1"></div>
+          <div id="fields"></div>
+        </section>
+        <div class="right">
+          <section class="panel" id="sql">
+            <div class="label"><span>Query</span><span class="cyan">DEV / Demo</span></div>
+            <div id="query"></div>
+          </section>
+          <section class="panel" id="results">
+            <div class="label"><button data-key="5" tabindex="-1">[5] Results</button><span id="count"></span></div>
+            <label class="filter" hidden>Filter <input id="filter" aria-label="Filter loaded rows" autocomplete="off" spellcheck="false" placeholder="Type to filter"></label>
+            <div id="grid" class="scroll" tabindex="-1"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+    <section id="help" hidden>
+      <button data-key="Escape">Esc ×</button><strong>Keyboard shortcuts</strong>
+      <dl>
+        <dt>2 / 5</dt><dd>Focus Objects or Results</dd>
+        <dt>↑ ↓ ← →</dt><dd>Move between tables or cells</dd>
+        <dt>Enter</dt><dd>Expand columns or inspect a row</dd>
+        <dt>v</dt><dd>Preview the selected table in Objects</dd>
+        <dt>/</dt><dd>Filter loaded rows, then press Enter</dd>
+        <dt>s</dt><dd>Sort by the selected column</dd>
+        <dt>Shift + arrows</dt><dd>Select a range of cells</dd>
+        <dt>=</dt><dd>Sum numbers in the selection</dd>
+        <dt>z</dt><dd>Maximize or restore a panel</dd>
+        <dt>Esc</dt><dd>Go back or clear the filter</dd>
+        <dt>Tab</dt><dd>Move focus out of the terminal</dd>
+      </dl>
+    </section>
+    <div class="keys" id="keys"></div>
+  </div>
+  <p id="hint" role="status"></p>
+  <footer>Use your keyboard or tap the keys. Sample data only.</footer>
+</main>
+<script type="module">
+  import { createReview } from './reviews.js';
+
+  // Use the same demo on the homepage and at its own shareable URL.
+  if (window.frameElement) {
+    document.documentElement.classList.add('embedded');
+    new ResizeObserver(() => {
+      const height = Math.ceil(document.body.getBoundingClientRect().height);
+      if (height) window.frameElement.style.height = height + 'px';
+    }).observe(document.body);
+  }
+
+  const demo = new URLSearchParams(location.search).get('demo');
+  const $ = id => document.getElementById(id);
+  const term=$('terminal'), input=$('filter'), grid=$('grid'), tree=$('tree');
+  const arrows={ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→'};
+  const clamp=(value,length)=>Math.max(0,Math.min(value,length-1));
+  const editing=()=>!input.parentElement.hidden;
+  const review = demo==='plans' || demo==='agents' ? createReview(demo, $('review')) : null;
+  const schemas = demo==='schemas';
+  if(review){
+    $('tables').hidden=true;
+    $('review').hidden=false;
+    $('help').querySelector('dl').innerHTML=review.help;
+    document.querySelector('h1').textContent=review.title;
+  }else if(schemas){
+    document.querySelector('h1').textContent='Who placed order 1042?';
+  }
+
+  const users = { name:'Users', columns:['Id','FirstName','LastName','City'], rows:[
+    [1,'Anna','Lind','Uppsala'],[2,'Johan','Berg','Stockholm'],[3,'Sara','Lund','Malmö'],
+    [4,'Erik','Holm','Uppsala'],[5,'Lina','Dahl','Lund'],[6,'Nils','Ek','Visby'],
+    [7,'Alma','Vik','Umeå'],[8,'Hugo','Sjö','Stockholm'],[9,'Ella','Berg','Örebro'],
+    [10,'Noah','Ek','Gävle'],[11,'Elsa','Lund','Uppsala'],[12,'Maja','Holm','Lund']
+  ]};
+  const tables = schemas ? [
+    { name:'Orders', columns:['Id','UserId','Total','Status'], types:['int PK','int FK','decimal','varchar'], rows:[
+      [1041,7,120,'Shipped'],[1042,2,480,'Packed'],[1043,5,90,'Shipped'],
+      [1044,8,210,'Packed'],[1045,2,360,'Paid'],[1046,3,105,'Paid']
+    ]},
+    { ...users, types:['int PK','nvarchar','nvarchar','nvarchar'] },
+    { name:'OrderItems', columns:['Id','OrderId','Product','Qty'], types:['int PK','int FK','nvarchar','int'], rows:[
+      [1,1041,'Lamp',1],[2,1042,'Desk',1],[3,1042,'Chair',2],[4,1043,'Shelf',1],
+      [5,1044,'Monitor',1],[6,1045,'Desk',1],[7,1046,'Speaker',1]
+    ]}
+  ] : [
+    users,
+    { name:'Invoices', columns:['Id','UserId','Amount','Status'], rows:[
+      [498,2,540,'Paid'],[499,6,180,'Paid'],[500,1,320,'Sent'],[501,3,790,'Failed'],
+      [502,4,160,'Sent'],[503,7,820,'Paid'],[504,9,475,'Paid'],[505,5,230,'Sent']
+    ]},
+    { name:'Deliveries', columns:['Id','InvoiceId','Channel','Status','LastError'], rows:[
+      [91,498,'Email','Sent',null],[92,499,'Email','Sent',null],[93,500,'Portal','Sent',null],
+      [94,501,'Email','Failed','SMTP 550 · Recipient mailbox not found'],
+      [95,502,'Portal','Sent',null],[96,503,'Email','Sent',null],[97,504,'Email','Sent',null],
+      [98,505,'Portal','Sent',null]
+    ]}
+  ];
+  let panel, selected, table, expanded, row, col, anchor, sort, direction, applied, detail, help, summary;
+  let foundOrder;
+  function preview(){
+    table=tables[selected]; expanded=selected; panel=5; row=col=0; sort=-1; direction=1;
+    anchor=summary=null; applied=input.value=''; detail=false;
+    input.parentElement.hidden=true;
+    grid.scrollTop=grid.scrollLeft=0;
+  }
+  function reset(){
+    help=false;
+    if(review){review.reset(); $('review').scrollTop=0; render(); return}
+    selected=0; expanded=0; foundOrder=false;
+    $('tables').classList.remove('wide');
+    preview(); panel=2; render();
+  }
+  function rows(){
+    const needle=(editing()?input.value:applied).toLowerCase();
+    const list=table.rows.filter(r=>r.some(x=>String(x??'NULL').toLowerCase().includes(needle)));
+    if(sort>=0)list.sort((a,b)=>direction*String(a[sort]??'').localeCompare(String(b[sort]??''),'en',{numeric:true}));
+    return list;
+  }
+  function inRange(r,c){
+    const [y,x]=anchor||[row,col];
+    return r>=Math.min(y,row)&&r<=Math.max(y,row)&&c>=Math.min(x,col)&&c<=Math.max(x,col);
+  }
+  function sortBy(index){
+    direction=sort===index?-direction:1;
+    sort=col=index; row=0; anchor=null;
+  }
+  function action(key,shift=false){
+    const data=review?null:rows();
+    if(help){
+      if(key==='Escape'||key==='?')help=false;
+      else if(key==='ArrowDown'||key==='ArrowUp')$('help').scrollTop+=key==='ArrowDown'?40:-40;
+    }
+    else if(!editing()&&key==='?')help=true;
+    else if(review){
+      review.action(key);
+      $('review').scrollTop=0;
+    }
+    else if(editing()){
+      if(key!=='Escape'&&key!=='Enter')return;
+      if(key==='Enter')applied=input.value;
+      input.parentElement.hidden=true; row=0;
+      term.focus({preventScroll:true});
+    }else if(summary){if(key==='Enter'||key==='Escape')summary=null}
+    else if(key==='2'||key==='5'){panel=Number(key); detail=false; anchor=null}
+    else if(key==='z')$('tables').classList.toggle('wide');
+    else if(detail){if(key==='Enter'||key==='Escape')detail=false}
+    else if(panel===2){
+      if(key==='ArrowDown'||key==='ArrowUp')selected=clamp(selected+(key==='ArrowUp'?-1:1),tables.length);
+      if(key==='Enter')expanded=expanded===selected?-1:selected;
+      if(key==='v')preview();
+      if(key==='Escape')panel=5;
+    }else if(key in arrows){
+      if(shift)anchor??=[row,col];else anchor=null;
+      row=clamp(row+Number(key==='ArrowDown')-Number(key==='ArrowUp'),data.length);
+      col=clamp(col+Number(key==='ArrowRight')-Number(key==='ArrowLeft'),table.columns.length);
+    }else if(key==='Enter'&&data.length){
+      detail=true;
+      if(schemas&&table===tables[0]&&data[row][0]===1042)foundOrder=true;
+    }else if(key==='s')sortBy(col);
+    else if(key==='/'){
+      anchor=null; input.parentElement.hidden=false; input.value=applied;
+      input.focus({preventScroll:true}); input.select(); row=0;
+    }else if(key==='Escape'){
+      if(anchor)anchor=null;else {applied='';row=0}
+    }else if(key==='='&&data.length){
+      const nums=data.flatMap((r,i)=>r.filter((v,j)=>inRange(i,j)&&typeof v==='number'));
+      summary=nums.length?'Sum '+nums.reduce((a,b)=>a+b,0)+' · '+nums.length+' numeric cells':'No numbers selected';
+    }
+    render();
+  }
+  function schemaHint(data){
+    if(panel===2){
+      if(foundOrder&&selected===2)return 'Press v to preview dbo.OrderItems, then filter by order ID.';
+      if(!foundOrder)return selected===0?'Press v to preview dbo.Orders. Enter toggles column types.':'Select dbo.Orders with ↑ and press v.';
+      return selected===1?'Press v to preview dbo.Users and find Id 2.':'Select dbo.Users with the arrows, then press v.';
+    }
+    if(!data.length)return 'No matches. Press Esc to clear the filter.';
+    if(anchor)return 'Press = to sum the selected numbers.';
+    if(table===tables[0]&&data[row][0]===1042){
+      return detail?'UserId 2 links to dbo.Users. Press 2 to browse tables.':'Press Enter to find the user ID for order 1042.';
+    }
+    if(table===tables[1]&&data[row][0]===2&&foundOrder&&detail)return 'Johan Berg placed order 1042. Try filtering OrderItems by 1042 to see what he bought.';
+    if(detail)return 'Press Esc to return to Results.';
+    if(foundOrder&&table===tables[1])return data[row][0]===2?'Press Enter to inspect user 2.':'Find Id 2 with the arrows or / to filter.';
+    if(!foundOrder&&table===tables[0])return 'Select order 1042 with the arrows, or press / and type 1042.';
+    if(foundOrder&&table===tables[2])return applied==='1042'?'Order 1042 includes a desk and two chairs.':'Press / and type 1042 to find the items in this order.';
+    return foundOrder?'Press 2 to look up user 2 in dbo.Users.':'Press 2 to look up order 1042 in dbo.Orders.';
+  }
+  function hint(data){
+    if(help)return 'Press Esc to return to the demo.';
+    if(summary)return summary+' · Press Esc to close.';
+    if(editing())return 'Type a value to filter these rows. Enter applies it. Esc cancels.';
+    if(schemas)return schemaHint(data);
+    if(panel===2)return selected===2?'Press v to preview dbo.Deliveries.':'Select dbo.Deliveries with ↓, then press v.';
+    if(!data.length)return 'No matches. Press Esc to clear the filter.';
+    if(detail&&table===tables[2]&&data[row][1]===501)return 'Found it! The recipient’s mailbox does not exist. Esc returns to the grid.';
+    if(detail)return 'Press Esc to return to Results.';
+    if(anchor)return 'Press = to sum the selected numbers.';
+    if(table===tables[2])return data[row][1]===501?'Press Enter to read the delivery error.':'Find invoice 501 with ↓ or press / and type 501.';
+    return 'Press 2 to explore dbo.Deliveries, or select a cell and press Enter.';
+  }
+  function controls(){
+    let keys;
+    if(help||summary)keys=[['Escape','Back']];
+    else if(detail)keys=[['Escape','Back'],['2','Objects']];
+    else if(review)keys=review.keys();
+    else if(editing())keys=[['Enter','Apply'],['Escape','Cancel']];
+    else if(panel===2)keys=[['ArrowUp'],['ArrowDown'],['v','Preview'],['Enter','Columns'],['5','Results']];
+    else keys=[...Object.keys(arrows).map(k=>[k]),['Enter','Row'],['/','Filter'],['s','Sort'],['=','Sum'],['2','Objects']];
+    if(!editing()&&!help&&!summary&&!review?.editing){
+      if(panel===5&&!detail&&(applied||anchor))keys.push(['Escape','Clear']);
+      if(!review)keys.push(['z',$('tables').classList.contains('wide')?'Restore':'Zoom']);
+      keys.push(['?','Help']);
+    }
+    $('keys').innerHTML=keys.map(([key,label])=>'<button tabindex="-1" data-key="'+key+'"><kbd>'+(arrows[key]|| (key==='Escape'?'Esc':key))+'</kbd>'+(label?' '+label:'')+'</button>').join('');
+  }
+  function render(keepTargets=false){
+    $('help').hidden=!help; $('stage').hidden=help;
+    if(review){
+      controls();
+      $('hint').textContent=help?'Press Esc to return to the demo.':review.render();
+      return;
+    }
+    const data=rows();
+    $('objects').classList.toggle('active',panel===2);
+    $('results').classList.toggle('active',panel===5);
+    const treeHTML=tables.map((t,i)=>{
+      const fields=t.columns.map((c,j)=>'<div class="field">'+c+(t.types?' <span class="cyan">'+t.types[j]+'</span>':'')+'</div>').join('');
+      return '<button class="item '+(selected===i?'chosen':'')+'" data-table="'+i+'" tabindex="-1">'+(expanded===i?'▾':'▸')+' dbo.'+t.name+'</button>'+(expanded===i?fields:'');
+    }).join('');
+    if(!keepTargets)tree.innerHTML=treeHTML;
+    $('fields').textContent=expanded<0?'':tables[expanded].columns.map((c,i)=>c+(tables[expanded].types?' '+tables[expanded].types[i]:'')).join(' · ');
+    $('query').innerHTML='<span class="sql">SELECT TOP</span> (<span class="num">100</span>) *<br><span class="sql">FROM</span> [dbo].['+table.name+']<br><span class="sql">ORDER BY</span> [Id] <span class="sql">ASC</span>;';
+    $('count').textContent=detail?'Row detail':(applied||editing()?'Filtered · ':'')+data.length+(data.length===1?' row':' rows');
+    if(detail){
+      grid.innerHTML='<dl>'+table.columns.map((c,i)=>'<dt>'+c+'</dt><dd>'+ (data[row][i]??'NULL')+'</dd>').join('')+'</dl>';
+    }else{
+      const head=table.columns.map((c,i)=>'<th data-sort="'+i+'">'+c+(sort===i?(direction===1?' ↑':' ↓'):'')+'</th>').join('');
+      const tableHTML='<table><thead><tr>'+head+'</tr></thead><tbody>'+data.map((r,i)=>
+        '<tr class="'+(i===row?'chosen':'')+'">'+r.map((value,j)=>{
+          const style=[typeof value==='number'?'num':'',value==='Failed'?'error':'',anchor&&inRange(i,j)?'selected':'',i===row&&j===col?'cursor':''].join(' ');
+          return '<td class="'+style+'" data-row="'+i+'" data-col="'+j+'">'+(value??'NULL')+'</td>';
+        }).join('')+'</tr>').join('')+'</tbody></table>'+(data.length?'':'No matching rows');
+      if(!keepTargets)grid.innerHTML=tableHTML;
+    }
+    controls();
+    $('hint').textContent=hint(data);
+    if(panel===5&&!detail&&!help){
+      const cell=grid.querySelector('.cursor');
+      if(cell){
+        const rect=cell.getBoundingClientRect(), box=grid.getBoundingClientRect();
+        const top=box.top+grid.querySelector('thead').offsetHeight;
+        grid.scrollTop+=Math.min(0,rect.top-top)+Math.max(0,rect.bottom-box.bottom);
+        grid.scrollLeft+=Math.min(0,rect.left-box.left)+Math.max(0,rect.right-box.right);
+      }
+    }
+  }
+  input.oninput=()=>{row=0;render()};
+  term.onkeydown=e=>{
+    if(e.isComposing||e.key==='Tab')return;
+    if(review?.editing){
+      const save=(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s';
+      if(!save&&e.key!=='Escape')return;
+      e.preventDefault();
+      action(save?'Ctrl+S':'Escape');
+      if(!review.editing)term.focus({preventScroll:true});
+      return;
+    }
+    if(e.ctrlKey||e.metaKey||e.altKey)return;
+    const key=e.key.length===1?e.key.toLowerCase():e.key;
+    if(editing()&&!['Enter','Escape'].includes(key))return;
+    if(review&&!help&&['ArrowUp','ArrowDown','PageUp','PageDown'].includes(key)){
+      const view=$('review');
+      if(view.scrollHeight>view.clientHeight && view.querySelector('pre')){
+        e.preventDefault();
+        const distance=key.startsWith('Page')?view.clientHeight-30:36;
+        view.scrollTop+=key.endsWith('Down')?distance:-distance;
+        return;
+      }
+    }
+    const shortcuts=review?review.shortcuts:['2','5','v','s','z','/','='];
+    if(!(key in arrows)&&!['?', 'Enter', 'Escape', ...shortcuts].includes(key))return;
+    e.preventDefault();
+    if(e.repeat&&!(key in arrows))return;
+    action(key,e.shiftKey);
+    const button=[...$('keys').children].find(b=>b.dataset.key===key);
+    if(button){button.classList.add('pressed');setTimeout(()=>button.classList.remove('pressed'),160)}
+  };
+  // Keep click targets in place for a second click, even when selection changes.
+  term.onclick=e=>{
+    if(e.target===input||e.target.tagName==='TEXTAREA')return;
+    const button=e.target.closest('[data-key]');
+    if(review?.editing&&!button){$('draft').focus();return}
+    if(editing()&&!button){input.focus();return}
+    term.focus({preventScroll:true});
+    if(button){
+      action(button.dataset.key);
+      if(review?.editing)$('draft').focus({preventScroll:true});
+      return;
+    }
+    if(help||summary||review)return;
+    const d=e.target.dataset;
+    if(d.table!==undefined){
+      const i=Number(d.table);
+      panel=2; selected=i; detail=false; anchor=null;
+      tree.querySelector('.chosen').classList.remove('chosen');
+      e.target.classList.add('chosen');
+    }else if(d.row!==undefined){
+      panel=5; row=Number(d.row); col=Number(d.col); anchor=null;
+      grid.querySelectorAll('.selected').forEach(cell=>cell.classList.remove('selected'));
+      grid.querySelector('.chosen').classList.remove('chosen');
+      grid.querySelector('.cursor').classList.remove('cursor');
+      e.target.parentElement.classList.add('chosen');
+      e.target.classList.add('cursor');
+    }else if(d.sort!==undefined){
+      panel=5; sortBy(Number(d.sort));
+    }else return;
+    render(d.row!==undefined || (d.table!==undefined && !!grid.querySelector('table')));
+  };
+  term.ondblclick=e=>{
+    if(editing()||help||summary||review)return;
+    if(e.target.dataset.table!==undefined)action('v');
+    if(e.target.dataset.row!==undefined)action('Enter');
+  };
+  $('reset').onclick=()=>{reset();term.focus({preventScroll:true})};
+  reset();
+</script>
+</body>
+</html>

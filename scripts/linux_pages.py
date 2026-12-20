@@ -40,8 +40,8 @@ def render(channel, candidate):
     if candidate is None:
         # Return a failing shell script. A 404 piped to sh can appear to succeed.
         message = {
-            "install": "No stable Linux release is available. To opt into previews, use https://jnordlund.github.io/radverk/preview",
-            "preview": "No Linux preview is available. For stable releases, use https://jnordlund.github.io/radverk/install",
+            "install": "No stable Linux release is available. To opt into previews, use https://radverk.dev/preview",
+            "preview": "No Linux preview is available. For stable releases, use https://radverk.dev/install",
         }[channel]
         return f"#!/bin/sh\n{{\n    echo '{message}' >&2\n    exit 1\n}}\n"
 

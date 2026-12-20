@@ -5,7 +5,8 @@ edition = "2024"
 description = "The SQL Server terminal workspace for humans and AI agents, with a TUI, CLI and native MCP support."
 license = "MIT"
 repository = "https://github.com/jnordlund/radverk"
-documentation = "https://jnordlund.github.io/radverk/docs/"
+homepage = "https://radverk.dev/"
+documentation = "https://radverk.dev/docs/"
 keywords = ["sql-server", "mssql", "tui", "cli", "mcp"]
 categories = ["command-line-utilities", "database"]
 
