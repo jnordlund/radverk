@@ -45,9 +45,12 @@ async fn reply(listener: &TcpListener, path: &str, body: Value) {
     let mut line = String::new();
     stream.read_line(&mut line).await.unwrap();
     let mut length = 0;
-    let get = path.starts_with("common/");
+    let get = path == "keys";
     if get {
-        assert_eq!(line, format!("GET /{path} HTTP/1.1\r\n"));
+        assert_eq!(
+            line,
+            format!("GET /{TENANT}/discovery/v2.0/keys HTTP/1.1\r\n")
+        );
     } else {
         assert_eq!(
             line,
@@ -100,14 +103,19 @@ fn grant() -> Value {
     json!({"user_code":"DEMO1234","device_code":"device+/=","interval":1,"expires_in":60})
 }
 
-#[tokio::test]
-async fn signed_identity_is_required_before_caching() {
+fn signing_fixture() -> (Header, EncodingKey, Value) {
     let key = PrivateKey::new(&mut rand::rng(), 2048).unwrap();
     let signing = EncodingKey::from_rsa_der(key.to_pkcs1_der().unwrap().as_bytes());
     let keys = json!({"keys":[{"kid":"test","kty":"RSA","use":"sig","issuer":CLOUDS[0].issuer,
         "n":URL_SAFE_NO_PAD.encode(key.n().to_be_bytes()),"e":"AQAB"}]});
     let mut header = Header::new(Algorithm::RS256);
     header.kid = Some("test".into());
+    (header, signing, keys)
+}
+
+#[tokio::test]
+async fn signed_identity_is_required_before_caching() {
+    let (header, signing, keys) = signing_fixture();
     let p = profile(Method::DeviceCode);
     for (tenant, user, expected) in [
         (SUB, USER, Err(WRONG)),
@@ -121,7 +129,7 @@ async fn signed_identity_is_required_before_caching() {
         let server = async {
             reply(&listener, "devicecode", grant()).await;
             reply(&listener, "token", json!({"id_token":jwt,"access_token":"opaque","token_type":"Bearer","expires_in":600})).await;
-            reply(&listener, "common/discovery/v2.0/keys", keys.clone()).await;
+            reply(&listener, "keys", keys.clone()).await;
         };
         let stop = CancellationToken::new();
         let (result, ()) = tokio::join!(
@@ -132,6 +140,52 @@ async fn signed_identity_is_required_before_caching() {
         assert_eq!(token(&p).is_ok(), expected.is_ok());
     }
     crate::entra::forget(&p.id);
+}
+
+#[tokio::test]
+async fn tenant_keys_verify_only_id_tokens_within_clock_skew() {
+    let (mut header, signing, mut keys) = signing_fixture();
+    header.jku = Some("https://other.example.test/keys".into());
+    let issuer = CLOUDS[0].issuer.replace("{tenantid}", TENANT);
+    keys["keys"][0]["issuer"] = json!(issuer);
+    let (device, listener) = mock().await;
+    for (nbf, exp, expected) in [
+        (30, 600, Ok(())),
+        (-600, -30, Ok(())),
+        (90, 600, Err(DEVICE)),
+        (-600, -90, Err(DEVICE)),
+    ] {
+        let now = jsonwebtoken::get_current_timestamp() as i64;
+        let claims = json!({"tid":TENANT, "iss":issuer, "aud":SUB, "upn":USER,
+            "nbf":now + nbf, "exp":now + exp});
+        let issued = Issued {
+            token_type: "Bearer".into(),
+            access_token: Secret::new("opaque".into()),
+            expires_in: 600,
+            id_token: Secret::new(encode(&header, &claims, &signing).unwrap()),
+        };
+        let (result, ()) = tokio::join!(
+            device.verify(issued),
+            reply(&listener, "keys", keys.clone())
+        );
+        assert_eq!(result.map(|_| ()), expected, "nbf={nbf}, exp={exp}");
+    }
+}
+
+#[tokio::test]
+async fn json_accepts_exactly_the_body_limit_and_rejects_one_more_byte() {
+    let (device, listener) = mock().await;
+    for (size, expected) in [(MAX_BODY, Ok(MAX_BODY - 2)), (MAX_BODY + 1, Err(DEVICE))] {
+        let request = device.http.get(format!(
+            "{}/{TENANT}/discovery/v2.0/keys",
+            device.cloud.authority
+        ));
+        let (result, ()) = tokio::join!(
+            async { json::<String>(request.send().await.unwrap()).await },
+            reply(&listener, "keys", json!("x".repeat(size - 2)))
+        );
+        assert_eq!(result.map(|s| s.len()), expected);
+    }
 }
 
 #[tokio::test]
@@ -156,6 +210,21 @@ async fn cancellation_interrupts_a_stalled_request_and_the_poll_delay() {
         let (result, ()) = tokio::join!(tokio::time::timeout(Duration::from_secs(2), work), server);
         assert!(matches!(result, Ok(Err(CANCELLED))));
     }
+}
+
+#[test]
+fn timeout_backoff_stops_at_one_minute_and_respects_longer_server_delays() {
+    let mut interval = 5;
+    for expected in [10, 20, 40, 60, 60] {
+        interval = timeout_interval(interval);
+        assert_eq!(interval, expected);
+    }
+    assert_eq!(
+        timeout_interval(next_interval(interval, "slow_down").unwrap()),
+        65
+    );
+    assert_eq!(timeout_interval(u64::MAX), MAX_DEVICE_SECS);
+    assert_eq!(next_interval(u64::MAX, "slow_down"), Ok(MAX_DEVICE_SECS));
 }
 
 #[test]
