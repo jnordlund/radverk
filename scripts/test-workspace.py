@@ -13,7 +13,7 @@ import tempfile
 import time
 import uuid
 
-from rex_terminal import Terminal, rex_session
+from rex_terminal import HEADLESS, Terminal, rex_session
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
@@ -90,6 +90,7 @@ host = "{HOST}"
 port = {port}
 database = "Blue"
 user = "fixture"
+{'secret_service = true' if HEADLESS else ''}
 """)
     path = settings / "workspaces" / f"{profile}.json"
     path.parent.mkdir()
@@ -331,7 +332,7 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     subprocess.run(["cargo", "build", "--locked", "--release"], cwd=ROOT, check=True)
     subprocess.run([BINARY, "--version"], check=True)
-    with tempfile.TemporaryDirectory(prefix="radverk-storage-", dir="/private/tmp") as directory, \
+    with tempfile.TemporaryDirectory(prefix="radverk-storage-", dir=None if HEADLESS else "/private/tmp") as directory, \
             socket.socket() as listener:
         root = Path(directory)
         files = root / "files"
@@ -343,9 +344,10 @@ def main():
         check_layout(root, files, port)
         if not args.layout:
             measure(root, files, port)
-            with webdav(root, files) as (url, server):
-                measure(root, files, port, url)
-                check_stall(root, files, port, url, server)
+            if not HEADLESS:
+                with webdav(root, files) as (url, server):
+                    measure(root, files, port, url)
+                    check_stall(root, files, port, url, server)
         if select.select([listener], [], [], 0)[0]:
             raise RuntimeError("Unexpected database connection")
         print("PASS  No database connection during workspace restoration")

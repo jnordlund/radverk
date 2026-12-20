@@ -1,18 +1,24 @@
-name: Agent integration
+name: End-to-end tests
 
 on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '27 2 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  sql-server:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["terminal","sql","interactive","database","stress","macos"]' || '["terminal","sql"]') }}
+    runs-on: ${{ matrix.group == 'macos' && 'macos-15' || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ matrix.group == 'stress' && 90 || 60 }}
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       ACCEPT_EULA: 'Y'
@@ -23,24 +29,45 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: '10.0.405'
-      - name: Prepare Linux, Rust and SQL Server 2022 Developer
-        id: prepare
+      - name: Prepare Linux
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libssl-dev openssl time dbus-daemon gnome-keyring libsecret-tools python3-pexpect python3-pyte
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y pkg-config libssl-dev openssl time dbus-daemon gnome-keyring libsecret-tools krb5-user python3-pexpect python3-pyte
+      - name: Prepare stable Rust
+        run: |
           rustup toolchain install stable --profile minimal
           rustup override set stable
-          docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2022-latest
-          cargo build --locked --release
-      # Each suite starts its own database server. Agent suites also use private keyrings.
-      - name: CLI access and bounded reads
-        run: /usr/bin/python3 scripts/test-mssql.py --agent-cli
-      - name: MCP discovery and schema comparison
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: /usr/bin/python3 scripts/test-mssql.py --agent-mcp
-      - name: TUI pairing and SQL approval
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: /usr/bin/python3 scripts/test-mssql.py --agent-tui
-      - name: SQL Server driver and application tests
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        run: /usr/bin/python3 scripts/test-mssql.py
+      - name: Build the release executable
+        if: runner.os == 'Linux'
+        run: cargo build --locked --release
+      - name: Prepare SQL Server 2022 Developer
+        if: runner.os == 'Linux' && matrix.group != 'terminal'
+        run: docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2022-latest
+      - name: Install ScriptDom in the runner's home
+        if: matrix.group == 'terminal' || matrix.group == 'interactive' || matrix.group == 'macos'
+        run: |
+          dotnet restore tools/sql --locked-mode
+          dotnet publish tools/sql -c Release --no-restore -o "$HOME/.local/share/radverk/sql"
+      - name: Run ${{ matrix.group }} suites
+        run: /usr/bin/python3 scripts/test-e2e.py "${{ matrix.group }}"
+      - name: Check teardown on the disposable hosted runner
+        if: always() && runner.os == 'Linux' && matrix.group != 'terminal'
+        run: |
+          fixtures=$(docker ps -aq --filter label=io.radverk.e2e=fixture)
+          managed=$(docker ps -aq --filter label=io.radverk.sql-server)
+          volumes=$(docker volume ls -q --filter label=io.radverk.sql-server)
+          if [[ -n "$fixtures$managed$volumes" ]]; then
+            echo "::error::SQL fixture resources survived teardown"
+            if [[ -n "$fixtures$managed" ]]; then docker rm -fv $fixtures $managed; fi
+            if [[ -n "$volumes" ]]; then docker volume rm $volumes; fi
+            exit 1
+          fi
+      - name: Upload masked screens, failure locations and timings
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ matrix.group }}-${{ github.run_attempt }}
+          path: target/e2e/*.txt
+          retention-days: 7
+          if-no-files-found: warn

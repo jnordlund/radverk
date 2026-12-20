@@ -6,6 +6,7 @@ from time import monotonic
 
 import pexpect
 import pyte
+from e2e_diagnostics import snapshot_on_error
 
 
 TABLES = 256
@@ -68,6 +69,23 @@ class Terminal:
             if monotonic() > deadline:
                 raise TimeoutError(f"Missing terminal labels {labels}")
             self.read()
+
+    def cancel(self, operation, path):
+        self.child.send("y")
+        self.expect("● LIVE", f"F6  Cancel {operation}", timeout=60)
+        self.expect("dbo.Batch", timeout=120)
+        started = monotonic()
+        self.child.send("\x1b[17~")
+        self.expect("Finished", "Enter  Close", timeout=30)
+        forced_stop = (operation == "import" and monotonic() - started >= 10
+                       and "Outcome unknown. Check the server before retrying." in self.text)
+        if f"{operation.capitalize()} cancelled" not in self.text and not forced_stop:
+            raise RuntimeError(f"Expected {operation} cancellation")
+        if operation == "export" and (path.exists() or list(path.parent.glob(".radverk-*"))):
+            raise RuntimeError("Cancelled export left files behind")
+        self.child.send("\r")
+        self.expect("i Import BACPAC")
+        print(f"PASS  Cancelled large {operation} after table activity", flush=True)
 
     def measure(self, operation, database):
         started = last_tick = monotonic()
@@ -143,17 +161,28 @@ def check_large_bacpac(path, binary, port, password, ca, sqlcmd):
         child.sendline(password)
         child.delaybeforesend = None
         tui = Terminal(child)
-        tui.expect("DEV / radverk_test", "dbo.")
-        child.send("2d")
-        tui.expect("i Import BACPAC", "b Backup")
-        child.send(f"/{SOURCE}\rx{PACKAGE}\r")
-        tui.expect("Confirm BACPAC export", f"Source   {SOURCE}", PACKAGE, "y  Export")
-        tui.measure("export", SOURCE)
-        package = (path / PACKAGE).stat()
-        if not package.st_size or package.st_mode & 0o077:
-            raise RuntimeError("Expected a nonempty private BACPAC")
-        print(f"BACPAC: {package.st_size:,} bytes", flush=True)
-        child.send(f"i{PACKAGE}\t{TARGET}\r")
-        tui.expect("Confirm BACPAC import", f"CREATE DATABASE [{TARGET}]", PACKAGE, "y  Import")
-        tui.measure("import", TARGET)
+        with snapshot_on_error(tui.screen):
+            exercise(tui, child, path)
     verify(sqlcmd)
+
+
+def exercise(tui, child, path):
+    tui.expect("DEV / radverk_test", "dbo.")
+    child.send("2d")
+    tui.expect("i Import BACPAC", "b Backup")
+    child.send(f"/{SOURCE}\rxcancel.bacpac\r")
+    tui.expect("Confirm BACPAC export", f"Source   {SOURCE}", "cancel.bacpac", "y  Export")
+    tui.cancel("export", path / "cancel.bacpac")
+    child.send(f"/{SOURCE}\rx{PACKAGE}\r")
+    tui.expect("Confirm BACPAC export", f"Source   {SOURCE}", PACKAGE, "y  Export")
+    tui.measure("export", SOURCE)
+    package = (path / PACKAGE).stat()
+    if not package.st_size or package.st_mode & 0o077:
+        raise RuntimeError("Expected a nonempty private BACPAC")
+    print(f"BACPAC: {package.st_size:,} bytes", flush=True)
+    child.send(f"i{PACKAGE}\trv_cancel\r")
+    tui.expect("Confirm BACPAC import", "CREATE DATABASE [rv_cancel]", PACKAGE, "y  Import")
+    tui.cancel("import", path / PACKAGE)
+    child.send(f"i{PACKAGE}\t{TARGET}\r")
+    tui.expect("Confirm BACPAC import", f"CREATE DATABASE [{TARGET}]", PACKAGE, "y  Import")
+    tui.measure("import", TARGET)

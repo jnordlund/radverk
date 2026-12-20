@@ -1,0 +1,77 @@
+"""Run independent CI suites, preserving each failure without printing child output."""
+import os
+from pathlib import Path
+import runpy
+import signal
+import subprocess
+import sys
+import time
+
+from e2e_diagnostics import record_errors
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = "target/release/radverk"
+SCRIPTDOM = ("cargo", "test", "--locked", "--bin", "radverk", "scriptdom", "--", "--ignored")
+
+
+def sql(*modes):
+    return [("test-mssql.py", mode) if mode else ("test-mssql.py",) for mode in modes]
+
+
+GROUPS = {
+    "terminal": [
+        SCRIPTDOM, ("test-pty.py",), ("test-terminal.py",), ("test-workspace.py",),
+        ("test-kerberos.py", BINARY), ("test-entra.py", BINARY),
+    ],
+    "sql": sql("", "--profiles", "--packages", "--agent-cli", "--agent-mcp", "--agent-tui"),
+    "interactive": [
+        ("test-rex.py", "--sql-tools"), ("test-docker.py", BINARY),
+        *sql("--installed", "--trusted-tls", "--scripts", "--profiler"),
+    ],
+    "database": sql("--database-changes", "--backup", "--databases", "--dacpac", "--project"),
+    "stress": sql("--catalog", "--large-backup", "--large-bacpac"),
+    "macos": [SCRIPTDOM],
+}
+
+
+def run(group):
+    directory = ROOT / "target/e2e"
+    directory.mkdir(parents=True, exist_ok=True)
+    failed = []
+    for index, command in enumerate(GROUPS[group], 1):
+        name = " ".join(command)
+        log = directory / f"{group}-{index}-{Path(command[0]).stem}.txt"
+        log.write_text(f"START  {name}\n")
+        print(f"START  {name}", flush=True)
+        started = time.monotonic()
+        if command == SCRIPTDOM:
+            # The offline helper tests have no server, profiles or credentials.
+            result = subprocess.run(command, cwd=ROOT)
+        else:
+            result = subprocess.run([sys.executable, __file__, "--suite", *command], cwd=ROOT,
+                                    env=dict(os.environ, RADVERK_E2E_REPORT=str(log)),
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        elapsed = time.monotonic() - started
+        status = "PASS" if result.returncode == 0 else f"FAIL (exit {result.returncode})"
+        with log.open("a") as file:
+            print(f"TIMING  {name}  {elapsed:.2f} s  {status}", file=file)
+        print(log.read_text().split("\n", 1)[1], flush=True)
+        if result.returncode:
+            failed.append(name)
+    if failed:
+        sys.exit("Failed suites: " + ", ".join(failed))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--suite"]:
+        def terminate(*_):
+            raise SystemExit("Suite interrupted")
+
+        signal.signal(signal.SIGTERM, terminate)
+        sys.argv = sys.argv[2:]
+        with record_errors():
+            runpy.run_path(str(ROOT / "scripts" / sys.argv[0]), run_name="__main__")
+    elif len(sys.argv) == 2 and sys.argv[1] in GROUPS:
+        run(sys.argv[1])
+    else:
+        sys.exit("Select one group: " + ", ".join(GROUPS))
