@@ -1,7 +1,7 @@
 use crate::{
     app::{
         Action::{Refresh, Target},
-        App, Dialog, Tab,
+        App, Dialog, Pane, Tab,
     },
     demo,
     workspace::{Databases, Node},
@@ -9,23 +9,23 @@ use crate::{
 
 impl App {
     pub(super) fn activate_target(&mut self, i: usize) {
-        self.focus(0);
+        self.focus(Pane::Connections);
         self.select_target(i);
         if self.live() {
             self.act(Refresh);
-            self.focus(1);
+            self.focus(Pane::Objects);
         }
     }
 
     pub(super) fn step_target(&mut self, d: isize) {
-        self.focus(0);
+        self.focus(Pane::Connections);
         if self.live() {
             self.browse_connections(d);
         } else {
             self.select_target(
                 self.target
                     .saturating_add_signed(d)
-                    .min(demo::ENV.len() - 1),
+                    .min(demo::TARGETS.len() - 1),
             );
         }
     }
@@ -34,7 +34,7 @@ impl App {
         if !self.live() {
             return;
         }
-        self.focus(1);
+        self.focus(Pane::Objects);
         self.expanded = None;
         self.last_click = None;
         self.table = 0;
@@ -63,7 +63,7 @@ impl App {
         if !self.live() {
             return;
         }
-        self.focus(1);
+        self.focus(Pane::Objects);
         self.dialog = Some(if self.databases.is_some() {
             Dialog::FindDatabase(String::new())
         } else {
@@ -88,7 +88,7 @@ impl App {
     }
 
     pub(super) fn scroll_objects(&mut self, d: isize) {
-        self.focus(1);
+        self.focus(Pane::Objects);
         self.table = self
             .table
             .saturating_add_signed(d)
@@ -102,7 +102,7 @@ impl App {
         let Some(table) = self.expanded else {
             return;
         };
-        self.focus(1);
+        self.focus(Pane::Objects);
         self.sources[self.target].found_column = None;
         self.table = table;
         let size = self.column_page(self.table);
@@ -124,7 +124,7 @@ impl App {
         if i >= self.table_count() {
             return;
         }
-        self.focus(1);
+        self.focus(Pane::Objects);
         self.table = i;
         if let Some(source) = self.sources.get_mut(self.target) {
             source.found_column = None;
@@ -189,6 +189,6 @@ impl App {
         self.tabs.push(tab);
         self.current = self.tabs.len() - 1;
         self.tab_cursor = self.current;
-        self.focus(4);
+        self.focus(Pane::Results);
     }
 }

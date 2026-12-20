@@ -35,7 +35,7 @@ mod store;
 use crate::{
     app::{
         Action::{self, *},
-        App, Dialog,
+        App, Dialog, Pane,
     },
     demo,
     dialog::{
@@ -47,7 +47,7 @@ use crate::{
 use radverk::{
     db::{execution::Mode, metadata::Section},
     elapsed::{elapsed, query_time},
-    storage::ProfileColor,
+    storage::{Environment, ProfileColor},
 };
 use ratatui::{
     Frame,
@@ -74,10 +74,14 @@ const GOLD: Color = Color::Rgb(243, 216, 113);
 const RED: Color = Color::Rgb(255, 123, 128);
 const ROW: Color = Color::Rgb(35, 56, 75);
 const RANGE: Color = Color::Rgb(37, 76, 88);
-const ENV_COLORS: [Color; 4] = [MINT, CYAN, GOLD, RED];
 
-fn env_color(env: &str) -> Color {
-    ENV_COLORS[demo::ENV.iter().position(|e| *e == env).unwrap_or(3)]
+fn env_color(env: Environment) -> Color {
+    match env {
+        Environment::Local => MINT,
+        Environment::Dev => CYAN,
+        Environment::Stage => GOLD,
+        Environment::Prod => RED,
+    }
 }
 fn ink(c: Color) -> Style {
     Style::new().fg(c).bg(BG)
@@ -200,17 +204,17 @@ impl Canvas<'_, '_> {
         self.put(x, y, w, label, style);
         self.hits.push((Rect::new(x, y, w, 1), a))
     }
-    fn panel(&mut self, r: Rect, n: usize, focus: usize, title: &str) {
-        let color = if n == focus { MINT } else { EDGE };
+    fn panel(&mut self, r: Rect, pane: Pane, focus: Pane, title: &str) {
+        let color = if pane == focus { MINT } else { EDGE };
         self.f
             .render_widget(Block::bordered().style(ink(FG)).border_style(ink(color)), r);
-        self.hits.push((r, Focus(n)));
+        self.hits.push((r, Focus(pane)));
         self.put(
             r.x + 2,
             r.y,
             r.width - 4,
-            &format!(" [{}] {} ", n + 1, title),
-            ink(if n == focus { MINT } else { FG }).bold(),
+            &format!(" [{}] {} ", pane.index() + 1, title),
+            ink(if pane == focus { MINT } else { FG }).bold(),
         )
     }
     fn item(&mut self, r: Rect, y: u16, s: &str, style: Style, a: impl Into<Action>) {
@@ -248,21 +252,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     };
     let main = h - 3;
     app.arrange(Rect::new(0, 0, w, main));
-    for (i, title) in ["Connections", "Objects", "Queries", "Query", "Results"]
-        .iter()
-        .enumerate()
-    {
-        if !app.panels[i].is_empty() {
-            canvas.panel(
-                app.panels[i],
-                i,
-                app.focus,
-                if i == 1 && app.databases.is_some() {
-                    "Databases"
-                } else {
-                    title
-                },
-            )
+    for pane in Pane::ALL {
+        let area = app.panels[pane.index()];
+        if !area.is_empty() {
+            let title = match pane {
+                Pane::Connections => "Connections",
+                Pane::Objects if app.databases.is_some() => "Databases",
+                Pane::Objects => "Objects",
+                Pane::Queries => "Queries",
+                Pane::Editor => "Query",
+                Pane::Results => "Results",
+            };
+            canvas.panel(area, pane, app.focus, title);
         }
     }
     let [connections, objects, queries, editor, results] = app.panels;

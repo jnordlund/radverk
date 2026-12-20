@@ -1,6 +1,6 @@
 //! Navigation is scoped to one preview tab, independent of the selected connection.
 use crate::{
-    app::{Action, App, Dialog, Tab},
+    app::{Action, App, Dialog, Pane, Tab},
     dialog::input,
     editor::Editor,
     workspace::{Job, Source, poll, start},
@@ -299,7 +299,7 @@ impl App {
                 tab.cell.page.clone(),
                 Purpose::Reload,
             );
-            self.focus(4);
+            self.focus(Pane::Results);
         }
     }
 
@@ -321,7 +321,7 @@ impl App {
             Action::ServerFilter | Action::ServerSort => {
                 let column = &tab.grid.cols[tab.grid.col].name;
                 let draft = Draft::new(&tab.cell.page, column, action == Action::ServerSort);
-                self.focus(4);
+                self.focus(Pane::Results);
                 self.dialog = Some(Dialog::Server(Box::new(draft)));
                 return;
             }
@@ -339,7 +339,7 @@ impl App {
             _ => return,
         };
         tab.read_page(&self.sources[tab.target], page, Purpose::Navigate);
-        self.focus(4);
+        self.focus(Pane::Results);
     }
 
     pub fn rule_command(&mut self, command: Command) {

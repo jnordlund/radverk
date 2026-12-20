@@ -206,7 +206,7 @@ impl Canvas<'_, '_> {
             y,
             w - 6,
             &clip(&target, w - 6),
-            ink(env_color(&p.environment)).bold(),
+            ink(env_color(p.environment)).bold(),
         );
         self.put(
             x,
@@ -281,7 +281,7 @@ impl Canvas<'_, '_> {
             y,
             68,
             &clip(&target, 68),
-            ink(env_color(&p.environment)).bold(),
+            ink(env_color(p.environment)).bold(),
         );
         let column = match &d.rule {
             Rule::Filter(f) => &f.column,

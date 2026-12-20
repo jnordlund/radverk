@@ -7,7 +7,7 @@ mod tests;
 
 use super::{
     Action::{self, *},
-    App, Dialog,
+    App, Dialog, Pane,
 };
 use radverk::db::execution::Mode;
 
@@ -41,7 +41,7 @@ impl App {
 
     fn workspace_action(&mut self, action: Action) {
         match action {
-            Focus(i) => self.focus(i),
+            Focus(pane) => self.focus(pane),
             Layout | Maximize | ResetLayout => self.layout_action(action),
             Agents => self.dialog = Some(Dialog::Agents(())),
             Palette => self.dialog = Some(Dialog::Palette(crate::palette::Panel::new(self))),
@@ -88,7 +88,7 @@ impl App {
             ScrollTabs(delta) => self.scroll_tabs(delta),
             Switch(i) => {
                 self.current = i;
-                self.focus(2);
+                self.focus(Pane::Queries);
             }
             New => self.new_tab(),
             Open => self.dialog = Some(Dialog::Path((false, String::new()))),
@@ -101,13 +101,13 @@ impl App {
                     self.notice = e.into();
                 }
             }
-            Library => self.open_library(self.focus == 1),
+            Library => self.open_library(self.focus == Pane::Objects),
             LibraryCommand(crate::library::Command::Section(
                 crate::library::Section::Favorites,
             )) => self.open_library(true),
 
             Editor => {
-                self.focus(3);
+                self.focus(Pane::Editor);
                 self.editing = true;
             }
             EditorCommand(cmd) => self.editor_command(cmd),
@@ -142,7 +142,7 @@ impl App {
             Reload => self.reload_preview(),
             Page(_) | ServerFilter | ServerSort => self.browse(action),
             Filter => {
-                self.focus(4);
+                self.focus(Pane::Results);
                 self.dialog = Some(Dialog::Filter(self.tab().grid.filter.clone()));
             }
             Clear => {
@@ -151,7 +151,7 @@ impl App {
                 grid.refresh();
             }
             ChangeResult(delta) => {
-                self.focus(4);
+                self.focus(Pane::Results);
                 self.active().change_result(delta);
             }
             ScrollMessages(delta) => {
@@ -168,7 +168,7 @@ impl App {
             Pin => self.toggle_pin(),
             Width(n) => self.adjust_width(n),
             Cell(r, c) => {
-                self.focus(4);
+                self.focus(Pane::Results);
                 self.active().grid.select(r, c, false);
             }
             Detail => self.toggle_detail(),

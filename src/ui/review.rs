@@ -26,7 +26,7 @@ impl Modal for kind::Approve {
     const DRAW: Draw<Self> = |review, ui, app, r| {
         if review.snapshot.proposal.is_some() {
             let prod = review.snapshot.mode != Mode::Estimate
-                && app.sources[app.tab().target].profile.environment == "PROD";
+                && app.environment(app.tab().target) == Environment::Prod;
             ui.agent_review(review, r, prod);
         } else {
             ui.query_review(review, r);

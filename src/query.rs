@@ -1,12 +1,13 @@
 //! Live editor execution. Preview jobs and demo jobs never use this path.
 use crate::{
-    app::{App, Dialog, Tab},
+    app::{App, Dialog, Pane, Tab},
     document::{Document, Format},
     grid::{Column, Grid},
     workspace::{Job, Source, poll, start},
 };
 use radverk::db::execution::{Event, Mode, Outcome, RowLimit, Run, Session, Transaction};
 use radverk::db::sqlcmd::{self, Script, Sources};
+use radverk::storage::Environment;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::error::TryRecvError;
 
@@ -268,7 +269,7 @@ impl App {
             }))));
         } else if limit == RowLimit::Large
             || mode == Mode::Profile
-            || self.sources[self.tab().target].profile.environment == "PROD"
+            || self.environment(self.tab().target) == Environment::Prod
         {
             self.dialog = Some(Dialog::Approve(Box::new(Review::new(snapshot))));
         } else {
@@ -351,7 +352,7 @@ impl App {
                 self.tabs.push(tab);
                 self.current = self.tabs.len() - 1;
                 self.tab_cursor = self.current;
-                self.focus(4);
+                self.focus(Pane::Results);
             }
             self.submit(approval, None);
             if !estimate {
@@ -401,7 +402,7 @@ impl App {
             self.tabs.push(next);
             self.current = self.tabs.len() - 1;
             self.tab_cursor = self.current;
-            self.focus(4);
+            self.focus(Pane::Results);
         }
         let source = &self.sources[self.tabs[self.current].target];
         let profile = &source.profile;

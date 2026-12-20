@@ -62,6 +62,68 @@ user = "reader"
 
 #[cfg(target_os = "linux")]
 #[test]
+fn linux_config_directory_precedence() {
+    let home = tempfile::tempdir().unwrap();
+    let xdg = home.path().join("custom settings");
+    let explicit = home.path().join("override");
+    let cli = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_radverk"));
+        cmd.current_dir(home.path())
+            .env("HOME", home.path())
+            .env_remove("RADVERK_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
+            .arg("profile");
+        cmd
+    };
+    let add = |cmd: &mut Command, name: &str| {
+        let output = cmd
+            .args(["add", name, "DEV", "localhost", "db", "tester"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    add(&mut cli(), "original");
+    let original = home.path().join(".config/radverk/config.toml");
+    let before = fs::read(&original).unwrap();
+    add(
+        cli().env_remove("HOME").env("XDG_CONFIG_HOME", &xdg),
+        "custom",
+    );
+    add(
+        cli()
+            .env("XDG_CONFIG_HOME", &xdg)
+            .env("RADVERK_CONFIG_DIR", &explicit),
+        "explicit",
+    );
+    assert_eq!(fs::read(original).unwrap(), before);
+    for (path, expected) in [
+        (xdg.join("radverk/config.toml"), "custom"),
+        (explicit.join("config.toml"), "explicit"),
+    ] {
+        let saved: Profiles = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(saved.profiles.len(), 1);
+        assert_eq!(saved.profiles[0].name, expected);
+    }
+    for invalid in ["", "relative"] {
+        let list = cli()
+            .env("XDG_CONFIG_HOME", invalid)
+            .arg("list")
+            .output()
+            .unwrap();
+        assert!(list.status.success());
+        assert!(String::from_utf8(list.stdout).unwrap().contains("original"));
+    }
+    let invalid = cli()
+        .env("XDG_CONFIG_HOME", &xdg)
+        .env("RADVERK_CONFIG_DIR", "relative")
+        .arg("list")
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn linux_cli_manages_settings_without_a_terminal_or_keyring() {
     let dir = tempfile::tempdir().unwrap();
     let cli = |args: &[&str]| {

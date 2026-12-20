@@ -86,10 +86,7 @@ impl Store {
                     if entry.database.is_some() {
                         return Err(READ);
                     }
-                    demo::ENV
-                        .iter()
-                        .position(|&env| env == entry.environment)
-                        .ok_or(READ)?
+                    demo::target(entry.environment)
                 };
             }
             app.history = entries;

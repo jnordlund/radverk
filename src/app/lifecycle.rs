@@ -1,4 +1,4 @@
-use super::{Action, App, Dialog, Tab};
+use super::{Action, App, Dialog, Pane, Tab};
 use crate::workspace::poll;
 use radverk::db;
 
@@ -96,7 +96,10 @@ impl App {
                     self.last_click = None;
                 }
             }
-            if i != self.current || tab.query.run.is_none() || self.maximized && self.focus != 4 {
+            if i != self.current
+                || tab.query.run.is_none()
+                || self.maximized && self.focus != Pane::Results
+            {
                 tab.query.stats = None;
             } else if let Some(stats) = &mut tab.query.stats {
                 stats.poll();
@@ -140,7 +143,7 @@ impl App {
                 self.tabs.len() - 1
             });
         self.tab_cursor = self.current;
-        self.focus(3);
+        self.focus(Pane::Editor);
         if let Some((line, column)) = jump {
             self.active().editor.jump_to_location(line, column);
             self.act(Action::Editor);

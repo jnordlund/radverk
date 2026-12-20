@@ -66,7 +66,7 @@ impl Canvas<'_, '_> {
                     line,
                     width - 8,
                     &clip(&display_text(&name), width - 8),
-                    ink(if profile.environment == "PROD" {
+                    ink(if profile.environment == Environment::Prod {
                         RED
                     } else {
                         FG

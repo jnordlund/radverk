@@ -255,6 +255,7 @@ pub fn save(path: &Path, script: &str, stop: &CancellationToken) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::Environment;
 
     #[test]
     fn only_a_new_complete_sql_script_can_be_saved() {
@@ -283,7 +284,7 @@ mod tests {
     fn helper_receives_the_instance_and_explicit_null_port() {
         let (a, secret) = Profile::import(
             "lab".into(),
-            "DEV".into(),
+            Environment::Dev,
             String::new(),
             r"Server=localhost\SQL;Database=One;UID=test;Pwd=x;TrustServerCertificate=True",
         )
@@ -312,7 +313,7 @@ mod tests {
     fn each_pinned_endpoint_owns_its_snapshot_until_the_review_ends() {
         let (mut profile, secret) = Profile::import(
             "lab".into(),
-            "DEV".into(),
+            Environment::Dev,
             String::new(),
             "Server=sql.example.test;Database=One;UID=test;Pwd=synthetic",
         )

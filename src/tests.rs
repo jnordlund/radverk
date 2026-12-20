@@ -43,7 +43,7 @@ mod workspace;
 use super::{
     app::{
         Action::{self, *},
-        App, Dialog,
+        App, Dialog, Pane,
     },
     demo, ui,
 };
@@ -58,6 +58,7 @@ use crossterm::event::{
     MouseButton::Left as L,
     MouseEvent, MouseEventKind as Mouse,
 };
+use radverk::storage::Environment;
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 use std::time::{Duration, Instant};
 
@@ -116,6 +117,7 @@ fn settle_with_timeout(a: &mut App, timeout: Duration) {
 }
 
 pub(crate) fn query_fixture(environment: &str) -> App {
+    let environment: Environment = environment.parse().unwrap();
     let mut app = App::new();
     app.tabs.clear();
     app.sources = vec![crate::workspace::Source::new(radverk::storage::Profile {
@@ -129,11 +131,11 @@ pub(crate) fn query_fixture(environment: &str) -> App {
         database: "radverk_test".into(),
         group: String::new(),
         color: None,
-        environment: environment.into(),
+        environment,
         id: uuid::Uuid::new_v4().to_string(),
         #[cfg(target_os = "linux")]
         secret_service: false,
-        trust_server_certificate: environment == "LOCAL",
+        trust_server_certificate: environment == Environment::Local,
         server_certificate: None,
     })];
     app.select_target(0);

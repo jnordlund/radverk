@@ -1,7 +1,7 @@
 //! Export and clipboard transfer.
 mod clipboard;
 use crate::{
-    app::{App, Dialog},
+    app::{App, Dialog, Pane},
     workspace::{poll, start},
 };
 use clipboard::Clipboard;
@@ -134,7 +134,7 @@ impl App {
         if self.clipboard.is_some() {
             return;
         }
-        let data = if self.focus == 3 {
+        let data = if self.focus == Pane::Editor {
             self.tab().editor.selected().map(Clipboard::Sql)
         } else {
             View::selection(&self.tab().grid).map(Clipboard::Cells)

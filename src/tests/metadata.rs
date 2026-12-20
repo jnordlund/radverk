@@ -33,7 +33,7 @@ fn metadata_branches_follow_the_clicked_object_and_preserve_the_editor() {
     );
     app.sources.push(source);
     app.select_target(1);
-    app.act(Focus(1));
+    app.act(Focus(Pane::Objects));
     paint(&mut app, 80, 24);
     key(&mut app, Char('/'));
     app.input(Event::Paste("field4".into()));

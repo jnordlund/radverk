@@ -1,5 +1,5 @@
 //! Searchable shortcut reference. Only the original menu actions are executable.
-use crate::app::{Action, App};
+use crate::app::{Action, App, Pane};
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -282,12 +282,12 @@ pub struct Panel {
 impl Panel {
     pub fn new(app: &App) -> Self {
         let category = match app.focus {
-            0 => Connections,
-            1 if app.databases.is_some() => Databases,
-            1 => Objects,
-            3 => Editor,
-            4 => Results,
-            _ => General,
+            Pane::Connections => Connections,
+            Pane::Objects if app.databases.is_some() => Databases,
+            Pane::Objects => Objects,
+            Pane::Editor => Editor,
+            Pane::Results => Results,
+            Pane::Queries => General,
         };
         Self {
             category,

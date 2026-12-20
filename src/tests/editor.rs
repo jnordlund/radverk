@@ -9,7 +9,7 @@ fn editor_shortcuts_and_paste_never_switch_panels() {
     }
     a.input(Event::Paste("\nq/?12345".into()));
     assert_eq!(a.tab().editor.text(), "select 12345q/?\nq/?12345");
-    assert_eq!(a.focus, 3);
+    assert_eq!(a.focus, Pane::Editor);
     key(&mut a, Esc);
     key(&mut a, Char('?'));
     assert!(paint(&mut a, 80, 24).contains("Help"));
@@ -43,7 +43,7 @@ fn mouse_selection_survives_undo_and_runs_only_selected_text() {
     ctrl(&mut a, 'z');
     select(&mut a);
     key(&mut a, Esc);
-    a.act(Target(3));
+    a.act(Target(demo::target(Environment::Prod)));
     let s = paint(&mut a, 80, 24);
     assert!(s.contains("Run selection") && s.contains("DEV / Demo"));
     for click_run in [false, true] {

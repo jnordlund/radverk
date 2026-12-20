@@ -1,6 +1,6 @@
 //! Hold the exact destination and preview until the user approves a write.
 use crate::{
-    app::{Action, App, Dialog},
+    app::{Action, App, Dialog, Pane},
     cell::Applied,
     dialog::input,
     query::ReviewBody,
@@ -13,7 +13,7 @@ use crossterm::event::{
 use radverk::{
     db::edit::{CsvPlan, Input, InputColumn, RowPlan, Table},
     grid::Row,
-    storage::{Profile, Result},
+    storage::{Environment, Profile, Result},
 };
 use std::{sync::Arc, time::Instant};
 
@@ -46,8 +46,8 @@ impl Target {
         })
     }
 
-    pub fn environment(&self) -> &str {
-        &self.profile.environment
+    pub fn environment(&self) -> Environment {
+        self.profile.environment
     }
     pub fn label(&self) -> String {
         let p = &self.profile;
@@ -198,7 +198,7 @@ impl App {
         match target {
             Err(e) => self.notice = e.into(),
             Ok(target) => {
-                self.focus(4);
+                self.focus(Pane::Results);
                 self.dialog = Some(Dialog::Csv(Box::new(CsvForm {
                     target,
                     path: String::new(),
@@ -235,7 +235,7 @@ impl App {
         });
         match result {
             Ok(form) => {
-                self.focus(4);
+                self.focus(Pane::Results);
                 self.dialog = Some(Dialog::Insert(Box::new(form)));
             }
             Err(e) => self.notice = e.into(),
@@ -278,7 +278,7 @@ impl App {
                 return;
             }
         };
-        self.focus(4);
+        self.focus(Pane::Results);
         // A single row can be as large as the preview. Keep it off the event loop.
         self.dialog = Some(Dialog::PreparingDelete(Some(start(move || {
             let plan = target.table.delete_row(&row)?;

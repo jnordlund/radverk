@@ -1,7 +1,7 @@
 mod activity;
 mod input;
 use crate::{
-    app::{Action, App, Dialog},
+    app::{Action, App, Dialog, Pane},
     workspace::{Databases, Job, Source, poll, start},
 };
 pub(crate) use activity::Activity;
@@ -401,7 +401,7 @@ impl App {
         form.submit(source, Some(&db));
         self.dialog_scroll = 0;
         self.dialog = Some(Dialog::Database(Box::new(form)));
-        self.focus(1);
+        self.focus(Pane::Objects);
     }
     pub fn begin_database(&mut self, action: Action) {
         let Some(dbs) = &self.databases else { return };
@@ -449,7 +449,7 @@ impl App {
         self.dialog = Some(Dialog::Database(Box::new(Form::new(
             source, operation, selected,
         ))));
-        self.focus(1);
+        self.focus(Pane::Objects);
         self.last_click = None;
     }
 

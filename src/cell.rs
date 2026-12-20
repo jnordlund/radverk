@@ -1,5 +1,5 @@
 use crate::{
-    app::{Action, App, Dialog, Tab},
+    app::{Action, App, Dialog, Pane, Tab},
     dialog::input,
     rows::Command,
     workspace::{Job, poll, start},
@@ -223,7 +223,7 @@ impl App {
         match self.draft() {
             Err(e) => self.notice = e.into(),
             Ok(draft) => {
-                self.focus(4);
+                self.focus(Pane::Results);
                 self.dialog = Some(Dialog::Cell(Box::new(draft)));
             }
         }

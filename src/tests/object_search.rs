@@ -47,7 +47,7 @@ fn fixture() -> App {
         ]
         .into(),
     );
-    app.focus(1);
+    app.focus(Pane::Objects);
     app.table = 1;
     paint(&mut app, 80, 24);
     app

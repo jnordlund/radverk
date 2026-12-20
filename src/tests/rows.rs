@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn row_commands_cannot_write_editor_results_or_replay_failed_reads() {
     let mut app = query_fixture("PROD");
-    app.focus(4);
+    app.focus(Pane::Results);
     for command in [Char('i'), Delete] {
         key(&mut app, command);
         assert!(app.dialog.is_none() && !app.busy());

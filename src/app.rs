@@ -1,10 +1,12 @@
 mod action;
 mod dispatch;
 mod lifecycle;
+mod pane;
 mod tab;
 
 pub use crate::dialog::Dialog;
 pub use action::Action;
+pub use pane::Pane;
 pub use tab::Tab;
 
 use crate::{
@@ -14,6 +16,7 @@ use crate::{
     grid::Grid,
     workspace::{Databases, Job, Source, start},
 };
+use radverk::storage::Environment;
 use ratatui::layout::Rect;
 use std::{collections::VecDeque, path::PathBuf, time::Instant};
 
@@ -38,7 +41,7 @@ pub struct App {
     pub table: usize,
     pub expanded: Option<usize>,
     pub column_offset: usize,
-    pub focus: usize,
+    pub focus: Pane,
     pub editing: bool,
     pub too_small: bool,
     pub dialog: Option<Dialog>,
@@ -62,7 +65,8 @@ pub struct App {
 }
 impl App {
     pub fn new() -> Self {
-        let mut active = Tab::new("active.sql", 1, demo::SAMPLE, 0, 0);
+        let target = demo::target(Environment::Dev);
+        let mut active = Tab::new("active.sql", target, demo::SAMPLE, 0, 0);
         active.execute(demo::SAMPLE.into());
         active.grid.select(1, 1, false);
         active.grid.detail = true;
@@ -83,15 +87,15 @@ impl App {
             opening: None,
             tabs: vec![
                 active,
-                Tab::new("queue.sql", 1, &demo::preview(2), 2, 0),
-                Tab::new("wide.sql", 1, "SELECT * FROM dbo.Wide;", 3, 0),
+                Tab::new("queue.sql", target, &demo::preview(2), 2, 0),
+                Tab::new("wide.sql", target, "SELECT * FROM dbo.Wide;", 3, 0),
             ],
             current: 0,
-            target: 1,
+            target,
             table: 0,
             expanded: Some(0),
             column_offset: 0,
-            focus: 4,
+            focus: Pane::Results,
             editing: false,
             too_small: false,
             dialog: None,
@@ -129,7 +133,7 @@ impl App {
             app.prompt_passwords = true;
         }
         app.target = launch.target;
-        app.focus = 1;
+        app.focus = Pane::Objects;
         app.expanded = None;
         app.tabs = vec![app.blank(app.target, "untitled", "")];
         use crate::restore::Workspace;
@@ -137,7 +141,7 @@ impl App {
         let restored = Workspace::for_profile(&id).and_then(|path| Workspace::load(path, &mut app));
         if let Err(reason) = restored {
             app.notice = reason.into();
-            app.focus(0);
+            app.focus(Pane::Connections);
         }
         if restored != Ok(false) && launch.database.is_none() && launch.file.is_none() {
             return app;
@@ -163,7 +167,7 @@ impl App {
             app.tab_cursor = app.current;
         }
         if restored.is_ok() {
-            app.focus(1);
+            app.focus(Pane::Objects);
             app.act(Action::Refresh);
         }
         if let Some(path) = launch.file {
@@ -173,6 +177,13 @@ impl App {
     }
     pub fn live(&self) -> bool {
         !self.sources.is_empty()
+    }
+    pub fn environment(&self, target: usize) -> Environment {
+        if self.live() {
+            self.sources[target].profile.environment
+        } else {
+            demo::TARGETS[target].0
+        }
     }
     pub fn table_count(&self) -> usize {
         if let Some(dbs) = &self.databases {
@@ -232,11 +243,11 @@ impl App {
         &mut self.tabs[self.current]
     }
 
-    pub fn focus(&mut self, i: usize) {
-        self.focus = i;
+    pub fn focus(&mut self, pane: Pane) {
+        self.focus = pane;
         self.editing = false;
         self.active().editor.choices.clear();
-        if i == 2 {
+        if pane == Pane::Queries {
             self.tab_cursor = self.current
         }
     }
@@ -264,6 +275,6 @@ impl App {
         }
         self.current = self.current.min(self.tabs.len() - 1);
         self.tab_cursor = self.current;
-        self.focus(2)
+        self.focus(Pane::Queries)
     }
 }

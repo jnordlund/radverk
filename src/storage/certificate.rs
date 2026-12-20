@@ -136,6 +136,7 @@ impl super::Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::Environment;
     use crate::{db, storage::Profile};
     use std::fs;
 
@@ -147,7 +148,7 @@ mod tests {
         let path = path.to_str().unwrap();
         let (mut p, _) = Profile::import(
             "lab".into(),
-            "DEV".into(),
+            Environment::Dev,
             "Test".into(),
             "Server=sql.example.test;Database=Lab;UID=reader;Pwd=synthetic",
         )
@@ -177,7 +178,7 @@ mod tests {
             "Server=sql.example.test;Database=Lab;UID=reader;Pwd=synthetic;ServerCertificate='{}'",
             path.display()
         );
-        let import = |s: &str| Profile::import("lab".into(), "PROD".into(), String::new(), s);
+        let import = |s: &str| Profile::import("lab".into(), Environment::Prod, String::new(), s);
         let (p, secret) = import(&input).unwrap();
         let saved = toml::to_string(&p).unwrap();
         assert!(toml::from_str::<Profile>(&saved).unwrap() == p);
@@ -200,7 +201,7 @@ mod tests {
         assert!(edited.validate().is_err());
         edited = p.clone();
         edited.host = "localhost".into();
-        edited.environment = "DEV".into();
+        edited.environment = Environment::Dev;
         edited.trust_server_certificate = true;
         assert!(edited.validate().is_err());
 

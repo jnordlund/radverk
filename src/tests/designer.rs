@@ -4,7 +4,7 @@ use crate::designer::Command;
 fn create() -> App {
     let mut app = query_fixture("PROD");
     app.sources[0].login = |_| Err("Unexpected connection");
-    app.focus(1);
+    app.focus(Pane::Objects);
     paint(&mut app, 80, 24);
     click(&mut app, Designer);
     key(&mut app, Char('n'));

@@ -1,4 +1,5 @@
-use crate::app::{App, Dialog};
+use crate::app::{App, Dialog, Pane};
+use radverk::storage::Environment;
 
 impl App {
     pub(super) fn toggle_sqlcmd(&mut self) {
@@ -12,7 +13,7 @@ impl App {
     }
 
     pub(super) fn open_plan(&mut self) {
-        self.focus(4);
+        self.focus(Pane::Results);
         self.dialog = Some(Dialog::Plan(Box::new(crate::plan::Panel::open(self.tab()))));
     }
 
@@ -25,7 +26,7 @@ impl App {
         let sql = tab.editor.selected().unwrap_or_else(|| tab.editor.text());
         if sql.trim().is_empty() {
             self.notice = "No SQL to run".into()
-        } else if tab.target == 3 {
+        } else if self.environment(tab.target) == Environment::Prod {
             self.dialog = Some(Dialog::Prod(sql))
         } else {
             self.execute_demo(sql);
@@ -39,7 +40,7 @@ impl App {
 
     pub(super) fn toggle_stats(&mut self) {
         if self.tab().query.can_monitor() && self.tab().status != "Cancelling" {
-            self.focus(4);
+            self.focus(Pane::Results);
             let tab = &mut self.tabs[self.current];
             let source = &self.sources[tab.target];
             let q = &mut tab.query;

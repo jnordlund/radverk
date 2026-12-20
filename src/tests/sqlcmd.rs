@@ -8,7 +8,7 @@ fn compact_sidebar_preserves_the_selected_query_target_and_toggle() {
     let mut app = query_fixture("PROD");
     app.active().editor.insert("SELECT 1;");
     ctrl(&mut app, 'a');
-    app.act(Focus(1));
+    app.act(Focus(Pane::Objects));
     let screen = paint(&mut app, 80, 24);
     assert!(screen.contains("PROD / radverk_test") && screen.contains("Run selection F5"));
     assert!(screen.contains("SQLCMD") && screen.contains("F9 Plan"));

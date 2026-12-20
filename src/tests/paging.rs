@@ -14,7 +14,7 @@ fn server_filter_shortcuts_stay_inside_the_dialog() {
         kind: Kind::Table,
         columns: vec![("Preview".into(), "nvarchar".into())],
     });
-    app.focus(4);
+    app.focus(Pane::Results);
     paint(&mut app, 80, 24);
     click(&mut app, ServerFilter);
     key(&mut app, Tab);
@@ -34,7 +34,7 @@ fn server_filter_shortcuts_stay_inside_the_dialog() {
     assert_eq!(f.op, Operator::Equals);
     assert_eq!(f.value, "2");
     key(&mut app, Esc);
-    assert_eq!(app.focus, 4);
+    assert_eq!(app.focus, Pane::Results);
     assert!(app.tab().cell.page.filters.is_empty());
     assert!(!app.busy());
 }
@@ -68,7 +68,7 @@ fn preview_rules_scroll_and_cancel_without_changing_the_page() {
         descending: true,
     }];
     let original = tab.cell.page.clone();
-    app.focus(4);
+    app.focus(Pane::Results);
     for w in [80, 100, 120, 160] {
         let screen = paint(&mut app, w, 24);
         if w == 80 {

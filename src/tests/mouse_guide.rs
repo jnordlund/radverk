@@ -1,5 +1,5 @@
 //! Offline rehearsal shared by the physical mouse check and the Rex replay.
-use super::{Action, App, Dialog, L, Mouse, query_fixture, ui};
+use super::{Action, App, Dialog, L, Mouse, Pane, query_fixture, ui};
 use crate::{Capture, editor::Editor};
 use crossterm::{
     event::{self, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyModifiers},
@@ -41,7 +41,7 @@ fn step(
                 // next four drag targets visible and leave room for each.
                 let wide = area.width >= 100 && area.height >= 30;
                 resized = expected.is_none() && area.as_size() != original
-                    && (app.focus != 4 || wide);
+                    && (app.focus != Pane::Results || wide);
                 let hint = if matches!(expected, Some(Action::Resize(_))) && !wide {
                     "Resize to at least 100 x 30"
                 } else if resized {
@@ -125,10 +125,10 @@ fn layout_steps(t: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
             }
         }
     }
-    app.focus(4);
+    app.focus(Pane::Results);
     let sizes = app.splits;
     step(t, app, "7/23 Click Maximize", Some(Action::Maximize))?;
-    assert!(app.maximized && app.focus == 4);
+    assert!(app.maximized && app.focus == Pane::Results);
     step(
         t,
         app,
@@ -195,7 +195,7 @@ fn script_steps(t: &mut DefaultTerminal) -> io::Result<()> {
         }]
         .into(),
     );
-    app.focus(1);
+    app.focus(Pane::Objects);
     app.table = 1;
     step(t, &mut app, "14/23 Click Script as", Some(Action::Scripts))?;
     step(
@@ -236,7 +236,7 @@ fn guided() -> io::Result<()> {
         let mut app = App::new();
         app.active().grid.detail = false;
         loop {
-            app.focus(0);
+            app.focus(Pane::Connections);
             app.last_click = None;
             step(t, &mut app, "1/23 Drag from Erik to Dahl", Some(Cell(0, 1)))?;
             if app.tab().grid.copy().as_deref() == Some(GRID) {
@@ -245,7 +245,7 @@ fn guided() -> io::Result<()> {
         }
         let initial = t.size()?;
         step(t, &mut app, "2/23 Resize to at least 100 x 30", None)?;
-        assert_eq!(app.focus, 4);
+        assert_eq!(app.focus, Pane::Results);
         assert_eq!(app.tab().grid.copy().as_deref(), Some(GRID));
 
         let wide = t.size()?;
@@ -257,7 +257,7 @@ fn guided() -> io::Result<()> {
         app.sources[0].login = |_| Err("Offline mouse check");
         let script = format!("{FIRST}\n{}SELECT 908 AS Tail;", "-- review\n".repeat(300));
         app.active().editor = Editor::new(&script);
-        app.focus(0);
+        app.focus(Pane::Connections);
         step(t, &mut app, "17/23 Click Run", Some(Run))?;
         review(&app, &script, None);
         step(
@@ -275,7 +275,7 @@ fn guided() -> io::Result<()> {
         )?;
         assert!(app.dialog.is_none() && app.tab().query.session.is_none());
         loop {
-            app.focus(0);
+            app.focus(Pane::Connections);
             step(
                 t,
                 &mut app,
@@ -292,7 +292,7 @@ fn guided() -> io::Result<()> {
             "21/23 Resize the window (at least 80 x 24)",
             None,
         )?;
-        assert!(app.editing && app.focus == 3);
+        assert!(app.editing && app.focus == Pane::Editor);
         assert_eq!(app.tab().editor.selected().as_deref(), Some(FIRST));
         step(t, &mut app, "22/23 Click Run selection", Some(Run))?;
         review(&app, FIRST, Some((1, 1)));

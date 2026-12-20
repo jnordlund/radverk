@@ -1,6 +1,6 @@
 //! Follow a foreign key from the selected preview row, in either direction.
 use crate::{
-    app::{Action, App, Dialog, Tab},
+    app::{Action, App, Dialog, Pane, Tab},
     browse::Purpose,
     workspace::Catalog,
 };
@@ -184,7 +184,7 @@ impl Panel {
         app.tabs.push(tab);
         app.current = app.tabs.len() - 1;
         app.tab_cursor = app.current;
-        app.focus(4);
+        app.focus(Pane::Results);
         Ok(())
     }
 }
@@ -233,7 +233,7 @@ impl App {
         if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
             self.current = i;
             self.tab_cursor = i;
-            self.focus(4);
+            self.focus(Pane::Results);
         } else {
             self.notice = "The source tab was closed.".into();
         }

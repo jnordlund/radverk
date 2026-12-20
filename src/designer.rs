@@ -1,6 +1,6 @@
 //! Draft schema changes locally. Only the standard query workflow runs SQL.
 use crate::{
-    app::{Action, App, Dialog},
+    app::{Action, App, Dialog, Pane},
     workspace::{Job, poll, start},
 };
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
@@ -142,7 +142,7 @@ impl App {
                     self.tabs.push(tab);
                     self.current = self.tabs.len() - 1;
                     self.tab_cursor = self.current;
-                    self.focus(3);
+                    self.focus(Pane::Editor);
                     self.notice = if script.risky {
                         "Possible data loss · Not executed"
                     } else {

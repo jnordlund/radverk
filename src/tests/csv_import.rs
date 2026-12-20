@@ -16,7 +16,7 @@ fn isolated_csv() {
     let sql = app.tab().editor.text();
     app.act(Target(0));
     settle(&mut app);
-    app.focus(4);
+    app.focus(Pane::Results);
     let review = |app: &mut App| {
         fs::write(&path, "id,n]ote\r\n10,First\r\n11,Second\r\n").unwrap();
         paint(app, 80, 24);

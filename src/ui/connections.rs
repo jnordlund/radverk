@@ -5,18 +5,17 @@ impl Canvas<'_, '_> {
         if app.live() {
             return self.live_connections(app, a);
         }
-        for (i, label) in demo::ENV.iter().enumerate() {
+        for (i, (label, name)) in demo::TARGETS.into_iter().enumerate() {
             let active = app.target == i;
-            let name = ["localhost", "dev-sql", "stage-sql", "prod-sql"][i];
             let line = format!("{} {label:<6} {name}", if active { "●" } else { "○" });
             self.item(
                 a,
                 a.y + 1 + i as u16,
                 &line,
                 if active {
-                    selected().fg(ENV_COLORS[i])
+                    selected().fg(env_color(label))
                 } else {
-                    ink(ENV_COLORS[i])
+                    ink(env_color(label))
                 },
                 Target(i),
             )
@@ -85,7 +84,7 @@ impl Canvas<'_, '_> {
             let p = &s.profile;
             let indent = indent_unit.repeat(connections::paths(&p.group).count().min(5));
             let marker = app.connections.marker(p);
-            let color = env_color(&p.environment);
+            let color = env_color(p.environment);
             let mark = if s.job.is_some() {
                 "◌"
             } else if app.target == i {

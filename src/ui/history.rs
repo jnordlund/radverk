@@ -124,7 +124,7 @@ impl Canvas<'_, '_> {
                 row,
                 width - 35,
                 &clip(&display_text(&entry.label(app)), width - 35),
-                style.fg(env_color(&entry.environment)).bold(),
+                style.fg(env_color(entry.environment)).bold(),
             );
             let sql = &entry.sql[hit.start..];
             let mut summary = sql[..sql.floor_char_boundary(512)]

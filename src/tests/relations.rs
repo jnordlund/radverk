@@ -30,7 +30,7 @@ fn self_reference_prioritizes_the_selected_column_and_retries_only_the_related_r
     };
     app.sources[0].install(catalog.clone());
     app.sources[0].login = |_| Err("Synthetic failure");
-    app.focus(4);
+    app.focus(Pane::Results);
     let tab = app.active();
     tab.cell.object = Some(obj);
     tab.preview = true;

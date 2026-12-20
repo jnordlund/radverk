@@ -4,13 +4,13 @@ mod store;
 use crate::{
     app::{
         Action::{self, *},
-        App, Dialog, Tab,
+        App, Dialog, Pane, Tab,
     },
-    demo,
     workspace::{Job, poll, start},
 };
 use chrono::{DateTime, Local, Utc};
 use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
+use radverk::storage::Environment;
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
 pub use store::Store;
@@ -37,7 +37,7 @@ pub const PAGE: usize = 6;
 pub struct Entry {
     pub sql: String,
     profile: Option<String>,
-    pub environment: String,
+    pub environment: Environment,
     database: Option<String>,
     started_ms: i64,
     pub elapsed_ms: Option<u64>,
@@ -94,7 +94,7 @@ impl App {
         let entry = Entry {
             sql: tab.last_sql.clone(),
             profile: p.map(|p| p.id.clone()),
-            environment: p.map_or_else(|| demo::ENV[tab.target].into(), |p| p.environment.clone()),
+            environment: self.environment(tab.target),
             target: tab.target,
             database: tab
                 .query
@@ -130,7 +130,7 @@ impl App {
         self.tabs.push(tab);
         self.current = self.tabs.len() - 1;
         self.tab_cursor = self.current;
-        self.focus(3);
+        self.focus(Pane::Editor);
         self.notice = "Opened in a new tab · Not executed".into();
     }
 

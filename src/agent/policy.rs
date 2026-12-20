@@ -1,6 +1,6 @@
 //! Per-target grants for non-interactive clients. No credentials or cached decisions.
 use super::{Error, Result};
-use crate::storage::{Profile, Profiles, Secret};
+use crate::storage::{Environment, Profile, Profiles, Secret};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -45,7 +45,8 @@ impl Access {
             ));
         }
         if self == Self::Read
-            && (profile.environment == "PROD" || profile.user.trim().eq_ignore_ascii_case("sa"))
+            && (profile.environment == Environment::Prod
+                || profile.user.trim().eq_ignore_ascii_case("sa"))
         {
             return Err(Error::new(
                 "forbidden",

@@ -13,7 +13,7 @@ use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
 use radverk::{
     db,
     entra::{Entra, Method, SignIn},
-    storage::{GroupColors, Profile, Profiles, Result, Secret, ServerCertificate},
+    storage::{Environment, GroupColors, Profile, Profiles, Result, Secret, ServerCertificate},
 };
 use uuid::Uuid;
 use zeroize::Zeroize;
@@ -76,6 +76,7 @@ const CHANGED: &str = "Profiles changed elsewhere. Close and reopen Profiles.";
 pub struct Form {
     pub original: Option<Profile>,
     pub fields: [String; LABELS.len()],
+    pub environment: Environment,
     draft: String,
     pin: Option<ServerCertificate>,
     pub secret: Secret,
@@ -90,7 +91,7 @@ impl Form {
         if let Some(p) = &original {
             fields = [
                 p.name.clone(),
-                p.environment.clone(),
+                String::new(), // ENV and PASSWORD have their own typed fields.
                 p.server(),
                 p.port.map(|port| port.to_string()).unwrap_or_default(),
                 p.database.clone(),
@@ -126,11 +127,13 @@ impl Form {
             ];
         } else {
             fields[AUTH] = SQL.into();
-            fields[ENV] = "DEV".into();
             fields[TRUST] = "false".into();
             fields[STORAGE] = SESSION.into();
         }
         Self {
+            environment: original
+                .as_ref()
+                .map_or(Environment::Dev, |p| p.environment),
             pin: original.as_ref().and_then(|p| p.server_certificate.clone()),
             original,
             draft: Uuid::new_v4().to_string(),
@@ -194,7 +197,15 @@ impl Form {
         }
         let field = &mut self.fields[self.field];
         let choices: &[&str] = match self.field {
-            ENV => &["LOCAL", "DEV", "STAGE", "PROD"],
+            ENV => {
+                let choices = Environment::ALL;
+                let i = choices
+                    .iter()
+                    .position(|&env| env == self.environment)
+                    .unwrap();
+                self.environment = choices[(i + 1) % choices.len()];
+                return;
+            }
             TRUST => &["false", "true"],
             STORAGE => &[SESSION, KEYRING],
             AUTH => &[
@@ -221,7 +232,7 @@ impl Form {
         let f = &self.fields;
         let (profile, password) = Profile::import(
             f[NAME].clone(),
-            f[ENV].clone(),
+            self.environment,
             f[GROUP].clone(),
             &self.secret,
         )?;
@@ -253,7 +264,7 @@ impl Form {
         };
         let mut p = Profile {
             name: f[NAME].clone(),
-            environment: f[ENV].clone(),
+            environment: self.environment,
             group: f[GROUP].clone(),
             host,
             port,
@@ -516,7 +527,7 @@ impl Panel {
     pub fn local(name: String, port: u16, password: Secret) -> Self {
         let mut f = Form::new(None, false);
         f.fields[NAME] = name;
-        f.fields[ENV] = "LOCAL".into();
+        f.environment = Environment::Local;
         f.fields[HOST] = "127.0.0.1".into();
         f.fields[PORT] = port.to_string();
         f.fields[USER] = "sa".into();
@@ -1110,6 +1121,22 @@ mod setup_tests {
     use super::*;
     use crate::tests::{key, paint, settle};
     use crossterm::event::Event;
+
+    #[test]
+    fn profile_selector_preserves_the_saved_environment_and_cycles_through_all_choices() {
+        let original = crate::tests::query_fixture("PROD")
+            .sources
+            .remove(0)
+            .profile;
+        let mut form = Form::new(Some(original), false);
+        assert_eq!(form.environment, Environment::Prod);
+        form.field = ENV;
+        form.secret = Secret::new("fixture".into());
+        for env in Environment::ALL {
+            form.cycle();
+            assert_eq!(form.profile().unwrap().environment, env);
+        }
+    }
 
     #[test]
     fn failed_test_keeps_draft_and_only_a_painted_success_can_be_approved() {

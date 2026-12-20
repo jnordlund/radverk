@@ -1,4 +1,4 @@
-use crate::app::{Action::Editor, App, Dialog};
+use crate::app::{Action::Editor, App, Dialog, Pane};
 
 impl App {
     pub(super) fn scroll_tabs(&mut self, delta: isize) {
@@ -6,7 +6,7 @@ impl App {
             .tab_cursor
             .saturating_add_signed(delta)
             .min(self.tabs.len() - 1);
-        self.focus = 2;
+        self.focus = Pane::Queries;
         self.editing = false;
     }
 

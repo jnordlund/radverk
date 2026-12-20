@@ -1,6 +1,6 @@
 //! A read-only Objects branch. Closing the panel drops the result receiver.
 use crate::{
-    app::{Action, App, Dialog},
+    app::{Action, App, Dialog, Pane},
     dialog::input,
     document::{Document, Format},
     workspace::{Job, poll, start},
@@ -140,7 +140,7 @@ impl App {
             })?;
             Ok(entries.into_iter().map(Entry::new).collect())
         });
-        self.focus(1);
+        self.focus(Pane::Objects);
         self.table = row;
         self.last_click = None;
         self.dialog = Some(Dialog::Metadata(Box::new(Panel {

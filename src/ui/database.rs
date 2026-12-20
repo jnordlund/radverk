@@ -142,7 +142,7 @@ impl Canvas<'_, '_> {
         let y = b.y + if form.editing_delete() { 1 } else { 2 };
         let width = w - 6;
         let bottom = b.bottom() - 3;
-        let color = env_color(&p.environment);
+        let color = env_color(p.environment);
         self.f.render_widget(Clear, b);
         self.f.render_widget(
             Block::bordered()

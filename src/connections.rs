@@ -1,5 +1,5 @@
 //! The visible tree is a projection. Source indices belong to tabs and must stay stable.
-use crate::app::App;
+use crate::app::{App, Pane};
 use radverk::storage::{GroupColors, Profile, ProfileColor, Result};
 use std::collections::BTreeSet;
 
@@ -113,7 +113,7 @@ impl App {
         let (rows, selected) = self.connection_rows();
         if let Some(Row::Group(path)) = rows.get(row.unwrap_or(selected)) {
             let path = path.to_string();
-            self.focus(0);
+            self.focus(Pane::Connections);
             if !self.connections.collapsed.remove(&path) {
                 self.connections.collapsed.insert(path.clone());
             }

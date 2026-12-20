@@ -39,8 +39,6 @@ const CANCELLED: &str = "Import cancelled. Check for a partially created databas
 const EXPORT_CANCELLED: &str = "Export cancelled. No BACPAC saved.";
 const FILE_EXISTS: &str = "File already exists. Choose a new file name.";
 const HELPER: &str = "Cannot start the BACPAC helper. Reinstall Radverk or see README.";
-const PIN_UNSUPPORTED: &str =
-    "DacFx cannot enforce a certificate pin for this operation. Use a system-trusted SQL profile.";
 
 fn validate_name(name: &str) -> Result<()> {
     if name.is_empty()
@@ -495,12 +493,7 @@ fn run_helper(
         progress,
         diagnostics,
     } = progress.into();
-    // DacServices 170.6.60 drops ServerCertificate when rebuilding connections.
-    // In particular, refuse import before its separate CREATE DATABASE step.
     let compare = matches!(package, Package::Compare(..));
-    if !compare && profile.server_certificate.is_some() {
-        return Err(PIN_UNSUPPORTED);
-    }
     let prepared = HelperProfile::new(profile)?;
     let missing = || {
         diagnostics.record(
@@ -717,12 +710,13 @@ fn run_helper(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::Environment;
 
     #[test]
     fn dacfx_checks_the_pin_before_opening_a_helper_or_requesting_passwords() {
         let (plain, _) = Profile::import(
             "lab".into(),
-            "DEV".into(),
+            Environment::Dev,
             String::new(),
             "Server=sql.example.test;Database=Lab;UID=reader;Pwd=synthetic",
         )
@@ -757,17 +751,17 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("changed"));
-        let (tx, _) = std::sync::mpsc::sync_channel(1);
-        assert_eq!(
-            run_helper(
-                &pinned,
-                "Lab",
-                Package::Import(Path::new("sample.bacpac")),
-                stop,
-                tx
-            ),
-            Err(PIN_UNSUPPORTED)
-        );
+        for package in [
+            Package::Import(Path::new("sample.bacpac")),
+            Package::Export(Path::new("sample.bacpac")),
+            Package::Extract(Path::new("sample.dacpac")),
+        ] {
+            let (tx, _) = std::sync::mpsc::sync_channel(1);
+            assert_eq!(
+                run_helper(&pinned, "Lab", package, stop.clone(), tx),
+                Err(err)
+            );
+        }
         for pair in [[&plain, &pinned], [&pinned, &plain]] {
             assert!(matches!(HelperProfile::pair(pair), Err(e) if e == err));
         }

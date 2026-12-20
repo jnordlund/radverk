@@ -10,6 +10,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 mod certificate;
+mod environment;
+pub use environment::Environment;
 #[cfg(target_os = "linux")]
 mod secret_service;
 pub use certificate::ServerCertificate;
@@ -45,7 +47,7 @@ impl From<ProfileColor> for String {
 pub struct Profile {
     pub id: String,
     pub name: String,
-    pub environment: String,
+    pub environment: Environment,
     pub color: Option<ProfileColor>,
     pub group: String,
     pub host: String,
@@ -173,10 +175,6 @@ impl Profile {
         if Uuid::parse_str(&self.id).is_err()
             || self.port == Some(0)
             || self.port.is_some() == self.instance.is_some()
-            || !matches!(
-                self.environment.as_str(),
-                "LOCAL" | "DEV" | "STAGE" | "PROD"
-            )
             || self.name.starts_with('-')
             || self.name == "profile"
             || !self
@@ -251,7 +249,7 @@ impl Profile {
             pin.validate()?;
         }
         if self.trust_server_certificate
-            && !(matches!(self.environment.as_str(), "LOCAL" | "DEV")
+            && !(matches!(self.environment, Environment::Local | Environment::Dev)
                 && (self.host.eq_ignore_ascii_case("localhost")
                     || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())))
         {
@@ -353,7 +351,7 @@ impl Profile {
     }
     pub fn import(
         name: String,
-        environment: String,
+        environment: Environment,
         group: String,
         input: &str,
     ) -> Result<(Self, Secret)> {
@@ -368,7 +366,7 @@ impl Profile {
     #[cfg(target_os = "linux")]
     pub fn import_settings(
         name: String,
-        environment: String,
+        environment: Environment,
         group: String,
         input: &str,
     ) -> Result<Self> {
@@ -377,7 +375,7 @@ impl Profile {
 
     fn parse_connection(
         name: String,
-        environment: String,
+        environment: Environment,
         group: String,
         input: &str,
     ) -> Result<(Self, Secret)> {
@@ -528,6 +526,12 @@ impl Profiles {
                 return Err("RADVERK_CONFIG_DIR must be an absolute path.");
             }
             return Ok(dir.join("config.toml"));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(base) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+            && base.is_absolute()
+        {
+            return Ok(base.join("radverk/config.toml"));
         }
         Ok(
             PathBuf::from(std::env::var_os("HOME").ok_or("Missing home directory.")?)
@@ -760,7 +764,31 @@ pub mod vault {
 mod tests {
     use super::*;
     fn imported(input: &str) -> Result<(Profile, Secret)> {
-        Profile::import("fixture".into(), "DEV".into(), "Test".into(), input)
+        Profile::import("fixture".into(), Environment::Dev, "Test".into(), input)
+    }
+
+    #[test]
+    fn stored_environments_round_trip_with_exact_uppercase_names() {
+        let (mut profile, _) = imported("Server=localhost;Database=One;UID=test;Pwd=test").unwrap();
+        for (env, name) in [
+            (Environment::Local, "LOCAL"),
+            (Environment::Dev, "DEV"),
+            (Environment::Stage, "STAGE"),
+            (Environment::Prod, "PROD"),
+        ] {
+            profile.environment = env;
+            let text = toml::to_string(&profile).unwrap();
+            assert!(text.contains(&format!(r#"environment = "{name}""#)));
+            let decoded: Profile = toml::from_str(&text).unwrap();
+            assert_eq!(decoded.environment, env);
+            assert_eq!(name.parse(), Ok(env));
+            assert_eq!(env.to_string(), name);
+        }
+        let text = toml::to_string(&profile).unwrap();
+        for invalid in ["Prod", "QA", ""] {
+            assert!(invalid.parse::<Environment>().is_err());
+            assert!(toml::from_str::<Profile>(&text.replace("PROD", invalid)).is_err());
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -980,10 +1008,10 @@ mod tests {
         for host in ["LOCALHOST", "127.0.0.1", "127.0.0.2", "::1"] {
             let (mut p, _) = local(host).unwrap();
             assert!(p.trust_server_certificate);
-            p.environment = "LOCAL".into();
+            p.environment = Environment::Local;
             assert!(p.validate().is_ok());
-            for env in ["PROD", "STAGE"] {
-                p.environment = env.into();
+            for env in [Environment::Prod, Environment::Stage] {
+                p.environment = env;
                 assert!(p.validate().is_err());
             }
         }
@@ -1090,7 +1118,7 @@ mod tests {
         let base = "Server=localhost;Database=One;UID=test";
         assert!(imported(base).is_err());
         for input in [base.to_string(), format!("{base};Pwd=discard-me")] {
-            let p = Profile::import_settings("lab".into(), "DEV".into(), String::new(), &input)
+            let p = Profile::import_settings("lab".into(), Environment::Dev, String::new(), &input)
                 .unwrap();
             assert!(p.password().is_err());
             assert!(!toml::to_string(&p).unwrap().contains("discard-me"));

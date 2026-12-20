@@ -5,7 +5,7 @@ fn review(path: &std::path::Path) -> App {
     std::fs::write(path, "001;first\n002;second\n").unwrap();
     let mut app = query_fixture("PROD");
     app.sources[0].login = |_| panic!("Unexpected connection");
-    app.focus(1);
+    app.focus(Pane::Objects);
     paint(&mut app, 80, 24);
     click(&mut app, NewCsv);
     app.input(Event::Paste(path.to_string_lossy().into()));

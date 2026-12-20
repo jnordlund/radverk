@@ -7,7 +7,7 @@ use crate::{
 #[test]
 fn maximize_tracks_focus_and_exposes_only_the_visible_panel() {
     for mut app in [App::new(), query_fixture("PROD")] {
-        app.focus(0);
+        app.focus(Pane::Connections);
         key(&mut app, Char('z'));
         for (w, h) in [(80, 24), (120, 34), (160, 46)] {
             for i in 0..5 {
@@ -20,7 +20,7 @@ fn maximize_tracks_focus_and_exposes_only_the_visible_panel() {
                             "DEV / Demo"
                         })
                 );
-                assert_eq!(app.focus, i);
+                assert_eq!(app.focus, Pane::ALL[i]);
                 for (n, rect) in app.panels.iter().enumerate() {
                     assert_eq!(
                         *rect,
@@ -41,7 +41,7 @@ fn maximize_tracks_focus_and_exposes_only_the_visible_panel() {
                 if i % 2 == 0 {
                     key(&mut app, Tab)
                 } else {
-                    click(&mut app, Focus(i + 1))
+                    click(&mut app, Focus(Pane::ALL[i + 1]))
                 }
             }
         }
@@ -75,7 +75,7 @@ fn layout_respects_input_modes_and_keeps_editor_and_grid_selections() {
     assert!(paint(&mut app, 80, 24).contains("Panel layout"));
     key(&mut app, Char('1'));
     key(&mut app, F(5));
-    assert_eq!(app.focus, 3);
+    assert_eq!(app.focus, Pane::Editor);
     key(&mut app, Esc);
     assert!(app.editing);
     assert_eq!(app.tab().editor.selected().as_deref(), Some("z12345"));
@@ -139,7 +139,7 @@ fn split_drags_arrows_and_reset_use_the_same_constraints() {
     click(&mut app, Adjust(Split::Sidebar, -1));
     assert_eq!(app.splits.sidebar, Some(38));
     key(&mut app, Enter);
-    app.focus(1);
+    app.focus(Pane::Objects);
     paint(&mut app, 80, 24);
     assert!(app.panels[0].width <= 26 && app.panels[1].height >= 7);
     app.input(Event::Resize(120, 34));
@@ -160,7 +160,7 @@ fn workspace_round_trip_keeps_preferences_across_screen_sizes_and_resets() {
         connections: Some(10),
         queries: Some(14),
     };
-    original.focus(4);
+    original.focus(Pane::Results);
     original.act(Maximize);
     original
         .workspace
@@ -172,7 +172,7 @@ fn workspace_round_trip_keeps_preferences_across_screen_sizes_and_resets() {
     let mut app = query_fixture("DEV");
     app.sources = original.sources;
     Workspace::load(path.clone(), &mut app).unwrap();
-    assert!(app.maximized && app.focus == 4 && !app.busy());
+    assert!(app.maximized && app.focus == Pane::Results && !app.busy());
     paint(&mut app, 80, 24);
     app.workspace.as_ref().unwrap().save(&app).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), saved);
@@ -187,7 +187,7 @@ fn workspace_round_trip_keeps_preferences_across_screen_sizes_and_resets() {
     assert!(!reset.contains("layout"));
     Workspace::load(path.clone(), &mut app).unwrap();
     assert_eq!(app.splits, Splits::default());
-    assert!(!app.maximized && app.focus == 0);
+    assert!(!app.maximized && app.focus == Pane::Connections);
 }
 
 #[test]
@@ -210,6 +210,40 @@ fn invalid_panel_index_cannot_corrupt_the_previous_workspace() {
 }
 
 #[test]
+fn panel_shortcuts_and_mouse_clicks_reach_the_same_named_panels() {
+    let mut app = App::new();
+    for (digit, pane) in [
+        ('1', Pane::Connections),
+        ('2', Pane::Objects),
+        ('3', Pane::Queries),
+        ('4', Pane::Editor),
+        ('5', Pane::Results),
+    ] {
+        key(&mut app, Char(digit));
+        assert_eq!(app.focus, pane);
+        key(&mut app, BackTab);
+        assert_ne!(app.focus, pane);
+        paint(&mut app, 160, 46);
+        let area = app.panels[pane.index()];
+        mouse(&mut app, Mouse::Down(L), area.x + 3, area.y);
+        mouse(&mut app, Mouse::Up(L), area.x + 3, area.y);
+        assert_eq!(app.focus, pane);
+        assert_eq!(serde_json::to_value(pane).unwrap(), digit as u8 - b'1');
+    }
+    key(&mut app, Tab);
+    assert_eq!(app.focus, Pane::Connections);
+    key(&mut app, BackTab);
+    assert_eq!(app.focus, Pane::Results);
+    key(&mut app, Char('4'));
+    key(&mut app, Enter);
+    for digit in "12345".chars() {
+        key(&mut app, Char(digit));
+    }
+    assert_eq!(app.focus, Pane::Editor);
+    assert!(app.tab().editor.text().contains("12345"));
+}
+
+#[test]
 fn fixed_sizes_keep_target_selection_and_hit_areas() {
     let mut a = App::new();
     for (w, h) in [(160, 46), (120, 34), (80, 24), (99, 25), (100, 24)] {
@@ -226,10 +260,10 @@ fn fixed_sizes_keep_target_selection_and_hit_areas() {
         for n in 0..5 {
             key(&mut a, Char((b'1' + n) as char));
             paint(&mut a, w, h);
-            assert_eq!(a.focus, n as usize);
+            assert_eq!(a.focus, Pane::ALL[n as usize]);
             let area = a.panels[n as usize];
             mouse(&mut a, Mouse::Down(L), area.x + 3, area.y);
-            assert_eq!(a.focus, n as usize);
+            assert_eq!(a.focus, Pane::ALL[n as usize]);
         }
     }
     assert!(paint(&mut a, 60, 15).contains("Resize"));
@@ -254,7 +288,7 @@ fn resize_preserves_editor_focus_grid_range_and_inspector() {
     mouse(&mut app, Mouse::Drag(L), other.x, other.y);
     mouse(&mut app, Mouse::Up(L), other.x, other.y);
     assert_eq!(app.tab().grid.copy().unwrap(), range);
-    assert_eq!(app.focus, 4);
+    assert_eq!(app.focus, Pane::Results);
     let editor = find(&app, Editor);
     mouse(&mut app, Mouse::Down(L), editor.x, editor.y);
     mouse(&mut app, Mouse::Drag(L), editor.x + 6, editor.y);
@@ -271,7 +305,7 @@ fn resize_preserves_editor_focus_grid_range_and_inspector() {
         } else {
             assert!(screen.contains("Run selection F5") && screen.contains("INSERT"));
         }
-        assert_eq!(app.focus, 3);
+        assert_eq!(app.focus, Pane::Editor);
         assert!(app.editing && app.tab().grid.detail);
         assert_eq!(app.tab().grid.copy().unwrap(), range);
         assert_eq!(app.tab().editor.selected().as_deref(), Some("SELECT"));
@@ -314,7 +348,7 @@ fn undersized_terminal_blocks_hidden_actions_but_allows_cancel_and_clean_exit() 
     let mut app = App::new();
     paint(&mut app, 70, 20);
     key(&mut app, Char('1'));
-    assert_eq!(app.focus, 4);
+    assert_eq!(app.focus, Pane::Results);
     key(&mut app, Char('q'));
     assert!(app.quit);
 
@@ -350,7 +384,7 @@ fn extreme_splits_keep_controls_inside_the_window() {
             a.splits.query = Some(bound);
             a.act(Editor);
             ctrl(&mut a, 'a');
-            a.act(Focus(0));
+            a.act(Focus(Pane::Connections));
             let s = paint(&mut a, w, 24);
             assert!(s.contains("DEV / Demo") && s.contains("Run selection"));
             assert!(

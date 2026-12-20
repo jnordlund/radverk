@@ -4,7 +4,7 @@ use radverk::db;
 /// within a feature in its own Command enum so new controls route together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    Focus(usize),
+    Focus(super::Pane),
     Layout,
     Maximize,
     ResetLayout,

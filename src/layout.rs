@@ -105,14 +105,14 @@ impl App {
         self.viewport = viewport;
         if self.maximized {
             self.panels = [Rect::default(); 5];
-            self.panels[self.focus] = viewport;
+            self.panels[self.focus.index()] = viewport;
             return;
         }
         // Keep mouse coordinates stable until the drag ends on compact screens.
         let keep_side =
             self.panels[0].width > 0 && matches!(self.drag, Some((Editor | Cell(..), ..)));
         self.panels = self.split_panels();
-        if viewport.width < 100 && self.focus >= 3 && !keep_side {
+        if viewport.width < 100 && !self.focus.in_sidebar() && !keep_side {
             self.panels[..3].fill(Rect::default());
             for r in &mut self.panels[3..] {
                 r.x = 0;
