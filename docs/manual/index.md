@@ -26,7 +26,7 @@ Press `Esc` to leave text input. In navigation mode, press a number or click a p
 | `4` | [Query](editor.md) | Press `Enter` to edit SQL. Run it with `F5`. |
 | `5` | [Results](results.md) | Filter, inspect and export rows or read messages. |
 
-Press `z` to maximize a panel and again to restore the split. Use `F1` to adjust the layout. In a narrow terminal, use **Panels** to bring back the sidebar.
+Press `z` to maximize a panel and again to restore the split. Use `F1` to adjust the layout. In a narrow terminal, use **Panels** to bring back the sidebar. When the sidebar is hidden during a live connection, look beside **F1 Layout** for the active script name. Syntax errors take priority there while you edit.
 
 [Run your first query](editor.md#run-your-first-query) once you have [connected to a test database](connections.md).
 

@@ -11,6 +11,7 @@
 
 - Use the arrow keys to navigate the welcome screen. The connection form can list databases, show connection diagnostics and retry failed profile saves.
 - Run `radverk profile add --help` for named connection options or add `--help` to an individual command. Existing positional connection arguments still work.
+- The compact layout shows the active script beside the layout controls so the server address can stay visible.
 - Local file errors now distinguish a locked or missing file from other failures.
 
 # Radverk 0.7.0

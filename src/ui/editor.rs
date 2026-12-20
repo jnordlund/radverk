@@ -56,6 +56,21 @@ impl Canvas<'_, '_> {
             && r.height > 1
     }
 
+    // With the Queries list hidden, the endpoint can crowd the active file
+    // out of the header. The layout bar has room unless it shows a syntax error.
+    pub(super) fn name_in_layout_bar(app: &App) -> bool {
+        app.live()
+            && !app.maximized
+            && app.panels[Pane::Queries.index()].is_empty()
+            && !(app.focus == Pane::Editor && app.syntax.current().is_some())
+    }
+
+    pub(super) fn query_name(&mut self, app: &App, x: u16, y: u16, width: u16) {
+        let t = app.tab();
+        let name = format!(" {}{} ", t.name, if t.editor.dirty() { " *" } else { "" });
+        self.put(x, y, width, &clip(&name, width), ink(DIM));
+    }
+
     pub(super) fn query_header(&mut self, app: &App, r: Rect) -> Action {
         let (target, color, marker) = if let Some(source) = app.sources.get(app.tab().target) {
             let p = &source.profile;
@@ -109,15 +124,8 @@ impl Canvas<'_, '_> {
         let x = end - target.width() as u16 - 1;
         self.put(x, r.y, target.width() as u16, &target, ink(color).bold());
         self.profile_marker(x + 1, r.y, marker);
-        if x > name_x + 5 {
-            let name = format!(" {}{} ", t.name, if t.editor.dirty() { " *" } else { "" });
-            self.put(
-                name_x,
-                r.y,
-                x - name_x - 1,
-                &clip(&name, x - name_x - 1),
-                ink(DIM),
-            );
+        if x > name_x + 5 && !Self::name_in_layout_bar(app) {
+            self.query_name(app, name_x, r.y, x - name_x - 1);
         }
         action
     }

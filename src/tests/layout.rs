@@ -5,6 +5,25 @@ use crate::{
 };
 
 #[test]
+fn compact_layout_keeps_the_active_script_and_sql_target_visible() {
+    for (env, name) in [("PROD", "review.sql"), ("DEV", "OrderList.sql")] {
+        let mut app = query_fixture(env);
+        app.sources[0].profile.port = Some(54321);
+        app.active().name = name.into();
+        app.act(Editor);
+        for editing in [true, false] {
+            let screen = paint(&mut app, 80, 24);
+            assert_eq!(screen.contains("INSERT"), editing);
+            assert!(screen.contains(name));
+            assert!(screen.contains(&format!("{env} / radverk_test")));
+            assert!(screen.contains("127.0.0.1:54321"));
+            assert!(screen.contains("Run F5") && screen.contains("SQLCMD"));
+            key(&mut app, Esc);
+        }
+    }
+}
+
+#[test]
 fn maximize_tracks_focus_and_exposes_only_the_visible_panel() {
     for mut app in [App::new(), query_fixture("PROD")] {
         app.focus(Pane::Connections);

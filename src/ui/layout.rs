@@ -46,6 +46,9 @@ impl Canvas<'_, '_> {
         };
         self.button(r.x + 2, r.y, label, ink(CYAN), Maximize);
         self.button(r.x + 15, r.y, " F1 Layout ", ink(CYAN), Layout);
+        if Self::name_in_layout_bar(app) {
+            self.query_name(app, r.x + 28, r.y, r.width - 30);
+        }
         if app.maximized {
             for pane in Pane::ALL {
                 if app.focus == Pane::Editor && pane == Pane::Results {
