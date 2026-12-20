@@ -98,7 +98,7 @@ Use a trusted certificate matching the server name whenever possible. For a loca
 
 ## SQL formatting or BACPAC tools are missing
 
-On Linux, run the [online installer](getting-started.md#linux) without `--minimal` to add both tools. On macOS, [upgrade with Homebrew](getting-started.md#update-or-uninstall). For source builds and manual installs, see the [optional tool setup](https://github.com/jnordlund/radverk#manual-installation-and-development).
+On Linux, run the [online installer](getting-started.md#linux) without `--minimal` to add both tools. On macOS, [upgrade with Homebrew](getting-started.md#update-or-uninstall). For source builds and manual installs, see the [optional tool setup](getting-started.md#build-the-optional-tools).
 
 ## Agent tools or profiles are missing
 

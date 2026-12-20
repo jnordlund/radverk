@@ -24,6 +24,8 @@ The installer detects `x86_64` or `aarch64` and installs the matching stable rel
 
 If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 
+On Linux, Radverk uses `$XDG_CONFIG_HOME/radverk` when `XDG_CONFIG_HOME` is an absolute path. The default is `~/.config/radverk`. An explicit `RADVERK_CONFIG_DIR` takes precedence. [Keep or move existing settings](connections.md#choose-a-settings-directory).
+
 ## Start the demo
 
 Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, choose **Connect to SQL Server** (`Enter`), **Import a connection string** (`i`) or **Try the demo** (`d`).
@@ -70,7 +72,27 @@ To skip the extra downloads and leave existing tools in place, run
 curl -fsSL https://jnordlund.github.io/radverk/install | sh -s -- --minimal
 ```
 
-For [offline installation](https://github.com/jnordlund/radverk#manual-installation-and-development), download `radverk-linux.sh` for x86-64 or `radverk-linux-aarch64.sh` for ARM64.
+## Install offline
+
+Download the files for your platform from the [latest release](https://github.com/jnordlund/radverk/releases/latest).
+
+### Linux installer
+
+On a Linux machine with the same processor architecture as the destination, [download and verify the installer](#verify-the-installer-before-running-it) while online. Skip the final `sh "$installer" --with-tools` line. Copy the verified file to the destination and run `sh radverk-linux.sh` for x86-64 or `sh radverk-linux-aarch64.sh` for ARM64.
+
+Add `--replace` to update an existing installation. If you have internet access, add `--with-tools` before `--replace` to download the .NET runtime and tools.
+
+### macOS archive
+
+Download the archive ending in `-aarch64-apple-darwin.tar.gz` and its `.sha256` file into an empty directory. In that directory, run
+
+```sh
+shasum -a 256 -c radverk-*-aarch64-apple-darwin.tar.gz.sha256 &&
+  tar -xzf radverk-*-aarch64-apple-darwin.tar.gz &&
+  ./radverk --version
+```
+
+Check that the printed version matches the release. Run `./radverk` and choose **Try the demo** if prompted. Queries and table previews work without any additional tools.
 
 ## Verify the installer before running it
 
@@ -98,6 +120,34 @@ To verify the build independently, use a recent [GitHub CLI](https://cli.github.
 ```
 
 Omit `--with-tools` for the CLI alone. The installer pins a separate checksum for each tool download.
+
+## Build the optional tools
+
+Homebrew and the standard Linux installer include both tools. For a manual installation, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and check out the source for your installed release. If you unpacked the macOS archive, use `./radverk` in the first command.
+
+```sh
+version=$(radverk --version) &&
+  git clone --branch "v${version#radverk }" --depth 1 https://github.com/jnordlund/radverk.git radverk-source &&
+  cd radverk-source
+```
+
+### SQL formatting and syntax checks
+
+Build the [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql) for [live syntax checks, formatting and running the current statement](editor.md).
+
+```sh
+dotnet restore tools/sql --locked-mode
+dotnet publish tools/sql -c Release --no-restore -o "$HOME/.local/share/radverk/sql"
+```
+
+### BACPAC and DACPAC
+
+Build the [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac) for [database packages and schema comparisons](database-tools.md). With a SQL login, the matching helper enforces [certificate pins](database-tools.md#certificate-pins) for BACPAC transfers, DACPAC extraction and publishing, and schema comparisons.
+
+```sh
+dotnet restore tools/bacpac --locked-mode
+dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radverk/bacpac"
+```
 
 ## Update or uninstall
 
