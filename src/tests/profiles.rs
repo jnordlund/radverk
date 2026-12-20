@@ -63,15 +63,23 @@ fn changed_destination_never_uses_the_saved_password_and_tls_stays_guarded() {
     click(&mut app, ProfileCommand(C::Field(HOST)));
     ctrl(&mut app, 'u');
     app.input(Event::Paste("example.invalid".into()));
+    key(&mut app, F(3));
+    assert!(panel(&app).message.contains("Enter a password") && !panel(&app).busy());
     for cmd in ['s', 't'] {
         ctrl(&mut app, cmd);
         assert!(panel(&app).message.contains("Enter a password"));
         assert!(!panel(&app).busy() && panel(&app).review.is_none());
     }
     paint(&mut app, 80, 24);
+    click(&mut app, ProfileCommand(C::Advanced));
+    paint(&mut app, 80, 24);
     click(&mut app, ProfileCommand(C::Field(TRUST)));
     ctrl(&mut app, 's');
-    assert!(panel(&app).message.contains("requires LOCAL or DEV"));
+    assert!(
+        panel(&app)
+            .message
+            .contains("Enable certificate verification")
+    );
     key(&mut app, Esc);
     key(&mut app, Char('a'));
     app.input(Event::Paste("5".into()));
@@ -620,6 +628,8 @@ fn pin_certificate_with_mouse_and_keyboard_and_review_fingerprint() {
     ctrl(&mut app, 'u');
     app.input(Event::Paste("sql.example.test".into()));
     paint(&mut app, 80, 24);
+    click(&mut app, ProfileCommand(C::Advanced));
+    paint(&mut app, 80, 24);
     click(&mut app, ProfileCommand(C::Field(PIN)));
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/server.pem");
     app.input(Event::Paste(path.into()));
@@ -804,4 +814,67 @@ fn picker_returns_from_setup_and_demo_cannot_leave_with_a_running_task() {
     key(&mut app, Char('c'));
     assert!(app.notice.contains("Finish tasks"));
     assert!(app.dialog.is_none() && !app.quit && app.next_launch.is_none());
+}
+
+#[test]
+fn advanced_fields_preserve_the_draft_and_skipped_verification_stays_visible() {
+    use crate::profiles::{AUTH, GROUP};
+    let mut app = first_launch();
+    key(&mut app, Enter);
+    let basic = paint(&mut app, 80, 24);
+    assert!(basic.contains("F3 Databases") && basic.contains("F4 Advanced"));
+    assert!(!basic.contains("Pin certificate") && !basic.contains("Group"));
+    key(&mut app, F(4));
+    paint(&mut app, 80, 24);
+    click(&mut app, ProfileCommand(C::Field(GROUP)));
+    app.input(Event::Paste("Lab/One".into()));
+    click(&mut app, ProfileCommand(C::Field(TRUST)));
+    click(&mut app, ProfileCommand(C::Advanced));
+    let basic = paint(&mut app, 80, 24);
+    assert!(basic.contains("Server identity unchecked") && !basic.contains("Lab/One"));
+    assert_eq!(panel(&app).form.as_ref().unwrap().field, AUTH);
+    key(&mut app, Tab);
+    key(&mut app, F(4));
+    assert!(paint(&mut app, 80, 24).contains("Lab/One"));
+}
+
+#[test]
+fn database_picker_filters_selects_or_cancels_without_approving_the_draft() {
+    use crate::profiles::{DATABASE, DatabasePicker};
+    let mut app = first_launch();
+    key(&mut app, Enter);
+    let names = (0..15).map(|i| format!("Sample {i}")).collect::<Vec<_>>();
+    for choose in [None, Some(false), Some(true)] {
+        let Some(Dialog::Profiles(p)) = &mut app.dialog else {
+            panic!()
+        };
+        p.form.as_mut().unwrap().fields[DATABASE] = "Prior".into();
+        p.picker = Some(DatabasePicker::new(names.clone(), "Sample 3"));
+        assert!(paint(&mut app, 80, 24).contains("› Sample 3"));
+        key(&mut app, PageDown);
+        assert!(paint(&mut app, 80, 24).contains("› Sample 12"));
+        app.input(Event::Paste("password=hidden107".into()));
+        assert!(!paint(&mut app, 80, 24).contains("hidden107"));
+        key(&mut app, Char('z'));
+        key(&mut app, Enter);
+        assert!(paint(&mut app, 80, 24).contains("No matches"));
+        ctrl(&mut app, 'u');
+        app.input(Event::Paste("SAMPLE 11".into()));
+        assert!(paint(&mut app, 80, 24).contains("1 / 1"));
+        match choose {
+            None => key(&mut app, Esc),
+            Some(false) => key(&mut app, Enter),
+            Some(true) => click(&mut app, ProfileCommand(C::ChooseDatabase(11))),
+        }
+        let p = panel(&app);
+        assert!(p.picker.is_none() && p.review.is_none() && !p.busy());
+        assert_eq!(
+            p.form.as_ref().unwrap().fields[DATABASE],
+            if choose.is_some() {
+                "Sample 11"
+            } else {
+                "Prior"
+            }
+        );
+    }
 }

@@ -149,7 +149,7 @@ def exercise(t, root, host, verification, server, full, args):
     t.send("lab")
     t.click("Authentication")
     t.expect("Entra MFA", "Tenant ID", "Client ID", absent=("Password",))
-    fields = [("Server", host), ("Database", "Sample"),
+    fields = [("Server", host), ("Database ", "Sample"),
               ("Entra account", "dev@example.test"), ("Tenant ID", TENANT)]
     if full:
         fields.append(("Client ID", CLIENT))
@@ -181,6 +181,8 @@ def exercise(t, root, host, verification, server, full, args):
         for denial in ["authorization_declined", "access_denied"]:
             test(denial, "sign-in denied", [denial])
         test("expiry", "device code expired", ["expired_token"])
+        t.click("F4 Advanced")
+        t.expect("Pin certificate")
         t.click("Pin certificate")
         t.paste(str(server.pin))
         t.expect("pin.pem")

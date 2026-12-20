@@ -9,7 +9,8 @@ Run `radverk` with no saved profiles. Press `Enter` for **Connect to SQL Server*
 <div class="walkthrough">
 <ol>
   <li><a href="assets/setup-welcome.png"><kbd>radverk</kbd> Choose how to connect or try the offline demo</a></li>
-  <li><a href="assets/setup-form.png"><kbd>Enter</kbd> Name the profile and fill in the required fields</a></li>
+  <li><a href="assets/setup-form.png"><kbd>Enter</kbd> Enter the profile name, server and login details</a></li>
+  <li><a href="assets/setup-databases.png"><kbd>F3</kbd> Filter the database list and press <kbd>Enter</kbd> to choose Sample</a></li>
   <li><a href="assets/setup-verified.png"><kbd>Ctrl+T</kbd> Test the login and check the server, database and TLS settings</a></li>
   <li><a href="assets/setup-objects.png"><kbd>y</kbd> Save and open the profile in a new workspace</a></li>
   <li><a href="assets/setup-preview.png"><kbd>Double-click</kbd> Preview dbo.Customers in the test database</a></li>
@@ -17,9 +18,30 @@ Run `radverk` with no saved profiles. Press `Enter` for **Connect to SQL Server*
 </div>
 
 - Give the profile a short name such as `lab`. Use `Tab` to move between fields and `Space` to change **Environment** or **Authentication**. An asterisk marks each required field. Leave **Port** blank for the default TCP port or a named instance.
+- Enter **Database** directly or press `F3` (**Databases**) after filling in your login details. With an empty database field, `Ctrl+T` also opens the list. Radverk signs in to `master` and lists databases the account can access. If the account cannot use `master` or the database is missing from the list, type its name directly.
+- Type to filter, move with the arrow keys or mouse wheel, and press `Enter` or click a row. `Ctrl+U` clears the filter. `Esc` cancels the lookup or returns to the unchanged draft. Choosing a row fills **Database**. Test that database separately with `Ctrl+T`.
+- Press `F4` (**Advanced**) for **Group**, **Color** and certificate settings. Press `F4` again to collapse them and keep the values. The form expands when an imported or saved profile uses these settings, and after a certificate verification error. A warning stays visible if verification is off.
 - For import, paste into **ADO.NET string** and press `Ctrl+S` to parse it. Check the destination and certificate settings before testing.
-- Press `Ctrl+T` to make a real connection. If the test fails, check the server, port, certificate, database and login. Select a field, press `Ctrl+U` to clear it and enter the correction. The other fields stay filled. Retry with `Ctrl+T`.
+- If import flags `MultipleActiveResultSets`, `Application Name` or `Connect Timeout`, remove the named option from the source string. Clear the hidden field with `Ctrl+U`, paste the revised string and press `Ctrl+S` again. Unknown options are rejected without displaying their names or values.
+- Press `Ctrl+T` for **Test connection**. Local validation keeps this label. After a failed attempt, press `F2` or click **Details** to see the stage and any available SQL Server codes. This does not reconnect. Use `F2` or `Esc` to hide the details.
+- Check the highlighted field and the [failure message](troubleshooting.md#troubleshoot-a-sql-password-connection). Press `Ctrl+U` to clear just that field, enter the correction and retry with `Ctrl+T`. The other values stay filled.
 - After a successful test, press `Esc` to edit or `y` to **Save and open**. Check **LIVE SQL** and the target in **Query**. Demo tabs and sample results stay out of the new workspace.
+
+### If a profile fails to save
+
+**Profile not saved** shows the cause and what happened to your settings. Press `Esc` to return to the draft with the password masked. After correcting the problem, press `Enter` (**Retry**) when offered to repeat the approved save.
+
+On Linux, if Secret Service cannot save a new password, press `S` (**Session only**) to review saving the settings with the password held in memory until exit. Press `y` to confirm or `Esc` to go back. Replacing a profile that already uses Secret Service requires access to the previous entry.
+
+If the profile was saved but the previous password could not be removed, check the old entry in the credential store. If the outcome is uncertain, check the saved profile and credential store before changing it again. Radverk disables retry in both cases.
+
+## Development servers
+
+Radverk verifies certificates by default. For a development server with a self-signed certificate, prefer [pinning its certificate](#pin-a-server-certificate).
+
+With SQL password authentication, a **DEV** profile can connect by DNS name or IP address even when you explicitly skip verification. Press `F4` for **Advanced**. In **Trust certificate**, press `Space` or click to select **Skip verification**. Leave **Pin certificate** empty. Test with `Ctrl+T` and check the server and **Server certificate NOT verified** warning before saving. TLS still encrypts traffic, but an impostor could receive your credentials. Use this exception only on a trusted development network.
+
+The same choice is available through `TrustServerCertificate=True` in ADO.NET imports or `--trust-server-certificate` in `profile add` and `profile edit`. **LOCAL** limits this exception to `localhost` or a loopback IP. **STAGE**, **PROD**, Kerberos and Entra require verification.
 
 ## Open a saved profile
 
@@ -27,7 +49,7 @@ Run `radverk` again. The picker lists saved profiles without connecting or askin
 
 1. Click a row or use `↑` and `↓`. For longer lists, use the mouse wheel, `Page Up`, `Page Down`, `Home` or `End`. Check the environment, server and database before opening a profile.
 2. Click **Open** or press `Enter`. Sign in as you would with `radverk lab` or `radverk --profile lab`. Radverk restores that profile’s saved workspace when available. Restored SQL files open without running.
-3. Check **LIVE SQL** and the active tab’s target. If the restored workspace says **Enter to connect**, focus **Connections** with `1` and press `Enter`.
+3. Check **LIVE SQL** and the active tab’s target. Objects load automatically for the opened profile. If the restored object tree pointed to another profile, Radverk loads the opened profile’s default database. Restored tabs retain their own targets.
 
 Choose **Add** (`a`) or **Import** (`i`) to set up another profile. Press `Esc` in the form to go back. From the list, `d` or `Esc` opens the offline demo and `q` quits.
 
@@ -295,7 +317,7 @@ Save open SQL before editing credentials or switching storage. These changes res
 
 ## Organize connections
 
-In **Connections** (`1`), press `p` to open **Profiles**. Select a profile and press `e`. Set **Group** to a name such as `Team` or a path such as `Team/Orders`. Change the path to move the profile, or clear it with `Ctrl+U` to return it to the top level. Leave the password blank when only moving a profile. Press `Ctrl+S` to review and `y` to save.
+In **Connections** (`1`), press `p` to open **Profiles**. Select a profile and press `e`. Open **Advanced** with `F4` if needed. Set **Group** to a name such as `Team` or a path such as `Team/Orders`. Change the path to move the profile, or clear it with `Ctrl+U` to return it to the top level. Leave the password blank when only moving a profile. Press `Ctrl+S` to review and `y` to save.
 
 - In the connection tree, use `↑` and `↓` to browse, `PgUp` and `PgDn` to page through the list, or `Home` and `End` to jump to the first or last visible entry. Click a group or press `Enter` to toggle it. `←` collapses a group or moves to its parent. `→` expands it or selects its first child. A group never connects to SQL Server. The workspace remembers collapsed groups.
 - Select a group and press `g` or click **Edit group** to rename or move the entire branch and set its color. Use a free destination path. Review with `Ctrl+S` and confirm with `y`. Existing tabs keep their databases and sessions.

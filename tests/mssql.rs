@@ -64,6 +64,41 @@ mod microsoft {
         )?)
     }
 
+    #[test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    fn connection_test_distinguishes_tls_login_and_database_errors() -> Check {
+        use db::connection_test::{Field, run};
+        let port = env::var("RADVERK_TEST_PORT")?;
+        let (mut profile, _) = Profile::import(
+            "fixture".into(),
+            Environment::Dev,
+            String::new(),
+            &format!(
+                "Server=127.0.0.1,{port};Database=radverk_test;UID=radverk_probe;Pwd=placeholder"
+            ),
+        )?;
+        let password = Secret::new(env::var("RADVERK_TEST_PASSWORD")?);
+        let test = |p: &Profile, secret: &Secret| run(db::config(p, secret).unwrap(), &p.database);
+        assert_eq!(test(&profile, &password).unwrap_err().stage, "TLS");
+        profile.trust_server_certificate = true;
+        let failure = test(&profile, &Secret::new("incorrect".into())).unwrap_err();
+        assert_eq!(failure.field, Some(Field::Password));
+        assert!(failure.code.contains("18456"));
+        profile.database = "radverk_missing".into();
+        let failure = test(&profile, &password).unwrap_err();
+        assert_eq!(failure.field, Some(Field::Database));
+        assert!(failure.code.contains("4060"));
+        let names =
+            db::connection_test::databases(db::config(&profile, &password)?, Default::default())
+                .unwrap();
+        assert!(names.iter().any(|name| name == "radverk_test"));
+        assert!(names.iter().any(|name| name == "radverk_alt"));
+        assert!(!names.iter().any(|name| name == "radverk_hidden"));
+        profile.database = "radverk_test".into();
+        test(&profile, &password).unwrap();
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "requires scripts/test-mssql.py"]
     async fn imported_loopback_profile_requires_encryption() -> Check {

@@ -83,6 +83,25 @@ Open **Connections** (`1`), press `p`, select the profile and press `e`. Check [
 - **Code or token expired** — Press `t` on the saved profile to get a new code. Use an interactive terminal for `radverk profile test`. Keep codes and tokens out of logs and support requests.
 - **Device sign-in failed** — Synchronize your system clock. Radverk allows one minute of clock skew when validating the ID token. Check HTTPS access to the Microsoft login host for your cloud, including `/<tenant-id>/discovery/v2.0/keys` for the tenant in your profile. SQL certificate settings do not affect these checks.
 
+## A profile could not be saved
+
+Check write access to the settings directory and close other settings editors. On macOS, unlock Keychain and allow Radverk to save the password. On Linux, check the desktop keyring and D-Bus session or [review session-only storage](connections.md#if-a-profile-fails-to-save). If another process changed the profile, reopen **Profiles** and review the current settings.
+
+## Troubleshoot a SQL password connection
+
+After a failed test in setup or **Profiles**, press `F2` for the stage and up to four SQL Server error numbers when available. The details exclude the raw driver message and connection string. The form still shows your profile settings.
+
+| Stage | What to check |
+| --- | --- |
+| DNS | Check the spelling of **Server** and whether this network can resolve the name. |
+| TCP refused | Check **Server**, **Port** and whether SQL Server is listening there. |
+| Timeout | Check network access and firewall rules. A timeout alone does not identify the cause. |
+| TLS | Check the server name and issuer. For a pin, verify the certificate and fingerprint. A handshake can also fail for other reasons. |
+| Login, 18456 | Check **SQL user**, **Password** and whether the login is allowed to sign in. |
+| Database, 4060 or 916 | Check **Database** and whether the login can open it. This takes priority if 18456 also appears. |
+
+For example, if you entered the wrong database, press `F2` to check for 4060. In **Database**, press `Ctrl+U`, enter the correct name and press `Ctrl+T`. You can also press `F3` to choose an accessible database. If the login cannot access `master`, type the target database directly. You can keep the masked password in the draft. If the driver supplies no specific cause, check the target and ask the server administrator to review the failed login.
+
 ## Resolve a certificate error
 
 For a LAN or VM server with a self-signed certificate or an internal issuer, [pin the server certificate](connections.md#pin-a-server-certificate). Use `radverk profile list` to check the path and SHA-256 fingerprint.
@@ -94,7 +113,7 @@ For a LAN or VM server with a self-signed certificate or an internal issuer, [pi
 
 ## Connect to a local SQL Server with a self-signed certificate
 
-Use a trusted certificate matching the server name whenever possible. For a local server you control with SQL password authentication, you can add `TrustServerCertificate=True` to the imported connection string or pass `--trust-server-certificate` to `radverk profile add`. This keeps encryption but skips server identity verification. Radverk only permits it for `LOCAL` or `DEV` profiles on loopback addresses such as `127.0.0.1`.
+Prefer a trusted certificate or [pin the server certificate](connections.md#pin-a-server-certificate). For SQL password profiles, the [development exception](connections.md#development-servers) is available on loopback for `LOCAL` and also on remote servers for `DEV`.
 
 ## SQL formatting or BACPAC tools are missing
 

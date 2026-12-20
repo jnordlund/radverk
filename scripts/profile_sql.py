@@ -28,6 +28,10 @@ def check_profiles(path, binary, port, password):
         initial_id = re.search(rb'(?m)^id = "(.*?)"', config.read_bytes())[1]
         t.click("e Edit")
         t.expect("Edit connection profile", "Blank keeps password")
+        t.click("F3 Databases")
+        t.expect("Choose database", "radverk_test", "radverk_alt", absent=("radverk_hidden",))
+        t.click("Esc Back")
+        t.expect("Edit connection profile", "Group")
         t.click("Group")
         t.paste("Synthetic")
         t.send("\x14")  # Ctrl+T, test the draft with the original credential.
@@ -115,7 +119,9 @@ def check_profiles(path, binary, port, password):
         t.send("\x13")
         t.expect("y  Save")
         t.send("y")
-        t.expect("Profiles changed elsewhere")
+        t.expect("Profile not saved", "Profiles changed elsewhere", absent=("Enter Retry",))
+        t.click("Esc Back")
+        t.expect("Edit connection profile")
         if b"#204060" not in cli("list"):
             raise RuntimeError("Overwrote a concurrent profile change")
         t.send("\x1b")

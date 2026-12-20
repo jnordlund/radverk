@@ -144,6 +144,9 @@ impl App {
             app.focus(Pane::Connections);
         }
         if restored != Ok(false) && launch.database.is_none() && launch.file.is_none() {
+            if restored == Ok(true) {
+                app.reconnect_restored(launch.target);
+            }
             return app;
         }
         // Explicit arguments take precedence. Never retarget a restored tab.
@@ -175,6 +178,14 @@ impl App {
         }
         app
     }
+    pub(crate) fn reconnect_restored(&mut self, opened: usize) {
+        // Only the profile explicitly opened has been authenticated for this launch.
+        if self.sources[self.target].profile.id != self.sources[opened].profile.id {
+            self.select_target(opened);
+        }
+        self.sources[self.target].refresh();
+    }
+
     pub fn live(&self) -> bool {
         !self.sources.is_empty()
     }

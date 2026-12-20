@@ -22,7 +22,11 @@ curl -fsSL https://jnordlund.github.io/radverk/install | sh
 
 On first launch, press `d` to **Try the demo** with sample data or `Enter` to [connect to SQL Server](https://jnordlund.github.io/radverk/docs/connections/).
 
-With saved profiles, `radverk` waits for you to choose one. Use `↑` and `↓` or click a row, check the target, then press `Enter` or click **Open**. Press `a` to add a profile, `i` to import one or `d` to try the demo. In the demo, press `c` in navigation mode to return to the picker.
+Enter a database name or press `F3` after filling in your login details to choose an accessible database. Use `F4` for certificates, group and color. Press `Ctrl+T` to test the selected database and `y` to save and open it. After a failed test, press `F2` for details, correct the highlighted field and retry with `Ctrl+T`. For SQL password profiles, DEV can explicitly skip certificate verification on a remote server. TLS stays on, but the server’s identity is unchecked. See [connection settings and certificate options](docs/manual/connections.md#development-servers).
+
+If a save fails, `Esc` returns to the draft. Use `Enter` to retry when offered. On Linux, `S` lets you review session-only password storage if Secret Service is unavailable.
+
+With saved profiles, `radverk` waits for you to choose one. Use `↑` and `↓` or click a row, check the target, then press `Enter` or click **Open**. Radverk loads objects for that profile automatically and restores SQL tabs without running them. Press `a` to add a profile, `i` to import one or `d` to try the demo. In the demo, press `c` in navigation mode to return to the picker.
 
 ![Radverk previews dbo.Users, opens the fourth row and shows its formatted JSON profile.](assets/radverk-demo.gif)
 

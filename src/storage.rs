@@ -248,17 +248,30 @@ impl Profile {
             }
             pin.validate()?;
         }
-        if self.trust_server_certificate
-            && !(matches!(self.environment, Environment::Local | Environment::Dev)
-                && (self.host.eq_ignore_ascii_case("localhost")
-                    || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())))
-        {
-            return Err(
-                "TrustServerCertificate=True requires LOCAL or DEV and localhost or a loopback IP.",
-            );
+        if self.trust_server_certificate {
+            match self.environment {
+                Environment::Dev => {}
+                Environment::Local if self.is_loopback() => {}
+                Environment::Local => {
+                    return Err(
+                        "LOCAL requires localhost or a loopback IP to skip certificate verification.",
+                    );
+                }
+                Environment::Stage | Environment::Prod => {
+                    return Err(
+                        "STAGE and PROD require verified TLS. Enable certificate verification.",
+                    );
+                }
+            }
         }
         Ok(())
     }
+
+    fn is_loopback(&self) -> bool {
+        self.host.eq_ignore_ascii_case("localhost")
+            || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    }
+
     // Changing the destination in a config file must never redirect a stored password.
     pub fn account(&self) -> String {
         let destination = match &self.instance {
@@ -266,8 +279,14 @@ impl Profile {
             None => self.port.unwrap_or_default().to_string(),
         };
         let key = format!("{}|{}|{}|{}", self.id, self.host, destination, self.user);
-        // Keep macOS Keychain identifiers stable. On Linux a change in TLS
-        // verification must also require fresh session credentials.
+        // Keep existing Keychain identifiers stable, but never reuse a verified
+        // remote login if certificate verification is disabled in the config.
+        #[cfg(target_os = "macos")]
+        let key = if self.trust_server_certificate && !self.is_loopback() {
+            format!("unchecked|{key}")
+        } else {
+            key
+        };
         #[cfg(target_os = "linux")]
         let key = format!("{}|{key}", self.trust_server_certificate);
         if let Some(pin) = &self.server_certificate {
@@ -450,9 +469,31 @@ impl Profile {
                 {
                     continue;
                 }
+                "multipleactiveresultsets" | "multiple active result sets" => {
+                    return Err(
+                        "Unsupported connection option: MultipleActiveResultSets. Remove it before importing.",
+                    );
+                }
+                "application name" | "app" => {
+                    return Err(
+                        "Unsupported connection option: Application Name. Remove it before importing.",
+                    );
+                }
+                "connect timeout" | "connection timeout" | "timeout" => {
+                    return Err(
+                        "Unsupported connection option: Connect Timeout. Remove it before importing.",
+                    );
+                }
+                "encrypt" => return Err("TLS is required. Set Encrypt=True before importing."),
+                "integrated security" => {
+                    return Err("Use SQL login for import or set up Kerberos separately.");
+                }
+                "persist security info" => {
+                    return Err("Set Persist Security Info=False before importing.");
+                }
                 _ => {
                     return Err(
-                        "Unsupported connection option. Use SQL login and keep TLS enabled.",
+                        "Unsupported connection option. Check the settings before importing.",
                     );
                 }
             };
@@ -518,6 +559,30 @@ pub struct Profiles {
     #[serde(default)]
     pub profiles: Vec<Profile>,
 }
+
+/// The profile file has not been replaced, or has been restored.
+/// A failure cleaning up credentials can still require manual intervention.
+#[derive(Clone, Copy, Debug)]
+pub enum SaveError {
+    Rejected(&'static str),
+    Credential(&'static str),
+    Write(&'static str),
+    Previous(&'static str),
+    Cleanup(&'static str),
+}
+
+impl SaveError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Rejected(s)
+            | Self::Credential(s)
+            | Self::Write(s)
+            | Self::Previous(s)
+            | Self::Cleanup(s) => s,
+        }
+    }
+}
+
 impl Profiles {
     pub fn path() -> Result<PathBuf> {
         if let Some(dir) = std::env::var_os("RADVERK_CONFIG_DIR") {
@@ -573,7 +638,17 @@ impl Profiles {
         next: Profile,
         password: Option<&Secret>,
     ) -> Result<Option<&'static str>> {
-        next.validate()?;
+        self.put_checked(existing, next, password)
+            .map_err(SaveError::message)
+    }
+
+    pub fn put_checked(
+        &mut self,
+        existing: Option<usize>,
+        next: Profile,
+        password: Option<&Secret>,
+    ) -> std::result::Result<Option<&'static str>, SaveError> {
+        next.validate().map_err(SaveError::Rejected)?;
         let old = existing.map(|i| &self.profiles[i]);
         if self
             .profiles
@@ -581,14 +656,14 @@ impl Profiles {
             .enumerate()
             .any(|(i, p)| p.name == next.name && Some(i) != existing)
         {
-            return Err("Profile name already in use.");
+            return Err(SaveError::Rejected("Profile name already in use."));
         }
         let new_id = !self.profiles.iter().any(|p| p.id == next.id);
         if let Some(secret) = password {
             if !next.uses_password() || secret.is_empty() || !new_id {
-                return Err("Expected a new credential.");
+                return Err(SaveError::Rejected("Expected a new credential."));
             }
-            next.save_password(secret)?;
+            next.save_password(secret).map_err(SaveError::Credential)?;
         } else if !old.is_some_and(|p| p.id == next.id && p.same_connection(&next))
             && !(new_id
                 && (!next.uses_password()
@@ -596,7 +671,9 @@ impl Profiles {
         {
             // Linux CLI profiles can be saved before the first password prompt.
             // Never reuse an existing ID for a different connection.
-            return Err("Enter a password for a new or changed connection.");
+            return Err(SaveError::Rejected(
+                "Enter a password for a new or changed connection.",
+            ));
         }
         let old = existing.map(|i| self.profiles.remove(i));
         self.profiles.push(next);
@@ -606,10 +683,11 @@ impl Profiles {
                 self.profiles.insert(i, old);
             }
             if password.is_some() {
-                next.remove_password()
-                    .map_err(|_| "Save failed. Could not clean up new credential.")?;
+                next.remove_password().map_err(|_| {
+                    SaveError::Cleanup("Save failed. Could not clean up new credential.")
+                })?;
             }
-            return Err(error);
+            return Err(SaveError::Write(error));
         }
         if let (Some(index), Some(old)) = (existing, old)
             && new_id
@@ -620,13 +698,21 @@ impl Profiles {
             if old.uses_secret_service() {
                 let next = self.profiles.pop().unwrap();
                 self.profiles.insert(index, old);
-                self.save()
-                    .map_err(|_| "Could not delete the previous password or restore settings.")?;
-                if password.is_some() {
-                    next.remove_password()
-                        .map_err(|_| "Settings restored. Could not clean up new credential.")?;
+                if self.save().is_err() {
+                    // The initial atomic write is still on disk. Keep the new
+                    // credential and report a committed change, never retry it.
+                    self.profiles.remove(index);
+                    self.profiles.push(next);
+                    return Ok(Some(
+                        "Profile saved. Could not delete the previous password or restore settings.",
+                    ));
                 }
-                return Err(error);
+                if password.is_some() {
+                    next.remove_password().map_err(|_| {
+                        SaveError::Cleanup("Settings restored. Could not clean up new credential.")
+                    })?;
+                }
+                return Err(SaveError::Previous(error));
             }
             return Ok(Some(
                 "Profile updated but the previous credential could not be removed.",
@@ -948,7 +1034,7 @@ mod tests {
     }
 
     #[test]
-    fn local_trust_is_explicit_and_survives_reload() {
+    fn dev_trust_is_explicit_and_survives_reload() {
         let token = Uuid::new_v4().to_string();
         let base = format!(
             "Data Source=localhost,1433;Initial Catalog=Sample;User ID=demo;Password={token}"
@@ -964,6 +1050,7 @@ mod tests {
                 .trust_server_certificate
         );
         let (p, _) = imported(&format!("{base};TrustServerCertificate=True")).unwrap();
+        let loopback_account = p.account();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         Profiles {
@@ -975,7 +1062,12 @@ mod tests {
         assert!(Profiles::read_from(&path).unwrap().profiles[0].trust_server_certificate);
         let text = fs::read_to_string(&path).unwrap();
         assert!(!text.contains(&token));
-        fs::write(&path, text.replace("localhost", "server.invalid")).unwrap();
+        let remote = text.replace("localhost", "server.invalid");
+        fs::write(&path, &remote).unwrap();
+        let profile = Profiles::read_from(&path).unwrap().profiles.remove(0);
+        assert!(profile.trust_server_certificate);
+        assert_ne!(profile.account(), loopback_account);
+        fs::write(&path, remote.replace("DEV", "LOCAL")).unwrap();
         assert!(Profiles::read_from(&path).is_err());
         for opt in [
             "TrustServerCertificate=False",
@@ -998,15 +1090,15 @@ mod tests {
     }
 
     #[test]
-    fn trust_checks_both_host_and_environment() {
+    fn only_dev_can_skip_certificate_verification_off_loopback() {
         let token = Uuid::new_v4().to_string();
-        let local = |host: &str| {
+        let dev = |host: &str| {
             imported(&format!(
                 "Trust Server Certificate=yEs;Server=tcp:{host},1433;Database=Sample;UID=demo;Pwd={token}"
             ))
         };
         for host in ["LOCALHOST", "127.0.0.1", "127.0.0.2", "::1"] {
-            let (mut p, _) = local(host).unwrap();
+            let (mut p, _) = dev(host).unwrap();
             assert!(p.trust_server_certificate);
             p.environment = Environment::Local;
             assert!(p.validate().is_ok());
@@ -1025,7 +1117,58 @@ mod tests {
             "2001:db8::1",
             "::ffff:192.0.2.1",
         ] {
-            assert!(local(host).is_err());
+            let (mut p, _) = dev(host).unwrap();
+            for env in [Environment::Local, Environment::Stage, Environment::Prod] {
+                p.environment = env;
+                assert!(p.validate().is_err(), "{env} {host}");
+            }
+        }
+    }
+
+    #[test]
+    fn remote_dev_preserves_the_server_and_requires_encryption() {
+        let (mut p, password) = imported("Server=tcp:sql.example.test,1444;Database=Lab;UID=reader;Pwd=example;TrustServerCertificate=True").unwrap();
+        let cfg = crate::db::config(&p, &password).unwrap();
+        assert_eq!(cfg.datasource_string(), "tcp:sql.example.test,1444");
+        let tls = cfg.to_client_context().encryption_options;
+        assert!(matches!(
+            tls.mode,
+            mssql_tds::core::EncryptionSetting::Required
+        ));
+        assert!(tls.trust_server_certificate);
+        let unchecked = p.account();
+        p.trust_server_certificate = false;
+        assert_ne!(unchecked, p.account());
+    }
+
+    #[test]
+    fn import_errors_only_name_known_options_and_never_repeat_input() {
+        let base = "Server=tcp:billing.example.invalid,1444;Initial Catalog=Billing;User ID=demo_reader;Password=example;Encrypt=True;TrustServerCertificate=False;";
+        assert!(imported(base).is_ok());
+        for (option, name) in [
+            ("MultipleActiveResultSets=True", "MultipleActiveResultSets"),
+            ("Application Name=BillingApp", "Application Name"),
+            ("Connect Timeout=30", "Connect Timeout"),
+            ("aPp='secret;value'", "Application Name"),
+            ("CONNECTION TIMEOUT=secret", "Connect Timeout"),
+        ] {
+            let error = imported(&format!("{base}{option};")).err().unwrap();
+            assert_eq!(
+                error,
+                format!("Unsupported connection option: {name}. Remove it before importing.")
+            );
+        }
+        for option in [
+            "SecretKey=secret",
+            "Application Name secret=value",
+            "SecretKey",
+            "App='secret",
+        ] {
+            let error = imported(&format!("{base}{option};")).err().unwrap();
+            assert!(matches!(
+                error,
+                INVALID | "Unsupported connection option. Check the settings before importing."
+            ));
         }
     }
 

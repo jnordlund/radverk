@@ -44,7 +44,12 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 | <kbd>Enter</kbd> / <kbd>i</kbd> / <kbd>d</kbd> | [Connect, import an ADO.NET string or try the demo](connections.md#connect-to-sql-server) | Welcome |
 | <kbd>c</kbd> | Return to connection setup in navigation mode | Demo |
 | <kbd>Ctrl+S</kbd> | Parse the hidden connection string | Import |
-| <kbd>Ctrl+T</kbd> | Test or retry the connection | Setup |
+| <kbd>Ctrl+T</kbd> | Test or retry the connection, or list databases if Database is empty | Setup |
+| <kbd>F3</kbd> | Sign in to list accessible databases | Setup or profile form |
+| <kbd>↑ ↓</kbd> / <kbd>Enter</kbd> / <kbd>Esc</kbd> | Move, choose or cancel. Type to filter and use <kbd>Ctrl+U</kbd> to clear | Database picker |
+| <kbd>F4</kbd> | Show or hide certificate settings, group and color | Setup or profile form |
+| <kbd>Enter</kbd> / <kbd>S</kbd> / <kbd>Esc</kbd> | Retry if offered, review session-only storage on Linux if offered, or go back | [Profile save error](connections.md#if-a-profile-fails-to-save) |
+| <kbd>F2</kbd> | Show or hide [connection failure details](troubleshooting.md#troubleshoot-a-sql-password-connection) without retrying | Setup or Profiles after a failed SQL password test |
 | <kbd>y</kbd> | Save and open the verified profile | Setup review |
 | <kbd>1</kbd> | Focus Connections in navigation mode | All |
 | <kbd>↑ ↓</kbd> | Select a profile or group | All |
