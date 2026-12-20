@@ -409,7 +409,7 @@ def main():
     trusted = sys.argv[1:] == ["--trusted-tls"]
     keychain = sys.argv[1:] == ["--keychain"]
     catalog = sys.argv[1:] == ["--catalog"]
-    packages = LINUX and sys.argv[1:] == ["--packages"]
+    packages = sys.argv[1:] == ["--packages"]
     large_bacpac = LINUX and sys.argv[1:] == ["--large-bacpac"]
     if LINUX and (installed_binary or keychain):
         sys.exit("Homebrew and Keychain checks require macOS.")
@@ -419,7 +419,7 @@ def main():
     if profiles or agents or large_bacpac or linux_ui:
         run("cargo", "build", "--locked", "--release")
     elif packages:
-        exe = test_binary("test", "linux_packages")
+        exe = test_binary("test", "packages")
     elif not (installed or databases or trusted):
         ui = binary(True)
         if not (interactive or catalog or keychain):
@@ -430,6 +430,7 @@ def main():
             helper = path / ".local/share/radverk/bacpac"
             run("dotnet", "restore", "tools/bacpac", "--locked-mode")
             run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore", "-o", helper)
+            run(helper / "radverk-bacpac", "--self-test", timeout=30)
         elif linux_ui:
             (path / "cargo/bin").mkdir(parents=True)
             shutil.copy(ROOT / "target/release/radverk", path / "cargo/bin/radverk")
@@ -442,7 +443,7 @@ def main():
             run("dotnet", "restore", "tools/bacpac", "--locked-mode")
             run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore",
                 "-o", path / "cargo/libexec/radverk")
-        ca = certificates(path, mismatch=trusted)
+        ca = certificates(path, mismatch=trusted or packages or (LINUX and profiles))
         if installed and not LINUX:
             check_certificate(path, ca)
         password = "Åa7;" + secrets.token_hex(18)

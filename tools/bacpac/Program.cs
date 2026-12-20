@@ -1,5 +1,7 @@
 // The only input is a private pipe from Radverk. Never relay provider messages,
 // connection strings or package contents to the terminal.
+using System.Reflection;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
@@ -29,6 +31,22 @@ if (args is ["--self-test"])
     // Exercise the same provider and connection parser without opening a socket.
     var builder = new SqlConnectionStringBuilder { DataSource = SqlTarget.DataSource("127.0.0.1", 1433, null), InitialCatalog = "test" };
     _ = new DacServices(builder.ConnectionString);
+    if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+    {
+        var path = typeof(SqlConnection).Assembly.Location;
+        var pinned = SqlTarget.Connection(builder.DataSource, "test", "user", "pwd",
+            JsonSerializer.SerializeToElement(path), "Radverk");
+        var parsed = new SqlConnectionStringBuilder(pinned.ConnectionString);
+        if (parsed.ServerCertificate != path || parsed.TrustServerCertificate
+            || parsed.Encrypt != SqlConnectionEncryptOption.Mandatory) return 10;
+        _ = new SchemaCompareDatabaseEndpoint(parsed.ConnectionString);
+        ComparisonTls.Require(parsed);
+        // An empty connection cannot reach a server. The pre-open guard must
+        // catch the missing pin before SqlClient checks for a data source.
+        using var unpinned = new SqlConnection();
+        try { unpinned.Open(); return 10; }
+        catch (AuthenticationException) { }
+    }
     builder.DataSource = SqlTarget.DataSource("sql.example.test", null, "SQLEXPRESS");
     if (new SqlConnectionStringBuilder(builder.ConnectionString).DataSource != @"tcp:sql.example.test\SQLEXPRESS") return 10;
     _ = new DacServices(builder.ConnectionString);
@@ -51,21 +69,16 @@ try
     if (request is null || new[] { request.Path, request.ExportPath, request.ExtractPath, request.ComparePath, request.Publication?.File }
         .Count(path => path != null) != 1) return failure;
     Diagnostics.Enabled = request.Diagnostics;
+    // DacServices reconstructs connections without ServerCertificate. Reject
+    // before any action, including import's independent CREATE DATABASE.
+    if (request.Trust.ValueKind == JsonValueKind.String && request.ComparePath is null) return failure;
     // EOF means cancellation or parent exit. Loading a package itself has no token.
     var cancellation = new Thread(() => { Console.ReadLine(); stop.Cancel(); }) { IsBackground = true };
     cancellation.Start();
     failure = 11;
-    var connection = new SqlConnectionStringBuilder
-    {
-        DataSource = SqlTarget.DataSource(request.Host, request.Port, request.Instance),
-        InitialCatalog = request.Path is null ? request.Database : "master",
-        UserID = request.User,
-        Password = request.Password,
-        Encrypt = SqlConnectionEncryptOption.Mandatory,
-        TrustServerCertificate = request.Trust,
-        Pooling = false,
-        ApplicationName = "Radverk BACPAC",
-    };
+    var connection = SqlTarget.Connection(SqlTarget.DataSource(request.Host, request.Port, request.Instance),
+        request.Path is null ? request.Database : "master", request.User, request.Password,
+        request.Trust, "Radverk BACPAC");
     if (request.Publication is Publication publish)
     {
         int outcome = publish.Run(connection, request.Database, token);
@@ -89,6 +102,7 @@ try
     else if (request.ComparePath is string source)
     {
         failure = 20;
+        ComparisonTls.Require(connection);
         Console.WriteLine("comparing");
         var comparison = new SchemaComparison(new SchemaCompareDacpacEndpoint(source),
             new SchemaCompareDatabaseEndpoint(connection.ConnectionString));
@@ -184,11 +198,40 @@ catch (Exception e) { return Diagnostics.Fail(failure, e); }
 
 // An export must never supply an import path, even to an older helper.
 record Request(string? Path, string Database, string Host, int? Port, string? Instance, string User, string Password,
-               bool Trust, string? ExportPath, string? ExtractPath, string? ComparePath, string? ScriptPath,
+               JsonElement Trust, string? ExportPath, string? ExtractPath, string? ComparePath, string? ScriptPath,
                Publication? Publication, bool Diagnostics = false);
 
 internal static class SqlTarget
 {
+    internal static SqlConnectionStringBuilder Connection(string source, string database, string user,
+        string password, JsonElement trust, string application)
+    {
+        var builder = new SqlConnectionStringBuilder
+        {
+            DataSource = source, InitialCatalog = database, UserID = user, Password = password,
+            Encrypt = SqlConnectionEncryptOption.Mandatory, TrustServerCertificate = false,
+            Pooling = false, ApplicationName = application
+        };
+        // A pin replaces the legacy boolean, so a request cannot also enable bypass.
+        if (trust.ValueKind == JsonValueKind.String)
+        {
+            // Packaged installs resolve the provider from SqlPackage's deps file.
+            // Only use the managed SNI version with unconditional exact matching.
+            var version = typeof(SqlConnection).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
+            if (!(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) || version != "6.1.8")
+                throw new NotSupportedException();
+            var path = trust.GetString()!;
+            if (!Path.IsPathFullyQualified(path) || !File.Exists(path)) throw new InvalidDataException();
+            builder.ServerCertificate = path;
+        }
+        else
+        {
+            builder.TrustServerCertificate = trust.GetBoolean();
+        }
+        return builder;
+    }
+
     internal static string DataSource(string host, int? port, string? instance) =>
         (port, instance) switch
         {

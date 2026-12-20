@@ -90,7 +90,7 @@ For a LAN or VM server with a self-signed certificate or an internal issuer, [pi
 - **Cannot read server certificate** — Check the absolute path and file permissions for the user running Radverk. Restore the original public certificate if it was moved.
 - **File changed or server certificate mismatch** — Verify the server address, port and new fingerprint with the administrator. Check for certificate rotation or a different server behind a load balancer. Update the profile only after verifying the replacement. Supplying the issuing CA instead of the server certificate also causes a mismatch.
 - **Expired or not yet valid** — Check the system clock and the certificate dates. Obtain a valid replacement from the administrator.
-- **DacFx cannot verify a pin** — Use a server with a certificate trusted by the operating system and a matching DNS name for helper operations.
+- **DacFx certificate errors** — Update the helper for [schema comparisons](database-tools.md#certificate-pins) and check both profiles. For BACPAC transfers, DACPAC extraction and publishing, use a SQL profile with a system-trusted certificate and matching DNS name.
 
 ## Connect to a local SQL Server with a self-signed certificate
 

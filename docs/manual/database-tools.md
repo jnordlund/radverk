@@ -10,6 +10,12 @@ With a live connection, press `2` then `d` for **DBs**. Check the highlighted da
 
 For a BACPAC, DACPAC or live schema comparison, open the dialog first, then press `F2` or click **Diagnostics** to [diagnose one operation](troubleshooting.md#diagnose-one-operation). In the database list itself, `F2` renames a database.
 
+## Certificate pins
+
+On macOS and Linux, SQL logins with a [pinned leaf certificate](connections.md#pin-a-server-certificate) can compare a DACPAC with a database or compare two live schemas. Each side uses its own profile. Install the matching Radverk helper. Before connecting, Radverk checks each certificate's validity and saved SHA-256 fingerprint and gives the helper a temporary copy. A mismatch stops the comparison. The copies are removed when the helper exits, including after cancellation.
+
+BACPAC import and export, DACPAC extraction and DACPAC publishing (including project publishing) stop before connecting on a pinned profile. DacFx can discard the pin when it creates its own connections for those operations. Use a separate SQL profile with a matching DNS name and a chain trusted by the operating system. Keep **Skip verification** off.
+
 ## Back up or restore a database
 
 - **Backup** — Select the source, press `b` and enter an unused absolute path on the SQL Server host. The SQL Server service must be able to write there. Radverk verifies the file after writing it.

@@ -8,14 +8,10 @@ using System.Text.Json;
 // Keep the original result alive so exclusions always refer to the reviewed model.
 internal static class LiveSchema
 {
-    record Endpoint(string Host, int? Port, string? Instance, string Database, string User, string Password, bool Trust, bool Diagnostics = false)
+    record Endpoint(string Host, int? Port, string? Instance, string Database, string User, string Password, JsonElement Trust, bool Diagnostics = false)
     {
-        public string Connection => new SqlConnectionStringBuilder
-        {
-            DataSource = SqlTarget.DataSource(Host, Port, Instance), InitialCatalog = Database, UserID = User,
-            Password = Password, Encrypt = SqlConnectionEncryptOption.Mandatory,
-            TrustServerCertificate = Trust, Pooling = false, ApplicationName = "Radverk Schema Compare"
-        }.ConnectionString;
+        public SqlConnectionStringBuilder Connection => SqlTarget.Connection(SqlTarget.DataSource(Host, Port, Instance),
+            Database, User, Password, Trust, "Radverk Schema Compare");
     }
 
     record Command(string Action, int Index);
@@ -41,19 +37,21 @@ internal static class LiveSchema
             var endpoints = JsonSerializer.Deserialize<Endpoint[]>(Console.ReadLine()!)!;
             if (endpoints.Length != 2) return 10;
             Diagnostics.Enabled = endpoints.All(e => e.Diagnostics);
+            var builders = endpoints.Select(e => e.Connection).ToArray();
+            ComparisonTls.Require(builders);
+            var connections = builders.Select(b => b.ConnectionString).ToArray();
             for (int i = 0; i < endpoints.Length; i++)
             {
-                var endpoint = endpoints[i];
                 Send(new { phase = i == 0 ? "source" : "target" });
-                using var db = new SqlConnection(endpoint.Connection);
+                using var db = new SqlConnection(connections[i]);
                 db.Open();
                 using var check = db.CreateCommand();
                 check.CommandText = "SELECT HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION')";
                 if (check.ExecuteScalar() is not 1) return 22;
             }
             Send(new { phase = "comparing" });
-            var comparison = new SchemaComparison(new SchemaCompareDatabaseEndpoint(endpoints[0].Connection),
-                new SchemaCompareDatabaseEndpoint(endpoints[1].Connection));
+            var comparison = new SchemaComparison(new SchemaCompareDatabaseEndpoint(connections[0]),
+                new SchemaCompareDatabaseEndpoint(connections[1]));
             var result = comparison.Compare();
             if (!result.IsValid) return 20;
             var nodes = new List<SchemaDifference>();

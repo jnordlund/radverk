@@ -127,6 +127,8 @@ dotnet publish tools/sql -c Release --no-restore -o "$HOME/.local/share/radverk/
 
 **[BACPAC and DACPAC operations](tools/bacpac)** use Microsoft DacFx. Open **DBs** to import or export a BACPAC, extract a schema, compare a trusted DACPAC with a database or review a DACPAC deployment. A cancelled import may leave a partially created database. Check it before retrying.
 
+SQL profiles with a [pinned certificate](docs/manual/connections.md#pin-a-server-certificate) support DACPAC and live schema comparisons with the matching helper. [Other DacFx operations](docs/manual/database-tools.md#certificate-pins) cannot enforce a pin. After rotation, run `radverk profile repin NAME /path/to/new.pem SHA256` with the independently verified 64-digit hexadecimal fingerprint, then `radverk profile test NAME` and review agent grants.
+
 ```sh
 dotnet restore tools/bacpac --locked-mode
 dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radverk/bacpac"

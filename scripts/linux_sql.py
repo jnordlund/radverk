@@ -1,4 +1,4 @@
-"""Linux login and package checks against the disposable SQL Server."""
+"""Linux login checks and cross-platform package checks against the disposable SQL Server."""
 import io
 import os
 from pathlib import Path
@@ -26,7 +26,9 @@ def check_profiles(path, binary, port, password, ca, *, script=__file__, args=()
 
 
 def exercise(binary, port, ca, password):
+    import hashlib
     import pexpect
+    import ssl
 
     env = os.environ.copy()
     settings = Path(env["RADVERK_CONFIG_DIR"]) / "config.toml"
@@ -67,6 +69,24 @@ def exercise(binary, port, ca, password):
     profile("remove", "lab")
     print("PASS  Secret Service login and recovery after a failed session override")
 
+    # Treat a second, valid leaf as the previous certificate. Never trust the
+    # fixture CA during this test, even in this process.
+    del env["SSL_CERT_FILE"]
+    leaf = Path(ca).parent / "server/server.pem"
+    previous = Path(ca).parent / "mismatch/server.pem"
+    profile("add", "lab", "DEV", f"127.0.0.1,{port}", "radverk_test", "radverk_probe",
+            "--server-certificate", str(previous))
+    before = settings.read_bytes()
+    rejected = subprocess.run([binary, "profile", "repin", "lab", leaf, "0" * 64],
+                              env=env, capture_output=True, timeout=10)
+    if rejected.returncode != 1 or b"SHA-256" not in rejected.stderr or settings.read_bytes() != before:
+        raise RuntimeError("Unexpected change after incorrect replacement fingerprint")
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(leaf.read_text())).hexdigest()
+    profile("repin", "lab", str(leaf), digest)
+    profile("test", "lab", prompt=prompt, secret=password)
+    profile("remove", "lab")
+    print("PASS  Explicit leaf rotation with fingerprint verification")
+
 
 def check_packages(home, exe, port, password, sqlcmd):
     subprocess.run(sqlcmd, input="""CREATE DATABASE radverk_source;
@@ -78,15 +98,23 @@ CREATE TABLE dbo.Sample (id int PRIMARY KEY, city nvarchar(30));
 INSERT dbo.Sample VALUES (1, N'Malmö'), (2, N'Umeå');
 GO
 """.encode(), check=True, timeout=45)
+    env = dict(os.environ, HOME=str(home), RADVERK_TEST_PORT=port,
+               RADVERK_TEST_PASSWORD=password, RADVERK_TEST_CERT=str(home / "server/server.pem"),
+               RADVERK_TEST_WRONG_CERT=str(home / "mismatch/server.pem"))
     subprocess.run([exe, "--ignored", "--exact", "package_round_trip", "--nocapture"],
-                   env=dict(os.environ, HOME=str(home), RADVERK_TEST_PORT=port,
-                            RADVERK_TEST_PASSWORD=password), check=True, timeout=240)
+                   env=env, check=True, timeout=420)
+    if sys.platform.startswith("linux"):
+        # A valid system chain must never override a mismatched pin.
+        subprocess.run([exe, "--ignored", "--exact", "trusted_chain_still_requires_pin", "--nocapture"],
+                       env=dict(env, SSL_CERT_FILE=str(home / "ca.pem")), check=True, timeout=120)
     subprocess.run(sqlcmd, input="""USE radverk_restored;
 GO
 IF (SELECT COUNT(*) FROM dbo.Sample) <> 2
    OR NOT EXISTS (SELECT 1 FROM dbo.Sample WHERE id=1 AND city=N'Malmö')
    OR NOT EXISTS (SELECT 1 FROM dbo.Sample WHERE id=2 AND city=N'Umeå')
     THROW 51004, 'Wrong restored BACPAC data', 1;
+IF DB_ID('radverk_rejected') IS NOT NULL
+    THROW 51005, 'Refused operation created a database', 1;
 GO
 """.encode(), check=True, timeout=15)
     print("PASS  Restored Unicode rows checked in a separate session")
