@@ -12,9 +12,11 @@ For a BACPAC, DACPAC or live schema comparison, open the dialog first, then pres
 
 ## Certificate pins
 
-On macOS and Linux, SQL logins with a [pinned leaf certificate](connections.md#pin-a-server-certificate) can compare a DACPAC with a database or compare two live schemas. Each side uses its own profile. Install the matching Radverk helper. Before connecting, Radverk checks each certificate's validity and saved SHA-256 fingerprint and gives the helper a temporary copy. A mismatch stops the comparison. The copies are removed when the helper exits, including after cancellation.
+On macOS and Linux, install the matching Radverk helper and [pin the server certificate](connections.md#pin-a-server-certificate) on a SQL login profile. Use that profile for BACPAC import and export, DACPAC extraction, comparison and publishing, or publishing a SQL project. For live schema comparisons, each side uses its own profile.
 
-BACPAC import and export, DACPAC extraction and DACPAC publishing (including project publishing) stop before connecting on a pinned profile. DacFx can discard the pin when it creates its own connections for those operations. Use a separate SQL profile with a matching DNS name and a chain trusted by the operating system. Keep **Skip verification** off.
+Radverk checks the certificate's validity and saved SHA-256 fingerprint before starting the helper. Each connection must use the verified copy, including connections DacFx creates during a transfer. The helper rejects a different server certificate even if the operating system trusts it. Radverk removes temporary copies when the helper exits.
+
+Review and publish are separate operations. If the certificate changes between them, verify the replacement independently, [update the pin](connections.md#rotate-a-pinned-certificate) and start a new review. After an interrupted import or publish, check the target before retrying.
 
 ## Back up or restore a database
 

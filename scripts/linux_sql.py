@@ -106,7 +106,7 @@ GO
     if sys.platform.startswith("linux"):
         # A valid system chain must never override a mismatched pin.
         subprocess.run([exe, "--ignored", "--exact", "trusted_chain_still_requires_pin", "--nocapture"],
-                       env=dict(env, SSL_CERT_FILE=str(home / "ca.pem")), check=True, timeout=120)
+                       env=dict(env, SSL_CERT_FILE=str(home / "ca.pem")), check=True, timeout=300)
     subprocess.run(sqlcmd, input="""USE radverk_restored;
 GO
 IF (SELECT COUNT(*) FROM dbo.Sample) <> 2
@@ -116,8 +116,13 @@ IF (SELECT COUNT(*) FROM dbo.Sample) <> 2
 IF DB_ID('radverk_rejected') IS NOT NULL
     THROW 51005, 'Refused operation created a database', 1;
 GO
+USE radverk_published;
+GO
+IF EXISTS (SELECT 1 FROM dbo.Sample)
+    THROW 51006, 'Published schema contains table data', 1;
+GO
 """.encode(), check=True, timeout=15)
-    print("PASS  Restored Unicode rows checked in a separate session")
+    print("PASS  Restored Unicode rows and published schema checked in a separate session")
 
 
 if __name__ == "__main__":

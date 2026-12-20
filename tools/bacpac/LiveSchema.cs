@@ -38,7 +38,7 @@ internal static class LiveSchema
             if (endpoints.Length != 2) return 10;
             Diagnostics.Enabled = endpoints.All(e => e.Diagnostics);
             var builders = endpoints.Select(e => e.Connection).ToArray();
-            ComparisonTls.Require(builders);
+            DacTls.Require(builders);
             var connections = builders.Select(b => b.ConnectionString).ToArray();
             for (int i = 0; i < endpoints.Length; i++)
             {

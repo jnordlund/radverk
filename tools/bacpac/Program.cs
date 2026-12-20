@@ -40,7 +40,8 @@ if (args is ["--self-test"])
         if (parsed.ServerCertificate != path || parsed.TrustServerCertificate
             || parsed.Encrypt != SqlConnectionEncryptOption.Mandatory) return 10;
         _ = new SchemaCompareDatabaseEndpoint(parsed.ConnectionString);
-        ComparisonTls.Require(parsed);
+        DacTls.Require(parsed);
+        _ = DacTls.Service(parsed);
         // An empty connection cannot reach a server. The pre-open guard must
         // catch the missing pin before SqlClient checks for a data source.
         using var unpinned = new SqlConnection();
@@ -69,9 +70,6 @@ try
     if (request is null || new[] { request.Path, request.ExportPath, request.ExtractPath, request.ComparePath, request.Publication?.File }
         .Count(path => path != null) != 1) return failure;
     Diagnostics.Enabled = request.Diagnostics;
-    // DacServices reconstructs connections without ServerCertificate. Reject
-    // before any action, including import's independent CREATE DATABASE.
-    if (request.Trust.ValueKind == JsonValueKind.String && request.ComparePath is null) return failure;
     // EOF means cancellation or parent exit. Loading a package itself has no token.
     var cancellation = new Thread(() => { Console.ReadLine(); stop.Cancel(); }) { IsBackground = true };
     cancellation.Start();
@@ -79,6 +77,7 @@ try
     var connection = SqlTarget.Connection(SqlTarget.DataSource(request.Host, request.Port, request.Instance),
         request.Path is null ? request.Database : "master", request.User, request.Password,
         request.Trust, "Radverk BACPAC");
+    DacTls.Require(connection);
     if (request.Publication is Publication publish)
     {
         int outcome = publish.Run(connection, request.Database, token);
@@ -91,7 +90,7 @@ try
         using (var stream = new FileStream(output, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
             if (stream.Length != 0) return failure;
-            var service = Activity.Observe(new DacServices(connection.ConnectionString));
+            var service = DacTls.Service(connection);
             service.Extract(stream, request.Database, "Radverk", new Version(1, 0), null, null,
                 new DacExtractOptions { ExtractAllTableData = false }, token);
         }
@@ -102,7 +101,6 @@ try
     else if (request.ComparePath is string source)
     {
         failure = 20;
-        ComparisonTls.Require(connection);
         Console.WriteLine("comparing");
         var comparison = new SchemaComparison(new SchemaCompareDacpacEndpoint(source),
             new SchemaCompareDatabaseEndpoint(connection.ConnectionString));
@@ -154,7 +152,7 @@ try
             {
                 TempDirectoryForTableData = Path.GetDirectoryName(destination),
             };
-            var service = Activity.Observe(new DacServices(connection.ConnectionString));
+            var service = DacTls.Service(connection);
             token.ThrowIfCancellationRequested();
             service.ExportBacpac(file, request.Database, options, tables: null, cancellationToken: token);
         }
@@ -170,6 +168,8 @@ try
         using var package = BacPackage.Load(request.Path!);
         token.ThrowIfCancellationRequested();
         failure = 11;
+        // Set up the provider's pin handler before creating anything on the server.
+        var service = DacTls.Service(connection);
         // CREATE is the gate. Never let ImportBacpac fall back to an existing empty database.
         Console.WriteLine("creating");
         using (var db = new SqlConnection(connection.ConnectionString))
@@ -184,8 +184,6 @@ try
         failure = 13;
         token.ThrowIfCancellationRequested();
         Console.WriteLine("importing");
-        var service = Activity.Observe(new DacServices(connection.ConnectionString));
-        token.ThrowIfCancellationRequested();
         service.ImportBacpac(package, request.Database, token);
     }
     Console.WriteLine("complete");

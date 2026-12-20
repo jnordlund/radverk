@@ -112,7 +112,7 @@ record Publication(string File, string? TargetKey, string? Approval)
                 BlockOnPossibleDataLoss = true, ScriptDatabaseOptions = false,
                 IncludeTransactionalScripts = true, DropObjectsNotInSource = true
             };
-            var service = Activity.Observe(new DacServices(connection.ConnectionString));
+            var service = DacTls.Service(connection);
             Console.WriteLine("deployreport");
             string xml = service.GenerateDeployReport(package, name, options, token);
             var (summary, blocked) = Describe(xml);

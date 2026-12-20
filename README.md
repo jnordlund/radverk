@@ -36,6 +36,8 @@ The installer detects `x86_64` or `aarch64` and installs the matching stable rel
 
 If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 
+On Linux, Radverk uses `$XDG_CONFIG_HOME/radverk` when `XDG_CONFIG_HOME` is an absolute path. The default is `~/.config/radverk`. An explicit `RADVERK_CONFIG_DIR` takes precedence. [Keep or move existing settings](docs/manual/connections.md#choose-a-settings-directory).
+
 ### Connect or try the demo
 
 Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, choose **Connect to SQL Server** (`Enter`), **Import a connection string** (`i`) or **Try the demo** (`d`).
@@ -127,7 +129,7 @@ dotnet publish tools/sql -c Release --no-restore -o "$HOME/.local/share/radverk/
 
 **[BACPAC and DACPAC operations](tools/bacpac)** use Microsoft DacFx. Open **DBs** to import or export a BACPAC, extract a schema, compare a trusted DACPAC with a database or review a DACPAC deployment. A cancelled import may leave a partially created database. Check it before retrying.
 
-SQL profiles with a [pinned certificate](docs/manual/connections.md#pin-a-server-certificate) support DACPAC and live schema comparisons with the matching helper. [Other DacFx operations](docs/manual/database-tools.md#certificate-pins) cannot enforce a pin. After rotation, run `radverk profile repin NAME /path/to/new.pem SHA256` with the independently verified 64-digit hexadecimal fingerprint, then `radverk profile test NAME` and review agent grants.
+SQL logins with a [pinned certificate](docs/manual/connections.md#pin-a-server-certificate) support [BACPAC transfers, DACPAC extraction and publishing, and schema comparisons](docs/manual/database-tools.md#certificate-pins) with the matching helper. After rotation, run `radverk profile repin NAME /path/to/new.pem SHA256` with the independently verified 64-digit hexadecimal fingerprint, then `radverk profile test NAME` and review agent grants.
 
 ```sh
 dotnet restore tools/bacpac --locked-mode
