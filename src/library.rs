@@ -156,9 +156,9 @@ impl Panel {
         let file = store::file_name(name)?;
         let e = &app.tab().editor;
         let sql = if self.section == Snippets {
-            e.selected().unwrap_or_else(|| e.text())
+            e.sql_input()
         } else {
-            e.text()
+            e.file_text()
         };
         if sql.trim().is_empty() {
             return Err("Enter SQL in the editor first.".into());

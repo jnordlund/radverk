@@ -68,7 +68,7 @@ impl Endings {
         rows.splice(start..end, updated);
     }
 
-    pub fn render(&self, text: String) -> String {
+    pub fn render(&self, text: String, first_row: usize) -> String {
         let Some(rows) = &self.mixed else {
             return match self.default {
                 Ending::Lf => text,
@@ -77,7 +77,7 @@ impl Endings {
         };
         let mut out = String::with_capacity(text.len());
         for (i, line) in text.split_inclusive('\n').enumerate() {
-            if rows[i] == Ending::CrLf
+            if rows[first_row + i] == Ending::CrLf
                 && let Some(body) = line.strip_suffix('\n')
             {
                 out.push_str(body);

@@ -271,6 +271,24 @@ fn shortcut_assignment_accepts_repeated_navigation_but_requires_a_fresh_key_to_s
 }
 
 #[test]
+fn saved_and_quick_queries_preserve_line_endings_inside_literals() {
+    let (mut app, dir) = fixture();
+    let sql = "SELECT N'A\r\nB';\n";
+    app.active().editor = crate::editor::Editor::new(sql);
+    library(&mut app);
+    save(&mut app, "Multiline");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("library/queries/Multiline.sql")).unwrap(),
+        sql
+    );
+    key(&mut app, Esc);
+    bind(&mut app, "Multiline", '1');
+    quick(&mut app, '1');
+    settle(&mut app);
+    assert!(matches!(&app.dialog, Some(Dialog::Approve(r)) if r.snapshot.sql == sql));
+}
+
+#[test]
 fn quick_query_restart_palette_prod_cancel_and_removal() {
     let (mut app, dir) = fixture();
     seed(&mut app, "Sessions.sql", "SELECT 26 AS Sessions;");
@@ -413,7 +431,8 @@ fn isolated_quick_query() {
     let root = dir.path().join("library");
     let mut setup = query_fixture("DEV");
     setup.library_root = Ok(root.clone());
-    seed(&mut setup, "Count.sql", "SELECT 26 AS QuickResult;");
+    let sql = "SELECT 26 AS QuickResult, DATALENGTH(N'A\r\nB') AS LiteralBytes;\n";
+    seed(&mut setup, "Count.sql", sql);
     bind(&mut setup, "Count.sql", '3');
     seed(
         &mut setup,
@@ -430,8 +449,9 @@ fn isolated_quick_query() {
     quick(&mut app, '3');
     settle(&mut app);
     assert_eq!(app.tab().grid.rows[0][0].raw(), "26");
+    assert_eq!(app.tab().grid.rows[0][1].raw(), "8");
     assert_eq!(app.history.len(), 1);
-    assert_eq!(app.history[0].sql, "SELECT 26 AS QuickResult;");
+    assert_eq!(app.history[0].sql, sql);
     assert_eq!(app.history[0].environment, Environment::Dev);
     assert!(app.history_store.is_none());
     quick(&mut app, '4');

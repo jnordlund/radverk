@@ -23,7 +23,7 @@ impl App {
         }
         self.active().editor.choices.clear();
         let tab = self.tab();
-        let sql = tab.editor.selected().unwrap_or_else(|| tab.editor.text());
+        let sql = tab.editor.sql_input();
         if sql.trim().is_empty() {
             self.notice = "No SQL to run".into()
         } else if self.environment(tab.target) == Environment::Prod {

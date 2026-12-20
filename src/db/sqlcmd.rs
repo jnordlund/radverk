@@ -97,7 +97,9 @@ impl Processor {
         id: usize,
         first_line: usize,
     ) -> Result<(), String> {
-        for (i, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        // line() appends LF. Keep any preceding CR, including inside literals.
+        let lines = text.trim_start_matches('\u{feff}').split_terminator('\n');
+        for (i, raw) in lines.enumerate() {
             let number = first_line + i;
             self.line(raw, dir, id, number)
                 .map_err(|e| format!("{}:{number} · {e}", self.sources.label(id)))?;
@@ -250,9 +252,23 @@ mod tests {
         )
         .unwrap();
         let script = expand(":SetVar name Malmö\n:setvar folder \"Seed Data\"\n:R \"$(folder)/one.sql\"\nSELECT N'$(Name)'", Some(&root.join("deploy.sql")), Path::new("/"), 7).unwrap();
-        assert_eq!(script.sql, "SELECT 'Malmö'\nGO\nSELECT N'Åby centrum'\n");
+        assert_eq!(script.sql, "SELECT 'Malmö'\r\nGO\nSELECT N'Åby centrum'\n");
         assert_eq!(script.batches, 2);
         assert_eq!(script.sources.lines, [(2, 1), (2, 2), (0, 10)]);
+    }
+
+    #[test]
+    fn line_endings_survive_substitution_and_includes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("child.sql"), "SELECT N'C\r\nD';\n").unwrap();
+        let sql = ":setvar name A\r\nSELECT N'$(name)\r\nB';\nGO\r\n:r child.sql\r\n";
+        let script = expand(sql, None, dir.path(), 1).unwrap();
+        assert_eq!(script.sql, "SELECT N'A\r\nB';\nGO\r\nSELECT N'C\r\nD';\n");
+        assert_eq!(script.batches, 2);
+        assert_eq!(
+            script.sources.lines,
+            [(0, 2), (0, 3), (0, 4), (1, 1), (1, 2)]
+        );
     }
 
     #[test]

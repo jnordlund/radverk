@@ -65,6 +65,23 @@ fn sql_tools_preserve_the_editor_and_review_only_the_original_statement() {
 }
 
 #[test]
+#[ignore = "requires the installed SQL helper"]
+fn scriptdom_current_statement_preserves_line_endings_after_unicode_prefix() {
+    let mut app = query_fixture("PROD");
+    let chosen = "SELECT N'A\r\nB';";
+    let sql = format!("SELECT N'🌲';\n  {chosen} SELECT 3;");
+    app.active().editor = crate::editor::Editor::new(&sql);
+    key(&mut app, Down);
+    for _ in 0..4 {
+        key(&mut app, Right);
+    }
+    key(&mut app, F(8));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert!(matches!(&app.dialog, Some(Dialog::Approve(r))
+        if r.snapshot.sql == chosen && r.snapshot.selection == Some((2, 3))));
+}
+
+#[test]
 fn sql_tool_buttons_fit_and_pending_work_can_be_dismissed() {
     let mut app = query_fixture("PROD");
     app.input(Event::Paste("SELECT 1;".into()));

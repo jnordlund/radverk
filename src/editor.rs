@@ -145,7 +145,10 @@ impl Editor {
         self.state.lines.to_string()
     }
     pub fn file_text(&self) -> String {
-        self.endings.render(self.text())
+        self.endings.render(self.text(), 0)
+    }
+    pub fn sql_input(&self) -> String {
+        self.selected().unwrap_or_else(|| self.file_text())
     }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -257,14 +260,20 @@ impl Editor {
         Some((start.row + 1, start.col + 1))
     }
     pub fn selected(&self) -> Option<String> {
-        self.has_selection().then(|| {
-            let range = self.range();
-            self.text()
-                .chars()
-                .skip(range.start)
-                .take(range.len())
-                .collect()
-        })
+        let first_row = self.anchor?.row.min(self.state.cursor.row);
+        let range = self.range();
+        if range.is_empty() {
+            return None;
+        }
+        // Cursor and ScriptDom offsets count CRLF as one character. Slice
+        // before restoring the original separators for execution and copy.
+        let text = self
+            .text()
+            .chars()
+            .skip(range.start)
+            .take(range.len())
+            .collect();
+        Some(self.endings.render(text, first_row))
     }
     fn set_cursor(&mut self, cursor: Index2, extend: bool) {
         if extend {

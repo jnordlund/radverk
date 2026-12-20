@@ -202,10 +202,7 @@ impl App {
                 target.push_str(&format!("\nTab {} · {}", self.current + 1, t.name));
                 (action.sql().to_owned(), None)
             }
-            None => (
-                t.editor.selected().unwrap_or_else(|| t.editor.text()),
-                t.editor.selection_start(),
-            ),
+            None => (t.editor.sql_input(), t.editor.selection_start()),
         };
         Approval {
             proposal: None,

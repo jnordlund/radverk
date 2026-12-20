@@ -154,6 +154,51 @@ def check_sql_files(binary):
     print("PASS  Home-relative SQL paths and mixed line endings on Save and Save As", flush=True)
 
 
+def check_sql_literal(binary):
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="literal-") as home:
+        root = Path(home)
+        statement = "SELECT N'Å\r\nB' AS txt;\n"
+        script = "SELECT 10;\n" + statement + "SELECT 20;"
+        (root / "literal.sql").write_bytes(script.encode())
+        env = [f"HOME={home}", f"RADVERK_CONFIG_DIR={home}/config"]
+        if sys.platform.startswith("linux"):
+            # Capture Ctrl+C without access to the user's desktop clipboard.
+            helper = root / "wl-copy"
+            helper.write_text('#!/bin/sh\nexec /bin/cat > "$HOME/copied.sql"\n')
+            helper.chmod(0o700)
+            env.extend([f"PATH={home}", "WAYLAND_DISPLAY=fixture", "DISPLAY="])
+        label = "radverk-literal-" + secrets.token_hex(4)
+        with rex_session(label, "--cwd", root, "--shell=none", "--", "/usr/bin/env",
+                         *env, binary, "--local-history") as pair:
+            t = Terminal(*pair)
+            t.resize(120, 34)
+            t.expect("SIMULATED")
+            t.send("\x0f")
+            t.expect("Open UTF-8")
+            t.paste("literal.sql")
+            t.send("\r")
+            t.expect("literal.sql", "SELECT 10;", "SELECT 20;")
+            t.send(F5)
+            t.expect("Read-only grid", "FirstName")
+            t.send("4\r")
+            t.expect("INSERT")
+            t.send("\x1b[B" + "\x1b[1;2B" * 2)
+            t.expect("Run selection")
+            if sys.platform.startswith("linux"):
+                t.send("\x03")
+                t.expect("Copied")
+                assert (root / "copied.sql").read_bytes() == statement.encode()
+            t.send(F5)
+            t.expect("Read-only grid", "FirstName")
+            t.send("\x1b")
+            t.expect("SIMULATED", absent=("INSERT",))
+            t.send("q")
+            assert t.child.wait(timeout=10) == 0
+        history = json.loads((root / "config/history/demo.json").read_text())
+        assert [entry["sql"] for entry in history] == [statement, script]
+    print("PASS  Script and selection keep mixed line endings in SQL literals", flush=True)
+
+
 def check_editor(t):
     t.expect("terminal-ready")
     before = modes(t)
@@ -969,6 +1014,7 @@ def main():
             lambda: run_in_rex(binary, check_editor),
             lambda: run_in_rex(binary, check_choice_arrows),
             lambda: check_sql_files(binary),
+            lambda: check_sql_literal(binary),
             lambda: check_local_history(binary),
             lambda: check_profile_picker(binary),
             lambda: check_profile_save_errors(binary),
