@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 
+from e2e_diagnostics import masked_screen, report
+
 REX = shutil.which("rex") or "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 F5 = "\x1b[15~"
 HEADLESS = sys.platform.startswith("linux")
@@ -115,6 +117,12 @@ class Terminal:
             if all(s in self.screen for s in labels) and not any(s in self.screen for s in absent):
                 return
             time.sleep(interval)
+        if os.getenv("RADVERK_E2E_REPORT"):
+            # Only record positions. Labels can contain temporary passwords and pairing codes.
+            missing = [i for i, label in enumerate(labels, 1) if label not in self.screen]
+            unexpected = [i for i, label in enumerate(absent, 1) if label in self.screen]
+            report(f"Timeout after {timeout}s. Missing labels {missing}, unexpected labels {unexpected}")
+            report(masked_screen(self.screen.splitlines()))
         raise RuntimeError(f"Expected {labels}, excluding {absent}")
 
     def position(self, label):

@@ -11,6 +11,7 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from cargo_build import test_binary
+from e2e_diagnostics import record_errors
 from rex_terminal import F5, HEADLESS, Terminal, rex, rex_session
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,9 +133,9 @@ def check(t, bundled=False):
     else:
         for button in ("F7 Format", "F8 Run current"):
             t.click(button)
-            t.expect("Install the SQL helper", "Run F5", "Sara", absent=("active.sql *", "Run selection"))
+            t.expect("Install or update the SQL helper", "Run F5", "Sara", absent=("active.sql *", "Run selection"))
             t.send("4")
-            t.expect("Enter Edit", absent=("Install the SQL helper",))
+            t.expect("Enter Edit", absent=("Install or update the SQL helper",))
         print("PASS  Missing SQL helper leaves the script and selection unchanged", flush=True)
 
     t.select_sql("SELECT TOP (100)")
@@ -706,19 +707,33 @@ def main():
     runner = prepare_guide()
     if not args.prepare:
         subprocess.run(["cargo", "build", "--locked", "--release"], cwd=ROOT, check=True)
-        run_in_rex(ROOT / "target" / "release" / "radverk", check)
-        run_in_rex(ROOT / "target" / "release" / "radverk", check_editor)
-        check_local_history(ROOT / "target" / "release" / "radverk")
-        run_in_rex(runner, replay)
-        run_in_rex(runner, lambda t: replay(t, minimum=True))
-        run_in_rex(runner, cancel_guide, expected_status=101)
-        check_activity(runner.parent / "mouse-test")
-        check_shortcuts(runner.parent / "mouse-test")
-        check_object_search(runner.parent / "mouse-test")
-        check_quick_queries(runner.parent / "mouse-test")
-        check_connection_groups(runner.parent / "mouse-test")
-        check_plan_tree(runner.parent / "mouse-test")
-        check_store_comparison(runner.parent / "mouse-test")
+        binary = ROOT / "target/release/radverk"
+        fixture = runner.parent / "mouse-test"
+        # Each replay owns its session. Report every failing scenario in one CI run.
+        scenarios = [
+            lambda: run_in_rex(binary, check),
+            lambda: run_in_rex(binary, check_editor),
+            lambda: check_local_history(binary),
+            lambda: run_in_rex(runner, replay),
+            lambda: run_in_rex(runner, lambda t: replay(t, minimum=True)),
+            lambda: run_in_rex(runner, cancel_guide, expected_status=101),
+        ]
+        failures = []
+        for scenario in scenarios + [
+            lambda fn=fn: fn(fixture) for fn in (
+                check_activity, check_shortcuts, check_object_search, check_quick_queries,
+                check_connection_groups, check_plan_tree, check_store_comparison,
+            )
+        ]:
+            try:
+                with record_errors():
+                    scenario()
+            except Exception as error:
+                if not HEADLESS:
+                    raise
+                failures.append(error)
+        if failures:
+            raise RuntimeError(f"{len(failures)} terminal scenarios failed") from failures[0]
 
 
 if __name__ == "__main__":

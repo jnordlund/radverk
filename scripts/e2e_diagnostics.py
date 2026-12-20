@@ -38,8 +38,13 @@ def record_errors():
             raise
         # Keep source locations, never exception values, argv, source text or locals.
         if os.getenv("RADVERK_E2E_REPORT"):
-            for frame in traceback.extract_tb(error.__traceback__):
-                source = Path(frame.filename)
-                if source.parent == Path(__file__).parent and source.name != "e2e_diagnostics.py":
-                    report(f"  {source.name}:{frame.lineno} {frame.name}")
+            # Cleanup may fail after the original assertion. Preserve both locations.
+            seen = set()
+            while error is not None and id(error) not in seen:
+                seen.add(id(error))
+                for frame in traceback.extract_tb(error.__traceback__):
+                    source = Path(frame.filename)
+                    if source.parent == Path(__file__).parent and source.name != "e2e_diagnostics.py":
+                        report(f"  {source.name}:{frame.lineno} {frame.name}")
+                error = error.__context__
         raise

@@ -64,6 +64,8 @@ Include an automated regression scenario with each new feature or bug fix. Use s
 | `stress` | 2,000 tables, 1 GiB BACPAC and native backup/restore, in-flight cancellations and successful transfers with row verification. | 90 min |
 | `macos` | The same offline ScriptDom formatting, statement selection, diagnostics and worker protocol checks on macOS 15. | 60 min |
 
+For orientation, the [first hosted run](https://github.com/jnordlund/radverk/actions/runs/50572065715) spent 2 min 30 s in the six SQL suites. The catalog took 46 s, native backup and restore 55 s, and the large BACPAC 3 min 39 s. These measurements include fixture setup and teardown. Allow extra time for the initial build and image pull.
+
 For a local rerun, use the dependencies and helper installation in the workflow. Run `/usr/bin/python3 scripts/test-e2e.py terminal` or select another group. SQL groups require `ACCEPT_EULA=Y` after license acceptance, a local test Docker daemon and the 2022 Developer image. The Docker lifecycle test also starts the 2025 image. Use a disposable machine without other Radverk containers. Each SQL suite owns its server. Linux profile tests run on a private D-Bus session with a temporary home and keyring.
 
 Each suite prints its elapsed time and exit status. On failure, download the group's seven-day artifact for source locations and masked terminal layouts. Text appears as `#`, including SQL, account names, device codes and pairing invitations. Raw terminal output and subprocess logs stay out of the report. To inspect a failure locally, run the individual script and arguments shown on its `START` line. Keep raw output private.

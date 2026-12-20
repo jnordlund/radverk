@@ -61,9 +61,14 @@ GO
 USE radverk_test;
 GO
 SELECT 1 AS OverflowEvent;
-GO 40
-SELECT 2 AS StillRunning /* """ + "a" * 500 + " */;")
+GO 40""")
         t.click("2 Live")
+        # A burst can share a timestamp. Wait for the rolling buffer to fill
+        # before creating the one clipped batch that must sort to the top.
+        t.expect("OverflowEvent", "25/25 shown", absent=("omitted 0 ",), timeout=20)
+        sql("""USE radverk_test;
+GO
+SELECT 2 AS StillRunning /* """ + "a" * 500 + " */;")
         t.expect("StillRunning", "[clipped]", "max 25", absent=("omitted 0 ",), timeout=20)
         t.click("f Filters")
         t.expect("SQL contains", "Session ID")
@@ -323,8 +328,9 @@ IF EXISTS (SELECT 1 FROM rv_created.sys.tables) THROW 51001, 'Existing database 
             raise RuntimeError("Expected import cancellation or a forced stop")
         sql("IF DB_ID(N'rv_cancel') IS NULL THROW 51003, 'Missing import target', 1;")
         t.send("\r")
-        t.expect("radverk_source", "i Import BACPAC", absent=("Enter  Close",))
+        t.expect("i Import BACPAC", absent=("Enter  Close",))
         t.resize(120, 34)
+        t.expect("radverk_source", "i Import BACPAC", timeout=30)
         # Select a different source from the active query tab. An export must
         # not change the target, create a database, or replace any existing file.
         t.send("/radverk_source\r")

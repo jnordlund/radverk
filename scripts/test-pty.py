@@ -69,6 +69,7 @@ class DriverTests(unittest.TestCase):
             report = log.read_text()
             self.assertIn("│#######│", report)
             self.assertIn("test-pty.py", report)
+            self.assertIn("Missing labels [1]", report)
             self.assertNotIn("private│", report)
             self.assertNotIn("secret-label", report)
             self.assertIsNotNone(terminal.child.poll())
