@@ -80,9 +80,10 @@ def profile(binary, settings, port, password):
 def script(t, sql):
     t.send("4\r\x01")  # Edit and replace all text in the same session.
     t.paste(sql)
-    t.expect("INSERT")
+    # INSERT can also occur in the SQL text or a previous server error.
+    t.expect("Esc Done")
     t.send("\x1b")
-    t.expect("Run F5", absent=("INSERT",))
+    t.expect("Run F5", "Enter Edit")
     t.send(F5)
 
 

@@ -32,7 +32,10 @@ SELECT f.name, CASE
       OR c.is_masked=1 OR c.encryption_type IS NOT NULL OR c.generated_always_type<>0
       OR c.rule_object_id<>0 OR c.is_ansi_padded=0 AND c.collation_name IS NOT NULL
       THEN NULL
-    WHEN c.is_computed=1 THEN N'AS '+cc.definition+CASE WHEN cc.is_persisted=1 THEN N' PERSISTED' ELSE N'' END
+    WHEN c.is_computed=1 THEN N'AS '+cc.definition
+      + CASE WHEN cc.is_persisted=1 AND c.is_nullable=0 THEN N' PERSISTED NOT NULL'
+             WHEN cc.is_persisted=1 THEN N' PERSISTED'
+             ELSE N'' END
     ELSE CONVERT(nvarchar(max),f.datatype)
       + CASE WHEN c.collation_name IS NOT NULL THEN N' COLLATE '+c.collation_name COLLATE DATABASE_DEFAULT ELSE N'' END
       + CASE WHEN c.is_identity=1 THEN N' IDENTITY('+CONVERT(nvarchar(50),i.seed_value)+N','+

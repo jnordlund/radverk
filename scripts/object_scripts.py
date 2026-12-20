@@ -1,7 +1,7 @@
 """Script synthetic objects from the installed client in a disposable Rex session."""
 import subprocess
 
-from installed_sql import installed_terminal, profile
+from installed_sql import expect_value, installed_terminal, profile, script
 from rex_terminal import F5
 
 
@@ -9,6 +9,23 @@ def check_scripts(path, port, password, sqlcmd):
     def sql(text):
         subprocess.run(sqlcmd, input=("USE radverk_test; SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON;\nGO\n" + text + "\nGO\n").encode(),
                        check=True, timeout=30)
+
+    def check_computed_columns():
+        sql("""BEGIN TRY
+    INSERT reports.ComputedSample (id) VALUES (NULL);
+    THROW 51015, 'Required computed column accepted NULL', 1;
+END TRY
+BEGIN CATCH
+    IF ERROR_NUMBER() <> 515 THROW;
+END CATCH;
+INSERT reports.ComputedSample (id, amount) VALUES (3, NULL);
+IF NOT EXISTS (SELECT 1 FROM reports.ComputedSample WHERE score=6 AND total IS NULL AND fallback=0)
+    THROW 51016, 'Unexpected computed values', 1;
+IF (SELECT COUNT(*) FROM sys.computed_columns WHERE object_id=OBJECT_ID('reports.ComputedSample')
+    AND ((name='score' AND is_persisted=1 AND is_nullable=0)
+      OR (name='total' AND is_persisted=1 AND is_nullable=1)
+      OR (name='fallback' AND is_persisted=0 AND is_nullable=0))) <> 3
+    THROW 51017, 'Unexpected computed column metadata', 1;""")
 
     sql("""CREATE OR ALTER PROC reports.Original @amount decimal(19,4), @text nvarchar(max) OUTPUT
 AS
@@ -27,6 +44,14 @@ CREATE TABLE reports.Example (
 );
 GO
 CREATE VIEW reports.VisibleView AS SELECT 1 AS id;
+GO
+CREATE TABLE reports.ComputedSample (
+    id int NULL, amount int NULL,
+    score AS (id*2) PERSISTED NOT NULL,
+    total AS (amount*3) PERSISTED,
+    fallback AS ISNULL(amount,0),
+    CONSTRAINT CK_Score CHECK (score>0)
+);
 GO
 CREATE VIEW dbo.SecretView WITH ENCRYPTION AS SELECT 1 AS id;
 GO
@@ -48,7 +73,11 @@ GRANT ALTER ON reports.LineFn TO radverk_probe;""")
         t.expect("DEV / radverk_test", "dbo.", "LIVE SQL", timeout=30)
 
         def menu(name):
-            t.send("2/" + name + "\r")
+            # The name may already be visible. Wait for the search to open and
+            # close before clicking a footer that moves between object types.
+            t.send("2/" + name)
+            t.expect("Find object", name)
+            t.send("\r")
             t.expect("s Script as", name, absent=("Find object",))
             t.click("s Script as")
             t.expect("Script as", "c  CREATE", "d  DROP", "Esc  Close")
@@ -120,6 +149,20 @@ INSERT @values SELECT reports.LineFn();
 IF (SELECT COUNT(*) FROM @values WHERE CONVERT(varbinary(64),v)={expected}) <> 3
     THROW 51013, 'ALTER changed a string literal', 1;""")
         print("PASS  Mixed line endings in saved CREATE and ALTER scripts and executed modules", flush=True)
+
+        check_computed_columns()
+        menu("ComputedSample")
+        t.send("c")
+        computed = save("computed.sql")
+        sql("DROP TABLE reports.ComputedSample;\nGO\n" + computed)
+        check_computed_columns()
+        sql("GRANT INSERT, SELECT ON reports.ComputedSample TO radverk_probe;")
+        script(t, "INSERT reports.ComputedSample (id) VALUES (NULL);")
+        t.expect("Failed", "SQL 515")
+        script(t, "SELECT score AS ComputedScore FROM reports.ComputedSample;")
+        t.expect("Done", "1 row", "ComputedScore")
+        expect_value(t, 6)
+        print("PASS  CREATE preserves computed column nullability, persistence and values", flush=True)
 
         menu("Example")
         t.expect("c  CREATE", absent=("a  ALTER", "e  EXEC"))
