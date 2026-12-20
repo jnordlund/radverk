@@ -11,7 +11,7 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from cargo_build import test_binary
-from rex_terminal import F5, Terminal, rex, rex_session
+from rex_terminal import F5, HEADLESS, Terminal, rex, rex_session
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,6 +32,9 @@ read -r finish
 
 
 def modes(t):
+    if HEADLESS:
+        return t.child.modes()
+
     def call(method):
         return json.loads(rex("block", "call", "-b", t.block, method))
 

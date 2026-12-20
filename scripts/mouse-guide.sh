@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 test_name=tests::mouse_guide::guided
 ./mouse-test --ignored --exact "$test_name" --list | grep -qxF "$test_name: test"
-echo "Offline mouse check: $(date +%F) | macOS $(sw_vers -productVersion) | $(uname -m)"
+echo "Offline mouse check: $(date +%F) | $(uname -srm)"
 echo "Build: $(shasum -a 256 mouse-test | cut -c1-12)"
 before=$(stty -g)
 status=0

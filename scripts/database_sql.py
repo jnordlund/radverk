@@ -1,4 +1,4 @@
-"""Exercise SQL Server database operations in the disposable Rex fixture."""
+"""Exercise SQL Server database operations in the disposable terminal fixture."""
 import json
 import re
 import subprocess
@@ -671,3 +671,43 @@ BACKUP DATABASE rv_source TO DISK=N'{file}' WITH COPY_ONLY, NOINIT;""")
         t.expect("Use one complete full database backup", absent=("y  Restore",))
         t.send("\x1b")
         print("PASS  Restored a backup without checksums, refused multiple backup sets", flush=True)
+
+
+def check_suite(mode, path, port, password, sqlcmd):
+    from csv_create_sql import check_csv_create
+    from designer_sql import check_designer
+    from installed_sql import check_installed
+    from large_backup import check_large_backup
+    from object_scripts import check_scripts
+    from project_sql import check_project
+    from publish_sql import check_publish
+    from schema_sql import check_live_schema
+
+    checks = {
+        "--installed": [check_installed],
+        "--profiler": [check_profiler],
+        "--dacpac": [check_dacpac, check_live_schema, check_publish],
+        "--database-changes": [check_database_changes],
+        "--backup": [check_backup],
+        "--large-backup": [check_large_backup],
+        "--databases": [check_databases],
+        "--scripts": [check_scripts, check_designer, check_csv_create],
+        "--project": [check_project],
+    }
+    for check in checks[mode]:
+        check(path, port, password, sqlcmd)
+
+
+if __name__ == "__main__":
+    # linux_sql.check_profiles runs this inside a private D-Bus session.
+    import sys
+    from e2e_diagnostics import record_errors
+
+    with record_errors():
+        binary, port, ca, mode, *args = sys.argv[1:]
+        password = sys.stdin.buffer.read().decode()
+        if mode == "--trusted-tls":
+            from trusted_sql import check_trusted
+            check_trusted(Path.home(), Path(ca), port, args[0], password)
+        else:
+            check_suite(mode, Path.home(), port, password, args)

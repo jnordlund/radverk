@@ -1,6 +1,7 @@
-"""R01, R05 and R08 checks against the installed macOS CLI and a disposable SQL Server."""
+"""R01, R05 and R08 checks against the installed CLI and a disposable SQL Server."""
 from contextlib import contextmanager
 import csv
+import errno
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ import subprocess
 import termios
 import time
 
-from rex_terminal import F5, REX, Terminal, rex, rex_session
+from rex_terminal import F5, HEADLESS, REX, Terminal, rex_session
 
 F6 = "\x1b[17~"
 
@@ -21,6 +22,8 @@ def save_profile(binary, env, port, password, command, *options, name="r05", env
     """Use the CLI's hidden prompt. Keep the secret out of Rex, arguments and files."""
     args = [binary, "profile", command, name, environment, f"127.0.0.1,{port}",
             "radverk_test", "radverk_probe", *options]
+    if HEADLESS:
+        args.append("--secret-service")
     pid, master = pty.fork()
     if pid == 0:
         os.execve(binary, args, env)
@@ -30,7 +33,12 @@ def save_profile(binary, env, port, password, command, *options, name="r05", env
         sent = False
         while time.monotonic() < deadline:
             if select.select([master], [], [], 0.05)[0]:
-                chunk = os.read(master, 1024)
+                try:
+                    chunk = os.read(master, 1024)
+                except OSError as error:
+                    if error.errno == errno.EIO:  # Linux PTY slave closed.
+                        break
+                    raise
                 if not chunk:
                     break
                 if not sent:
@@ -44,7 +52,7 @@ def save_profile(binary, env, port, password, command, *options, name="r05", env
         os.close(master)
         _, status = os.waitpid(pid, 0)
     if status or not sent:
-        raise RuntimeError("Could not create the temporary Keychain profile")
+        raise RuntimeError("Could not create the temporary keyring profile")
 
 
 @contextmanager
@@ -291,7 +299,7 @@ def check_timeout(t):
 
 @contextmanager
 def installed_terminal(binary, settings, *, home=None):
-    if not Path(REX).is_file():
+    if not HEADLESS and not Path(REX).is_file():
         raise RuntimeError("Rex CLI not found")
     label = "radverk-installed-" + secrets.token_hex(4)
     print(f"Starting {label}", flush=True)
@@ -316,7 +324,7 @@ def installed_terminal(binary, settings, *, home=None):
                 t.send("q")
                 time.sleep(0.3)
                 if child.poll() is None:
-                    screen = rex("capture", "-b", block, "--trim")
+                    screen = t.capture()
                     if "Discard unsaved SQL?" in screen or "Open transaction" in screen:
                         t.send("y")
             if child.wait(timeout=20):

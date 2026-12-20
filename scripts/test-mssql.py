@@ -410,11 +410,12 @@ def main():
     catalog = sys.argv[1:] == ["--catalog"]
     packages = LINUX and sys.argv[1:] == ["--packages"]
     large_bacpac = LINUX and sys.argv[1:] == ["--large-bacpac"]
-    if LINUX and (installed or databases or trusted or keychain):
-        sys.exit("This mode requires macOS. Linux supports --profiles, --packages, --large-bacpac, --catalog and --interactive.")
+    if LINUX and (installed_binary or keychain):
+        sys.exit("Homebrew and Keychain checks require macOS.")
     if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages or large_bacpac):
         sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
-    if profiles or agents or large_bacpac:
+    linux_ui = LINUX and (databases or installed or trusted)
+    if profiles or agents or large_bacpac or linux_ui:
         run("cargo", "build", "--locked", "--release")
     elif packages:
         exe = test_binary("test", "linux_packages")
@@ -428,17 +429,20 @@ def main():
             helper = path / ".local/share/radverk/bacpac"
             run("dotnet", "restore", "tools/bacpac", "--locked-mode")
             run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore", "-o", helper)
+        elif linux_ui:
+            (path / "cargo/bin").mkdir(parents=True)
+            shutil.copy(ROOT / "target/release/radverk", path / "cargo/bin/radverk")
         elif installed_binary:
             (path / "cargo/bin").mkdir(parents=True)
             (path / "cargo/bin/radverk").symlink_to(installed_binary)
         elif installed or databases or trusted or keychain:
             run("cargo", "install", "--locked", "--path", ".", "--root", path / "cargo")
-        if sys.argv[1:] in (["--profiler"], ["--dacpac"], ["--project"]):
+        if sys.argv[1:] in (["--profiler"], ["--dacpac"], ["--project"]) or (linux_ui and sys.argv[1] == "--databases"):
             run("dotnet", "restore", "tools/bacpac", "--locked-mode")
             run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore",
                 "-o", path / "cargo/libexec/radverk")
         ca = certificates(path, mismatch=trusted)
-        if installed:
+        if installed and not LINUX:
             check_certificate(path, ca)
         password = "Åa7;" + secrets.token_hex(18)
         with server(path / "server", password) as (port, sqlcmd):
@@ -472,25 +476,24 @@ def main():
                 from manual_tools import check_manual_tools
                 check_manual_tools(path, port, password, sqlcmd)
                 return
+            if linux_ui:
+                import database_sql
+                import linux_sql
+
+                def exercise(*args):
+                    linux_sql.check_profiles(path, path / "cargo/bin/radverk", port, password, ca,
+                                             script=database_sql.__file__, args=[sys.argv[1], *args],
+                                             timeout=1200)
+
+                if trusted:
+                    with server(path / "mismatch", password) as (wrong_port, _):
+                        exercise(wrong_port)
+                else:
+                    exercise(*sqlcmd)
+                return
             if databases:
-                from database_sql import check_backup, check_database_changes, check_databases, check_dacpac, check_profiler
-                from large_backup import check_large_backup
-                from object_scripts import check_scripts
-                from project_sql import check_project
-                check = {"--profiler": check_profiler, "--dacpac": check_dacpac, "--database-changes": check_database_changes,
-                         "--backup": check_backup, "--large-backup": check_large_backup,
-                         "--databases": check_databases, "--scripts": check_scripts, "--project": check_project}[sys.argv[1]]
-                check(path, port, password, sqlcmd)
-                if sys.argv[1:] == ["--scripts"]:
-                    from designer_sql import check_designer
-                    check_designer(path, port, password, sqlcmd)
-                    from csv_create_sql import check_csv_create
-                    check_csv_create(path, port, password, sqlcmd)
-                if sys.argv[1:] == ["--dacpac"]:
-                    from schema_sql import check_live_schema
-                    from publish_sql import check_publish
-                    check_live_schema(path, port, password, sqlcmd)
-                    check_publish(path, port, password, sqlcmd)
+                from database_sql import check_suite
+                check_suite(sys.argv[1], path, port, password, sqlcmd)
                 return
             if keychain:
                 from keychain_sql import check_keychain
@@ -520,7 +523,10 @@ def main():
                     # Use the isolated helper unless the Rex runner selected system pbcopy.
                     helper = Path(env["RADVERK_REX_PBCOPY"])
                     env["PATH"] = str(helper.parent) + os.pathsep + env["PATH"]
-                    if shutil.which("pbcopy", path=env["PATH"]) != str(helper):
+                    if LINUX:
+                        env["WAYLAND_DISPLAY"] = "radverk-test"
+                        env.pop("DISPLAY", None)
+                    if shutil.which("wl-copy" if LINUX else "pbcopy", path=env["PATH"]) != str(helper):
                         raise RuntimeError("Missing isolated clipboard helper")
                 run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", INTERACTIVE_TEST,
                     env=env, timeout=600)

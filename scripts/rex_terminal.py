@@ -9,6 +9,7 @@ import time
 
 REX = shutil.which("rex") or "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 F5 = "\x1b[15~"
+HEADLESS = sys.platform.startswith("linux")
 
 
 def rex_env():
@@ -50,6 +51,11 @@ def _close_session(session_id, label, block):
 
 @contextmanager
 def rex_session(label, *args, wait_for_cleanup=False):
+    if HEADLESS:
+        from pty_terminal import session
+        with session(args, wait_for_cleanup) as pair:
+            yield pair
+        return
     session = json.loads(rex("new", label, "--json", *args))
     block = session["initial_windows"][0]["block_ids"][0]
     try:
@@ -77,9 +83,23 @@ class Terminal:
         self.screen = ""
 
     def send(self, text):
+        if HEADLESS:
+            return self.child.send(text)
         rex("send", "-b", self.block, "--", text)
 
+    def send_key(self, key):
+        if HEADLESS:
+            return self.send({"escape": "\x1b", "ctrl+space": "\x1b[32;5u"}[key])
+        rex("send-key", "-b", self.block, key)
+
+    def capture(self):
+        if HEADLESS:
+            return self.child.capture()
+        return rex("capture", "-b", self.block, "--trim")
+
     def resize(self, width, height):
+        if HEADLESS:
+            return self.child.resize(width, height)
         rex("block", "call", "-b", self.block, "resize",
             json.dumps({"columns": width, "rows": height}))
 
@@ -91,7 +111,7 @@ class Terminal:
         while time.monotonic() < deadline:
             if self.child.poll() is not None:
                 raise RuntimeError(f"Fixture exited early (status {self.child.returncode})")
-            self.screen = rex("capture", "-b", self.block, "--trim")
+            self.screen = self.capture()
             if all(s in self.screen for s in labels) and not any(s in self.screen for s in absent):
                 return
             time.sleep(interval)

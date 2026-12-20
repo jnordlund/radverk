@@ -1,5 +1,6 @@
 """Approval exercise for test-mssql.py --agent-tui, using its private Linux desktop."""
 from contextlib import contextmanager
+from e2e_diagnostics import snapshot_on_error
 import json
 import os
 from pathlib import Path
@@ -82,6 +83,7 @@ def exercise(binary, port, ca, sqlcmd, password):
     screen = pyte.Screen(80, 24)
     stream = pyte.Stream(screen)
     with pexpect.spawn(binary, ["billing"], encoding="utf-8", dimensions=(24, 80)) as tui, \
+            snapshot_on_error(screen), \
             session(binary, password) as first, session(binary, password) as second:
         def read_screen():
             try:
