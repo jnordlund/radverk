@@ -14,7 +14,7 @@ def check_profiles(path, binary, port, password, ca, *, script=__file__, args=()
                    HOME=str(path), XDG_RUNTIME_DIR=runtime, GNOME_KEYRING_CONTROL=runtime + "/keyring",
                    RADVERK_CONFIG_DIR=str(path / "profiles"), LANG="C.UTF-8")
         # The framework-dependent DacFx helper may use a non-system SDK in CI.
-        for key in ("DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64"):
+        for key in ("DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "RADVERK_E2E_REPORT"):
             if key in os.environ:
                 env[key] = os.environ[key]
         subprocess.run(["dbus-run-session", "--", "sh", "-ec", """

@@ -45,10 +45,34 @@ python3 scripts/test-install.py
 
 - **Linux package** — On x86-64 or ARM64 Debian 12 with `binutils`, the .NET 10 SDK and the Linux build dependencies, run `python3 scripts/package-linux.py`. Add `--test-tools` to download and test the private runtime and both tools. The standalone installer, archive, their SHA-256 files and the Arch recipe are written to `target/linux/`. To build a CLI-only package on Arch, run `makepkg -p PKGBUILD` on x86-64 or `makepkg -p PKGBUILD-aarch64` on ARM64 next to the matching archive.
 - **Local macOS package** — `python3 scripts/test-install.py --archive` writes a test archive and its SHA-256 file under `target/`. Use the .NET 10 SDK for `--archive` and `--homebrew`. Both modes compile the two managed Radverk assemblies from locked dependencies. CI's default CLI check validates the executable and license files without building the tools.
-- **Terminal** — With Rex installed, `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration in isolated sessions.
+- **Terminal** — `python3 scripts/test-terminal.py` exercises the demo, mouse interactions and terminal restoration. Linux uses a PTY with `pexpect` and `pyte`. macOS uses Rex.
 - **Workspace** — On macOS with Rex, run `python3 -B scripts/test-workspace.py`. The test mounts a temporary read-only WebDAV share on loopback, checks a disconnected volume, then pauses its own server with the volume still mounted. It checks local file access, unsaved edits and recovery, and verifies that no database connection was opened.
 - **SQL Server** — The [integration runner](scripts/test-mssql.py) uses OpenSSL and a locally available `mcr.microsoft.com/mssql/server:2022-latest` image with amd64 support. Use Docker Desktop's `desktop-linux` context on macOS or a local Docker Engine Unix socket on Linux. It creates a disposable server on loopback, runs synthetic tests and removes the container.
-- **SQL Server in CI** — [GitHub Actions](.github/workflows/agent-integration.yml) runs the driver and application tests alongside the CLI, MCP and TUI agent suites on pull requests, pushes to `main` and manual dispatch. Each suite uses a fresh SQL Server 2022 Developer container. The [agent suites](https://jnordlund.github.io/radverk/docs/agents/#reproduce-the-billing-example) also use private Linux keyrings.
+
+### End-to-end coverage
+
+Include an automated regression scenario with each new feature or bug fix. Use synthetic data, exercise the user action and check its outcome. When a change writes data, verify the result independently. Update this table when coverage changes.
+
+[End-to-end tests](.github/workflows/agent-integration.yml) run the first two groups on pull requests and pushes to `main`. The nightly run at 02:27 UTC and **Run workflow** run all six groups in parallel. The first five use Ubuntu 24.04 x86-64. Before a release, run the full workflow on the candidate commit and check every group.
+
+| Group | Automated checks | Job limit including builds |
+| --- | --- | --- |
+| `terminal` | PTY protocol, demo, SGR clicks, double-clicks, drags and wheel, resize and terminal restoration, editor, plan comparison, history, shortcuts, workspace and layout restoration, offline Kerberos, simulated Entra device login and Azure CLI. The workflow also runs the offline ScriptDom tests. | 60 min |
+| `sql` | SQL Server driver, TLS, profiles and Secret Service, SQLCMD, paging, relations, cell and row changes, CSV import, Query Store, live statistics, BACPAC/DACPAC and [agent CLI, MCP and TUI pairing](https://jnordlund.github.io/radverk/docs/agents/#reproduce-the-billing-example). | 60 min |
+| `interactive` | SQL editor, F7/F8, PROD confirmation, cancellation, plans and actual execution, Query Store, CSV/Excel, isolated clipboard, object scripts, table designer, CSV to table, Extended Events and XEL, installed CLI, certificate names and Docker lifecycle. | 60 min |
+| `database` | Create, rename and drop, backup and restore, BACPAC import/export, DACPAC extract/compare/publish, live schema comparison and trusted synthetic `.sqlproj` build, analysis and publication. | 60 min |
+| `stress` | 2,000 tables, 1 GiB BACPAC and native backup/restore, in-flight cancellations and successful transfers with row verification. | 90 min |
+| `macos` | The same offline ScriptDom formatting, statement selection, diagnostics and worker protocol checks on macOS 15. | 60 min |
+
+For orientation, the [first hosted run](https://github.com/jnordlund/radverk/actions/runs/50572065715) spent 2 min 30 s in the six SQL suites. The catalog took 46 s, native backup and restore 55 s, and the large BACPAC 3 min 39 s. These measurements include fixture setup and teardown. Allow extra time for the initial build and image pull.
+
+For a local rerun, use the dependencies and helper installation in the workflow. Run `/usr/bin/python3 scripts/test-e2e.py terminal` or select another group. SQL groups require `ACCEPT_EULA=Y` after license acceptance, a local test Docker daemon and the 2022 Developer image. The Docker lifecycle test also starts the 2025 image. Use a disposable machine without other Radverk containers. Each SQL suite owns its server. Linux profile tests run on a private D-Bus session with a temporary home and keyring.
+
+Each suite prints its elapsed time and exit status. On failure, download the group's seven-day artifact for source locations and masked terminal layouts. Text appears as `#`, including SQL, account names, device codes and pairing invitations. Raw terminal output and subprocess logs stay out of the report. To inspect a failure locally, run the individual script and arguments shown on its `START` line. Keep raw output private.
+
+**Manual release checks** still cover physical mouse ergonomics and native clipboard behavior in Rex and other emulators, macOS Keychain and WebDAV stalls, domain tickets and live Entra tenants. Repeat SQL login, verified TLS, profile changes, execution, PROD review and helper checks on each target platform before claiming support. Linux CI alone does not establish macOS or Windows SQL compatibility.
+
+### SQL regression tests in Rex
 
 For repeatable SQL regression tests on macOS, run the driver and app tests first, then the Rex suite. The second command also needs Rex and Swift. Both suites create their own temporary SQL Server and use synthetic data. Rex uses a separate test clipboard. Run these commands only if you accept Microsoft's SQL Server Developer license terms.
 
@@ -61,15 +85,15 @@ Wait for both commands to finish before starting another SQL suite. Each suite v
 
 If macOS asks for Keychain access again after a rebuild, use [the local signing script](scripts/build-local.sh) with an Apple Development identity. Run `./scripts/build-local.sh` and use `./target/local/radverk` consistently for profile commands and interactive sessions.
 
-### Cancel a large native backup and restore on macOS
+### Cancel a large native backup and restore
 
-Use the [SQL Server prerequisites](#packaging-and-integration-tests), Rex and several GiB of free Docker disk space. After accepting the SQL Server Developer license, run
+Use the [SQL Server prerequisites](#packaging-and-integration-tests), the terminal and keyring dependencies above and several GiB of free Docker disk space. After accepting the SQL Server Developer license, run
 
 ```sh
 ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --large-backup
 ```
 
-The [test](scripts/large_backup.py) creates a roughly 1 GiB database. A separate SQL session waits for progress on each transfer before Rex sends `F6`. Missing that window fails the test. The test reports any partial destinations, checks the source rows and backup file, then verifies a fresh backup and restore using new destinations. Use `--backup` separately for review, early cancellation and conflict checks.
+The [test](scripts/large_backup.py) creates a roughly 1 GiB database. A separate SQL session waits for progress on each transfer before the terminal driver sends `F6`. Missing that window fails the test. The test reports any partial destinations, checks the source rows and backup file, then verifies a fresh backup and restore using new destinations. Use `--backup` separately for review, early cancellation and conflict checks.
 
 ### Measure a large BACPAC transfer on Linux
 
@@ -79,7 +103,7 @@ Use the [SQL Server prerequisites](#packaging-and-integration-tests), .NET 10 SD
 ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --large-bacpac
 ```
 
-The [test](scripts/large_bacpac.py) exports 256 tables with 4,096 rows each, then imports the same file into a new database. Each row has an integer key and 1,024 random bytes for a total of 1 GiB of payload. A separate SQL session compares every key and payload.
+The [test](scripts/large_bacpac.py) exports 256 tables with 4,096 rows each, then imports the same file into a new database. Each row has an integer key and 1,024 random bytes for a total of 1 GiB of payload. Before each complete transfer, the test cancels a separate transfer after table activity starts. A separate SQL session compares every key and payload.
 
 Timing starts at confirmation in the 80×24 terminal and ends when the result appears. The test checks that the elapsed time updates at least once every three seconds, that new events arrive while the view is paused and that `End` resumes following. After each transfer it checks `Home`, `PgDn` and `End` against the latest 500 events.
 

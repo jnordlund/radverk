@@ -81,7 +81,7 @@ Open **Connections** (`1`), press `p`, select the profile and press `e`. Check [
 - **Sign-in denied** — Check that your organization allows device sign-in and that the registration permits public client flows and has delegated Azure SQL consent in the [correct cloud](connections.md#azure-sql-endpoints-and-clouds).
 - **Account or tenant differs** — Sign in with the account named in the profile and check the directory ID. Use a private browser window if the browser keeps selecting another account.
 - **Code or token expired** — Press `t` on the saved profile to get a new code. Use an interactive terminal for `radverk profile test`. Keep codes and tokens out of logs and support requests.
-- **Device sign-in failed** — Check your system clock and HTTPS access to the cloud’s Microsoft login and signing key endpoints. SQL certificate settings do not affect these checks.
+- **Device sign-in failed** — Synchronize your system clock. Radverk allows one minute of clock skew when validating the ID token. Check HTTPS access to the Microsoft login host for your cloud, including `/<tenant-id>/discovery/v2.0/keys` for the tenant in your profile. SQL certificate settings do not affect these checks.
 
 ## Resolve a certificate error
 

@@ -14,6 +14,8 @@ use zeroize::Zeroizing;
 const DENIED: &str = "Entra sign-in denied. Check device sign-in policy and consent.";
 const CODE_EXPIRED: &str = "Entra device code expired. Start sign-in again.";
 const MAX_BODY: usize = 256 * 1024;
+const MAX_DEVICE_SECS: u64 = 960;
+const ID_TOKEN_LEEWAY_SECS: u64 = 60;
 
 #[derive(Deserialize)]
 struct Grant {
@@ -138,7 +140,7 @@ impl Device {
         {
             return Err(DEVICE);
         }
-        let deadline = Instant::now() + Duration::from_secs(grant.expires_in.min(960));
+        let deadline = Instant::now() + Duration::from_secs(grant.expires_in.min(MAX_DEVICE_SECS));
         if grant.expires_in == 0 {
             return Err(CODE_EXPIRED);
         }
@@ -155,7 +157,7 @@ impl Device {
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(body);
         show(grant.user_code);
-        let interval = grant.interval.unwrap_or(5).clamp(1, 960);
+        let interval = grant.interval.unwrap_or(5).clamp(1, MAX_DEVICE_SECS);
         let issued = timeout_at(deadline, self.poll(poll, interval))
             .await
             .unwrap_or(Err(CODE_EXPIRED))
@@ -206,7 +208,7 @@ impl Device {
             sleep(Duration::from_secs(interval)).await;
             let response = match request.try_clone().ok_or(DEVICE)?.send().await {
                 Err(e) if e.is_timeout() => {
-                    interval *= 2;
+                    interval = timeout_interval(interval);
                     continue;
                 }
                 result => result.map_err(|_| DEVICE)?,
@@ -247,8 +249,8 @@ impl Device {
         let response = self
             .http
             .get(format!(
-                "{}/common/discovery/v2.0/keys",
-                self.cloud.authority
+                "{}/{}/discovery/v2.0/keys",
+                self.cloud.authority, self.tenant
             ))
             .send()
             .await
@@ -269,7 +271,7 @@ impl Device {
         validation.set_required_spec_claims(&["exp", "iss", "aud"]);
         validation.set_audience(&[&self.client_id]);
         validation.set_issuer(&[issuer]);
-        validation.leeway = 0;
+        validation.leeway = ID_TOKEN_LEEWAY_SECS;
         validation.reject_tokens_expiring_in_less_than = 1;
         validation.validate_nbf = true;
         let claims = decode::<Claims>(issued.id_token.as_bytes(), &key, &validation)
@@ -287,10 +289,16 @@ impl Device {
     }
 }
 
+fn timeout_interval(interval: u64) -> u64 {
+    // A timeout must never shorten a longer interval required by the provider.
+    let ceiling = interval.clamp(60, MAX_DEVICE_SECS);
+    interval.saturating_mul(2).min(ceiling)
+}
+
 fn next_interval(interval: u64, error: &str) -> Result<u64> {
     match error {
         "authorization_pending" => Ok(interval),
-        "slow_down" => Ok(interval + 5),
+        "slow_down" => Ok(interval.saturating_add(5).min(MAX_DEVICE_SECS)),
         "authorization_declined" | "access_denied" => Err(DENIED),
         "expired_token" => Err(CODE_EXPIRED),
         _ => Err(DEVICE),
@@ -305,10 +313,18 @@ async fn success<T: serde::de::DeserializeOwned>(response: Response) -> Result<T
 }
 
 async fn json<T: serde::de::DeserializeOwned>(mut response: Response) -> Result<T> {
-    let mut body = Zeroizing::new(Vec::with_capacity(MAX_BODY));
+    let mut body = Zeroizing::new(Vec::new());
     while let Some(chunk) = response.chunk().await.map_err(|_| DEVICE)? {
         if chunk.len() > MAX_BODY - body.len() {
             return Err(DEVICE);
+        }
+        let needed = body.len() + chunk.len();
+        if needed > body.capacity() {
+            // Vec growth could release the old allocation without wiping it.
+            let capacity = needed.max(body.capacity() * 2).min(MAX_BODY);
+            let mut larger = Zeroizing::new(Vec::with_capacity(capacity));
+            larger.extend_from_slice(&body);
+            body = larger;
         }
         body.extend_from_slice(&chunk);
     }
