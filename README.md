@@ -22,6 +22,8 @@ curl -fsSL https://jnordlund.github.io/radverk/install | sh
 
 On first launch, press `d` to **Try the demo** with sample data or `Enter` to [connect to SQL Server](https://jnordlund.github.io/radverk/docs/connections/).
 
+With saved profiles, `radverk` waits for you to choose one. Use `↑` and `↓` or click a row, check the target, then press `Enter` or click **Open**. Press `a` to add a profile, `i` to import one or `d` to try the demo. In the demo, press `c` in navigation mode to return to the picker.
+
 ![Radverk previews dbo.Users, opens the fourth row and shows its formatted JSON profile.](assets/radverk-demo.gif)
 
 [User manual](https://jnordlund.github.io/radverk/docs/) · [Keyboard shortcuts](https://jnordlund.github.io/radverk/docs/shortcuts/) · [Set up an AI agent](https://jnordlund.github.io/radverk/docs/agents/) · [Troubleshooting](https://jnordlund.github.io/radverk/docs/troubleshooting/)

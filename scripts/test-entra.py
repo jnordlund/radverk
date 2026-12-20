@@ -205,11 +205,15 @@ def exercise(t, root, host, verification, server, full, args):
     assert all(s not in data for s in PRIVATE + ("DEMO1234",))
     if full:
         server.case = "cancel"
-        with session(args, "profile", "test", "lab") as (block, child):
-            cli = Terminal(block, child)
-            cli.expect("DEMO1234", "Ctrl+C cancels", absent=PRIVATE)
-            cli.send("\x03")
-            child.wait(timeout=2)
+        for command in [("profile", "test", "lab"), ()]:
+            with session(args, *command) as (block, child):
+                cli = Terminal(block, child)
+                if not command:
+                    cli.expect("Open a saved profile", "lab", absent=PRIVATE + ("DEMO1234",))
+                    cli.send("\r")
+                cli.expect("DEMO1234", "Ctrl+C cancels", absent=PRIVATE)
+                cli.send("\x03")
+                child.wait(timeout=2)
     t.send("e")
     t.expect("Edit connection profile", "Authentication", CLIENT if full else "Client ID")
     t.click("Authentication")

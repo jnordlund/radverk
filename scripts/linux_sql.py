@@ -54,16 +54,36 @@ def exercise(binary, port, ca, password):
         elif child.exitstatus != 0 or (args[0] == "test" and "Connected · DEV / radverk_test" not in text):
             raise RuntimeError(f"Unexpected result from profile {args[0]}")
 
+    def open_saved(session):
+        with pexpect.spawn(binary, [], env=env, encoding="utf-8", timeout=20) as child:
+            child.expect_exact("Open a saved profile")
+            child.send("\r")
+            if session:
+                child.expect_exact(prompt)
+                if not child.waitnoecho(timeout=2):
+                    raise RuntimeError("Picker password prompt still echoes input")
+                child.sendline(password)
+            for label in ("LIVE SQL", "dbo."):
+                if child.expect_exact([label, pexpect.EOF, pexpect.TIMEOUT]) != 0:
+                    raise RuntimeError(f"Saved profile failed to show {label}")
+            child.send("q")
+            if child.expect([pexpect.EOF, pexpect.TIMEOUT]) != 0:
+                raise TimeoutError("Saved profile did not exit")
+        if child.exitstatus != 0:
+            raise RuntimeError("Saved profile did not exit cleanly")
+
     prompt = "SQL password (this session only): "
     profile("add", "lab", "DEV", f"127.0.0.1,{port}", "radverk_test", "radverk_probe")
     profile("test", "lab", prompt=prompt, secret=password, failure=True)
     env["SSL_CERT_FILE"] = ca
     profile("test", "lab", prompt=prompt, secret=password)
+    open_saved(session=True)
     profile("test", "lab", prompt=prompt, secret=password + "-wrong", failure=True)
     print("PASS  Untrusted issuer rejected, temporary CA accepted, session login and bad password")
     profile("edit", "lab", "--secret-service", prompt="SQL password (save in Secret Service): ",
             secret=password)
     profile("test", "lab")
+    open_saved(session=False)
     profile("test", "lab", "--session-only", prompt=prompt, secret=password + "-wrong", failure=True)
     profile("test", "lab")
     profile("remove", "lab")

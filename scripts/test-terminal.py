@@ -408,6 +408,66 @@ def check_plan_tree(binary):
             raise
 
 
+def check_profile_picker(binary):
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="picker-") as home:
+        root = Path(home)
+        config = root / "config.toml"
+        config.write_text("".join(
+            f'[[profiles]]\nid = "cee10975-21db-47b2-baef-dccb35a4ba8{i}"\n'
+            f'name = "{name}"\nenvironment = "{env}"\ngroup = ""\n'
+            f'host = "sql.example.test"\nport = 1433\ndatabase = "{db}"\nkerberos = true\n'
+            for i, (name, env, db) in enumerate([("lab", "DEV", "Shop"), ("archive", "PROD", "Records")])))
+        # An empty ticket cache prevents real logins. Seed the saved file tab
+        # through a direct launch, then reopen it from both picker entry points.
+        sql = root / "restore.sql"
+        sql.write_text("SELECT 102;")
+        for mode in ("direct", "keyboard", "mouse", "demo-keyboard", "demo-mouse"):
+            args = ["lab", "--file", str(sql)] if mode == "direct" else []
+            label = "radverk-picker-" + secrets.token_hex(4)
+            with rex_session(label, "--cwd", home, "--shell=none", "--", "/usr/bin/env",
+                             f"RADVERK_CONFIG_DIR={home}", f"KRB5CCNAME=FILE:{root / 'missing'}",
+                             binary, *args) as pair:
+                t = Terminal(*pair)
+                t.resize(80, 24)
+                if not args:
+                    t.expect("Open a saved profile", "PROD", "archive", "sql.example.test:1433",
+                             "Records", "a Add", "i Import", "Try the demo", "q Quit", absent=("SIMULATED",))
+                    mouse = mode.endswith("mouse")
+                    if mode.startswith("demo"):
+                        if mouse:
+                            t.click("Try the demo")
+                        else:
+                            t.send("d")
+                        t.expect("SIMULATED", "c Connect")
+                        t.send(F5)
+                        t.send("h")
+                        t.expect("Query history", "1 / 1")
+                        t.send("\x1b")
+                        t.expect("c Connect", absent=("Query history",))
+                        if mouse:
+                            t.click("c Connect")
+                        else:
+                            t.send("c")
+                        t.expect("Open a saved profile", "lab")
+                    if mouse:
+                        t.click("lab")
+                        t.expect("DEV / Shop", "Enter Open")
+                        t.click("Enter Open")
+                    else:
+                        t.send("\x1b[B")
+                        t.expect("DEV / Shop", "Enter Open")
+                        t.send("\r")
+                t.expect("LIVE SQL", "DEV / Shop", "SELECT 102", absent=("active.sql", "SIMULATED"))
+                t.send("h")
+                t.expect("Query history", "No queries yet")
+                t.send("\x1b")
+                t.expect("LIVE SQL", absent=("Query history",))
+                t.send("q")
+                if t.child.wait(timeout=10):
+                    raise RuntimeError("Profile picker failed to exit")
+    print("PASS  Saved profile picker, demo handoff, workspace restoration and private history", flush=True)
+
+
 def check_connection_groups(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="groups-") as home:
         config = Path(home) / "config.toml"
@@ -721,6 +781,7 @@ def main():
             lambda: run_in_rex(binary, check),
             lambda: run_in_rex(binary, check_editor),
             lambda: check_local_history(binary),
+            lambda: check_profile_picker(binary),
             lambda: run_in_rex(runner, replay),
             lambda: run_in_rex(runner, lambda t: replay(t, minimum=True)),
             lambda: run_in_rex(runner, cancel_guide, expected_status=101),

@@ -726,3 +726,82 @@ fn first_connection_import_masks_secrets_and_requires_an_explicit_test() {
     key(&mut app, Esc);
     assert!(!app.live() && app.dialog.is_none());
 }
+
+fn returning_user() -> App {
+    let mut settings = radverk::storage::Profiles::default();
+    for i in (0..12).rev() {
+        let mut profile = query_fixture(if i == 0 { "PROD" } else { "STAGE" })
+            .sources
+            .remove(0)
+            .profile;
+        profile.name = format!("lab-{i:02}");
+        profile.database = format!("Sample{i}");
+        settings.profiles.push(profile);
+    }
+    let mut app = App::new();
+    app.dialog = Some(Dialog::Profiles(Box::new(Panel::welcome(settings))));
+    app
+}
+
+#[test]
+fn saved_profiles_require_explicit_open_and_keep_the_selected_target() {
+    for keyboard in [false, true] {
+        let mut app = returning_user();
+        let screen = paint(&mut app, 80, 24);
+        for label in [
+            "PROD",
+            "lab-00",
+            "127.0.0.1:1433",
+            "Sample0",
+            "1 / 12",
+            "Try the demo",
+        ] {
+            assert!(screen.contains(label));
+        }
+        assert!(!screen.contains("active.sql"));
+        key(&mut app, End);
+        assert!(paint(&mut app, 80, 24).contains("lab-11"));
+        key(&mut app, PageUp);
+        assert_eq!(panel(&app).selected, 2);
+        key(&mut app, Home);
+        paint(&mut app, 80, 24);
+        if keyboard {
+            key(&mut app, Down);
+        } else {
+            click(&mut app, ProfileCommand(C::Select(1)));
+        }
+        assert!(paint(&mut app, 80, 24).contains("STAGE / Sample1"));
+        assert!(!app.live() && !app.quit && app.next_launch.is_none());
+        if keyboard {
+            key(&mut app, Enter);
+        } else {
+            click(&mut app, ProfileCommand(C::Open));
+        }
+        assert!(app.quit && app.dialog.is_none() && !app.live());
+        let Some(crate::cli::NextLaunch::Saved(selected)) = app.next_launch else {
+            panic!("Expected a saved profile");
+        };
+        assert_eq!(selected.name, "lab-01");
+    }
+}
+
+#[test]
+fn picker_returns_from_setup_and_demo_cannot_leave_with_a_running_task() {
+    let mut app = returning_user();
+    key(&mut app, Down);
+    key(&mut app, Char('a'));
+    assert!(!panel(&app).form.as_ref().unwrap().import);
+    key(&mut app, Esc);
+    paint(&mut app, 80, 24);
+    click(&mut app, ProfileCommand(C::Import));
+    assert!(panel(&app).form.as_ref().unwrap().import);
+    key(&mut app, Esc);
+    assert_eq!(panel(&app).selected, 1);
+    key(&mut app, Char('d'));
+    assert!(app.dialog.is_none() && !app.live() && app.next_launch.is_none());
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.active().job = Some(rx);
+    key(&mut app, Char('c'));
+    assert!(app.notice.contains("Finish tasks"));
+    assert!(app.dialog.is_none() && !app.quit && app.next_launch.is_none());
+}

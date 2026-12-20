@@ -84,13 +84,12 @@ fn main() -> io::Result<()> {
     let mut app = app::App::launch(launch);
     if args.is_empty() {
         match radverk::storage::Profiles::load() {
-            Ok(settings) if settings.profiles.is_empty() => {
+            Ok(settings) => {
                 app.dialog = Some(app::Dialog::Profiles(Box::new(profiles::Panel::welcome(
                     settings,
                 ))));
             }
             Err(error) => app.notice = error.into(),
-            _ => {}
         }
     }
     if let Some(target) = local {
@@ -110,7 +109,7 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
         };
         // Finish the demo (including its optional local history) before opening
         // a fresh workspace. Never assign a real target to a demo tab.
-        app = app::App::launch(launch);
+        app = app::App::launch(launch.prepare().map_err(io::Error::other)?);
     }
 }
 

@@ -18,6 +18,8 @@ def check_profiles(path, binary, port, password):
 
     def ui(t):
         t.resize(80, 24)
+        t.expect("Open a saved profile", "r05", "radverk_test")
+        t.click("Enter Open")
         t.expect("LIVE SQL", "DEV / radverk_test", "dbo.", timeout=30)
         t.send("1p")
         t.expect("Connection profiles", "r05", "t Test", "NOT verified")
@@ -141,7 +143,7 @@ def check_profiles(path, binary, port, password):
         try:
             label = "radverk-profiles-" + secrets.token_hex(4)
             with rex_session(label, "--cwd", settings, "--shell=none",
-                             "--env", f"RADVERK_CONFIG_DIR={settings}", "--", binary, "r05") as (block, child):
+                             "--env", f"RADVERK_CONFIG_DIR={settings}", "--", binary) as (block, child):
                 t = Terminal(block, child)
                 ui(t)
                 if child.wait(timeout=10):
