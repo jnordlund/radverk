@@ -10,8 +10,8 @@ Press `1`, then `p` and select a saved Microsoft Entra ID or Kerberos profile. C
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/diagnostics-0.png"><kbd>t</kbd> Test with an empty Kerberos ticket cache</a></li>
-  <li><a href="assets/diagnostics-1.png"><kbd>d</kbd> Check which step failed and what to do next</a></li>
+  <li><a href="assets/diagnostics-0.webp"><kbd>t</kbd> Test with an empty Kerberos ticket cache</a></li>
+  <li><a href="assets/diagnostics-1.webp"><kbd>d</kbd> Check which step failed and what to do next</a></li>
 </ol>
 </div>
 
