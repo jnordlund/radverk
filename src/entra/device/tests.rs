@@ -21,6 +21,7 @@ async fn mock() -> (Device, TcpListener) {
     };
     (
         Device {
+            diagnostics: Diagnostics::default(),
             http: Client::builder()
                 .no_proxy()
                 .resolve("login.test", listener.local_addr().unwrap())
@@ -210,4 +211,30 @@ async fn expired_access_token_and_unsafe_challenges_are_rejected() {
     };
     let (result, ()) = tokio::join!(device.acquire(&stop, |_| {}), server);
     assert!(matches!(result, Err(EXPIRED)));
+}
+
+#[tokio::test]
+async fn diagnostic_device_failure_retains_only_recognized_codes() {
+    for enabled in [false, true] {
+        let (mut device, listener) = mock().await;
+        device.diagnostics = Diagnostics::new(enabled);
+        let response = json!({
+            "error": "invalid_client",
+            "error_codes": [700016],
+            "error_description": "private-user",
+            "device_code": "private-code",
+            "access_token": "private-token"
+        });
+        let (result, ()) = tokio::join!(
+            device.authorize(|_| panic!()),
+            reply(&listener, "devicecode", response)
+        );
+        assert!(matches!(result, Err(DEVICE)));
+        assert_eq!(device.diagnostics.detail().is_some(), enabled);
+        if let Some(d) = device.diagnostics.detail() {
+            assert!(d.code.starts_with("AADSTS700016"));
+            assert_eq!(d.stage, "Device authorization");
+            assert!(!format!("{d:?}").contains("private"));
+        }
+    }
 }

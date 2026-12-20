@@ -8,7 +8,7 @@ using System.Text.Json;
 // Keep the original result alive so exclusions always refer to the reviewed model.
 internal static class LiveSchema
 {
-    record Endpoint(string Host, int? Port, string? Instance, string Database, string User, string Password, bool Trust)
+    record Endpoint(string Host, int? Port, string? Instance, string Database, string User, string Password, bool Trust, bool Diagnostics = false)
     {
         public string Connection => new SqlConnectionStringBuilder
         {
@@ -40,6 +40,7 @@ internal static class LiveSchema
         {
             var endpoints = JsonSerializer.Deserialize<Endpoint[]>(Console.ReadLine()!)!;
             if (endpoints.Length != 2) return 10;
+            Diagnostics.Enabled = endpoints.All(e => e.Diagnostics);
             for (int i = 0; i < endpoints.Length; i++)
             {
                 var endpoint = endpoints[i];
@@ -117,6 +118,6 @@ internal static class LiveSchema
             return 0;
         }
         catch (InvalidDataException) { return 23; }
-        catch (Exception) { return 20; }
+        catch (Exception e) { return Diagnostics.Fail(20, e); }
     }
 }

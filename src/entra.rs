@@ -1,4 +1,6 @@
-//! Acquire Azure SQL tokens on worker threads. Never send provider diagnostics to the UI.
+//! Acquire Azure SQL tokens on worker threads. Never send raw provider diagnostics to the UI.
+mod diagnose;
+use crate::diagnostics::Diagnostics;
 use crate::storage::{Profile, Result, Secret};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -119,6 +121,7 @@ const MISSING: &str = "Install Azure CLI 2.54+ and run az login for this profile
 
 #[derive(Clone, Default)]
 pub struct SignIn {
+    pub diagnostics: Diagnostics,
     pub stop: CancellationToken,
     code: Arc<Mutex<Option<Challenge>>>,
 }
@@ -129,11 +132,21 @@ pub struct Challenge {
 }
 
 impl SignIn {
+    pub fn with_diagnostics(diagnostics: Diagnostics) -> Self {
+        Self {
+            diagnostics,
+            ..Self::default()
+        }
+    }
     pub fn challenge(&self) -> Option<Challenge> {
         self.code.lock().ok()?.clone()
     }
     // Explicit tests always verify the provider's current identity.
     pub fn authenticate(&self, p: &Profile, show: impl Fn(&Challenge)) -> Result<()> {
+        self.sign_in(p, show)
+            .inspect_err(|error| diagnose::fallback(&self.diagnostics, error))
+    }
+    fn sign_in(&self, p: &Profile, show: impl Fn(&Challenge)) -> Result<()> {
         p.validate()?;
         let Some(a) = &p.entra else { return Ok(()) };
         let cloud = Cloud::for_profile(p)?;
@@ -142,16 +155,18 @@ impl SignIn {
         }
         let result = match a.method {
             Method::AzureCli => cli(p, cloud, self),
-            Method::DeviceCode => device::sign_in(a, cloud, &self.stop, |code| {
-                let challenge = Challenge {
-                    url: cloud.verification,
-                    code,
-                };
-                if let Ok(mut slot) = self.code.lock() {
-                    *slot = Some(challenge.clone());
-                }
-                show(&challenge);
-            }),
+            Method::DeviceCode => {
+                device::sign_in(a, cloud, &self.stop, &self.diagnostics, |code| {
+                    let challenge = Challenge {
+                        url: cloud.verification,
+                        code,
+                    };
+                    if let Ok(mut slot) = self.code.lock() {
+                        *slot = Some(challenge.clone());
+                    }
+                    show(&challenge);
+                })
+            }
         };
         if let Ok(mut code) = self.code.lock() {
             *code = None;
@@ -252,12 +267,15 @@ fn run_cli(mut cmd: Command, flow: &SignIn) -> Result<Secret> {
     if flow.stop.is_cancelled() {
         return Err(CANCELLED);
     }
+    let azure = flow.diagnostics.enabled();
+    let token = cmd.get_args().any(|arg| arg == "get-access-token");
     let mut child = cmd
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(if azure { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| MISSING)?;
+    let errors = child.stderr.take().map(diagnose::azure_reader);
     let out = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -295,7 +313,14 @@ fn run_cli(mut cmd: Command, flow: &SignIn) -> Result<Secret> {
             },
         }
     };
-    if status.success() { Ok(data) } else { Err(CLI) }
+    if status.success() {
+        Ok(data)
+    } else {
+        if let Some(rx) = errors {
+            diagnose::azure(&flow.diagnostics, token, rx);
+        }
+        Err(CLI)
+    }
 }
 
 #[derive(Deserialize, PartialEq, Eq)]

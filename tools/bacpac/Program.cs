@@ -32,6 +32,9 @@ if (args is ["--self-test"])
     builder.DataSource = SqlTarget.DataSource("sql.example.test", null, "SQLEXPRESS");
     if (new SqlConnectionStringBuilder(builder.ConnectionString).DataSource != @"tcp:sql.example.test\SQLEXPRESS") return 10;
     _ = new DacServices(builder.ConnectionString);
+    if (Diagnostics.Classify(new Exception("private", new System.Security.Authentication.AuthenticationException("secret"))) != "tls"
+        || Diagnostics.Classify(new NotSupportedException("private")) != "unsupported"
+        || Diagnostics.Classify(new Exception("Password=private")) != "unknown") return 10;
     Console.WriteLine("DacFx ready");
     return 0;
 }
@@ -47,6 +50,7 @@ try
     var request = JsonSerializer.Deserialize<Request>(Console.ReadLine()!);
     if (request is null || new[] { request.Path, request.ExportPath, request.ExtractPath, request.ComparePath, request.Publication?.File }
         .Count(path => path != null) != 1) return failure;
+    Diagnostics.Enabled = request.Diagnostics;
     // EOF means cancellation or parent exit. Loading a package itself has no token.
     var cancellation = new Thread(() => { Console.ReadLine(); stop.Cancel(); }) { IsBackground = true };
     cancellation.Start();
@@ -176,12 +180,12 @@ try
 catch (Exception) when (token.IsCancellationRequested) { return 14; }
 catch (SqlException e) when (failure == 12 && e.Number == 1801) { return 15; }
 catch (SqlException e) when (failure == 12 && e.Number == 262) { return 16; }
-catch (Exception) { return failure; }
+catch (Exception e) { return Diagnostics.Fail(failure, e); }
 
 // An export must never supply an import path, even to an older helper.
 record Request(string? Path, string Database, string Host, int? Port, string? Instance, string User, string Password,
                bool Trust, string? ExportPath, string? ExtractPath, string? ComparePath, string? ScriptPath,
-               Publication? Publication);
+               Publication? Publication, bool Diagnostics = false);
 
 internal static class SqlTarget
 {

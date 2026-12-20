@@ -25,6 +25,7 @@ pub enum Command {
     Import,
     Edit,
     Test,
+    Diagnose,
     Remove,
     Save,
     Field(usize),
@@ -465,6 +466,7 @@ pub struct Panel {
     pub loaded: bool,
     job: Option<Job<Update>>,
     pub sign_in: Option<SignIn>,
+    pub diagnostics: radverk::diagnostics::Diagnostics,
 }
 impl Panel {
     pub fn local(name: String, port: u16, password: Secret) -> Self {
@@ -588,6 +590,12 @@ impl Panel {
                 Char('a') => C::Add,
                 Char('i') => C::Import,
                 Char('t') => C::Test,
+                Char('d')
+                    if k.modifiers.is_empty()
+                        && k.kind == crossterm::event::KeyEventKind::Press =>
+                {
+                    C::Diagnose
+                }
                 Char('e') | Enter => C::Edit,
                 Delete => C::Remove,
                 _ => return None,
@@ -602,6 +610,7 @@ impl Panel {
         use Command::*;
         self.message = "";
         self.error = false;
+        self.diagnostics = Default::default();
         let current = self.profiles.get(self.selected);
         match cmd {
             Step(d) => {
@@ -676,7 +685,8 @@ impl Panel {
                 }
             }
             Test if self.form.as_ref().is_some_and(|f| f.group_path.is_some()) => {}
-            Test => {
+            Diagnose if self.form.is_some() => {}
+            Test | Diagnose => {
                 let (p, secret) = if let Some(f) = &self.form {
                     if f.import {
                         return Err("Parse the connection string first.");
@@ -687,16 +697,28 @@ impl Panel {
                 } else {
                     return Ok(());
                 };
+                if cmd == Diagnose {
+                    if !p.kerberos && p.entra.is_none() {
+                        return Ok(());
+                    }
+                    self.diagnostics = radverk::diagnostics::Diagnostics::new(true);
+                }
                 if p.kerberos {
+                    let diag = self.diagnostics.clone();
                     self.message = "Checking Kerberos ticket and SQL Server login…";
                     self.job = Some(start(move || {
-                        db::test_profile(&p, &Secret::default()).map(|()| Update::Connected)
+                        db::read_cancellable(
+                            &p,
+                            |profile| db::profile_test_login(profile, &diag),
+                            Default::default(),
+                            async |_| Ok(Update::Connected),
+                        )
                     }));
                     return Ok(());
                 }
                 if p.entra.is_some() {
                     self.message = "Checking Entra account and tenant…";
-                    let flow = SignIn::default();
+                    let flow = SignIn::with_diagnostics(self.diagnostics.clone());
                     self.sign_in = Some(flow.clone());
                     self.job = Some(start(move || {
                         flow.authenticate(&p, |_| {})?;
@@ -815,6 +837,7 @@ impl App {
         if let Some(flow) = panel.sign_in.take()
             && flow.stop.is_cancelled()
         {
+            panel.diagnostics = Default::default();
             panel.fail("Entra sign-in cancelled.");
             return;
         }

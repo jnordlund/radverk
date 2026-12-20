@@ -1,5 +1,6 @@
 use radverk::{
     db,
+    diagnostics::Diagnostics,
     entra::{Entra, Method, SignIn},
     storage::{Profile, Profiles, Result, Secret, ServerCertificate},
 };
@@ -34,7 +35,8 @@ radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --entra-m
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --azure-cli TENANT_ID
 radverk profile import NAME ENV [GROUP]
 radverk profile color NAME RRGGBB|default
-radverk profile test|remove NAME
+radverk profile test NAME [--diagnostics]    Interactive diagnostics for one test
+radverk profile remove NAME
 
 Append --server-certificate /absolute/server.pem to profile add, edit or import
 to pin one verified server certificate (PEM or DER) for any login method.
@@ -130,7 +132,7 @@ Use --session-only on launch or profile test for a temporary override."
             profile.database = db.clone();
             profile.validate()?;
         }
-        prepare_identity(&settings.profiles[target])?;
+        prepare_identity(&settings.profiles[target], &Diagnostics::default())?;
         #[cfg(target_os = "linux")]
         sign_in(&settings.profiles[target], session_only)?;
     } else if database.is_some() {
@@ -221,7 +223,7 @@ fn change_password(p: &Profile, reason: &str) -> Result<()> {
     }
 }
 
-fn prepare_identity(p: &Profile) -> Result<()> {
+fn prepare_identity(p: &Profile, diagnostics: &Diagnostics) -> Result<()> {
     if let Some(pin) = &p.server_certificate {
         eprintln!("TLS pin · {} · SHA-256 {}", pin.path, pin.sha256);
     }
@@ -243,7 +245,7 @@ fn prepare_identity(p: &Profile) -> Result<()> {
         a.tenant,
         p.endpoint()
     );
-    SignIn::default().authenticate(p, |challenge| {
+    SignIn::with_diagnostics(diagnostics.clone()).authenticate(p, |challenge| {
         eprintln!(
             "Visit {} and enter {} · Ctrl+C cancels.",
             challenge.url,
@@ -251,6 +253,37 @@ fn prepare_identity(p: &Profile) -> Result<()> {
         );
     })
 }
+
+fn test_profile(p: &Profile, diag: &Diagnostics, session_only: bool) -> Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = session_only;
+    prepare_identity(p, diag)?;
+    #[cfg(target_os = "linux")]
+    sign_in(p, session_only)?;
+    let count = match db::read_cancellable(
+        p,
+        |profile| db::profile_test_login(profile, diag),
+        Default::default(),
+        db::catalog,
+    ) {
+        Err(reason)
+            if p.uses_password()
+                && db::password::required(reason)
+                && io::stdin().is_terminal()
+                && io::stderr().is_terminal() =>
+        {
+            change_password(p, reason)?;
+            db::read(p, db::catalog)?.len()
+        }
+        result => result?.len(),
+    };
+    println!(
+        "Connected · {} / {} · {count} visible objects",
+        p.environment, p.database
+    );
+    Ok(())
+}
+
 fn profile(args: &[String]) -> Result<()> {
     let command = args.first().ok_or(HELP)?.as_str();
     if command == "list" && args.len() == 1 {
@@ -305,32 +338,36 @@ fn profile(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let name = args.get(1).ok_or(HELP)?;
-    if command == "test"
-        && (args.len() == 2
-            || (cfg!(target_os = "linux") && args.len() == 3 && args[2] == "--session-only"))
-    {
+    if command == "test" {
+        let mut diagnostic = false;
+        let mut session_only = false;
+        for flag in &args[2..] {
+            match flag.as_str() {
+                "--diagnostics" if !diagnostic => diagnostic = true,
+                "--session-only" if cfg!(target_os = "linux") && !session_only => {
+                    session_only = true
+                }
+                _ => return Err(HELP),
+            }
+        }
+        if diagnostic
+            && !(io::stdin().is_terminal()
+                && io::stdout().is_terminal()
+                && io::stderr().is_terminal())
+        {
+            return Err("Diagnostics require an interactive terminal without redirection.");
+        }
         let settings = Profiles::load()?;
         let p = &settings.profiles[settings.find(name)?];
-        prepare_identity(p)?;
-        #[cfg(target_os = "linux")]
-        sign_in(p, args.len() == 3)?;
-        let count = match db::read(p, db::catalog) {
-            Err(reason)
-                if p.uses_password()
-                    && db::password::required(reason)
-                    && io::stdin().is_terminal()
-                    && io::stderr().is_terminal() =>
-            {
-                change_password(p, reason)?;
-                db::read(p, db::catalog)?.len()
+        let diag = Diagnostics::new(diagnostic);
+        return test_profile(p, &diag, session_only).inspect_err(|_| {
+            if let Some(detail) = diag.detail() {
+                eprintln!(
+                    "Diagnostics · {} · This test only\nStage   {}\nCode    {}\nNext    {}",
+                    detail.provider, detail.stage, detail.code, detail.next
+                );
             }
-            result => result?.len(),
-        };
-        println!(
-            "Connected · {} / {} · {count} visible objects",
-            p.environment, p.database
-        );
-        return Ok(());
+        });
     }
     let _lock = Profiles::lock()?;
     let mut settings = Profiles::load()?;

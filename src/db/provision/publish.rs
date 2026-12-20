@@ -1,6 +1,6 @@
 //! An approval is valid only for the package, profile, database and report
 //! captured by this deployment. The helper rechecks them before writing.
-use super::{Database, Package, Profile, Progress, Result, run_helper, validate_name};
+use super::{Database, Package, PackageProgress, Profile, Result, run_helper, validate_name};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
@@ -36,7 +36,7 @@ impl Deployment {
         selected: Option<Database>,
         file: PathBuf,
         stop: CancellationToken,
-        progress: Progress,
+        progress: impl Into<PackageProgress>,
     ) -> Result<Self> {
         validate_name(&name)?;
         if !file
@@ -83,7 +83,11 @@ impl Deployment {
         self.report.blocked
     }
 
-    pub fn publish(self, stop: CancellationToken, progress: Progress) -> Result<()> {
+    pub fn publish(
+        self,
+        stop: CancellationToken,
+        progress: impl Into<PackageProgress>,
+    ) -> Result<()> {
         if self.blocked() {
             return Err("Publication blocked. Check the deployment report.");
         }

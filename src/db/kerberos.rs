@@ -1,6 +1,6 @@
 //! Integrated SQL Server login uses the current Unix credential cache.
 //! Run checks on the same connection worker as the driver, never in the UI.
-use crate::storage::Result;
+use crate::{diagnostics::Diagnostics, storage::Result};
 use mssql_tds::{error::Error, security::SecurityError};
 use std::{
     process::{Command, Stdio},
@@ -21,24 +21,40 @@ pub(super) fn config(
     super::authenticated(profile, mssql_rs::AuthMethod::integrated())
 }
 
-pub(super) fn check() -> Result<()> {
+pub(super) fn check(diag: &Diagnostics) -> Result<()> {
     #[cfg(target_os = "macos")]
     let (program, flag) = ("/usr/bin/klist", "-t");
     #[cfg(not(target_os = "macos"))]
     let (program, flag) = ("klist", "-s");
-    check_ticket(Command::new(program).arg(flag))?;
+    check_ticket(Command::new(program).arg(flag), diag)?;
     #[cfg(unix)]
-    mssql_tds::security::GssapiContext::check_availability().map_err(|_| LIBRARY)?;
+    mssql_tds::security::GssapiContext::check_availability().map_err(|_| {
+        diag.record(
+            "Kerberos",
+            "GSSAPI initialization",
+            "Library unavailable",
+            LIBRARY,
+        );
+        LIBRARY
+    })?;
     Ok(())
 }
 
-fn check_ticket(cmd: &mut Command) -> Result<()> {
+fn check_ticket(cmd: &mut Command, diag: &Diagnostics) -> Result<()> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| KLIST)?;
+        .map_err(|_| {
+            diag.record(
+                "Kerberos",
+                "Ticket cache check",
+                "Cannot start klist",
+                KLIST,
+            );
+            KLIST
+        })?;
     let start = Instant::now();
     loop {
         match child.try_wait() {
@@ -46,6 +62,14 @@ fn check_ticket(cmd: &mut Command) -> Result<()> {
                 return if status.success() {
                     Ok(())
                 } else {
+                    if let Some(code) = status.code() {
+                        diag.record(
+                            "Kerberos",
+                            "Ticket cache check",
+                            format!("klist · Exit status {code}"),
+                            "Run klist here and check the ticket lifetime.",
+                        );
+                    }
                     Err(TICKET)
                 };
             }
@@ -55,6 +79,12 @@ fn check_ticket(cmd: &mut Command) -> Result<()> {
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
+                diag.record(
+                    "Kerberos",
+                    "Ticket cache check",
+                    "klist did not finish",
+                    "Run klist in this terminal.",
+                );
                 return Err("Cannot check the Kerberos ticket. Run klist in this terminal.");
             }
         }
@@ -125,6 +155,37 @@ pub(super) fn tds_error(kerberos: bool, error: &Error, default: &'static str) ->
         _ => "Kerberos login failed. Check your ticket, SQL Server SPN and permissions.",
     }
 }
+pub(super) fn diagnose(diag: &Diagnostics, error: &Error) {
+    use SecurityError::*;
+    let Error::Security(reason) = error else {
+        return;
+    };
+    let (stage, code) = match reason {
+        AcquireCredentialsFailed { code, .. } => ("Acquire credentials", format!("GSSAPI {code}")),
+        InitContextFailed { code, .. } => ("Initialize context", format!("GSSAPI {code}")),
+        #[cfg(unix)]
+        GssapiError { major, minor, .. } => (
+            "Security context",
+            format!("GSSAPI major {major} · minor {minor}"),
+        ),
+        TargetUnknown(_) | InvalidSpnFormat(_) => {
+            ("Resolve service", "Unknown or invalid SPN".into())
+        }
+        LoadLibraryFailed(_) | NotSupported(_) => {
+            ("GSSAPI initialization", "Library unavailable".into())
+        }
+        CredentialsExpired | NoCredentials => ("Acquire credentials", "No valid ticket".into()),
+        _ => ("Authentication", "Security context failed".into()),
+    };
+    let next = match tds_error(true, error, "") {
+        SPN => "Verify DNS, realm and MSSQLSvc/fqdn:port with your admin.",
+        TICKET => "Run klist here and check the default principal and expiry.",
+        LIBRARY => "Check that libgssapi_krb5 is installed and accessible.",
+        _ => "Check the realm, clock, SPN and SQL login permissions.",
+    };
+    diag.record("Kerberos", stage, code, next);
+}
+
 pub(super) fn connection_error(
     kerberos: bool,
     error: mssql_rs::Error,
@@ -252,13 +313,49 @@ kerberos=true
     }
 
     #[test]
+    fn only_ticket_and_gssapi_status_are_available_on_request() {
+        for enabled in [false, true] {
+            let diag = Diagnostics::new(enabled);
+            let error = Error::Security(SecurityError::InitContextFailed {
+                code: 123,
+                message: "Server not found for private-host/private-user".into(),
+            });
+            diagnose(&diag, &error);
+            assert_eq!(diag.detail().is_some(), enabled);
+            if let Some(detail) = diag.detail() {
+                assert_eq!(detail.code, "GSSAPI 123");
+                assert!(detail.next.contains("MSSQLSvc"));
+                assert!(!format!("{detail:?}").contains("private"));
+            }
+            let diag = Diagnostics::new(enabled);
+            assert_eq!(
+                check_ticket(
+                    Command::new("sh").args(["-c", "echo private >&2; exit 7"]),
+                    &diag
+                ),
+                Err(TICKET)
+            );
+            assert_eq!(
+                diag.detail().map(|d| d.code.as_str()),
+                enabled.then_some("klist · Exit status 7")
+            );
+        }
+    }
+
+    #[test]
     fn unavailable_ticket_tool_and_empty_cache_are_distinct() {
         assert_eq!(
-            check_ticket(&mut Command::new("/nonexistent/radverk-test/klist")),
+            check_ticket(
+                &mut Command::new("/nonexistent/radverk-test/klist"),
+                &Diagnostics::default()
+            ),
             Err(KLIST)
         );
         assert_eq!(
-            check_ticket(Command::new("sh").args(["-c", "echo private >&2; exit 1"])),
+            check_ticket(
+                Command::new("sh").args(["-c", "echo private >&2; exit 1"]),
+                &Diagnostics::default()
+            ),
             Err(TICKET)
         );
     }

@@ -1,6 +1,6 @@
 //! A single private DacFx process owns both models for the lifetime of the review.
 use super::{Endpoint, HELPER, Profile, Result, save_package};
-use crate::{helper::Helper, storage::Secret};
+use crate::{diagnostics::Diagnostics, helper::Helper, storage::Secret};
 use serde::Deserialize;
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -54,14 +54,21 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn open(pair: [Profile; 2]) -> Self {
+    pub fn open(pair: [Profile; 2], diagnostics: Diagnostics) -> Self {
         let (commands, rx) = mpsc::channel();
         let (tx, events) = mpsc::sync_channel(4);
         std::thread::spawn(move || {
             let result = pair
                 .iter()
                 .try_for_each(super::check_helper_tls)
-                .and_then(|()| run(|| credentials(&pair), rx, tx.clone()));
+                .and_then(|()| {
+                    run(
+                        || credentials(&pair, diagnostics.enabled()),
+                        rx,
+                        tx.clone(),
+                        diagnostics.clone(),
+                    )
+                });
             if let Err(e) = result {
                 let _ = tx.send(Err(e));
             }
@@ -80,23 +87,28 @@ impl Session {
     }
 }
 
-fn credentials(pair: &[Profile; 2]) -> Result<Zeroizing<Vec<u8>>> {
+fn credentials(pair: &[Profile; 2], diagnostics: bool) -> Result<Zeroizing<Vec<u8>>> {
     encode(
         [&pair[0], &pair[1]],
         [pair[0].password()?, pair[1].password()?],
+        diagnostics,
     )
 }
 
-fn encode([a, b]: [&Profile; 2], [source, target]: [Secret; 2]) -> Result<Zeroizing<Vec<u8>>> {
+fn encode(
+    [a, b]: [&Profile; 2],
+    [source, target]: [Secret; 2],
+    diagnostics: bool,
+) -> Result<Zeroizing<Vec<u8>>> {
     let mut bytes = Zeroizing::new(Vec::new());
-    serde_json::to_writer(
-        &mut *bytes,
-        &[
-            Endpoint::new(a, &a.database, &source),
-            Endpoint::new(b, &b.database, &target),
-        ],
-    )
-    .map_err(|_| FAILED)?;
+    let mut endpoints = [
+        Endpoint::new(a, &a.database, &source),
+        Endpoint::new(b, &b.database, &target),
+    ];
+    for endpoint in &mut endpoints {
+        endpoint.diagnostics = diagnostics;
+    }
+    serde_json::to_writer(&mut *bytes, &endpoints).map_err(|_| FAILED)?;
     bytes.push(b'\n');
     Ok(bytes)
 }
@@ -114,7 +126,12 @@ pub(crate) fn report(
     std::thread::scope(|scope| {
         let task = scope.spawn(move || {
             // Keep the receiver connected until the helper exit code is known.
-            let result = run(|| encode(pair, secrets), rx, tx.clone());
+            let result = run(
+                || encode(pair, secrets, false),
+                rx,
+                tx.clone(),
+                Diagnostics::default(),
+            );
             drop(tx);
             result
         });
@@ -143,6 +160,7 @@ fn run(
     credentials: impl FnOnce() -> Result<Zeroizing<Vec<u8>>>,
     rx: Receiver<Request>,
     tx: mpsc::SyncSender<Result<Event>>,
+    diagnostics: Diagnostics,
 ) -> Result<()> {
     let executable = Helper::Bacpac.executable().ok_or(HELPER)?;
     let bytes = credentials()?;
@@ -159,6 +177,7 @@ fn run(
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap());
     // Drain stdout independently. Dropping the command sender cancels even a blocked Compare.
+    let details = diagnostics.clone();
     let reader = std::thread::spawn(move || {
         loop {
             let mut line = Vec::new();
@@ -169,6 +188,14 @@ fn run(
             if !matches!(read, Ok(n) if n > 0) {
                 break;
             }
+            if details.enabled()
+                && let Some(raw) = line.strip_prefix(b"diagnostic ")
+            {
+                if let Ok(reason) = std::str::from_utf8(raw) {
+                    super::diagnose::parse(&details, reason.trim_end());
+                }
+                continue;
+            }
             let Ok(event) = serde_json::from_slice::<Event>(&line) else {
                 let _ = tx.send(Err(FAILED));
                 break;
@@ -178,6 +205,7 @@ fn run(
             }
         }
     });
+    let mut exit = None;
     let outcome = (|| {
         input.write_all(&bytes).map_err(|_| FAILED)?;
         drop(bytes);
@@ -187,6 +215,7 @@ fn run(
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if let Some(status) = child.try_wait().map_err(|_| FAILED)? {
+                        exit = status.code();
                         return Err(match status.code() {
                             Some(23) => {
                                 "Comparison exceeds 10,000 changes or 32 MiB. No script saved."
@@ -216,6 +245,9 @@ fn run(
     let _ = child.kill();
     let _ = child.wait();
     let _ = reader.join();
+    if let Some(code) = exit {
+        super::diagnose::exit(&diagnostics, code);
+    }
     outcome
 }
 
@@ -265,8 +297,14 @@ mod tests {
         let mut b = a.clone();
         b.instance = None;
         b.port = Some(1544);
-        let wire = encode([&a, &b], [secret.clone(), secret]).unwrap();
+        let wire = encode([&a, &b], [secret.clone(), secret], false).unwrap();
         let pair: serde_json::Value = serde_json::from_slice(&wire).unwrap();
+        assert!(
+            pair.as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e.get("Diagnostics").is_none())
+        );
         assert_eq!(pair[0]["Host"], "127.0.0.1");
         assert_eq!(pair[0]["Instance"], "SQL");
         assert!(pair[0].get("Port").unwrap().is_null());

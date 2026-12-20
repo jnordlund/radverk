@@ -25,6 +25,8 @@ radverk lab
 
 In **Connections**, select your profile and press `Enter` to browse its tables. To switch databases, press `d` and choose one for **new tabs**. Existing tabs keep their original database.
 
+If a saved Microsoft Entra ID or Kerberos profile fails, press `1`, then `p`, select it and press `d` for [one test with diagnostics](troubleshooting.md#diagnose-one-operation). The CLI equivalent is `radverk profile test lab --diagnostics`. Use `t` for a normal test.
+
 ## Pin a server certificate
 
 By default, Radverk checks the server name and certificate chain against system trust. For a self-signed SQL Server or an internal CA, you can instead pin the exact server certificate to a single profile. This keeps TLS mandatory and leaves system trust unchanged. SQL passwords, Kerberos and Entra ID all support pinning.

@@ -8,6 +8,8 @@ With a live connection, press `2` then `d` for **DBs**. Check the highlighted da
 | Extract or compare a schema | `s` extract, `m` compare | Local `.dacpac` |
 | Back up or restore on the server | `b` backup, `o` restore | Server-side `.bak` |
 
+For a BACPAC, DACPAC or live schema comparison, open the dialog first, then press `F2` or click **Diagnostics** to [diagnose one operation](troubleshooting.md#diagnose-one-operation). In the database list itself, `F2` renames a database.
+
 ## Back up or restore a database
 
 - **Backup** — Select the source, press `b` and enter an unused absolute path on the SQL Server host. The SQL Server service must be able to write there. Radverk verifies the file after writing it.

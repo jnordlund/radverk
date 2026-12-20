@@ -172,6 +172,23 @@ fn malformed_commands_fail_before_contacting_a_server() {
     for args in [
         &["query", "--stdin", "--json"][..],
         &[
+            "compare-schema",
+            "--profile",
+            "billing",
+            "--target",
+            "private",
+            "--diagnostics",
+            "--json",
+        ],
+        &[
+            "query",
+            "--profile",
+            "billing",
+            "--stdin",
+            "--diagnostics",
+            "--json",
+        ],
+        &[
             "query",
             "--profile",
             "billing",

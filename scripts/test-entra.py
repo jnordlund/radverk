@@ -93,7 +93,8 @@ class Provider(BaseHTTPRequestHandler):
         if s.errors:
             error = s.errors.pop(0)
             s.last = time.monotonic()
-            self.reply({"error": error, "error_description": "private-diagnostic"}, 400)
+            self.reply({"error": error, "error_description": "private-diagnostic",
+                        "error_codes": [53003]}, 400)
             return
         if s.case == "success":
             assert time.monotonic() - s.last >= 6
@@ -184,7 +185,16 @@ def exercise(t, root, host, verification, server, full, args):
     t.send("\x13")
     t.expect("Save connection profile", "Entra MFA", TENANT, "y  Save")
     t.send("y")
-    t.expect("Profile saved.", "lab")
+    t.expect("Profile saved.", "lab", "d Test with diagnostics")
+    if full:
+        server.case, server.errors = "denied", ["access_denied"]
+        t.click("d Test with diagnostics")
+        t.expect("Diagnostics · Microsoft Entra ID", "Token request", "AADSTS53003",
+                 absent=PRIVATE + ("DEMO1234",))
+        server.errors = ["access_denied"]
+        t.send("t")
+        t.expect("DEMO1234", absent=PRIVATE + ("AADSTS53003",))
+        t.expect("sign-in denied", absent=PRIVATE + ("DEMO1234", "AADSTS53003", "Diagnostics ·"))
     data = (root / "config.toml").read_text()
     assert (CLIENT in data) == full
     assert all(s not in data for s in PRIVATE + ("DEMO1234",))

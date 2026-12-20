@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod db;
+pub mod diagnostics;
 pub mod elapsed;
 pub mod entra;
 pub mod export;

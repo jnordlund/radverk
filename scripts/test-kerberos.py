@@ -43,8 +43,16 @@ def exercise(t, root):
     t.send("y")
     t.expect("Profile saved.", "Kerberos", r"db.example.test\REPORTS")
     t.send("t")
-    t.expect("ticket missing", "kinit", absent=("SQL password",))
+    t.expect("ticket missing", "kinit", "d Test with diagnostics",
+             absent=("SQL password", "Diagnostics ·", "Exit status"))
+    t.click("d Test with diagnostics")
+    t.expect("Diagnostics · Kerberos", "Ticket cache check", "klist · Exit status", "Next")
+    t.send("t")
+    t.expect("ticket missing", absent=("Diagnostics ·", "Exit status"))
+    t.send("d")
+    t.expect("Diagnostics · Kerberos", "Exit status")
     data = (root / "config.toml").read_text()
+    assert "diagnostics" not in data.lower()
     assert "kerberos = true" in data and "user =" not in data and "password" not in data
     t.send("\x1b")
     t.expect("SIMULATED")

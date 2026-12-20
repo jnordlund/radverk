@@ -135,6 +135,6 @@ record Publication(string File, string? TargetKey, string? Approval)
             return 0;
         }
         catch (Exception) when (token.IsCancellationRequested) { return 37; }
-        catch (Exception) { return failure; }
+        catch (Exception e) { return Diagnostics.Fail(failure, e); }
     }
 }

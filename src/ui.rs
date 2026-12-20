@@ -144,6 +144,50 @@ impl HitTargets {
 }
 
 impl Canvas<'_, '_> {
+    fn diagnostic_toggle(&mut self, x: u16, y: u16, enabled: bool, action: Action) {
+        let (label, style) = if enabled {
+            (" F2  [x] Diagnostics ", selected())
+        } else {
+            (" F2  [ ] Diagnostics ", ink(CYAN))
+        };
+        self.button(x, y, label, style, action);
+        self.put(
+            x + 23,
+            y,
+            44,
+            "Redacted errors · This operation only",
+            ink(DIM),
+        );
+    }
+
+    fn diagnostic(&mut self, x: u16, y: u16, width: u16, d: &radverk::diagnostics::Detail) {
+        self.put(
+            x,
+            y,
+            width,
+            &format!("Diagnostics · {}", d.provider),
+            ink(MINT).bold(),
+        );
+        for (i, (label, value)) in [
+            ("Stage", d.stage),
+            ("Code", d.code.as_str()),
+            ("Next", d.next),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = y + 1 + i as u16;
+            self.put(x, row, 7, label, ink(DIM));
+            self.put(
+                x + 7,
+                row,
+                width - 7,
+                value,
+                ink(if i == 1 { GOLD } else { FG }),
+            );
+        }
+    }
+
     fn put(&mut self, x: u16, y: u16, w: u16, text: &str, style: Style) {
         if w > 0 {
             self.f
