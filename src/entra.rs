@@ -390,6 +390,7 @@ fn acquire_cli(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::Environment;
     use std::cell::Cell;
     pub(super) const TENANT: &str = "11111111-2222-4333-8444-555555555555";
     pub(super) const USER: &str = "dev@example.test";
@@ -399,7 +400,7 @@ mod tests {
             id: Uuid::new_v4().to_string(),
             name: "test".into(),
             group: String::new(),
-            environment: "DEV".into(),
+            environment: Environment::Dev,
             host: "example.database.windows.net".into(),
             port: Some(1433),
             instance: None,

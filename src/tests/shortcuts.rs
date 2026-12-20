@@ -10,7 +10,7 @@ fn fixture() -> App {
         status: "",
         job: None,
     });
-    app.act(Focus(1));
+    app.act(Focus(Pane::Objects));
     app
 }
 
@@ -34,7 +34,7 @@ fn help_opens_for_the_active_panel_and_never_runs_sql() {
     .into_iter()
     .enumerate()
     {
-        app.act(Focus(i));
+        app.act(Focus(Pane::ALL[i]));
         key(&mut app, Char('?'));
         let page = paint(&mut app, 80, 24);
         assert_eq!(panel(&app).category, category);
@@ -49,10 +49,10 @@ fn help_opens_for_the_active_panel_and_never_runs_sql() {
         assert!(!app.busy());
         click(&mut app, Dismiss);
         assert!(app.dialog.is_none());
-        assert_eq!(app.focus, i);
+        assert_eq!(app.focus, Pane::ALL[i]);
     }
     app.databases = None;
-    app.act(Focus(1));
+    app.act(Focus(Pane::Objects));
     app.act(Help);
     assert_eq!(panel(&app).category, Category::Objects);
 }
@@ -116,7 +116,7 @@ fn search_groups_matches_by_context_and_consumes_input() {
     click(&mut app, Shortcuts(Command::ClearSearch));
     app.input(Event::Paste("ctrl+g".into()));
     assert!(paint(&mut app, 80, 24).contains("Save SQL as a new file"));
-    assert_eq!(app.focus, 1);
+    assert_eq!(app.focus, Pane::Objects);
     assert!(!app.quit);
     click(&mut app, Shortcuts(Command::Choose(Category::Files)));
     assert_eq!(panel(&app).category, Category::Files);

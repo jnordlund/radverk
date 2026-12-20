@@ -717,12 +717,13 @@ fn run_helper(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::Environment;
 
     #[test]
     fn dacfx_checks_the_pin_before_opening_a_helper_or_requesting_passwords() {
         let (plain, _) = Profile::import(
             "lab".into(),
-            "DEV".into(),
+            Environment::Dev,
             String::new(),
             "Server=sql.example.test;Database=Lab;UID=reader;Pwd=synthetic",
         )

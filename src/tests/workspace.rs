@@ -240,7 +240,10 @@ fn restore_uses_ids_and_disk_files_without_sql_or_connections() {
         (1, 1, 0, 0)
     );
     assert_eq!(b.sources[b.tabs[0].target].profile.database, "other");
-    assert_eq!(b.sources[b.tabs[0].target].profile.environment, "DEV");
+    assert_eq!(
+        b.sources[b.tabs[0].target].profile.environment,
+        Environment::Dev
+    );
     assert!(b.tabs[0].editor.text().is_empty());
     assert_eq!(b.tab().editor.text(), "SELECT 33;");
     assert!(!b.tab().editor.dirty());

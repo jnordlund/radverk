@@ -112,7 +112,7 @@ impl Canvas<'_, '_> {
                 },
                 submit,
                 match &review.next {
-                    Some(profile) if p.setup && profile.environment != "PROD" => {
+                    Some(profile) if p.setup && profile.environment != Environment::Prod => {
                         if profile.trust_server_certificate {
                             GOLD
                         } else {
@@ -217,6 +217,7 @@ impl Canvas<'_, '_> {
                         "[x] Skip verification · LOCAL / DEV loopback only"
                     }
                     TRUST => "[ ] Verify server certificate",
+                    ENV => f.environment.as_str(),
                     _ => &f.fields[i],
                 };
                 let value = if matches!(i, AUTH | ENV | STORAGE) {
@@ -227,7 +228,7 @@ impl Canvas<'_, '_> {
                     value.to_owned()
                 };
                 let color = match i {
-                    ENV => env_color(&f.fields[ENV]),
+                    ENV => env_color(f.environment),
                     TRUST if f.fields[TRUST] == "true" => GOLD,
                     _ if f.fields[i].is_empty() && !active => DIM,
                     _ => FG,
@@ -389,7 +390,7 @@ impl Canvas<'_, '_> {
                     b,
                     line,
                     &label,
-                    style.fg(env_color(&profile.environment)),
+                    style.fg(env_color(profile.environment)),
                     ProfileCommand(C::Select(i)),
                 );
                 self.profile_marker(x + 1, line, marker);

@@ -1,17 +1,17 @@
 use crate::{
-    app::{App, Dialog},
+    app::{App, Dialog, Pane},
     workspace::start,
 };
 
 impl App {
     pub(super) fn show_results(&mut self, messages: bool) {
         self.active().query.stats = None;
-        self.focus(4);
+        self.focus(Pane::Results);
         self.active().grid.messages = messages
     }
 
     pub(super) fn open_columns(&mut self) {
-        self.focus(4);
+        self.focus(Pane::Results);
         self.dialog = Some(Dialog::Columns(crate::columns::Panel {
             column: self.tab().grid.col,
             message: "",
@@ -44,7 +44,7 @@ impl App {
     }
 
     pub(super) fn toggle_detail(&mut self) {
-        self.focus(4);
+        self.focus(Pane::Results);
         let g = &mut self.active().grid;
         g.detail = !g.detail && !g.visible.is_empty();
         g.scroll = None

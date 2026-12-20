@@ -29,17 +29,13 @@ impl Canvas<'_, '_> {
                 },
                 tab.name,
                 if tab.editor.dirty() { " *" } else { "" },
-                if app
-                    .sources
-                    .get(tab.target)
-                    .map_or(tab.target == 3, |s| s.profile.environment == "PROD")
-                {
+                if app.environment(tab.target) == Environment::Prod {
                     " PROD"
                 } else {
                     ""
                 }
             );
-            let style = if app.focus == 2 && j == app.tab_cursor {
+            let style = if app.focus == Pane::Queries && j == app.tab_cursor {
                 selected()
             } else if j == app.current {
                 ink(MINT).bold()
@@ -73,15 +69,12 @@ impl Canvas<'_, '_> {
                     p.endpoint(),
                     p.name
                 ),
-                env_color(&p.environment),
+                env_color(p.environment),
                 marker,
             )
         } else {
-            (
-                format!(" {} / Demo ", demo::ENV[app.tab().target]),
-                ENV_COLORS[app.tab().target],
-                None,
-            )
+            let env = app.environment(app.tab().target);
+            (format!(" {env} / Demo "), env_color(env), None)
         };
         let t = app.tab();
         let (button, action) = if t.job.is_some() || t.query.run.is_some() {

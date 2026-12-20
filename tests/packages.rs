@@ -1,5 +1,6 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 //! The runner owns the disposable server and sets HOME to a private helper installation.
+use radverk::storage::Environment;
 use radverk::{
     db::provision::{self, compare, publish::Deployment},
     storage::{Profile, Secret, ServerCertificate, vault},
@@ -25,7 +26,7 @@ impl Drop for Login {
 fn login(cert: Option<&str>, local_bypass: bool) -> Login {
     let (mut profile, _) = Profile::import(
         "fixture".into(),
-        "DEV".into(),
+        Environment::Dev,
         String::new(),
         &format!(
             "Server=127.0.0.1,{};Database=radverk_source;User ID=radverk_probe;Pwd=placeholder",

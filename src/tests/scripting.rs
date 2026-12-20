@@ -67,7 +67,7 @@ fn table_script_menu_ignores_invalid_actions_and_late_results() {
         }]
         .into(),
     );
-    app.focus(1);
+    app.focus(Pane::Objects);
     app.table = 1;
     paint(&mut app, 80, 24);
     click(&mut app, Scripts);

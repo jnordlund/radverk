@@ -3,9 +3,8 @@ mod data;
 use crate::{
     app::{
         Action::{self, *},
-        App, Dialog, Tab as ResultTab,
+        App, Dialog, Pane, Tab as ResultTab,
     },
-    demo,
     document::Document,
     grid::Grid,
     workspace::{Job, poll, start},
@@ -56,7 +55,7 @@ impl Source {
             let db = t.query.database.as_ref().unwrap_or(&p.database);
             format!("{} · {} / {db}", p.environment, p.name)
         } else {
-            format!("{} / Demo", demo::ENV[t.target])
+            format!("{} / Demo", app.environment(t.target))
         };
         let result = if t.preview {
             format!("Page {}", t.cell.page.number())
@@ -305,7 +304,7 @@ impl App {
     pub fn open_comparison(&mut self) {
         match Panel::open(self) {
             Ok(panel) => {
-                self.focus(4);
+                self.focus(Pane::Results);
                 self.dialog = Some(Dialog::Compare(Box::new(panel)));
             }
             Err(e) => self.notice = e.into(),

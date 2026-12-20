@@ -211,7 +211,7 @@ fn history_is_bounded_and_reopens_the_selection_in_its_own_tab() {
     key(&mut app, F(5));
     assert_eq!(app.history[0].sql, "SELECT 7;");
     let first = app.current;
-    app.act(Target(3));
+    app.act(Target(demo::target(Environment::Prod)));
     app.act(New);
     app.input(Event::Paste("SELECT 8;".into()));
     key(&mut app, F(5));
@@ -238,7 +238,7 @@ fn history_is_bounded_and_reopens_the_selection_in_its_own_tab() {
     click(&mut app, History);
     paint(&mut app, 80, 24);
     click(&mut app, PickHistory(0));
-    assert_eq!(app.tab().target, 3);
+    assert_eq!(app.tab().target, demo::target(Environment::Prod));
     assert_eq!(app.tab().editor.text(), "SELECT 8;");
     key(&mut app, F(5));
     assert!(matches!(app.dialog, Some(Dialog::Prod(_))));

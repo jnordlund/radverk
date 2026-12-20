@@ -1,6 +1,6 @@
 //! Keep the metadata read and the new query bound to the selected Objects source.
 use crate::{
-    app::{Action, App, Dialog},
+    app::{Action, App, Dialog, Pane},
     dialog::input,
     workspace::{Job, poll, start},
 };
@@ -106,7 +106,7 @@ impl App {
         self.tabs.push(self.blank(target, &name, &sql));
         self.current = self.tabs.len() - 1;
         self.tab_cursor = self.current;
-        self.focus(3);
+        self.focus(Pane::Editor);
         self.notice = "Script opened · Not executed".into();
     }
 }

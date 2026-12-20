@@ -1,6 +1,6 @@
 use crate::app::{
     Action::{self, *},
-    App,
+    App, Pane,
 };
 use crossterm::event::{
     KeyCode::{Down, Up},
@@ -97,7 +97,7 @@ impl App {
                 if let Some((Resize(crate::layout::Split::Queries), sx, sy, _)) = self.drag.take()
                     && (sx, sy) == (x, y)
                 {
-                    self.act(Focus(2));
+                    self.act(Focus(Pane::Queries));
                 }
             }
             ScrollLeft | ScrollRight if self.panels[4].contains((x, y).into()) => {

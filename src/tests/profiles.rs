@@ -75,7 +75,7 @@ fn changed_destination_never_uses_the_saved_password_and_tls_stays_guarded() {
     key(&mut app, Esc);
     key(&mut app, Char('a'));
     app.input(Event::Paste("5".into()));
-    assert_eq!(app.focus, 3);
+    assert_eq!(app.focus, Pane::Editor);
     ctrl(&mut app, 's');
     assert!(panel(&app).error && panel(&app).review.is_none());
 }
@@ -158,7 +158,7 @@ fn metadata_keeps_all_targets_and_replacement_never_retargets_old_tabs() {
     assert!(!app.tab().query.lost);
     let mut next = renamed.clone();
     next.id = uuid::Uuid::new_v4().to_string();
-    next.environment = "PROD".into();
+    next.environment = Environment::Prod;
     app.update_sources(Some(&renamed), Some(&next));
     assert_eq!(app.target, 2);
     assert_eq!(app.tab().target, 0);
@@ -242,7 +242,7 @@ fn session_sign_in_refreshes_only_the_selected_profile() {
     assert!(app.dialog.is_none());
     settle(&mut app);
     assert_eq!(app.sources[alt].status, "Got second password");
-    app.act(Focus(0));
+    app.act(Focus(Pane::Connections));
     key(&mut app, Char('u'));
     app.input(Event::Paste("changed".into()));
     key(&mut app, Enter);
@@ -322,7 +322,7 @@ fn groups_keep_targets_stable_and_never_connect_on_navigation() {
     let mut local = query_fixture("LOCAL").sources.remove(0);
     local.profile.name = "local".into();
     app.sources.push(local);
-    app.focus(0);
+    app.focus(Pane::Connections);
     let (rows, pos) = app.connection_rows();
     assert!(rows == [Source(1), Group("Team"), Group("Team/Orders"), Source(0)]);
     assert_eq!(pos, 3);
@@ -413,7 +413,7 @@ fn folded_groups_and_database_tabs_survive_workspace_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.json");
     Workspace::load(path.clone(), &mut app).unwrap();
-    app.focus(0);
+    app.focus(Pane::Connections);
     key(&mut app, Left);
     key(&mut app, Left);
     app.workspace.as_ref().unwrap().save(&app).unwrap();
@@ -451,7 +451,7 @@ fn interactive_groups() {
     app.connections.colors = settings.group_colors;
     app.select_target(target);
     app.tabs = vec![app.blank(target, "untitled", "")];
-    app.focus(0);
+    app.focus(Pane::Connections);
     crate::restore::Workspace::load(path, &mut app).unwrap();
     let id = app.sources[app.tab().target].profile.id.clone();
     let account = app.sources[app.tab().target].profile.account();

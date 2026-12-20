@@ -12,7 +12,7 @@ fn isolated_cell_workflow() {
     mouse(&mut app, Mouse::Up(L), rect.x + 9, rect.y + 1);
     app.act(Target(1));
     settle(&mut app);
-    app.act(Focus(3));
+    app.act(Focus(Pane::Editor));
     for by_mouse in [false, true] {
         assert!(paint(&mut app, 80, 24).contains("DEV / radverk_test"));
         if by_mouse {
@@ -27,7 +27,7 @@ fn isolated_cell_workflow() {
     }
     let i = app.sources[1].fixture_row("probe");
     app.table = i;
-    app.act(Focus(1));
+    app.act(Focus(Pane::Objects));
     paint(&mut app, 120, 34);
     // Expansion can move the object. A double-click stays at one position.
     let target = find(&app, Table(i));
@@ -73,7 +73,7 @@ fn isolated_cell_workflow() {
     app.active().grid.select(0, 0, false);
     key(&mut app, Char('y'));
     assert!(app.notice.contains("Nothing sent") && !app.busy());
-    app.act(Focus(1));
+    app.act(Focus(Pane::Objects));
     key(&mut app, Char('v'));
     settle(&mut app);
     assert!(app.tab().preview && app.dialog.is_none());
@@ -102,7 +102,7 @@ fn isolated_cell_workflow() {
     key(&mut app, Char('e'));
     assert!(app.notice.contains("Read-only"));
     app.act(Switch(1));
-    app.act(Focus(4));
+    app.act(Focus(Pane::Results));
     key(&mut app, Right);
     review(&mut app);
     key(&mut app, Char('y'));
@@ -155,7 +155,7 @@ fn isolated_cell_reload() {
     assert_eq!(app.tab().grid.copy().as_deref(), Some("saved"));
 
     app.act(Switch(1));
-    app.act(Focus(4));
+    app.act(Focus(Pane::Results));
     key(&mut app, Char('r'));
     settle(&mut app);
     let screen = paint(&mut app, 80, 24);

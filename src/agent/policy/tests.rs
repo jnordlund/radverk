@@ -1,4 +1,5 @@
 use super::*;
+use crate::storage::Environment;
 
 fn effective(path: &Path, profile: &Profile) -> Result<Access> {
     super::effective(&load(path)?, profile)
@@ -7,7 +8,7 @@ fn effective(path: &Path, profile: &Profile) -> Result<Access> {
 fn fixture() -> Profile {
     Profile::import(
         "lab".into(),
-        "DEV".into(),
+        Environment::Dev,
         "Local".into(),
         "Server=localhost;Database=Sample;UID=fixture_reader;Pwd=discard-me",
     )
@@ -55,7 +56,7 @@ fn edits_to_the_target_or_identity_invalidate_grants() {
     let changes: &[fn(&mut Profile)] = &[
         |p| p.id = uuid::Uuid::new_v4().to_string(),
         |p| p.name.push('2'),
-        |p| p.environment = "STAGE".into(),
+        |p| p.environment = Environment::Stage,
         |p| p.host = "other.invalid".into(),
         |p| p.port = Some(1444),
         |p| p.user = "other".into(),
@@ -108,9 +109,13 @@ fn permissions_do_not_follow_a_change_of_instance() {
 fn restricted_targets_cannot_be_granted_read_even_via_a_hand_edited_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(GRANTS);
-    for (environment, user) in [("PROD", "reader"), ("DEV", "SA "), ("DEV", "sa")] {
+    for (environment, user) in [
+        (Environment::Prod, "reader"),
+        (Environment::Dev, "SA "),
+        (Environment::Dev, "sa"),
+    ] {
         let mut p = fixture();
-        p.environment = environment.into();
+        p.environment = environment;
         p.user = user.into();
         update(&path, &p, Access::Metadata).unwrap();
         assert_eq!(

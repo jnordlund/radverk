@@ -90,7 +90,7 @@ impl Canvas<'_, '_> {
                 };
                 (
                     format!("{} · {} / {}", p.environment, p.name, database),
-                    env_color(&p.environment),
+                    env_color(p.environment),
                 )
             }
             None => ("Demo".into(), MINT),
@@ -253,7 +253,7 @@ impl Canvas<'_, '_> {
                             y + 15,
                             width - 49,
                             &clip(&label, width - 49),
-                            ink(env_color(&p.environment)),
+                            ink(env_color(p.environment)),
                         );
                     }
                 }
@@ -326,7 +326,7 @@ impl Canvas<'_, '_> {
                 y + 1,
                 width - 12,
                 &clip(&display_text(&target), width - 12),
-                ink(env_color(&p.environment)).bold(),
+                ink(env_color(p.environment)).bold(),
             );
         } else {
             self.put(
@@ -444,7 +444,7 @@ impl Canvas<'_, '_> {
                 y,
                 width,
                 &clip(&display_text(&label), width),
-                ink(env_color(&p.environment)).bold(),
+                ink(env_color(p.environment)).bold(),
             );
         } else {
             self.put(

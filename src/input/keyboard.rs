@@ -1,4 +1,4 @@
-use crate::app::{Action::*, App};
+use crate::app::{Action::*, App, Pane};
 use crate::syntax::Command::SyntaxStep;
 use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
 use radverk::db::metadata::Section;
@@ -7,10 +7,13 @@ impl App {
     pub(super) fn workspace_key(&mut self, k: KeyEvent) {
         let ctrl = k.modifiers.contains(Mods::CONTROL);
         let shift = k.modifiers.contains(Mods::SHIFT);
-        if self.focus == 3 && k.modifiers == Mods::ALT && matches!(k.code, Char('n' | 'p')) {
+        if self.focus == Pane::Editor
+            && k.modifiers == Mods::ALT
+            && matches!(k.code, Char('n' | 'p'))
+        {
             return self.act(SyntaxStep(k.code == Char('n')));
         }
-        if self.focus == 3
+        if self.focus == Pane::Editor
             && let Some(command) = crate::editor::commands::Command::shortcut(k)
         {
             return self.act(EditorCommand(command));
@@ -52,23 +55,27 @@ impl App {
             }
             return;
         }
+        let live_objects = self.live() && self.focus == Pane::Objects && self.databases.is_none();
+        let databases = self.focus == Pane::Objects && self.databases.is_some();
         let col = self.tab().grid.col;
         let action = match k.code {
             Char(' ') if k.modifiers.is_empty() && k.kind == KeyEventKind::Press => {
                 self.open_quick_menu();
                 return;
             }
-            Char(c @ '1'..='5') if k.modifiers.is_empty() => Focus(c as usize - '1' as usize),
-            Tab => Focus((self.focus + 1) % 5),
-            BackTab => Focus((self.focus + 4) % 5),
+            Char(c @ '1'..='5') if k.modifiers.is_empty() => {
+                Focus(Pane::ALL[c as usize - '1' as usize])
+            }
+            Tab => Focus(self.focus.next()),
+            BackTab => Focus(self.focus.previous()),
             Char('z') if k.modifiers.is_empty() => Maximize,
             Char('c') if !self.live() && k.modifiers.is_empty() => Connect,
             Char('q') => Quit,
             Char('?') => Help,
             Char('h') => History,
             Char('n') => New,
-            Esc if self.focus < 3 => Focus(4),
-            Home | End | PageUp | PageDown if self.focus == 0 && self.live() => {
+            Esc if self.focus.in_sidebar() => Focus(Pane::Results),
+            Home | End | PageUp | PageDown if self.focus == Pane::Connections && self.live() => {
                 let page = self.panels[0].height.saturating_sub(2).max(1) as isize;
                 Browse(match k.code {
                     Home => isize::MIN,
@@ -77,11 +84,11 @@ impl App {
                     _ => page,
                 })
             }
-            Up | Down if self.focus < 3 => {
+            Up | Down if self.focus.in_sidebar() => {
                 let delta = if k.code == Up { -1 } else { 1 };
                 match self.focus {
-                    0 => self.act(Browse(delta)),
-                    1 => self.act(ScrollObjects(delta)),
+                    Pane::Connections => self.act(Browse(delta)),
+                    Pane::Objects => self.act(ScrollObjects(delta)),
                     _ => {
                         self.tab_cursor = self
                             .tab_cursor
@@ -92,11 +99,13 @@ impl App {
                 return;
             }
             Char('u')
-                if self.focus == 4 && k.modifiers.is_empty() && self.tab().query.can_monitor() =>
+                if self.focus == Pane::Results
+                    && k.modifiers.is_empty()
+                    && self.tab().query.can_monitor() =>
             {
                 LiveStats
             }
-            _ if self.focus == 4 && self.tab().query.stats.is_some() => match k.code {
+            _ if self.focus == Pane::Results && self.tab().query.stats.is_some() => match k.code {
                 Esc | Enter => Results,
                 Char('m') => Messages,
                 Up => ScrollStats(-1),
@@ -108,18 +117,16 @@ impl App {
                 _ => return,
             },
             Enter => match self.focus {
-                0 if self.connections.group.is_some() => ToggleGroup(None),
-                0 if self.live() => Target(self.target),
-                0 => Focus(1),
-                1 => Table(self.table),
-                2 => Switch(self.tab_cursor),
-                3 => Editor,
-                4 if self.tab().grid.messages => Results,
-                _ => Detail,
+                Pane::Connections if self.connections.group.is_some() => ToggleGroup(None),
+                Pane::Connections if self.live() => Target(self.target),
+                Pane::Connections => Focus(Pane::Objects),
+                Pane::Objects => Table(self.table),
+                Pane::Queries => Switch(self.tab_cursor),
+                Pane::Editor => Editor,
+                Pane::Results if self.tab().grid.messages => Results,
+                Pane::Results => Detail,
             },
-            Char(c @ ('k' | 'i' | 't'))
-                if self.live() && self.focus == 1 && self.databases.is_none() =>
-            {
+            Char(c @ ('k' | 'i' | 't')) if live_objects => {
                 let section = match c {
                     'k' => Section::Keys,
                     'i' => Section::Indexes,
@@ -127,50 +134,56 @@ impl App {
                 };
                 Inspect(section, self.table)
             }
-            Char('c') if self.live() && self.focus == 1 && self.databases.is_none() => NewCsv,
-            Char('g') if self.live() && self.focus == 1 && self.databases.is_none() => Designer,
-            Char('s') if self.live() && self.focus == 1 && self.databases.is_none() => Scripts,
-            Char('c') if self.focus == 1 && self.databases.is_some() => CreateDatabase,
-            Char('i') if self.focus == 1 && self.databases.is_some() => ImportBacpac,
-            Char('b') if self.focus == 1 && self.databases.is_some() => BackupDatabase(self.table),
-            Char('o') if self.focus == 1 && self.databases.is_some() => RestoreDatabase,
-            F(2) if self.focus == 1 && self.databases.is_some() => RenameDatabase(self.table),
-            Delete if self.focus == 1 && self.databases.is_some() => DeleteDatabase(self.table),
-            Char('s') if self.focus == 1 && self.databases.is_some() => ExtractDacpac(self.table),
-            Char('a') if !ctrl && self.focus == 1 && self.databases.is_some() => PublishDacpac,
-            Char('l') if !ctrl && self.focus == 1 && self.databases.is_some() => CompareDatabases,
-            Char('u') if !ctrl && self.focus == 1 && self.databases.is_some() => QueryStore,
-            Char('p') if self.focus == 1 && self.databases.is_some() => LiveProfiler,
+            Char('c') if live_objects => NewCsv,
+            Char('g') if live_objects => Designer,
+            Char('s') if live_objects => Scripts,
+            Char('c') if databases => CreateDatabase,
+            Char('i') if databases => ImportBacpac,
+            Char('b') if databases => BackupDatabase(self.table),
+            Char('o') if databases => RestoreDatabase,
+            F(2) if databases => RenameDatabase(self.table),
+            Delete if databases => DeleteDatabase(self.table),
+            Char('s') if databases => ExtractDacpac(self.table),
+            Char('a') if !ctrl && databases => PublishDacpac,
+            Char('l') if !ctrl && databases => CompareDatabases,
+            Char('u') if !ctrl && databases => QueryStore,
+            Char('p') if databases => LiveProfiler,
             #[cfg(target_os = "linux")]
             Char('u')
-                if self.focus == 0
+                if self.focus == Pane::Connections
                     && self.live()
                     && self.connections.group.is_none()
                     && self.sources[self.target].profile.uses_password() =>
             {
                 SessionPassword
             }
-            Char('p') if self.focus == 0 => Profiles,
-            Left | Right if self.focus == 0 && self.live() => Branch(k.code == Right),
-            Char('g') if self.focus == 0 && self.connections.group.is_some() => EditGroup,
-            Char('m') if self.focus == 1 && self.databases.is_some() => CompareSchema(self.table),
-            Char('x') if self.focus == 1 && self.databases.is_some() => ExportBacpac(self.table),
+            Char('p') if self.focus == Pane::Connections => Profiles,
+            Left | Right if self.focus == Pane::Connections && self.live() => {
+                Branch(k.code == Right)
+            }
+            Char('g') if self.focus == Pane::Connections && self.connections.group.is_some() => {
+                EditGroup
+            }
+            Char('m') if databases => CompareSchema(self.table),
+            Char('x') if databases => ExportBacpac(self.table),
             Char('d')
                 if self.live()
-                    && (self.focus == 1 || self.focus == 0 && self.connections.group.is_none()) =>
+                    && (self.focus == Pane::Objects
+                        || self.focus == Pane::Connections && self.connections.group.is_none()) =>
             {
                 ListDatabases
             }
-            Char('/') if self.live() && self.focus == 1 => FindObject,
-            PageDown if self.live() && self.focus == 1 => MoreColumns,
+            Char('/') if self.live() && self.focus == Pane::Objects => FindObject,
+            PageDown if self.live() && self.focus == Pane::Objects => MoreColumns,
             Char('r')
                 if self.live()
-                    && (self.focus == 1 || self.focus == 0 && self.connections.group.is_none()) =>
+                    && (self.focus == Pane::Objects
+                        || self.focus == Pane::Connections && self.connections.group.is_none()) =>
             {
                 Refresh
             }
-            Char('v') if self.focus == 1 => Preview(self.table),
-            _ if self.focus != 4 => return,
+            Char('v') if self.focus == Pane::Objects => Preview(self.table),
+            _ if self.focus != Pane::Results => return,
             Char('l') if self.live() && !ctrl && !self.tab().grid.messages => Relations,
             Char('b') if !ctrl && self.tab().origin.is_some() => BackToSource,
             Char('r') if self.tab().cell.object.is_some() => Reload,

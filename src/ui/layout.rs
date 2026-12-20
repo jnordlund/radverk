@@ -47,23 +47,33 @@ impl Canvas<'_, '_> {
         self.button(r.x + 2, r.y, label, ink(CYAN), Maximize);
         self.button(r.x + 15, r.y, " F1 Layout ", ink(CYAN), Layout);
         if app.maximized {
-            for i in 0..if app.focus == 3 { 4 } else { 5 } {
+            for pane in Pane::ALL {
+                if app.focus == Pane::Editor && pane == Pane::Results {
+                    continue;
+                }
+                let i = pane.index();
                 self.button(
                     r.x + 27 + 3 * i as u16,
                     r.y,
                     &format!(" {} ", i + 1),
-                    if i == app.focus {
+                    if pane == app.focus {
                         selected()
                     } else {
                         ink(CYAN)
                     },
-                    Focus(i),
+                    Focus(pane),
                 );
             }
-            if app.focus != 3 {
+            if app.focus != Pane::Editor {
                 self.query_header(app, Rect::new(r.x + 29, r.y, r.width - 29, 1));
             } else {
-                self.button(r.x + 39, r.y, " 5 Results ", ink(CYAN), Focus(4));
+                self.button(
+                    r.x + 39,
+                    r.y,
+                    " 5 Results ",
+                    ink(CYAN),
+                    Focus(Pane::Results),
+                );
                 self.put(r.x + 51, r.y, r.width - 53, app.tab().status, ink(DIM));
             }
         }

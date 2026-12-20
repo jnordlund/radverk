@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Run the same test binary on private buses to verify persistence across logins.
 use radverk::agent::policy::{self, Access};
+use radverk::storage::Environment;
 use radverk::storage::{Profile, Profiles, Secret, vault};
 use secret_service::{EncryptionType, blocking::SecretService};
 use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
@@ -61,7 +62,7 @@ fn save() {
     assert!(settings.profiles.is_empty());
     let (mut p, secret) = Profile::import(
         "lab".into(),
-        "DEV".into(),
+        Environment::Dev,
         String::new(),
         "Server=localhost;Database=One;UID=test;Pwd='Å;original  '",
     )

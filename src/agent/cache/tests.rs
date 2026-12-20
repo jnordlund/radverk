@@ -1,9 +1,10 @@
 use super::*;
+use crate::storage::Environment;
 
 fn fixture(database: &str) -> Profile {
     let mut profile = Profile::import(
         "lab".into(),
-        "DEV".into(),
+        Environment::Dev,
         "Local".into(),
         "Server=localhost;Database=Sample;UID=fixture_reader;Pwd=discard-me",
     )

@@ -151,7 +151,7 @@ impl Modal for kind::Prod {
     const PASTE: Paste<Self> = |_, _| {};
     const SUBMIT: fn(&mut App, Self::State) = App::execute_demo;
     const DRAW: Draw<Self> = |p, ui, app, r| {
-        let message = Message::demo_run(p);
+        let message = Message::demo_run(p, demo::TARGETS[app.tab().target].1);
         ui.message(r, &mut app.dialog_scroll, message);
     };
 }
@@ -235,7 +235,7 @@ impl Message {
             " Script as ",
             body,
             " Esc  Close ",
-            env_color(&p.environment),
+            env_color(p.environment),
         )
         .with_buttons(Buttons::Scripts(menu.choices()))
     }
@@ -294,10 +294,10 @@ impl Message {
         )
     }
 
-    pub(super) fn demo_run(sql: &str) -> Self {
+    pub(super) fn demo_run(sql: &str, server: &str) -> Self {
         Self::new(
             " Confirm simulated run · PROD ",
-            format!("prod-sql / Demo · PROD\n\n{sql}"),
+            format!("{server} / Demo · PROD\n\n{sql}"),
             " Y  Run simulation ",
             RED,
         )

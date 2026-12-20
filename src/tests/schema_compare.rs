@@ -78,12 +78,12 @@ fn swap_preserves_endpoints_and_save_navigation_keeps_the_review_selection() {
     let mut target = p.source.clone();
     target.host = "other".into();
     target.database = "green".into();
-    target.environment = "PROD".into();
+    target.environment = Environment::Prod;
     p.target = Some(target);
     p.command(Command::Swap);
     assert_eq!(p.source.database, "green");
     assert_eq!(p.source.host, "other");
-    assert_eq!(p.source.environment, "PROD");
+    assert_eq!(p.source.environment, Environment::Prod);
     assert_eq!(p.target.as_ref().unwrap().database, "sample");
     p.stage = Stage::Script;
     p.selected = 2;
@@ -137,7 +137,7 @@ fn publish_cannot_start_review_for_a_changed_profile_or_database() {
         key(&mut app, F(3));
         app.input(Event::Paste("orders.dacpac".into()));
         if profile_changed {
-            app.sources[0].profile.environment = "PROD".into();
+            app.sources[0].profile.environment = Environment::Prod;
         } else {
             app.databases.as_mut().unwrap().entries[0].change_key = Some("B".repeat(64));
         }

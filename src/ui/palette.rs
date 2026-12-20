@@ -34,10 +34,10 @@ impl Canvas<'_, '_> {
         let y = b.y + 1;
         let width = w - 6;
         let t = app.tab();
-        let context = if app.focus == 1 && app.databases.is_some() {
+        let context = if app.focus == Pane::Objects && app.databases.is_some() {
             "Databases"
         } else {
-            ["Connections", "Objects", "Queries", "SQL editor", "Results"][app.focus]
+            ["Connections", "Objects", "Queries", "SQL editor", "Results"][app.focus.index()]
         };
         let (target, color) = match app.sources.get(t.target) {
             Some(s) => {
@@ -45,10 +45,10 @@ impl Canvas<'_, '_> {
                 let db = t.query.database.as_ref().unwrap_or(&p.database);
                 (
                     format!("{} · {} / {db}", p.environment, p.name),
-                    env_color(&p.environment),
+                    env_color(p.environment),
                 )
             }
-            None => (format!("{} · Simulated", demo::ENV[t.target]), MINT),
+            None => (format!("{} · Simulated", app.environment(t.target)), MINT),
         };
         self.put(
             x,
@@ -81,13 +81,13 @@ impl Canvas<'_, '_> {
                 &clip(&display_text(&label), width),
                 ink(GOLD).bold(),
             );
-        } else if app.focus <= 1
+        } else if matches!(app.focus, Pane::Connections | Pane::Objects)
             && let Some(source) = app.sources.get(app.target)
         {
             let p = &source.profile;
             let name = match (app.focus, &app.databases) {
-                (1, Some(dbs)) => dbs.entries.get(app.table).map(|db| db.name.clone()),
-                (1, None) => source
+                (Pane::Objects, Some(dbs)) => dbs.entries.get(app.table).map(|db| db.name.clone()),
+                (Pane::Objects, None) => source
                     .object(app.table)
                     .map(|obj| format!("{} / {}", p.database, obj.label())),
                 _ => None,
@@ -99,7 +99,7 @@ impl Canvas<'_, '_> {
                 y + 1,
                 width,
                 &clip(&display_text(&line), width),
-                ink(env_color(&p.environment)),
+                ink(env_color(p.environment)),
             );
         }
         let field = format!(

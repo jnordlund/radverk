@@ -1,5 +1,5 @@
 use crate::{
-    app::{Action, App, Dialog},
+    app::{Action, App, Dialog, Pane},
     files::Document,
     tests::query_fixture,
     workspace::Job,
@@ -53,7 +53,7 @@ fn inactive_save_finishes_while_restoration_waits_for_the_dialog_and_editor() {
     app.act(Action::Dismiss);
     app.act(Action::Editor);
     assert!(!app.restoring() && !app.poll_restores());
-    app.focus(2);
+    app.focus(Pane::Queries);
     assert!(!app.busy() && app.restoring());
     assert!(app.poll_restores());
     assert_eq!(app.tab().name, "restored.sql");

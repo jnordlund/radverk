@@ -1,13 +1,39 @@
 use super::*;
 
 #[test]
+fn demo_warning_and_confirmation_follow_the_tab_not_the_selected_connection() {
+    for (index, (env, server)) in demo::TARGETS.into_iter().enumerate() {
+        let mut app = App::new();
+        app.active().target = index;
+        let prod = env == Environment::Prod;
+        app.select_target(demo::target(if prod {
+            Environment::Dev
+        } else {
+            Environment::Prod
+        }));
+        let screen = paint(&mut app, 160, 46);
+        assert!(screen.contains(&format!("{env} / Demo")));
+        assert_eq!(screen.contains("active.sql PROD"), prod);
+        key(&mut app, F(5));
+        assert_eq!(matches!(app.dialog, Some(Dialog::Prod(_))), prod);
+        if prod {
+            assert!(paint(&mut app, 120, 34).contains(&format!("{server} / Demo · PROD")));
+            key(&mut app, Esc);
+            assert!(app.history.is_empty());
+        } else {
+            assert_eq!(app.history[0].environment, env);
+        }
+    }
+}
+
+#[test]
 fn double_click_and_keyboard_preview_do_not_bypass_prod_on_rerun() {
     let mut a = App::new();
     a.act(Editor);
     ctrl(&mut a, 'a');
-    a.act(Target(3));
+    a.act(Target(demo::target(Environment::Prod)));
     for by_mouse in [true, false] {
-        a.act(Focus(1));
+        a.act(Focus(Pane::Objects));
         paint(&mut a, 120, 34);
         let count = a.tabs.len();
         if by_mouse {
@@ -130,7 +156,8 @@ fn profile_color_follows_the_tab_and_keeps_the_prod_warning() {
     dev.profile.color = Some(ProfileColor(170, 130, 250));
     app.sources.push(dev);
     app.select_target(1);
-    app.act(Focus(3));
+    assert!(paint(&mut app, 160, 46).contains("untitled PROD"));
+    app.act(Focus(Pane::Editor));
     for (width, height) in [(80, 24), (120, 34)] {
         let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
         term.draw(|f| ui::draw(f, &mut app)).unwrap();

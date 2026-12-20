@@ -1,6 +1,6 @@
 //! Workspace layout, file references and destinations survive a normal exit.
 use crate::{
-    app::{App, Tab},
+    app::{App, Pane, Tab},
     files,
     workspace::Source,
 };
@@ -36,7 +36,7 @@ struct SavedTab {
 #[serde(deny_unknown_fields)]
 struct SavedLayout {
     splits: crate::layout::Splits,
-    maximized: Option<usize>,
+    maximized: Option<Pane>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -131,13 +131,7 @@ impl Workspace {
         let previous = read(&path)?;
         if let Some(data) = &previous {
             let snapshot: Snapshot = serde_json::from_slice(data).map_err(|_| READ)?;
-            if snapshot.active >= snapshot.tabs.len()
-                || snapshot
-                    .layout
-                    .as_ref()
-                    .and_then(|l| l.maximized)
-                    .is_some_and(|i| i >= app.panels.len())
-            {
+            if snapshot.active >= snapshot.tabs.len() {
                 return Err(READ);
             }
             snapshot.apply(app, load);
@@ -272,12 +266,12 @@ impl Snapshot {
         let focus = self.layout.as_ref().and_then(|l| l.maximized);
         app.splits = self.layout.map(|l| l.splits).unwrap_or_default();
         app.maximized = focus.is_some();
-        app.focus(focus.unwrap_or(0));
+        app.focus(focus.unwrap_or(Pane::Connections));
         app.notice = if skipped + missing > 0 {
             format!("Skipped {skipped} tabs · {missing} unavailable files")
         } else if app.connections.group.is_some() {
             "Restored · Expand the group to choose a profile".into()
-        } else if app.maximized && app.focus != 0 {
+        } else if app.maximized && app.focus != Pane::Connections {
             "Restored · 1 then Enter to connect".into()
         } else {
             "Restored · Enter to connect".into()

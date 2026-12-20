@@ -16,7 +16,7 @@ mod microsoft {
     use radverk::db::Config;
     use radverk::{
         db,
-        storage::{Profile, Secret},
+        storage::{Environment, Profile, Secret},
     };
     use std::{
         env,
@@ -44,7 +44,7 @@ mod microsoft {
             name: "fixture".into(),
             color: None,
             group: String::new(),
-            environment: "LOCAL".into(),
+            environment: Environment::Local,
             id: uuid::Uuid::new_v4().to_string(),
             host: "127.0.0.1".into(),
             #[cfg(target_os = "linux")]
@@ -74,7 +74,7 @@ mod microsoft {
             env::var("RADVERK_TEST_PASSWORD")?
         ));
         let (mut profile, password) =
-            Profile::import("fixture".into(), "LOCAL".into(), String::new(), &input)?;
+            Profile::import("fixture".into(), Environment::Local, String::new(), &input)?;
         let cfg = db::config(&profile, &password)?;
         assert_eq!(cfg.datasource_string(), format!("tcp:127.0.0.1,{port}"));
         let tls = cfg.to_client_context().encryption_options;
@@ -558,7 +558,7 @@ mod microsoft {
                 env::var(file)?.replace('\'', "''")
             ));
             let (profile, password) =
-                Profile::import("pin".into(), "PROD".into(), String::new(), &input)?;
+                Profile::import("pin".into(), Environment::Prod, String::new(), &input)?;
             let cfg = db::config(&profile, &password)?;
             let mut db = Client::connect(&cfg).await?;
             db.simple_query("SELECT 1").await?;
@@ -843,7 +843,7 @@ mod microsoft {
 
 mod execution {
     use radverk::db::execution::{Event, Outcome, Report, Run, Session};
-    use radverk::storage::{Profile, Secret};
+    use radverk::storage::{Environment, Profile, Secret};
     use std::{env, time::Duration};
     use tokio::time::{sleep, timeout};
     const WAIT: &str = "WAITFOR DELAY '00:00:20'; SELECT 1";
@@ -853,7 +853,7 @@ mod execution {
         let p = Profile {
             id: uuid::Uuid::new_v4().to_string(),
             name: "isolated".into(),
-            environment: "LOCAL".into(),
+            environment: Environment::Local,
             color: None,
             group: String::new(),
             host: "localhost".into(),

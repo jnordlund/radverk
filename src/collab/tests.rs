@@ -8,6 +8,7 @@ use crossterm::event::{
     KeyCode::{self, *},
     KeyEvent, KeyModifiers as Mods,
 };
+use radverk::storage::Environment;
 use radverk::{
     agent::policy::{self, Access},
     storage::{Profile, Profiles},
@@ -150,7 +151,7 @@ fn review_binds_target_and_draft_without_replaying() {
     }
     let profile = Profile::import(
         "billing".into(),
-        "PROD".into(),
+        Environment::Prod,
         String::new(),
         "Server=localhost;Database=Billing;UID=reader;Pwd=placeholder",
     )

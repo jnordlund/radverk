@@ -513,7 +513,10 @@ fn profile(args: &[String]) -> Result<()> {
     {
         return Err(HELP);
     }
-    let env = args.get(2).map(|s| s.to_ascii_uppercase());
+    let env = args
+        .get(2)
+        .map(|s| s.to_ascii_uppercase().parse())
+        .transpose()?;
     if command == "edit"
         && existing.is_some_and(|i| !settings.profiles[i].uses_password())
         && entra.is_none()

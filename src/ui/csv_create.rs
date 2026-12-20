@@ -58,7 +58,7 @@ impl Canvas<'_, '_> {
                 )),
                 width,
             ),
-            ink(env_color(&profile.environment)).bold(),
+            ink(env_color(profile.environment)).bold(),
         );
         if p.busy() {
             let status = match p.stage {

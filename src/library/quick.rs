@@ -1,7 +1,7 @@
 //! Quick Queries bind a library file, never a tab, a connection or a list position.
 use super::{Command, Output, Panel, Section, store};
 use crate::{
-    app::{Action, App, Dialog},
+    app::{Action, App, Dialog, Pane},
     files,
     workspace::{Job, poll, start},
 };
@@ -355,7 +355,7 @@ impl App {
         self.tabs.push(tab);
         self.current = self.tabs.len() - 1;
         self.tab_cursor = self.current;
-        self.focus(3);
+        self.focus(Pane::Editor);
         self.act(Action::Run);
         if self.tab().query.run.is_some() {
             self.notice = format!(

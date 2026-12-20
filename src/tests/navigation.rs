@@ -5,7 +5,7 @@ use super::*;
 fn input_to_buffer_latency() {
     let mut a = App::new();
     a.act(Switch(2));
-    a.act(Focus(4));
+    a.act(Focus(Pane::Results));
     a.act(Run);
     let mut t = Terminal::new(TestBackend::new(160, 46)).unwrap();
     let mut samples = vec![];

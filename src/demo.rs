@@ -3,12 +3,25 @@ use crate::grid::{
     Column, Row,
     Value::{self, *},
 };
+use radverk::storage::Environment;
 use std::{
     sync::mpsc::{self, Receiver},
     thread,
 };
 
-pub const ENV: [&str; 4] = ["LOCAL", "DEV", "STAGE", "PROD"];
+pub const TARGETS: [(Environment, &str); 4] = [
+    (Environment::Local, "localhost"),
+    (Environment::Dev, "dev-sql"),
+    (Environment::Stage, "stage-sql"),
+    (Environment::Prod, "prod-sql"),
+];
+pub fn target(environment: Environment) -> usize {
+    TARGETS
+        .iter()
+        .position(|&(env, _)| env == environment)
+        .expect("Missing demo environment")
+}
+
 pub const TABLES: [&str; 4] = ["Users", "Accounts", "Queue", "Wide"];
 pub const LIMIT: usize = 10_000;
 pub const SAMPLE: &str = "SELECT TOP (100)\n    Id, FirstName, LastName, City\nFROM dbo.Users\nWHERE Active = 1\nORDER BY Id DESC;";

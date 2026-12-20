@@ -5,7 +5,10 @@ fn separate_live_targets_and_failed_refresh() {
     use crate::workspace::{Source, start};
     use radverk::{db::Object, storage::Profile};
     let mut a = App::new();
-    for (env, db, col) in [("DEV", "One", "Alpha"), ("PROD", "Two", "Beta")] {
+    for (env, db, col) in [
+        (Environment::Dev, "One", "Alpha"),
+        (Environment::Prod, "Two", "Beta"),
+    ] {
         let mut s = Source::new(Profile {
             id: uuid::Uuid::new_v4().to_string(),
             name: db.into(),
@@ -22,7 +25,7 @@ fn separate_live_targets_and_failed_refresh() {
             database: db.into(),
             color: None,
             group: String::new(),
-            environment: env.into(),
+            environment: env,
         });
         s.install(
             vec![Object {
@@ -82,7 +85,7 @@ fn separate_live_targets_and_failed_refresh() {
             .is_empty()
     );
     assert!(a.sources[1].status.contains("denied"));
-    a.act(Focus(1));
+    a.act(Focus(Pane::Objects));
     for size in [(80, 24), (120, 34), (160, 46)] {
         let text = paint(&mut a, size.0, size.1);
         assert!(text.contains("dbo.Same"));
@@ -117,7 +120,7 @@ fn separate_live_targets_and_failed_refresh() {
 #[ignore = "requires scripts/test-mssql.py --catalog"]
 fn large_catalog() {
     let mut app = isolated_sources();
-    app.act(Focus(1));
+    app.act(Focus(Pane::Objects));
     for attempt in 1..=3 {
         let start = Instant::now();
         app.act(Refresh);
@@ -168,7 +171,7 @@ fn interactive_sql() {
     let mut app = isolated_app();
     app.active().editor =
         crate::editor::Editor::new("SELECT 1 AS First;\nGO\nSELECT 2 AS Second; PRINT 'Ready';");
-    app.act(Focus(3));
+    app.act(Focus(Pane::Editor));
     crate::run_ui(app).unwrap();
 }
 

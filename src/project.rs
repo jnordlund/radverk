@@ -5,6 +5,7 @@ use crate::{
 };
 use build::{Artifact, Files, Item};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers as Mods};
+use radverk::storage::Environment;
 use std::{
     path::PathBuf,
     sync::{
@@ -216,7 +217,10 @@ impl App {
                     };
                     let source = &self.sources[self.target];
                     if source.retired
-                        || !matches!(source.profile.environment.as_str(), "DEV" | "LOCAL")
+                        || !matches!(
+                            source.profile.environment,
+                            Environment::Dev | Environment::Local
+                        )
                     {
                         p.status = "Select a LOCAL or DEV profile and a user database in DBs.";
                         return;

@@ -11,6 +11,7 @@ impl Canvas<'_, '_> {
         }
         app.page = (area.height - 2) as usize;
         let live = app.live();
+        let environment = app.environment(app.tab().target);
         let source = app.sources.get(app.tab().target).map(|s| {
             let p = &s.profile;
             format!(
@@ -160,7 +161,7 @@ impl Canvas<'_, '_> {
             } else {
                 format!(
                     "Simulation only · {} / Demo · {} · {}\nFixture data · {} rows\n\n{}",
-                    demo::ENV[t.target],
+                    environment,
                     t.status,
                     query_time(ms),
                     g.rows.len(),

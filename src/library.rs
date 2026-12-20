@@ -4,7 +4,7 @@ pub mod quick;
 mod store;
 
 use crate::{
-    app::{Action, App, Dialog},
+    app::{Action, App, Dialog, Pane},
     files,
     workspace::{Job, poll, start},
 };
@@ -245,7 +245,7 @@ impl Panel {
                     app.databases = None;
                     app.column_offset = 0;
                     app.expanded = Some(app.table);
-                    app.focus(1);
+                    app.focus(Pane::Objects);
                     app.last_click = None;
                     return Ok(true);
                 }

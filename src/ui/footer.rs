@@ -43,10 +43,11 @@ impl Canvas<'_, '_> {
                 Connect,
             );
         }
-        if app.focus == 3 {
+        if app.focus == Pane::Editor {
             self.syntax_bar(app, r);
         }
-        if app.focus == 4 && !app.tab().grid.messages && app.tab().query.stats.is_none() {
+        if app.focus == Pane::Results && !app.tab().grid.messages && app.tab().query.stats.is_none()
+        {
             let g = &app.tab().grid;
             let hidden = g.cols.iter().filter(|c| c.hidden).count();
             let label = if hidden > 0 && r.width < 90 {
@@ -80,7 +81,8 @@ impl Canvas<'_, '_> {
             );
         }
         // Keep Find and CSV clickable alongside Design at 80 columns.
-        let compact = app.live() && app.focus == 1 && app.databases.is_none() && r.width < 94;
+        let compact =
+            app.live() && app.focus == Pane::Objects && app.databases.is_none() && r.width < 94;
         let end = r.right() - if compact { 19 } else { 30 };
         self.button(end, y, " ? Help ", ink(CYAN).bold(), Help);
         self.put(
@@ -113,7 +115,11 @@ impl Canvas<'_, '_> {
                 y,
                 "Panels ",
                 ink(MINT),
-                Focus(if app.focus < 3 { 4 } else { 0 }),
+                Focus(if app.focus.in_sidebar() {
+                    Pane::Results
+                } else {
+                    Pane::Connections
+                }),
             );
             x += 8
         }
@@ -138,22 +144,24 @@ impl Canvas<'_, '_> {
             .map(|o| o.kind);
         use radverk::db::Kind;
         let actions: &[_] = match app.focus {
-            0 if app.sources.get(app.target).is_some_and(|s| s.retired) => {
+            Pane::Connections if app.sources.get(app.target).is_some_and(|s| s.retired) => {
                 &[("p", "Profiles", Profiles)]
             }
-            0 if app.connections.group.is_some() => &[
+            Pane::Connections if app.connections.group.is_some() => &[
                 ("Enter", "Toggle", ToggleGroup(None)),
                 ("g", "Edit group", EditGroup),
                 ("p", "Profiles", Profiles),
             ],
             #[cfg(target_os = "linux")]
-            0 if app.live() && !app.sources[app.target].profile.uses_password() => &[
-                ("Enter", "Connect", Target(app.target)),
-                ("p", "Profiles", Profiles),
-                ("r", "Refresh", Refresh),
-                ("n", "New", New),
-            ],
-            0 if app.live() => &[
+            Pane::Connections if app.live() && !app.sources[app.target].profile.uses_password() => {
+                &[
+                    ("Enter", "Connect", Target(app.target)),
+                    ("p", "Profiles", Profiles),
+                    ("r", "Refresh", Refresh),
+                    ("n", "New", New),
+                ]
+            }
+            Pane::Connections if app.live() => &[
                 ("Enter", "Connect", Target(app.target)),
                 #[cfg(target_os = "linux")]
                 ("u", "Password", SessionPassword),
@@ -161,12 +169,12 @@ impl Canvas<'_, '_> {
                 ("r", "Refresh", Refresh),
                 ("n", "New", New),
             ],
-            0 => &[
+            Pane::Connections => &[
                 ("p", "Profiles", Profiles),
                 ("n", "New query", New),
-                ("2", "Objects", Focus(1)),
+                ("2", "Objects", Focus(Pane::Objects)),
             ],
-            1 if app.databases.is_some() => &[
+            Pane::Objects if app.databases.is_some() => &[
                 ("c", "Create", CreateDatabase),
                 ("i", "Import BACPAC", ImportBacpac),
                 (
@@ -183,14 +191,14 @@ impl Canvas<'_, '_> {
                 ("d", "Back", ListDatabases),
                 ("r", "Refresh", Refresh),
             ],
-            1 if app.live() && object_kind.is_none() => &[
+            Pane::Objects if app.live() && object_kind.is_none() => &[
                 ("Enter", "Expand", Table(app.table)),
                 ("g", "Design", Designer),
                 ("c", "CSV", NewCsv),
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
             ],
-            1 if matches!(object_kind, Some(Kind::Procedure | Kind::Function)) => &[
+            Pane::Objects if matches!(object_kind, Some(Kind::Procedure | Kind::Function)) => &[
                 ("s", "Script as", Scripts),
                 ("Enter", "Expand", Table(app.table)),
                 ("g", "Design", Designer),
@@ -198,7 +206,7 @@ impl Canvas<'_, '_> {
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
             ],
-            1 if object_kind == Some(Kind::Table) => &[
+            Pane::Objects if object_kind == Some(Kind::Table) => &[
                 ("v", "Preview", Preview(app.table)),
                 ("s", "Script as", Scripts),
                 ("g", "Design", Designer),
@@ -207,7 +215,7 @@ impl Canvas<'_, '_> {
                 ("k", "Keys", Inspect(Section::Keys, app.table)),
                 ("r", "Refresh", Refresh),
             ],
-            1 if app.live() => &[
+            Pane::Objects if app.live() => &[
                 ("v", "Preview", Preview(app.table)),
                 ("s", "Script as", Scripts),
                 ("g", "Design", Designer),
@@ -216,20 +224,20 @@ impl Canvas<'_, '_> {
                 ("r", "Refresh", Refresh),
                 ("Enter", "Expand", Table(app.table)),
             ],
-            1 => &[
+            Pane::Objects => &[
                 ("v", "Preview", Preview(app.table)),
                 ("Enter", "Expand", Table(app.table)),
                 ("n", "New", New),
             ],
-            2 => &[
+            Pane::Queries => &[
                 ("Enter", "Open", Switch(app.tab_cursor)),
                 ("F3", "Library", Library),
                 ("n", "New", New),
                 ("h", "History", History),
                 ("Ctrl+W", "Close", Close),
             ],
-            3 if app.editing => &[
-                ("Esc", "Done", Focus(3)),
+            Pane::Editor if app.editing => &[
+                ("Esc", "Done", Focus(Pane::Editor)),
                 (
                     "F2",
                     "Tools",
@@ -241,7 +249,7 @@ impl Canvas<'_, '_> {
                 ("Ctrl+Y", "Redo", Redo),
                 ("Ctrl+C", "Copy", Copy),
             ],
-            3 if app.live() => &[
+            Pane::Editor if app.live() => &[
                 ("Enter", "Edit", Editor),
                 (
                     "F2",
@@ -252,7 +260,7 @@ impl Canvas<'_, '_> {
                 ("Ctrl+O", "Open", Open),
                 ("Ctrl+S", "Save", Save),
             ],
-            3 => &[
+            Pane::Editor => &[
                 ("Enter", "Edit", Editor),
                 (
                     "F2",
@@ -262,14 +270,14 @@ impl Canvas<'_, '_> {
                 ("F5", "Run", Run),
                 ("n", "New", New),
             ],
-            _ if app.tab().query.stats.is_some() => {
+            Pane::Results if app.tab().query.stats.is_some() => {
                 &[("Esc", "Results", Results), ("F6", "Cancel query", Cancel)]
             }
-            _ if app.tab().grid.messages && app.tab().cell.object.is_some() => {
+            Pane::Results if app.tab().grid.messages && app.tab().cell.object.is_some() => {
                 &[("r", "Reload", Reload), ("m", "Results", Results)]
             }
-            _ if app.tab().grid.messages => &[("m", "Results", Results)],
-            _ if app.tab().origin.is_some() && app.tab().preview => &[
+            Pane::Results if app.tab().grid.messages => &[("m", "Results", Results)],
+            Pane::Results if app.tab().origin.is_some() && app.tab().preview => &[
                 ("b", "Back", BackToSource),
                 ("l", "Related", Relations),
                 ("r", "Reload", Reload),
@@ -277,7 +285,7 @@ impl Canvas<'_, '_> {
                 ("x", "Export", Export),
                 ("Enter", detail, Detail),
             ],
-            _ if app.live() && app.tab().preview => &[
+            Pane::Results if app.live() && app.tab().preview => &[
                 ("e", "Edit cell", Edit),
                 ("r", "Reload", Reload),
                 ("y", "Copy", Copy),
@@ -288,7 +296,7 @@ impl Canvas<'_, '_> {
                 ("s", "Sort", Sort(app.tab().grid.col)),
                 ("a", "Fit", Fit(app.tab().grid.col)),
             ],
-            _ => &[
+            Pane::Results => &[
                 ("Enter", detail, Detail),
                 ("y", "Copy", Copy),
                 ("x", "Export", Export),

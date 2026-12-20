@@ -3,7 +3,7 @@
 use crate::{
     app::{
         Action::{self, *},
-        App, Dialog,
+        App, Dialog, Pane,
     },
     editor::commands,
     help::Category::{
@@ -141,17 +141,19 @@ fn available(app: &App) -> Vec<Entry> {
     let idle = !running && t.read.is_none() && t.cell.pending.is_none();
     let mut commands = Commands(Vec::new());
     match app.focus {
-        0 | 1 => commands.tree(app),
-        2 if app.tab_cursor != app.current => commands.add(
+        Pane::Connections | Pane::Objects => commands.tree(app),
+        Pane::Queries if app.tab_cursor != app.current => commands.add(
             General,
             "Enter",
             "Switch to selected query",
             Switch(app.tab_cursor),
         ),
-        3 => commands.editor(app),
-        4 if t.query.stats.is_some() => commands.add(Grid, "Esc", "Show results", Results),
-        4 => commands.results(app, idle),
-        _ => {}
+        Pane::Editor => commands.editor(app),
+        Pane::Results if t.query.stats.is_some() => {
+            commands.add(Grid, "Esc", "Show results", Results)
+        }
+        Pane::Results => commands.results(app, idle),
+        Pane::Queries => {}
     }
     commands.global(app, running, idle);
     if let Ok(bindings) = &app.quick {
@@ -189,7 +191,7 @@ impl Commands {
 
     fn tree(&mut self, app: &App) {
         if app.live() {
-            if app.focus == 0 && app.connections.group.is_some() {
+            if app.focus == Pane::Connections && app.connections.group.is_some() {
                 self.add(
                     Connections,
                     "Enter",
@@ -199,7 +201,7 @@ impl Commands {
                 self.add(Connections, "g", "Rename or color group", EditGroup);
                 return;
             }
-            if app.focus == 0 {
+            if app.focus == Pane::Connections {
                 self.add(
                     Connections,
                     "Enter",
@@ -210,7 +212,7 @@ impl Commands {
             if let Some(dbs) = &app.databases {
                 self.add(Databases, "d", "Return to objects", ListDatabases);
                 self.add(Databases, "r", "Refresh databases", Refresh);
-                if app.focus == 1 {
+                if app.focus == Pane::Objects {
                     self.add(Databases, "/", "Find a database", FindObject);
                     self.add(Databases, "c", "Create database", CreateDatabase);
                     self.add(Databases, "a", "Publish a trusted DACPAC", PublishDacpac);
@@ -243,7 +245,7 @@ impl Commands {
                     }
                 }
             } else {
-                if app.focus == 1 {
+                if app.focus == Pane::Objects {
                     self.add(Objects, "c", "Create a new table from CSV", NewCsv);
                     self.add(Objects, "g", "Table designer · New or edit", Designer);
                     self.add(Objects, "/", "Find an object", FindObject);
@@ -252,7 +254,7 @@ impl Commands {
                 self.add(Objects, "r", "Refresh objects", Refresh);
             }
         }
-        if app.focus == 1 && app.databases.is_none() && app.table < app.table_count() {
+        if app.focus == Pane::Objects && app.databases.is_none() && app.table < app.table_count() {
             let i = app.table;
             self.add(Objects, "Enter", "Expand or collapse", Table(i));
             let obj = app.sources.get(app.target).and_then(|s| s.object(i));
@@ -430,7 +432,11 @@ impl Commands {
         let t = app.tab();
         self.add(
             Connections,
-            if app.focus == 0 { "p" } else { "" },
+            if app.focus == Pane::Connections {
+                "p"
+            } else {
+                ""
+            },
             "Manage connection profiles",
             Profiles,
         );
@@ -481,7 +487,7 @@ impl Commands {
         if t.query.can_monitor() && t.status != "Cancelling" {
             self.add(
                 Sql,
-                if app.focus == 4 { "u" } else { "" },
+                if app.focus == Pane::Results { "u" } else { "" },
                 if t.query.stats.is_some() {
                     "Close live query statistics"
                 } else {
@@ -569,18 +575,15 @@ impl Commands {
             Agents,
         );
         self.add(General, "?", "Keyboard shortcuts", Help);
-        for (i, (key, label)) in [
+        for (pane, (key, label)) in Pane::ALL.into_iter().zip([
             ("1", "Focus Connections"),
             ("2", "Focus Objects"),
             ("3", "Focus Queries"),
             ("4", "Focus SQL editor"),
             ("5", "Focus Results"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if app.focus != i {
-                self.add(General, key, label, Focus(i));
+        ]) {
+            if app.focus != pane {
+                self.add(General, key, label, Focus(pane));
             }
         }
         let closable = |tab: &crate::app::Tab| {

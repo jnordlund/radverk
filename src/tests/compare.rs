@@ -23,7 +23,7 @@ pub(super) fn pair(a: Grid, b: Grid) -> App {
     tab.grid = a;
     tab.status = "Done";
     tab.query.sets = vec![Grid::default(), b];
-    app.focus(4);
+    app.focus(Pane::Results);
     app
 }
 
@@ -158,7 +158,7 @@ fn preview_and_filtered_partial_results_use_only_visible_loaded_rows() {
     other.status = "Partial";
     other.query.sets.push(Grid::default());
     app.tabs.push(other);
-    app.focus(4);
+    app.focus(Pane::Results);
     let screen = compare(&mut app);
     for label in [
         "Page 1 · DEV",

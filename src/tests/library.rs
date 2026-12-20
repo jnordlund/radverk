@@ -150,7 +150,7 @@ fn favorites_are_scoped_and_reveal_the_exact_object_without_reading_rows() {
     let second = obj("dbo.a", "b");
     app.sources[0].install(vec![first.clone(), second.clone()].into());
     app.table = app.sources[0].reveal(1).unwrap();
-    app.focus(1);
+    app.focus(Pane::Objects);
     let p = app.sources[0].profile.clone();
     let original = app.tab().id;
     paint(&mut app, 80, 24);
@@ -213,7 +213,7 @@ fn seed(app: &mut App, name: &str, sql: &str) {
 }
 
 fn bind(app: &mut App, file: &str, n: char) {
-    app.act(Focus(2));
+    app.act(Focus(Pane::Queries));
     library(app);
     app.input(Event::Paste(file.into()));
     ctrl(app, 'k');
@@ -289,7 +289,7 @@ fn quick_query_restart_palette_prod_cancel_and_removal() {
     assert_eq!(app.tabs[0].editor.text(), "SELECT 'draft'; 1");
     key(&mut app, Esc);
     assert!(app.history.is_empty() && app.tab().query.session.is_none());
-    app.act(Focus(2));
+    app.act(Focus(Pane::Queries));
     library(&mut app);
     paint(&mut app, 80, 24);
     click(&mut app, LibraryCommand(C::Shortcuts));
@@ -407,13 +407,13 @@ fn isolated_quick_query() {
     let mut app = isolated_app();
     app.library_root = Ok(root);
     app.load_shortcuts();
-    app.focus(2);
+    app.focus(Pane::Queries);
     quick(&mut app, '3');
     settle(&mut app);
     assert_eq!(app.tab().grid.rows[0][0].raw(), "26");
     assert_eq!(app.history.len(), 1);
     assert_eq!(app.history[0].sql, "SELECT 26 AS QuickResult;");
-    assert_eq!(app.history[0].environment, "DEV");
+    assert_eq!(app.history[0].environment, Environment::Dev);
     assert!(app.history_store.is_none());
     quick(&mut app, '4');
     let started = Instant::now();
@@ -461,7 +461,7 @@ fn interactive_quick_queries() {
     app.active().editor = crate::editor::Editor::new(
         "SELECT TOP (10) OrderId, CreatedAt\nFROM dbo.Orders\nORDER BY CreatedAt DESC;",
     );
-    app.act(Focus(2));
+    app.act(Focus(Pane::Queries));
     crate::run_ui(app).unwrap();
 }
 
@@ -473,7 +473,7 @@ fn quick_menu_handles_sparse_numbers_arrows_clicks_and_cancel() {
     bind(&mut app, "Last", '9');
     bind(&mut app, "First", '1');
     key(&mut app, Char('2'));
-    assert_eq!(app.focus, 1);
+    assert_eq!(app.focus, Pane::Objects);
     key(&mut app, Char(' '));
     let screen = paint(&mut app, 80, 24);
     assert!(screen.contains("Run on   PROD · fixture / radverk_test"));
@@ -481,7 +481,7 @@ fn quick_menu_handles_sparse_numbers_arrows_clicks_and_cancel() {
     key(&mut app, Down);
     assert!(paint(&mut app, 80, 24).contains("›  9   Last.sql"));
     key(&mut app, Esc);
-    assert!(app.dialog.is_none() && app.tabs.len() == 1 && app.focus == 1);
+    assert!(app.dialog.is_none() && app.tabs.len() == 1 && app.focus == Pane::Objects);
     key(&mut app, Char(' '));
     mouse(&mut app, Mouse::ScrollDown, 34, 12);
     key(&mut app, Enter);
@@ -503,7 +503,7 @@ fn quick_menu_handles_sparse_numbers_arrows_clicks_and_cancel() {
 #[test]
 fn space_is_text_in_fields_and_only_opens_the_menu_in_navigation() {
     let (mut app, _dir) = fixture();
-    app.focus(2);
+    app.focus(Pane::Queries);
     key(&mut app, Char(' '));
     assert!(paint(&mut app, 80, 24).contains("No shortcuts yet"));
     key(&mut app, Enter);
@@ -526,7 +526,7 @@ fn space_is_text_in_fields_and_only_opens_the_menu_in_navigation() {
     assert!(matches!(&app.dialog,Some(Dialog::Path((false, path))) if path==" 1"));
     key(&mut app, Esc);
     app.input(Event::Key(KeyEvent::new(Char('1'), Mods::ALT)));
-    assert_eq!(app.focus, 2);
+    assert_eq!(app.focus, Pane::Queries);
     assert!(app.dialog.is_none());
 }
 

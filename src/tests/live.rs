@@ -63,7 +63,7 @@ fn isolated_live() {
     app.act(Editor);
     app.input(Event::Paste("-- Changed while running\n".into()));
     assert!(app.tab().editor.text().contains("Changed while running"));
-    app.act(Focus(4));
+    app.act(Focus(Pane::Results));
     key(&mut app, Esc);
     assert!(app.tab().query.stats.is_none());
     assert!(app.tab().query.run.is_some());

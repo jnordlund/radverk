@@ -145,7 +145,7 @@ fn multiple_results_stream_independently_and_warn_on_transaction_close() {
         grid::{Column, Value},
     };
     let mut app = query_fixture("DEV");
-    app.act(Focus(4));
+    app.act(Focus(Pane::Results));
     for i in 0..3 {
         app.active().apply_event(Sql::Columns(vec![Column::new(
             &format!("col{i}"),

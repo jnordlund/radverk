@@ -124,7 +124,7 @@ fn palette_mouse_and_keyboard_share_grid_actions() {
     paint(&mut app, 80, 24);
     click(&mut app, PickCommand(id));
     assert_ne!(app.tab().grid.cols[col].pinned, pinned);
-    assert_eq!(app.focus, 4);
+    assert_eq!(app.focus, Pane::Results);
     ctrl(&mut app, 'p');
     app.input(Event::Paste("column pin".into()));
     key(&mut app, Enter);
@@ -153,7 +153,7 @@ fn database_choices_respect_access_and_open_only_the_form() {
         status: "",
         job: None,
     });
-    app.act(Focus(1));
+    app.act(Focus(Pane::Objects));
     ctrl(&mut app, 'p');
     assert!(has(&app, CreateDatabase) && !has(&app, ExportBacpac(0)));
     key(&mut app, Esc);
@@ -230,7 +230,7 @@ fn palette_distinguishes_the_active_tab_from_the_selected_object() {
     );
     app.sources.push(source);
     app.select_target(1);
-    app.act(Focus(1));
+    app.act(Focus(Pane::Objects));
     for i in 0..3 {
         app.table = app.sources[1].reveal(i).unwrap();
         ctrl(&mut app, 'p');
