@@ -150,6 +150,8 @@ On 2026-12-19, the ARM64 candidate built from `2c8ed78` with the [#68](https://g
 
 Separate ARM64 runs under QEMU on all five distributions exercised the demo and profile commands with a private X11 display and Secret Service keyring on the host. Switching from a local `0.4.1-linux.1` build to `0.4.1` and back changed the executable and preserved the profile byte for byte. These checks used locally generated channel scripts and unpublished installers. On Arch Linux ARM, `makepkg -p PKGBUILD-aarch64` produced a working CLI package. Installation, file checks and removal with `pacman` passed in the temporary filesystem.
 
+Before tagging, check whether GitHub Pages has already deployed the candidate commit. Pages uses the commit SHA as the deployment ID. If the website or manual changed, commit those changes first, then make a separate version and changelog commit for the release. Run the full end-to-end workflow on that final commit.
+
 To prepare a release, push a new tag matching the version in `Cargo.toml`. Use `vX.Y.Z-linux.N` for preview number N or `vX.Y.Z` for a stable release. After both runners pass the installation test, a separate job attests all ten Linux files on tag pushes. The draft job verifies the provenance of each file against the workflow, tag and commit before attaching files to a GitHub release draft. It preserves any macOS assets and refuses to replace conflicting files or change a published release. If an upload is interrupted, rerun the failed draft job to reuse the original build.
 
 Review the draft, its channel, checksums and release notes before publishing it on GitHub. Publication triggers the [Pages workflow](.github/workflows/linux-pages.yml) for `/preview` and `/install`.

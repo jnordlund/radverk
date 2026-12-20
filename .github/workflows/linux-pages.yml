@@ -126,6 +126,8 @@ jobs:
 
   deploy:
     # Pages uses the commit SHA as the deployment ID. Tag releases on a separate commit.
+    # To refresh a stale installer after publication, push a new commit on main
+    # matching the paths above with [refresh-pages] in the commit message.
     if: github.event_name == 'release' || needs.build.outputs.site_changed == 'true' || contains(github.event.head_commit.message, '[refresh-pages]')
     needs: [build, verify]
     runs-on: ubuntu-24.04
