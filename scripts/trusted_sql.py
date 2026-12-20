@@ -1,4 +1,4 @@
-"""Opt-in, user-authorized macOS trust test for the installed Radverk CLI."""
+"""Check certificate trust with macOS Keychain or a process-local Linux test CA."""
 from contextlib import contextmanager
 import hashlib
 import os
@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from installed_sql import expect_value, installed_terminal, save_profile, script
+from rex_terminal import HEADLESS
 
 SECURITY = "/usr/bin/security"
 HOST = "127.0.0.1"
@@ -20,6 +21,13 @@ def trust_loopback(ca):
     # The issuer has already signed the two test leaves. Never import a key.
     if ca.with_suffix(".key").exists():
         raise RuntimeError("Remove the temporary CA key before granting trust")
+    if HEADLESS:
+        os.environ["SSL_CERT_FILE"] = str(ca)
+        try:
+            yield
+        finally:
+            del os.environ["SSL_CERT_FILE"]
+        return
     keychain = Path.home() / "Library/Keychains/login.keychain-db"
     digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(ca.read_text())).hexdigest().upper()
     subject = subprocess.check_output(["openssl", "x509", "-in", ca, "-noout",
@@ -84,7 +92,8 @@ def test_profile(binary, settings, port, password):
     env = dict(os.environ, RADVERK_CONFIG_DIR=str(settings))
 
     def check(success):
-        result = subprocess.run([binary, "profile", "test", "r05"], env=env,
+        result = subprocess.run([binary, "profile", "test", "r05"],
+                                env=dict(os.environ, RADVERK_CONFIG_DIR=str(settings)),
                                 capture_output=True, timeout=30)
         if success:
             if result.returncode or not re.search(rb"Connected .*radverk_test .* [1-9]\d* visible objects", result.stdout):
@@ -124,7 +133,8 @@ def check_trusted(path, ca, port, wrong_port, password):
         wrong(False)
         print("PASS  Both servers rejected before granting trust", flush=True)
         with trust_loopback(ca):
-            verify_names(path)
+            if not HEADLESS:
+                verify_names(path)
             matching(True)
             wrong(False)
             print("PASS  Installed CLI read the catalog only for the matching certificate", flush=True)

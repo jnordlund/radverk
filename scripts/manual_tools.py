@@ -43,9 +43,9 @@ def check_manual_tools(path, port, password, sqlcmd):
         t.expect("INSERT", "912", "913")
         t.send("\x1b")
         for button in ("F7 Format", "F8 Run current"):
-            t.expect(button, absent=("INSERT", "Install the SQL helper"))
+            t.expect(button, absent=("INSERT", "Install or update the SQL helper"))
             t.click(button)
-            t.expect("Install the SQL helper. See README.", "select  912 as Chosen;",
+            t.expect("Install or update the SQL helper. See README.", "select  912 as Chosen;",
                      "select 913 as Tail;", absent=("Run selection F5",))
             t.send("4")
         t.send("2d")

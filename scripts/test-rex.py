@@ -14,7 +14,7 @@ import uuid
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from rex_terminal import F5, REX, Terminal, rex, rex_session
+from rex_terminal import F5, HEADLESS, REX, Terminal, rex_session
 
 ROOT = Path(__file__).resolve().parents[1]
 RIGHT = "\x1b[C"
@@ -410,7 +410,7 @@ def check_completion(t):
     t.expect("SELECT reports.[Tax](12)")
     t.send("\x01")
     t.paste("top100")
-    rex("send-key", "-b", t.block, "ctrl+space")
+    t.send_key("ctrl+space")
     t.expect("Snippet", "top100")
     t.send("\tPro")
     t.expect("SELECT TOP (100) * FROM Pro", "dbo.Probe", "Table")
@@ -1131,10 +1131,19 @@ def main():
         sys.exit("Usage: python3 scripts/test-rex.py [--system-clipboard | --sql-tools]")
     if os.environ.get("ACCEPT_EULA") != "Y":
         sys.exit("Set ACCEPT_EULA=Y only if you accept the SQL Server Developer license.")
-    if not Path(REX).is_file():
+    if not HEADLESS and not Path(REX).is_file():
         sys.exit("Rex CLI not found. Install Rex or add rex to PATH.")
     with tempfile.TemporaryDirectory(prefix="radverk-editor-") as temp:
         directory = Path(temp).resolve()
+        if HEADLESS:
+            if "--system-clipboard" in sys.argv:
+                sys.exit("The system clipboard exercise requires macOS.")
+            board = directory / "clipboard"
+            helper = directory / "wl-copy"
+            helper.write_text('#!/bin/sh\nexec cat > "$RADVERK_REX_BOARD"\n')
+            helper.chmod(0o700)
+            run_fixture(directory, helper, board, lambda: board.read_bytes().decode())
+            return
         if sys.argv[1:] == ["--system-clipboard"]:
             print("Using the system clipboard. This replaces its contents.", flush=True)
             def read_system():
@@ -1197,14 +1206,14 @@ def run_fixture(directory, helper, token, read_board):
         finally:
             if child.poll() is None:
                 for _ in range(2):
-                    rex("send-key", "-b", block, "escape")
+                    t.send_key("escape")
                     time.sleep(0.12)
                 t.send("q")
                 if sys.exc_info()[0] is not None:
                     # A failed editor check can leave a dirty synthetic tab.
                     time.sleep(0.25)
                     if child.poll() is None:
-                        screen = rex("capture", "-b", block, "--trim")
+                        screen = t.capture()
                         if "Discard unsaved SQL?" in screen or "y  Disconnect" in screen:
                             t.send("y")
         if child.wait(timeout=30):

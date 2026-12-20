@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from rex_terminal import REX, Terminal, rex_env, rex_session
+from rex_terminal import HEADLESS, REX, Terminal, rex_env, rex_session
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
@@ -37,8 +37,11 @@ def exercise(t, name, other, owned, purge):
         port = str(listener.getsockname()[1])
         t.send(name + "\t\x15" + port + "\t")
         # Never pass the password in argv, including Rex's argv.
-        subprocess.run([REX, "send", "-b", t.block], input=f"\x1b[200~{password}\x1b[201~",
-                       env=rex_env(), text=True, check=True, timeout=10)
+        if HEADLESS:
+            t.paste(password)
+        else:
+            subprocess.run([REX, "send", "-b", t.block], input=f"\x1b[200~{password}\x1b[201~",
+                           env=rex_env(), text=True, check=True, timeout=10)
         t.expect("••••••••", absent=(password,))
         if purge:
             t.click("Image")
@@ -120,6 +123,7 @@ def main():
     name = "radverk-test-" + secrets.token_hex(6)
     other = "unrelated-" + secrets.token_hex(6)
     unrelated = docker("create", "--platform", "linux/amd64", "--name", other,
+                       "--label", "io.radverk.e2e=fixture",
                        "--entrypoint", "/bin/true", IMAGE)
     owned = []
     try:
