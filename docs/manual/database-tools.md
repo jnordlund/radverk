@@ -21,7 +21,7 @@ Review and publish are separate operations. If the certificate changes between t
 ## Back up or restore a database
 
 - **Backup** — Select the source, press `b` and enter an unused absolute path on the SQL Server host. The SQL Server service must be able to write there. Radverk verifies the file after writing it.
-- **Restore** — Press `o`, enter the path to a trusted full backup the SQL Server service can read, then press `Tab` and enter a new database name. Check the source database and backup date before confirming.
+- **Restore** — Press `o`, enter the path to a trusted full backup the SQL Server service can read, then press `Tab` or `↓` and enter a new database name. Check the source database and backup date before confirming.
 
 Press `Enter` to review and `y` to confirm. To stop a transfer, press `F6` and wait for the final message. **Finished** means the job ended. Check the result above the activity log before relying on the copy.
 
@@ -33,7 +33,7 @@ Use a BACPAC to transfer schema and data. Keep a native backup for recovery.
 
 With a live connection, focus **Objects** and press `d` to open **DBs**.
 
-- **Import** — Press `i`, enter a local file path such as `~/Downloads/Sample.bacpac`, then press `Tab` and enter a new database name. Your login needs permission to create databases.
+- **Import** — Press `i`, enter a local file path such as `~/Downloads/Sample.bacpac`, then press `Tab` or `↓` and enter a new database name. Your login needs permission to create databases.
 - **Export** — Select the database, press `x` and enter a new file path such as `~/Sample.bacpac`.
 
 Press `Enter` to review the details. Check the server, database and file before confirming with `y`. If you cancel an import, check for a partially created database before retrying.
@@ -44,7 +44,7 @@ Radverk keeps the latest 500 events. After **Finished** appears, use `Home` for 
 
 ## Compare a DACPAC with a database
 
-Select the target in **DBs**, press `m` and choose a trusted local schema package. Review differences and use `Tab` to switch between the report and activity. Comparison leaves the target unchanged. Publishing is a separate operation.
+Select the target in **DBs**, press `m` and choose a trusted local schema package. Use `Tab` or `↑` and `↓` to move between **DACPAC** and the optional **Save SQL** path. Review differences and use `Tab` to switch between the report and activity. Comparison leaves the target unchanged. Publishing is a separate operation.
 
 ## Compare two live database schemas
 
@@ -63,7 +63,7 @@ This requires the matching [DacFx helper](https://github.com/jnordlund/radverk/t
 Use a trusted local schema package and the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac). Publishing can change a SQL Server database. Back up the target first and avoid concurrent schema changes.
 
 1. Select the destination profile in **Connections**. Press `d` in **Objects** to open **DBs**. For an update, highlight the database first. Press `a`, click **Publish** or choose **Publish a trusted DACPAC** from `Ctrl+P`.
-2. Enter the path to the `.dacpac` file. **Create new database** is the default. Press `Tab` and enter an unused name. To update the highlighted user database instead, press `F3` or click **Update selected**. The update target is read-only.
+2. Enter the path to the `.dacpac` file. **Create new database** is the default. Press `Tab` or `↓` and enter an unused name. To update the highlighted user database instead, press `F3` or click **Update selected**. The update target is read-only.
 3. Press `Enter` for a deployment report. Check the environment, server, database, **CREATE** or **UPDATE**, package path and SHA-256. Scroll with the arrows, page keys or mouse wheel. `Enter` or `Esc` at this stage cancels without publishing.
 4. At the end of the report, press `y` or click **Publish DACPAC** to apply the reviewed deployment. Radverk rechecks the package, target and report. Start a new review if anything changed.
 5. Follow **Activity**. `F6` requests cancellation. A failed or interrupted publish may have created a database or applied changes. Check the target before retrying. Radverk refreshes the database list and affected catalogs after publishing.
@@ -91,7 +91,7 @@ This example opens a local project named `Store` and reads the definition of `db
 
 1. Select a script with the arrows or mouse and press `Enter` to open it in a query tab. Use the usual editor controls and `Ctrl+S` to save. `Ctrl+B` opens or returns to the project. You can also search for **SQL project** in `Ctrl+P`.
 2. **Only build trusted projects.** MSBuild can execute project code and restore dependencies. Press `b` to build or `a` to build with [SQL code analysis](https://learn.microsoft.com/en-us/sql/tools/sql-database-projects/concepts/sql-code-analysis/sql-code-analysis). Both use the saved files on disk and treat T-SQL warnings as errors. `F6` or `Esc` cancels a running build.
-3. `Tab` switches between **Scripts** and **Diagnostics**. Select a diagnostic and press `Enter` to jump to the reported line and column when it points to an indexed script. Fix unresolved names or references, save and rebuild. Press `o` to open another project.
+3. Press `Tab` or use `←` and `→` to switch between **Scripts** and **Diagnostics**. Select a diagnostic and press `Enter` to jump to the reported line and column when it points to an indexed script. Fix unresolved names or references, save and rebuild. Press `o` to open another project.
 4. After a successful build, press `Esc`, select a **LOCAL** or **DEV** profile and press `d` in **Objects**. Highlight an existing user database in **DBs**, press `Ctrl+B` and choose `p` to review the update. Follow the [DACPAC review](#publish-a-dacpac) and check the target and proposed changes before confirming. The review alone makes no changes.
 
 **Requirements and scope.** Use a UTF-8 project with a `Microsoft.Build.Sql` SDK declaration on the Project element or a child Sdk element. Convert legacy SSDT projects first. The browser lists regular `.sql` files below the project directory, skipping symlinks, `bin`, `obj`, `.vs` and `.git`. This is a folder listing. MSBuild determines which files participate in the build. Linked files outside the directory are not indexed.
@@ -114,9 +114,9 @@ Existing column names, identity settings and primary keys are protected. Tables 
 
 In **Objects** on a live connection, press `c`, click **CSV** or choose **Create a new table from CSV** from `Ctrl+P`. The destination is the database shown in Objects. To append to an **existing** table instead, open its fixed preview and use `c` in **Results**. That flow requires an exact header match for the columns you supply.
 
-1. Enter a UTF-8 file path, an existing schema (default `dbo`) and a new table name. Use `Tab` or `Shift+Tab` to move and `Ctrl+U` to clear a field. Press `Space` or click to cycle between comma, semicolon, tab and pipe or to toggle **Header row**.
+1. Enter a UTF-8 file path, an existing schema (default `dbo`) and a new table name. Use `Tab` or `Shift+Tab` to move and `Ctrl+U` to clear a field. Press `Space` or click to change **Delimiter** or toggle **Header row**. On **Delimiter**, `←` and `→` also cycle through comma, semicolon, tab and pipe.
 2. Press `Enter` to preview up to five records. The first 100 data rows inform the proposed types, sizes and nullability. Without headers, columns start at `Column1`. Leading zeroes are preserved as text. Unquoted empty fields and unquoted `NULL` become SQL NULL. Use `""` for empty text and `"NULL"` for literal text.
-3. Select a column with the arrows or mouse. The sample follows the selected column. Press `Enter` to edit the name, SQL type or **Allow NULL**. Supported types are `int`, `bigint`, `decimal(p,s)`, `bit`, `date` (YYYY-MM-DD) and `nvarchar(n)` or `nvarchar(max)`. Press `Enter` to save the override.
+3. Use `↑` and `↓` or `←` and `→` to select a column. You can also click a column in the sample or the list. Both views highlight the same column. Press `Enter` to edit the name, SQL type or **Allow NULL**. Supported types are `int`, `bigint`, `decimal(p,s)`, `bit`, `date` (YYYY-MM-DD) and `nvarchar(n)` or `nvarchar(max)`. Press `Enter` to save the override.
 4. Press `r` to validate every data row. If a value does not fit, Radverk shows the offending row and selects the column. Adjust the definition and try again. A quoted multiline field belongs to one record.
 5. Review the destination, row count and `CREATE TABLE` statement. Scroll with the arrows or mouse wheel. Only `y` or **Create table** confirms the write, including in PROD. `Esc` steps back. Radverk checks the file again, creates the table and inserts the rows in one transaction. An existing object is never replaced. After success, Objects reloads.
 

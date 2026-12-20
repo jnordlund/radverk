@@ -18,6 +18,7 @@ pub enum Command {
     Back,
     Accept,
     Move(isize),
+    CycleDelimiter(isize),
     Field(usize),
     Select(usize),
     Review,
@@ -234,6 +235,14 @@ impl Panel {
             _ if self.busy() => return None,
             Tab | Down => C::Move(1),
             BackTab | Up => C::Move(-1),
+            Left | Right if k.modifiers.is_empty() => {
+                let step = if k.code == Left { -1 } else { 1 };
+                match self.stage {
+                    Stage::File if self.field == 3 => C::CycleDelimiter(step),
+                    Stage::Columns => C::Move(step),
+                    _ => return None,
+                }
+            }
             Enter if matches!(self.stage, Stage::Review | Stage::Done) => C::Back,
             Enter => C::Accept,
             Char(' ') if self.text().is_none() => C::Field(self.field),
@@ -269,6 +278,11 @@ impl Panel {
         Some(Action::CsvCommand(cmd))
     }
 
+    fn cycle_delimiter(&mut self, step: isize) {
+        self.delimiter =
+            (self.delimiter as isize + step).rem_euclid(DELIMITERS.len() as isize) as usize;
+    }
+
     fn command(&mut self, cmd: Command) {
         use Command as C;
         if matches!(cmd, C::Accept | C::Back | C::Review) {
@@ -279,10 +293,11 @@ impl Panel {
                 let n = if self.stage == Stage::File { 5 } else { 3 };
                 self.field = (self.field as isize + step.signum()).rem_euclid(n) as usize;
             }
+            (Stage::File, C::CycleDelimiter(step)) => self.cycle_delimiter(step),
             (Stage::File | Stage::Edit, C::Field(i)) => {
                 self.field = i;
                 match (self.stage, i) {
-                    (Stage::File, 3) => self.delimiter = (self.delimiter + 1) % DELIMITERS.len(),
+                    (Stage::File, 3) => self.cycle_delimiter(1),
                     (Stage::File, 4) => self.header = !self.header,
                     (Stage::Edit, 2) => self.column.nullable = !self.column.nullable,
                     _ => {}

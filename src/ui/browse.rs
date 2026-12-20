@@ -294,6 +294,7 @@ impl Canvas<'_, '_> {
             &clip(&format!("Column   {column}"), 68),
             ink(FG).bold(),
         );
+        self.put(x - 1, y + 4, 1, "◀", ink(DIM));
         let mut left = x;
         let mut choice = |label: &str, active, action| {
             let label = format!(" {label} ");
@@ -326,7 +327,7 @@ impl Canvas<'_, '_> {
                     x,
                     y + 7,
                     68,
-                    "Tab changes comparison. Ctrl+U clears the value.",
+                    "Tab / ← →  Comparison    Ctrl+U  Clear value",
                     ink(DIM),
                 );
             }
@@ -337,7 +338,7 @@ impl Canvas<'_, '_> {
                     x,
                     y + 6,
                     68,
-                    "Tab changes direction. The first column has highest priority.",
+                    "Tab / ← →  Direction    The first column has highest priority.",
                     ink(DIM),
                 );
                 self.put(
@@ -353,6 +354,7 @@ impl Canvas<'_, '_> {
                 );
             }
         }
+        self.put(left, y + 4, 1, "▶", ink(DIM));
         let count = d.count(page);
         let title = if sorting {
             "Sort priority"

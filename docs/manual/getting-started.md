@@ -28,7 +28,7 @@ On Linux, Radverk uses `$XDG_CONFIG_HOME/radverk` when `XDG_CONFIG_HOME` is an a
 
 ## Start the demo
 
-Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, choose **Connect to SQL Server** (`Enter`), **Import a connection string** (`i`) or **Try the demo** (`d`).
+Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, **Connect to SQL Server** is highlighted. Press `↓` twice, then `Enter` to try the demo. You can also press `c` to connect, `i` to import a connection string or `d` to start the demo directly.
 
 To connect, fill in the fields marked `*`. For an ADO.NET string, paste it into the hidden field and press `Ctrl+S` to parse it. Check the target, press `Ctrl+T` to test, then `y` to **Save and open**.
 

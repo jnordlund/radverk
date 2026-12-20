@@ -81,6 +81,8 @@ impl Canvas<'_, '_> {
                 self.put(x, yy, 16, label, if active { style } else { ink(DIM) });
                 let value = if active && i < 3 {
                     format!("{value}▏")
+                } else if matches!(i, 3 | 4) {
+                    choice_value(value)
                 } else {
                     value.to_string()
                 };
@@ -100,7 +102,7 @@ impl Canvas<'_, '_> {
                 x,
                 y + 9,
                 width,
-                "Tab / ↑↓  Move     Space or click  Change choice     Ctrl+U  Clear",
+                "Tab / ↑↓ Move   Space or click to change   ← → Options   Ctrl+U Clear",
                 ink(CYAN),
             );
             self.put(

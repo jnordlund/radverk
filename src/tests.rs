@@ -75,6 +75,18 @@ pub(crate) fn paint(app: &mut App, w: u16, h: u16) -> String {
 pub(crate) fn key(app: &mut App, k: KeyCode) {
     app.input(Event::Key(KeyEvent::new(k, Mods::empty())))
 }
+
+#[track_caller]
+fn assert_no_modified_arrow_actions(app: &mut App, arrows: [KeyCode; 2]) {
+    let dialog = app.dialog.as_mut().expect("Expected an open dialog");
+    for code in arrows {
+        for modifier in [Mods::CONTROL, Mods::ALT, Mods::SHIFT] {
+            let event = KeyEvent::new(code, modifier);
+            assert_eq!(dialog.key(event, &mut 0), None, "{event:?}");
+        }
+    }
+}
+
 fn ctrl(app: &mut App, c: char) {
     app.input(Event::Key(KeyEvent::new(Char(c), Mods::CONTROL)))
 }

@@ -126,7 +126,11 @@ impl Canvas<'_, '_> {
                         label,
                         if active { ink(MINT).bold() } else { ink(DIM) },
                     );
-                    let mut value = input_tail(value, (width - 17) as usize);
+                    let mut value = if file && i == 3 {
+                        choice_value(value)
+                    } else {
+                        input_tail(value, (width - 17) as usize)
+                    };
                     if active && matches!((p.stage, i), (Stage::File, 0..=2) | (Stage::Edit, 0..=1))
                     {
                         value.push('▏');
@@ -145,7 +149,11 @@ impl Canvas<'_, '_> {
                     x,
                     y + 14,
                     width,
-                    "Tab Next   Ctrl+U Clear   Space or click to change options",
+                    if file {
+                        "Tab / ↑↓ Move   Ctrl+U Clear   Space or click to change   ← → Delimiter"
+                    } else {
+                        "Tab / ↑↓ Move    Ctrl+U Clear    Space or click to toggle Allow NULL"
+                    },
                     ink(DIM),
                 );
                 self.button(
@@ -172,7 +180,7 @@ impl Canvas<'_, '_> {
                     y + 3,
                     width,
                     &format!(
-                        "Sample    Types inferred from {} rows    Empty → NULL",
+                        "Sample    Types inferred from {} rows    Empty → NULL    ↑↓ / ←→ Column",
                         snapshot.count().min(radverk::db::edit::create::SAMPLE)
                     ),
                     ink(CYAN).bold(),

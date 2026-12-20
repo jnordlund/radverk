@@ -185,6 +185,13 @@ impl Form {
         self.operation == Operation::Delete && matches!(self.state, State::Edit)
     }
 
+    fn has_two_fields(&self) -> bool {
+        matches!(
+            self.operation,
+            Operation::Import | Operation::Restore | Operation::Compare
+        ) || self.operation == Operation::Publish && self.selected.is_none()
+    }
+
     fn field(&mut self) -> Option<&mut String> {
         if self.operation == Operation::Delete || !matches!(self.state, State::Edit) {
             return None;
@@ -687,12 +694,7 @@ impl App {
             (_, Action::Dismiss) | (State::Done(_) | State::Report(_), Action::Confirm) => {
                 self.dialog = None
             }
-            (State::Edit, Cmd(DatabaseField(file)))
-                if matches!(
-                    form.operation,
-                    Operation::Import | Operation::Restore | Operation::Compare
-                ) || form.operation == Operation::Publish && form.selected.is_none() =>
-            {
+            (State::Edit, Cmd(DatabaseField(file))) if form.has_two_fields() => {
                 form.editing_file = file
             }
             (State::Edit, Action::Confirm) => match form.review(self.sources[self.target].login) {

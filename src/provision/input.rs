@@ -56,6 +56,13 @@ impl Form {
             _ if self.editing_delete() || matches!(self.state, State::Review { .. }) => {
                 return self.review_key(k, scroll);
             }
+            Up | Down
+                if k.modifiers.is_empty()
+                    && matches!(self.state, State::Edit)
+                    && self.has_two_fields() =>
+            {
+                DatabaseField(!self.editing_file)
+            }
             _ => return input::text_key(k, scroll, || self.field()),
         };
         Some(command.into())

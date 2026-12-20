@@ -234,6 +234,7 @@ impl Panel {
                 }
                 Tab | Down | Enter => C::Step(1),
                 Up | BackTab => C::Step(-1),
+                Left | Right if k.modifiers.is_empty() && matches!(f.field, 3 | 4) => C::Toggle,
                 Char(' ') if f.field >= 3 && k.kind == KeyEventKind::Press => C::Toggle,
                 _ => {
                     let input = f.input()?;
@@ -404,6 +405,42 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn arrows_change_docker_choices_but_never_accept_the_license() {
+        let mut panel = Panel {
+            form: Some(Form {
+                field: 3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        for (code, image, named) in [
+            (Right, 1, false),
+            (Left, 0, false),
+            (Tab, 0, false),
+            (Left, 0, true),
+            (Char(' '), 0, false),
+            (Down, 0, false),
+        ] {
+            if matches!(code, Left | Right) {
+                for modifier in [Mods::CONTROL, Mods::ALT, Mods::SHIFT] {
+                    assert_eq!(panel.key(KeyEvent::new(code, modifier)), None);
+                }
+            }
+            let Some(Action::DockerCommand(cmd)) = panel.key(KeyEvent::new(code, Mods::empty()))
+            else {
+                panic!("Expected Docker command for {code:?}");
+            };
+            panel.action(cmd);
+            let f = panel.form.as_ref().unwrap();
+            assert_eq!((f.image, f.named), (image, named));
+        }
+        assert_eq!(panel.form.as_ref().unwrap().field, 5);
+        for code in [Left, Right] {
+            assert_eq!(panel.key(KeyEvent::new(code, Mods::empty())), None);
+        }
+        assert!(!panel.form.unwrap().accepted);
+    }
+    #[test]
     fn create_requires_explicit_consent_and_valid_inputs() {
         let mut form = Form {
             name: "test-server".into(),
@@ -430,6 +467,9 @@ mod tests {
             ..Panel::default()
         };
         panel.paste(Secret::new(" y".into()));
+        for code in [Left, Right] {
+            assert_eq!(panel.key(KeyEvent::new(code, Mods::empty())), None);
+        }
         let mut key = KeyEvent::new(Char('y'), Mods::empty());
         key.kind = KeyEventKind::Repeat;
         assert_eq!(panel.key(key), None);

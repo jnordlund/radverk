@@ -72,7 +72,7 @@ impl Canvas<'_, '_> {
             left += label.width() as u16 + 2;
         }
         if panel.name.is_none() {
-            self.put(b.right() - 18, y, 16, "Tab / Shift+Tab", ink(DIM));
+            self.put(b.right() - 24, y, 22, "Tab / Shift+Tab / ← →", ink(DIM));
         }
         let t = app.tab();
         let target = if panel.section == Snippets {

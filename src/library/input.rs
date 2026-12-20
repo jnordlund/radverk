@@ -17,10 +17,12 @@ impl Panel {
         }
         let ctrl = k.modifiers.contains(Mods::CONTROL);
         let command = match k.code {
-            Tab | BackTab => {
+            Left | Right if !k.modifiers.is_empty() || self.name.is_some() => return None,
+            Tab | BackTab | Left | Right => {
                 let sections = Section::ALL;
                 let i = sections.iter().position(|s| *s == self.section).unwrap();
-                let backwards = k.modifiers.contains(Mods::SHIFT) || k.code == BackTab;
+                let backwards =
+                    k.modifiers.contains(Mods::SHIFT) || matches!(k.code, BackTab | Left);
                 let step = if backwards { sections.len() - 1 } else { 1 };
                 C::Section(sections[(i + step) % sections.len()])
             }

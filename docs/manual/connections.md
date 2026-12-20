@@ -4,19 +4,20 @@
 
 Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. You can also use [Kerberos](#sign-in-with-kerberos) on macOS and Linux and [Microsoft Entra ID](#sign-in-with-microsoft-entra-id) for Azure SQL.
 
-Run `radverk` with no saved profiles. Press `Enter` for **Connect to SQL Server** or `i` to import an ADO.NET string.
+Run `radverk` with no saved profiles. Use `↑` and `↓` to highlight an option and `Enter` to open it. **Connect to SQL Server** is highlighted first. Press `↓` then `Enter`, or just `i`, to import an ADO.NET string.
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/setup-welcome.png"><kbd>radverk</kbd> Choose how to connect or try the offline demo</a></li>
-  <li><a href="assets/setup-form.png"><kbd>Enter</kbd> Name the profile and fill in the required fields</a></li>
+  <li><a href="assets/setup-welcome.png"><kbd>radverk</kbd> Start with Connect to SQL Server highlighted</a></li>
+  <li><a href="assets/setup-form.png"><kbd>Enter</kbd> Fill in the required fields and use ← or → to choose the environment</a></li>
   <li><a href="assets/setup-verified.png"><kbd>Ctrl+T</kbd> Test the login and check the server, database and TLS settings</a></li>
   <li><a href="assets/setup-objects.png"><kbd>y</kbd> Save and open the profile in a new workspace</a></li>
   <li><a href="assets/setup-preview.png"><kbd>Double-click</kbd> Preview dbo.Customers in the test database</a></li>
 </ol>
 </div>
 
-- Give the profile a short name such as `lab`. Use `Tab` to move between fields and `Space` to change **Environment** or **Authentication**. An asterisk marks each required field. Leave **Port** blank for the default TCP port or a named instance.
+- Give the profile a short name such as `lab`. Use `Tab`, `↑` or `↓` to move between fields. An asterisk marks each required field. Leave **Port** blank for the default TCP port or a named instance.
+- In fields marked ◀ ▶, press `←` for the previous value and `→` or `Space` for the next. In **Environment**, starting from **DEV**, press `←` for **LOCAL** or `→` for **STAGE**. This also works when importing an ADO.NET connection string.
 - For import, paste into **ADO.NET string** and press `Ctrl+S` to parse it. Check the destination and certificate settings before testing.
 - Press `Ctrl+T` to make a real connection. If the test fails, check the server, port, certificate, database and login. Select a field, press `Ctrl+U` to clear it and enter the correction. The other fields stay filled. Retry with `Ctrl+T`.
 - After a successful test, press `Esc` to edit or `y` to **Save and open**. Check **LIVE SQL** and the target in **Query**. Demo tabs and sample results stay out of the new workspace.
@@ -132,7 +133,7 @@ From navigation mode, press `1` then `p` to open **Profiles**. In the new profil
   <li><a href="assets/auth-2.webp"><kbd>p</kbd> Manage profiles</a></li>
   <li><a href="assets/auth-3.webp"><kbd>a</kbd> Start a new profile</a></li>
   <li><a href="assets/auth-4.webp"><kbd>Shift+Tab</kbd> Select Authentication</a></li>
-  <li><a href="assets/auth-5.webp"><kbd>Space</kbd> Entra MFA shows the account, tenant and client ID fields</a></li>
+  <li><a href="assets/auth-5.webp"><kbd>→</kbd> Entra MFA shows the account, tenant and client ID fields</a></li>
   <li><a href="assets/auth-6.webp"><kbd>Space</kbd> Azure CLI uses an existing session</a></li>
   <li><a href="assets/auth-7.webp"><kbd>Space</kbd> Kerberos uses your current ticket</a></li>
 </ol>
@@ -254,7 +255,7 @@ Use `profile edit` with the same arguments to change either profile. Radverk sto
 Press `Ctrl+P`, search for **Docker** and choose **Local SQL Server containers**. You can also click **Docker** in Help. This manages real local containers even in the demo. Use a local Docker Engine Unix socket with Linux amd64 support. On ARM64 Linux and Apple Silicon the server needs amd64 emulation. Radverk itself runs natively.
 
 1. Choose **New** (`n`). Enter a unique container name, an unused host port and a strong, unique test password for `sa`. Only `127.0.0.1` is published.
-2. Use `Tab` to move and `Space` or a click to switch between the Microsoft SQL Server 2022 and 2025 Developer images. **Container only** loses data on removal. **Named volume** keeps it by default. Review and accept the [Microsoft license](https://go.microsoft.com/fwlink/?linkid=857698) before pressing `Ctrl+S` to create and start the server. Docker may download the image.
+2. Use `Tab` or `↑` and `↓` to move between fields. Press `Space` or click to change **Image** (SQL Server 2022 or 2025 Developer) or **Storage**. You can also use `←` and `→` on these two fields. **Container only** loses data on removal. **Named volume** keeps it by default. Review the [Microsoft license](https://go.microsoft.com/fwlink/?linkid=857698). To accept it, press `Space` on **License** or click the checkbox before pressing `Ctrl+S` to create and start the server. Docker may download the image.
 3. When **Ready** appears, press `p` to review a LOCAL profile for `master`. It uses TLS and trusts the loopback server's certificate. Press `Ctrl+T` to test, then `Ctrl+S` to review and `y` to save. In the demo, close **Profiles** and press `c` to open the saved profile, or run `radverk <profile-name>` directly.
 
 Radverk masks the password and passes it through the Docker client's environment. Anyone with Docker access can inspect the container environment. Radverk never reads the password back from Docker. Re-enter it if you reopen the panel before saving the profile.
