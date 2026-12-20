@@ -1,3 +1,20 @@
+# Radverk 0.7.0
+
+## Connect to SQL Server
+
+- Run `radverk` to set up your first connection. Press `Enter` to enter the details or `i` to import an ADO.NET connection string. Test with `Ctrl+T` and review the target before saving.
+- If you already have profiles, [choose one at startup](https://jnordlund.github.io/radverk/docs/connections/#open-a-saved-profile). Highlight a row to check the environment, server and database. Only **Open** or `Enter` starts the selected profile. Use `d` to try the offline demo and `c` in navigation mode to return to the picker.
+- Microsoft Entra MFA now uses tenant-specific signing keys and tolerates small differences between clocks.
+
+## Upgrade notes
+
+- **Linux settings** now follow an absolute `XDG_CONFIG_HOME` unless `RADVERK_CONFIG_DIR` is set. Radverk leaves existing files in place. If profiles appear to be missing, run `RADVERK_CONFIG_DIR="$HOME/.config/radverk" radverk` to use the old location or [move your settings](https://jnordlund.github.io/radverk/docs/connections/#choose-a-settings-directory).
+- **Certificate pins** now apply to BACPAC, DACPAC and live schema comparisons with SQL logins and the matching DacFx helper. Use [profile repin](https://jnordlund.github.io/radverk/docs/connections/#rotate-a-pinned-certificate) to verify a replacement certificate against its expected SHA-256 fingerprint. Rotation starts a new workspace. Review agent grants and reconnect existing sessions.
+
+## SQL error guidance
+
+CLI and MCP queries and estimated plans now suggest how to fix unclosed quotes, unrecognized functions, date conversion errors and arithmetic overflow (SQL Server errors 105, 195, 241, 242 and 8115).
+
 # Radverk 0.6.0
 
 ## Sign in and connect
