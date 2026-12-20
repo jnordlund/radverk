@@ -30,7 +30,7 @@ On Linux, Radverk uses `$XDG_CONFIG_HOME/radverk` when `XDG_CONFIG_HOME` is an a
 
 Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, **Connect to SQL Server** is highlighted. Press `↓` twice, then `Enter` to try the demo. You can also press `c` to connect, `i` to import a connection string or `d` to start the demo directly.
 
-To connect, fill in the fields marked `*`. For an ADO.NET string, paste it into the hidden field and press `Ctrl+S` to parse it. Check the target, press `Ctrl+T` to test, then `y` to **Save and open**.
+To connect, fill in the fields marked `*`. You can type a database name or press `F3` to [choose one after entering your login details](connections.md#connect-to-sql-server). Press `F4` for certificate settings, group and color. For an ADO.NET string, paste it into the hidden field and press `Ctrl+S` to parse it. Check the target, press `Ctrl+T` to test, then `y` to **Save and open**.
 
 With saved profiles, `radverk` shows **Open a saved profile**. Use `↑` and `↓` or click a row to check the environment, server and database. Press `Enter` or click **Open** to connect. Highlighting a row never starts sign-in. You can also add a profile (`a`), import one (`i`) or try the demo (`d`). To open `lab` directly, run `radverk lab`.
 

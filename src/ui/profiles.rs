@@ -1,7 +1,7 @@
 use super::*;
 use crate::profiles::{
-    AUTH, CLIENT, COLOR, Command as C, ENV, GROUP, HOST, LABELS, PAGE, PASSWORD, PIN, PORT, Panel,
-    STORAGE, TRUST, USER, WELCOME,
+    AUTH, CLIENT, COLOR, Command as C, DATABASE, ENV, GROUP, HOST, LABELS, PAGE, PASSWORD, PIN,
+    PORT, Panel, STORAGE, TRUST, USER, WELCOME,
 };
 
 impl Modal for kind::ChangePassword {
@@ -18,12 +18,22 @@ impl Modal for kind::ChangePassword {
 
 impl Modal for kind::Profiles {
     type State = Box<crate::profiles::Panel>;
-    type Screen = (Option<&'static [usize]>, bool, bool);
+    type Screen = (
+        Option<&'static [usize]>,
+        bool,
+        bool,
+        Option<(String, usize)>,
+        bool,
+    );
     const SCREEN: ScreenKey<Self> = |p, _| {
         (
             p.form.as_ref().map(|f| f.order()),
             p.review.is_some(),
-            p.sign_in.is_some(),
+            p.sign_in.is_some() || p.listing.is_some(),
+            p.picker
+                .as_ref()
+                .map(|list| (list.filter.clone(), list.selected)),
+            p.save_problem.is_some(),
         )
     };
     const APPROVAL: ApprovalHook<Self> = |p| {
@@ -167,16 +177,129 @@ impl Canvas<'_, '_> {
         }
     }
 
+    fn database_picker(&mut self, list: &crate::profiles::DatabasePicker, host: &str, r: Rect) {
+        let w = (r.width - 4).min(88);
+        let h = PAGE as u16 + 10;
+        let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
+        self.f.render_widget(Clear, b);
+        self.f.render_widget(
+            Block::bordered()
+                .style(ink(FG))
+                .border_style(ink(MINT))
+                .title(" Choose database "),
+            b,
+        );
+        let (x, y, width) = (b.x + 3, b.y + 2, w - 6);
+        self.put(x, y, width - 18, &clip(host, width - 18), ink(MINT));
+        let count = list.hits.len();
+        self.put(
+            x + width - 18,
+            y,
+            18,
+            &format!("{} / {count}", (list.selected + 1).min(count)),
+            ink(DIM),
+        );
+        self.put(x, y + 1, 9, "Filter", ink(CYAN));
+        self.put(
+            x + 9,
+            y + 1,
+            width - 9,
+            &input_tail(&format!("{}▏", list.filter), (width - 9).into()),
+            ink(FG),
+        );
+        let start = (list.selected + 1).saturating_sub(PAGE);
+        for (row, &i) in list.hits.iter().enumerate().skip(start).take(PAGE) {
+            let active = row == list.selected;
+            self.item(
+                b,
+                y + 3 + (row - start) as u16,
+                &format!("{} {}", if active { "›" } else { " " }, list.names[i]),
+                if active { selected() } else { ink(FG) },
+                ProfileCommand(C::ChooseDatabase(i)),
+            );
+        }
+        let bottom = b.bottom() - 3;
+        self.button(x, bottom, " Esc Back ", ink(CYAN), Dismiss);
+        self.put(x + 14, bottom, 33, "↑ ↓ Select    Ctrl+U Clear", ink(DIM));
+        if let Some(&i) = list.hits.get(list.selected) {
+            self.button(
+                x + width - 14,
+                bottom,
+                " Enter Choose ",
+                selected(),
+                ProfileCommand(C::ChooseDatabase(i)),
+            );
+        } else {
+            self.put(
+                x,
+                y + 3,
+                width,
+                "No matches. Clear the filter or go back to type a name.",
+                ink(GOLD),
+            );
+        }
+    }
+
+    fn save_problem(&mut self, problem: &crate::profiles::SaveProblem, r: Rect) {
+        let w = (r.width - 4).min(88);
+        let b = Rect::new((r.width - w) / 2, (r.height - 16) / 2, w, 16);
+        self.f.render_widget(Clear, b);
+        self.f.render_widget(
+            Block::bordered()
+                .style(ink(FG))
+                .border_style(ink(RED).bold())
+                .title(format!(" {} ", problem.title)),
+            b,
+        );
+        let (x, y, width) = (b.x + 3, b.y + 2, w - 6);
+        for (row, text, style) in [
+            (0, problem.summary, ink(FG).bold()),
+            (3, problem.reason, ink(GOLD)),
+            (6, problem.help, ink(FG)),
+        ] {
+            self.f.render_widget(
+                Paragraph::new(text).style(style).wrap(Wrap { trim: false }),
+                Rect::new(x, y + row, width, 3),
+            );
+        }
+        let bottom = b.bottom() - 3;
+        self.button(x, bottom, " Esc Back ", ink(CYAN), Dismiss);
+        if problem.session {
+            self.button(
+                x + 16,
+                bottom,
+                " S Session only ",
+                ink(CYAN).bold(),
+                ProfileCommand(C::SessionOnly),
+            );
+        }
+        if problem.retry {
+            self.button(
+                x + width - 13,
+                bottom,
+                " Enter Retry ",
+                selected(),
+                ProfileCommand(C::RetrySave),
+            );
+        }
+    }
+
     pub(super) fn profiles(&mut self, p: &mut Panel, r: Rect, live: bool) {
         if p.setup {
             self.f.render_widget(Clear, r);
             self.f.buffer_mut().set_style(r, ink(FG));
-            if p.form.is_none() {
-                if p.loaded && !p.profiles.is_empty() {
-                    return self.picker(p, r);
-                }
-                return self.welcome(p, r);
+        }
+        if let Some(problem) = &p.save_problem {
+            return self.save_problem(problem, r);
+        }
+        if p.setup && p.form.is_none() {
+            if p.loaded && !p.profiles.is_empty() {
+                return self.picker(p, r);
             }
+            return self.welcome(p, r);
+        }
+        if let (Some(list), Some(f)) = (&p.picker, &p.form) {
+            return self.database_picker(list, &f.fields[HOST], r);
         }
         if let Some(review) = &mut p.review {
             let (title, submit) = if p.setup {
@@ -216,7 +339,11 @@ impl Canvas<'_, '_> {
             && p.profiles
                 .get(p.selected)
                 .is_some_and(|p| p.kerberos || p.entra.is_some());
-        let h = if can_diagnose || p.form.as_ref().is_some_and(|f| f.order().len() > 11) {
+        let h = if let Some(f) = &p.form
+            && f.connection()
+        {
+            (f.order().len() as u16 + 11 + u16::from(f.kerberos())).max(18)
+        } else if can_diagnose {
             24
         } else {
             22
@@ -256,6 +383,38 @@ impl Canvas<'_, '_> {
                 },
                 ink(DIM),
             );
+            if f.connection() {
+                if !p.busy() {
+                    self.button(
+                        x,
+                        y + 1,
+                        " F3 Databases ",
+                        ink(CYAN),
+                        ProfileCommand(C::Databases),
+                    );
+                    self.button(
+                        x + 16,
+                        y + 1,
+                        if f.advanced {
+                            " F4 Basic "
+                        } else {
+                            " F4 Advanced "
+                        },
+                        ink(CYAN),
+                        ProfileCommand(C::Advanced),
+                    );
+                }
+                if !f.advanced {
+                    let (tls, color) = if f.fields[TRUST] == "true" {
+                        ("TLS · Server identity unchecked", GOLD)
+                    } else if !f.fields[PIN].is_empty() {
+                        ("TLS · Pinned certificate", CYAN)
+                    } else {
+                        ("TLS · Verify server certificate", DIM)
+                    };
+                    self.put(x + 32, y + 1, width - 32, tls, ink(color));
+                }
+            }
             for (row, &i) in f.order().iter().enumerate() {
                 let active = i == f.field;
                 let label = if i == PASSWORD && f.import {
@@ -283,6 +442,9 @@ impl Canvas<'_, '_> {
                         "SQL Browser"
                     }
                     PORT if f.fields[i].is_empty() && !active => "1433 (default)",
+                    DATABASE if f.fields[i].is_empty() && !active => {
+                        "Type a name or use F3 with login details"
+                    }
                     PASSWORD if !f.secret.is_empty() => "••••••••",
                     PASSWORD if f.import => "Paste here · hidden",
                     PASSWORD if f.original.is_some() && cfg!(target_os = "linux") => {
@@ -300,9 +462,13 @@ impl Canvas<'_, '_> {
                     PIN if f.fields[i].is_empty() && !active => {
                         "Optional · /path/to/server.pem or .der"
                     }
-                    TRUST if f.fields[i] == "true" => {
-                        "[x] Skip verification · LOCAL / DEV loopback only"
-                    }
+                    TRUST if f.fields[i] == "true" => match f.environment {
+                        Environment::Dev => "[x] Skip verification · Server identity unchecked",
+                        Environment::Local => "[x] Skip verification · Loopback only",
+                        Environment::Stage | Environment::Prod => {
+                            "[x] Skip verification · Not allowed here"
+                        }
+                    },
                     TRUST => "[ ] Verify server certificate",
                     ENV => f.environment.as_str(),
                     _ => &f.fields[i],
@@ -358,7 +524,7 @@ impl Canvas<'_, '_> {
             } else if f.kerberos() {
                 self.put(
                     x,
-                    y + 11,
+                    bottom - 5,
                     width,
                     "Current ticket · Server FQDN and TLS verification required",
                     ink(CYAN),
@@ -373,20 +539,14 @@ impl Canvas<'_, '_> {
             } else {
                 "TLS required · Passwords are stored in macOS Keychain."
             };
-            self.put(
-                x,
-                y + 13.max(f.order().len() as u16 + 2),
-                width,
-                hint,
-                ink(DIM),
-            );
+            self.put(x, bottom - 4, width, hint, ink(DIM));
             if !p.busy() {
                 self.button(x, bottom, " Esc Back ", ink(CYAN), Dismiss);
                 if p.setup && !f.import {
                     self.button(
                         x + width - 25,
                         bottom,
-                        if p.error {
+                        if p.failure.is_some() {
                             " Ctrl+T Retry connection "
                         } else {
                             " Ctrl+T Test connection "
@@ -573,6 +733,34 @@ impl Canvas<'_, '_> {
             if !p.busy() {
                 self.button(b.right() - 14, bottom, " Esc Close ", selected(), Dismiss);
             }
+        }
+        if let Some(failure) = &p.failure {
+            let line = if p.form.is_some() { bottom } else { bottom - 1 };
+            let offset = if p.setup { 14 } else { 31 };
+            self.button(
+                x + offset,
+                line,
+                if p.show_details {
+                    " F2 Hide "
+                } else {
+                    " F2 Details "
+                },
+                ink(CYAN),
+                ProfileCommand(C::Details),
+            );
+            if p.show_details {
+                self.put(x, bottom - 4, width, &" ".repeat(width as usize), ink(FG));
+                self.put(
+                    x,
+                    bottom - 4,
+                    width,
+                    &format!("Stage  {}    Code  {}", failure.stage, failure.code),
+                    ink(CYAN),
+                );
+            }
+        }
+        if p.listing.as_ref().is_some_and(|stop| !stop.is_cancelled()) && p.sign_in.is_none() {
+            self.button(x, bottom, " Esc Cancel ", ink(GOLD), Dismiss);
         }
         if let Some(flow) = &p.sign_in
             && !flow.stop.is_cancelled()

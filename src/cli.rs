@@ -47,8 +47,9 @@ profile or demo only. Without it, query history stays in memory.
 
 SQL and Kerberos also accept 'HOST\\INSTANCE' instead of HOST[,PORT].
 ENV is LOCAL, DEV, STAGE or PROD. SQL passwords and ADO.NET strings are
-prompted without echo. TLS is required. Only LOCAL and DEV loopback profiles
-can skip certificate verification with TrustServerCertificate=True or the flag.";
+prompted without echo. TLS is required. SQL password profiles can skip certificate
+verification in DEV or on LOCAL loopback servers with TrustServerCertificate=True
+or --trust-server-certificate. This leaves the server identity unchecked.";
 
 pub enum NextLaunch {
     Saved(Box<Profile>),
@@ -659,7 +660,7 @@ fn profile(args: &[String]) -> Result<()> {
         );
     }
     if p.trust_server_certificate {
-        eprintln!("Local TLS is encrypted but the server certificate will not be verified.");
+        eprintln!("TLS encryption is required. The server certificate will NOT be verified.");
     }
     if let Some(warning) = settings.put(existing, p, password.as_ref())? {
         return Err(warning);

@@ -24,7 +24,7 @@ radverk profile list --json
 | `permission_denied` | Check the SQL login's permissions on the requested objects. An estimated plan also needs SHOWPLAN. A Radverk grant cannot add SQL Server permissions. |
 | `comparison_failed` | Verify the [matching DacFx helper](troubleshooting.md#sql-formatting-or-bacpac-tools-are-missing), both logins and database-level VIEW DEFINITION on both databases. |
 
-For a remote SQL Server, use a server name covered by its certificate and a certificate chain trusted by the client. A reachable TCP port alone does not verify the server. Radverk restricts [exceptions for local development](troubleshooting.md#connect-to-a-local-sql-server-with-a-self-signed-certificate) to loopback addresses.
+For a remote SQL Server, use a server name covered by its certificate and a certificate chain trusted by the client. A reachable TCP port alone does not verify the server. The [development exception](connections.md#development-servers) allows remote DEV servers and limits LOCAL to loopback. Changing certificate settings can invalidate an existing agent grant.
 
 ## A result is incomplete or out of date
 

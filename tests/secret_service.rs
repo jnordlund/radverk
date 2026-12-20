@@ -2,7 +2,7 @@
 //! Run the same test binary on private buses to verify persistence across logins.
 use radverk::agent::policy::{self, Access};
 use radverk::storage::Environment;
-use radverk::storage::{Profile, Profiles, Secret, vault};
+use radverk::storage::{Profile, Profiles, SaveError, Secret, vault};
 use secret_service::{EncryptionType, blocking::SecretService};
 use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
 use uuid::Uuid;
@@ -96,11 +96,10 @@ fn reload() {
     let backup = path.with_extension("before");
     fs::rename(&path, &backup).unwrap();
     fs::create_dir(&path).unwrap();
-    assert!(
-        settings
-            .put(Some(0), next.clone(), Some(&replacement))
-            .is_err()
-    );
+    assert!(matches!(
+        settings.put_checked(Some(0), next.clone(), Some(&replacement)),
+        Err(SaveError::Write(_))
+    ));
     fs::remove_dir(&path).unwrap();
     fs::rename(&backup, &path).unwrap();
     assert!(next.password().is_err());
@@ -131,6 +130,19 @@ fn reload() {
     assert!(next.password().is_err_and(|e| e.contains("locked")));
     assert!(policy::authorize(&next, None, false).is_err_and(|e| e.code == "authentication"));
     let _lock = Profiles::lock().unwrap();
+    let mut session = next.clone();
+    session.id = Uuid::new_v4().to_string();
+    assert!(matches!(
+        settings.put_checked(Some(0), session.clone(), Some(&replacement)),
+        Err(SaveError::Credential(_))
+    ));
+    session.secret_service = false;
+    assert!(matches!(
+        settings.put_checked(Some(0), session.clone(), Some(&replacement)),
+        Err(SaveError::Previous(_))
+    ));
+    assert!(!vault::contains(&session.account()));
+    assert!(settings.profiles[0] == next && Profiles::load().unwrap().profiles[0] == next);
     assert!(settings.remove(0).is_err());
     assert!(Profiles::load().unwrap().profiles[0] == next);
 }

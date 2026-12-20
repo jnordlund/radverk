@@ -23,7 +23,7 @@ def exercise(t, root):
     t.expect("Entra MFA")
     t.send("  ")
     t.expect("Kerberos", "Current ticket", absent=("Password", "SQL user", "Tenant ID"))
-    for label, value in [("Server", "sql.example.test"), ("Database", "Sample")]:
+    for label, value in [("Server", "sql.example.test"), ("Database ", "Sample")]:
         t.click(label)
         t.paste(value)
         t.expect(value)

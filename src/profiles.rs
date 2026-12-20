@@ -1,4 +1,7 @@
 //! Manage persisted profiles independently of the active editor and its session.
+mod save;
+pub use save::SaveProblem;
+
 use crate::{
     app::{
         Action::{self, *},
@@ -11,9 +14,14 @@ use crate::{
 };
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
 use radverk::{
-    db,
+    db::{
+        self,
+        connection_test::{Failure, Field as TestField},
+    },
     entra::{Entra, Method, SignIn},
-    storage::{Environment, GroupColors, Profile, Profiles, Result, Secret, ServerCertificate},
+    storage::{
+        Environment, GroupColors, Profile, Profiles, Result, SaveError, Secret, ServerCertificate,
+    },
 };
 use uuid::Uuid;
 use zeroize::Zeroize;
@@ -28,6 +36,12 @@ pub enum Command {
     Edit,
     Test,
     Diagnose,
+    Details,
+    Advanced,
+    Databases,
+    ChooseDatabase(usize),
+    RetrySave,
+    SessionOnly,
     Remove,
     Save,
     Field(usize),
@@ -100,6 +114,7 @@ pub struct Form {
     pub secret: Secret,
     pub field: usize,
     pub import: bool,
+    pub advanced: bool,
     pub group_path: Option<String>,
 }
 
@@ -153,6 +168,12 @@ impl Form {
                 .as_ref()
                 .map_or(Environment::Dev, |p| p.environment),
             pin: original.as_ref().and_then(|p| p.server_certificate.clone()),
+            advanced: original.as_ref().is_some_and(|p| {
+                !p.group.is_empty()
+                    || p.color.is_some()
+                    || p.trust_server_certificate
+                    || p.server_certificate.is_some()
+            }),
             original,
             draft: Uuid::new_v4().to_string(),
             fields,
@@ -163,11 +184,29 @@ impl Form {
         }
     }
 
+    pub fn connection(&self) -> bool {
+        !self.import && self.group_path.is_none()
+    }
+
     pub fn order(&self) -> &'static [usize] {
         if self.group_path.is_some() {
             &[GROUP, COLOR]
         } else if self.import {
             &[NAME, ENV, GROUP, PASSWORD]
+        } else if !self.advanced {
+            if self.kerberos() {
+                &[NAME, ENV, HOST, PORT, DATABASE, AUTH]
+            } else if self.fields[AUTH] == Method::DeviceCode.label() {
+                &[NAME, ENV, HOST, PORT, DATABASE, AUTH, USER, TENANT, CLIENT]
+            } else if self.entra() {
+                &[NAME, ENV, HOST, PORT, DATABASE, AUTH, USER, TENANT]
+            } else if cfg!(target_os = "linux") {
+                &[
+                    NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, STORAGE, AUTH,
+                ]
+            } else {
+                &[NAME, ENV, HOST, PORT, DATABASE, USER, PASSWORD, AUTH]
+            }
         } else if self.kerberos() {
             &[NAME, ENV, HOST, PORT, DATABASE, AUTH, GROUP, COLOR, PIN]
         } else if self.fields[AUTH] == Method::DeviceCode.label() {
@@ -266,6 +305,10 @@ impl Form {
     }
 
     fn profile(&self) -> Result<Profile> {
+        self.profile_for(&self.fields[DATABASE])
+    }
+
+    fn profile_for(&self, database: &str) -> Result<Profile> {
         let f = &self.fields;
         if !f[GROUP].is_empty()
             && !connections::valid(&f[GROUP])
@@ -288,7 +331,7 @@ impl Form {
             host,
             port,
             instance,
-            database: f[DATABASE].clone(),
+            database: database.into(),
             user: if self.kerberos() {
                 String::new()
             } else {
@@ -445,15 +488,23 @@ impl Review {
 enum Update {
     Loaded(Profiles),
     Group(GroupEdit, GroupColors),
+    Databases(Vec<String>),
     Connected(Box<Profile>),
+    TestFailed(Failure),
     PasswordRequired(Box<Profile>, &'static str),
+    SaveFailed(SaveError),
     Changed(Box<Change>),
     Launch(crate::cli::Launch),
 }
+
+fn start_test(test: impl FnOnce() -> Result<Update> + Send + 'static) -> Job<Update> {
+    start(move || Ok(test().unwrap_or_else(|message| Update::TestFailed(Failure::other(message)))))
+}
+
 struct Change {
     old: Option<Profile>,
     next: Option<Profile>,
-    message: &'static str,
+    warning: Option<&'static str>,
 }
 fn change(
     old: Option<Profile>,
@@ -467,20 +518,26 @@ fn change(
         .as_ref()
         .map(|p| settings.profiles.iter().position(|v| v == p).ok_or(CHANGED))
         .transpose()?;
-    let message = if let Some(p) = &next {
-        settings
-            .put(index, p.clone(), secret.as_ref())?
-            .unwrap_or("Profile saved.")
+    let mut warning = if let Some(p) = &next {
+        match settings.put_checked(index, p.clone(), secret.as_ref()) {
+            Ok(warning) => warning,
+            Err(error) => return Ok(Update::SaveFailed(error)),
+        }
     } else {
         settings.remove(index.ok_or(CHANGED)?)?;
-        "Profile removed."
+        None
     };
     if open && let Some(p) = &next {
         // Use the settings just saved under the lock, including any concurrent
         // changes to other profiles. Never fall back to a positional selection.
-        return Launch::saved(settings, &p.name).map(Update::Launch);
+        match Launch::saved(settings, &p.name) {
+            Ok(launch) => return Ok(Update::Launch(launch)),
+            Err(_) => {
+                warning = Some("Cannot open the saved profile. Reopen it from the profile list.")
+            }
+        }
     }
-    Ok(Update::Changed(Box::new(Change { old, next, message })))
+    Ok(Update::Changed(Box::new(Change { old, next, warning })))
 }
 
 fn change_group(
@@ -514,6 +571,57 @@ fn navigation(code: crossterm::event::KeyCode) -> Option<Command> {
     })
 }
 
+pub struct DatabasePicker {
+    pub names: Vec<String>,
+    pub filter: String,
+    pub hits: Vec<usize>,
+    pub selected: usize,
+}
+
+impl DatabasePicker {
+    pub(crate) fn new(names: Vec<String>, current: &str) -> Self {
+        Self {
+            hits: (0..names.len()).collect(),
+            selected: names.iter().position(|name| name == current).unwrap_or(0),
+            filter: String::new(),
+            names,
+        }
+    }
+
+    fn filter(&mut self) {
+        let term = self.filter.to_lowercase();
+        self.hits = self
+            .names
+            .iter()
+            .enumerate()
+            .filter_map(|(i, name)| name.to_lowercase().contains(&term).then_some(i))
+            .collect();
+        self.selected = 0;
+    }
+
+    fn key(&mut self, k: KeyEvent) -> Option<Command> {
+        match k.code {
+            Enter => {
+                return self
+                    .hits
+                    .get(self.selected)
+                    .copied()
+                    .map(Command::ChooseDatabase);
+            }
+            Backspace => {
+                self.filter.pop();
+            }
+            Char('u') if k.modifiers == Mods::CONTROL => self.filter.clear(),
+            Char(c) if !c.is_control() && (k.modifiers - Mods::SHIFT).is_empty() => {
+                self.filter.push(c)
+            }
+            _ => return navigation(k.code),
+        }
+        self.filter();
+        None
+    }
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub setup: bool,
@@ -522,9 +630,15 @@ pub struct Panel {
     pub profiles: Vec<Profile>,
     pub selected: usize,
     pub form: Option<Form>,
+    pub picker: Option<DatabasePicker>,
+    pub save_problem: Option<SaveProblem>,
+    saving: Option<Profile>,
+    pub listing: Option<tokio_util::sync::CancellationToken>,
     pub review: Option<Review>,
     pub message: &'static str,
     pub error: bool,
+    pub failure: Option<Failure>,
+    pub show_details: bool,
     pub loaded: bool,
     job: Option<Job<Update>>,
     pub sign_in: Option<SignIn>,
@@ -552,6 +666,7 @@ impl Panel {
         f.fields[USER] = "sa".into();
         f.fields[DATABASE] = "master".into();
         f.fields[TRUST] = "true".into();
+        f.advanced = true;
         if password.is_empty() {
             f.field = PASSWORD;
         }
@@ -588,9 +703,18 @@ impl Panel {
     fn fail(&mut self, error: &'static str) {
         self.message = error;
         self.error = true;
+        self.failure = None;
+        self.show_details = false;
     }
     pub fn paste(&mut self, text: Secret) {
-        if self.busy() || self.review.is_some() {
+        if self.busy() || self.review.is_some() || self.save_problem.is_some() {
+            return;
+        }
+        if let Some(picker) = &mut self.picker {
+            if !text.contains('=') && !text.chars().any(char::is_control) {
+                picker.filter.push_str(&text);
+                picker.filter();
+            }
             return;
         }
         let Some(form) = &mut self.form else { return };
@@ -604,19 +728,40 @@ impl Panel {
         }
         if let Some(field) = form.input() {
             field.push_str(&text);
-            self.message = "";
+            self.clear_feedback();
         }
     }
     pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
         use Command as C;
         if self.job.is_some() {
-            if k.code == Esc && self.sign_in.is_some() {
+            if k.code == Esc && (self.sign_in.is_some() || self.listing.is_some()) {
                 return Some(Dismiss);
             }
             return None;
         }
+        if let Some(problem) = &self.save_problem {
+            if k.kind != crossterm::event::KeyEventKind::Press {
+                return None;
+            }
+            return match k.code {
+                Esc => Some(Dismiss),
+                Enter if problem.retry && k.modifiers.is_empty() => {
+                    Some(ProfileCommand(C::RetrySave))
+                }
+                Char('s' | 'S') if problem.session && (k.modifiers - Mods::SHIFT).is_empty() => {
+                    Some(ProfileCommand(C::SessionOnly))
+                }
+                _ => None,
+            };
+        }
+        if self.failure.is_some() && k.code == F(2) {
+            return Some(ProfileCommand(C::Details));
+        }
         if k.code == Esc {
             return Some(Dismiss);
+        }
+        if let Some(picker) = &mut self.picker {
+            return picker.key(k).map(ProfileCommand);
         }
         if let Some(review) = &self.review {
             return crate::dialog::input::review_key(k, review.body.page);
@@ -641,6 +786,8 @@ impl Panel {
         }
         let cmd = if let Some(form) = &mut self.form {
             match k.code {
+                F(3) if form.connection() => C::Databases,
+                F(4) if form.connection() => C::Advanced,
                 Tab | Down => C::Step(1),
                 BackTab | Up => C::Step(-1),
                 Enter => C::Step(1),
@@ -669,7 +816,7 @@ impl Panel {
                         }
                         _ => return None,
                     }
-                    self.message = "";
+                    self.clear_feedback();
                     return None;
                 }
             }
@@ -694,28 +841,86 @@ impl Panel {
 }
 
 impl Panel {
+    fn clear_feedback(&mut self) {
+        self.message = "";
+        self.error = false;
+        self.failure = None;
+        self.show_details = false;
+        self.diagnostics = Default::default();
+    }
+
     fn command(&mut self, cmd: Command) -> Result<()> {
         use Command::*;
+        if let Some(picker) = &mut self.picker {
+            match cmd {
+                Step(d) => {
+                    picker.selected = picker
+                        .selected
+                        .saturating_add_signed(d)
+                        .min(picker.hits.len().saturating_sub(1))
+                }
+                ChooseDatabase(i) if picker.hits.contains(&i) => {
+                    let form = self.form.as_mut().unwrap();
+                    form.fields[DATABASE].clone_from(&picker.names[i]);
+                    form.field = DATABASE;
+                    self.picker = None;
+                    self.message = "Database selected. Press Ctrl+T to test the connection.";
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+        if cmd == Advanced
+            && let Some(f) = &mut self.form
+            && f.connection()
+        {
+            f.advanced = !f.advanced;
+            if !f.order().contains(&f.field) {
+                f.field = AUTH;
+            }
+            return Ok(());
+        }
+        let cmd = if cmd == Test
+            && self
+                .form
+                .as_ref()
+                .is_some_and(|f| f.connection() && f.fields[DATABASE].trim().is_empty())
+        {
+            Databases
+        } else {
+            cmd
+        };
+        if cmd == Databases && !self.form.as_ref().is_some_and(Form::connection) {
+            return Ok(());
+        }
+        if cmd == Details {
+            if self.failure.is_some() {
+                self.show_details = !self.show_details;
+            }
+            return Ok(());
+        }
         if self.setup && cmd == Save && self.form.as_ref().is_some_and(|f| !f.import) {
             return Err("Press Ctrl+T to test before saving.");
         }
-        self.message = "";
-        self.error = false;
-        self.diagnostics = Default::default();
-        if self.setup
-            && matches!(cmd, Test | Save)
+        self.clear_feedback();
+        if (self.setup && matches!(cmd, Test | Save) || cmd == Databases)
             && let Some(f) = &mut self.form
             && let Some(&field) = f.order().iter().find(|&&i| {
                 f.required(i)
+                    && !(cmd == Databases && i == DATABASE)
                     && if i == PASSWORD {
-                        f.secret.is_empty()
+                        f.secret.is_empty() && f.original.is_none()
                     } else {
                         f.fields[i].trim().is_empty()
                     }
             })
         {
             f.field = field;
-            return Err("Fill in the highlighted field. * marks required fields.");
+            return Err(if self.setup {
+                "Fill in the highlighted field. * marks required fields."
+            } else {
+                "Fill in the highlighted field to list databases."
+            });
         }
         let current = self.profiles.get(self.selected);
         match cmd {
@@ -781,8 +986,13 @@ impl Panel {
                         group: Some(edit),
                     });
                 } else if f.import {
+                    f.field = PASSWORD;
                     f.unpack()?;
-                    self.message = "Parsed. Check settings before testing or saving.";
+                    self.message = if self.setup {
+                        "Parsed. Check the server and TLS settings, then press Ctrl+T."
+                    } else {
+                        "Parsed. Check settings before testing or saving."
+                    };
                 } else {
                     let next = f.profile()?;
                     if self
@@ -797,12 +1007,17 @@ impl Panel {
             }
             Test if self.form.as_ref().is_some_and(|f| f.group_path.is_some()) => {}
             Diagnose if self.form.is_some() => {}
-            Test | Diagnose => {
+            Test | Diagnose | Databases => {
                 let (p, secret) = if let Some(f) = &self.form {
                     if f.import {
                         return Err("Parse the connection string first.");
                     }
-                    let profile = f.profile()?;
+                    let profile = if cmd == Databases && f.fields[DATABASE].trim().is_empty() {
+                        // Check the saved credential binding before switching to master.
+                        f.profile_for(f.original.as_ref().map_or("master", |p| &p.database))?
+                    } else {
+                        f.profile()?
+                    };
                     if self.setup && self.profiles.iter().any(|p| p.name == profile.name) {
                         return Err("Profile name already in use.");
                     }
@@ -818,10 +1033,54 @@ impl Panel {
                     }
                     self.diagnostics = radverk::diagnostics::Diagnostics::new(true);
                 }
+                #[cfg(target_os = "linux")]
+                if p.uses_password()
+                    && secret.is_empty()
+                    && !p.secret_service
+                    && !radverk::storage::vault::contains(&p.account())
+                {
+                    let form = self.form.get_or_insert_with(|| Form::new(Some(p), false));
+                    form.field = PASSWORD;
+                    self.message = "Enter the password and press Ctrl+T to test.";
+                    return Ok(());
+                }
+                if cmd == Databases {
+                    self.message = "Signing in to master to list databases…";
+                    let flow = p.entra.as_ref().map(|_| SignIn::default());
+                    self.sign_in = flow.clone();
+                    let stop = flow
+                        .as_ref()
+                        .map(|flow| flow.stop.clone())
+                        .unwrap_or_default();
+                    self.listing = Some(stop.clone());
+                    self.job = Some(start_test(move || {
+                        if let Some(flow) = flow {
+                            flow.authenticate(&p, |_| {})?;
+                        }
+                        let cfg = if secret.is_empty() {
+                            db::login(&p)?
+                        } else {
+                            db::config(&p, &secret)?
+                        };
+                        Ok(match db::connection_test::databases(cfg, stop) {
+                            Ok(names) => Update::Databases(names),
+                            Err(e) if p.uses_password() && db::password::required(e.message) => {
+                                Update::PasswordRequired(Box::new(p), e.message)
+                            }
+                            Err(mut e) => {
+                                if !p.uses_password() && e.field == Some(TestField::Password) {
+                                    e.message = "Login rejected. Check your account and access to master, or enter a database name directly.";
+                                }
+                                Update::TestFailed(e)
+                            }
+                        })
+                    }));
+                    return Ok(());
+                }
                 if p.kerberos {
                     let diag = self.diagnostics.clone();
                     self.message = "Checking Kerberos ticket and SQL Server login…";
-                    self.job = Some(start(move || {
+                    self.job = Some(start_test(move || {
                         db::read_cancellable(
                             &p,
                             |profile| db::profile_test_login(profile, &diag),
@@ -836,21 +1095,11 @@ impl Panel {
                     self.message = "Checking Entra account and tenant…";
                     let flow = SignIn::with_diagnostics(self.diagnostics.clone());
                     self.sign_in = Some(flow.clone());
-                    self.job = Some(start(move || {
+                    self.job = Some(start_test(move || {
                         flow.authenticate(&p, |_| {})?;
                         db::read_cancellable(&p, db::login, flow.stop.clone(), async |_| Ok(()))?;
                         Ok(Update::Connected(Box::new(p)))
                     }));
-                    return Ok(());
-                }
-                #[cfg(target_os = "linux")]
-                if secret.is_empty()
-                    && !p.secret_service
-                    && !radverk::storage::vault::contains(&p.account())
-                {
-                    let form = self.form.get_or_insert_with(|| Form::new(Some(p), false));
-                    form.field = PASSWORD;
-                    self.message = "Enter the password and press Ctrl+T to test.";
                     return Ok(());
                 }
                 self.message = "Testing connection…";
@@ -860,12 +1109,14 @@ impl Panel {
                     } else {
                         secret
                     };
-                    match db::test_profile(&p, &password) {
-                        Err(e) if db::password::required(e) => {
-                            Ok(Update::PasswordRequired(Box::new(p), e))
+                    let cfg = db::config(&p, &password)?;
+                    Ok(match db::connection_test::run(cfg, &p.database) {
+                        Err(e) if db::password::required(e.message) => {
+                            Update::PasswordRequired(Box::new(p), e.message)
                         }
-                        result => result.map(|()| Update::Connected(Box::new(p))),
-                    }
+                        Err(e) => Update::TestFailed(e),
+                        Ok(()) => Update::Connected(Box::new(p)),
+                    })
                 }));
             }
             _ => {}
@@ -896,10 +1147,44 @@ impl App {
         };
         if panel.job.is_some() {
             if action == Dismiss
+                && let Some(stop) = &panel.listing
+            {
+                stop.cancel();
+                panel.message = "Cancelling database lookup…";
+            } else if action == Dismiss
                 && let Some(flow) = &panel.sign_in
             {
                 flow.stop.cancel();
                 panel.message = "Cancelling sign-in…";
+            }
+            return;
+        }
+        if let Some(problem) = &panel.save_problem {
+            match action {
+                Dismiss => {
+                    panel.saving = None;
+                    panel.save_problem = None;
+                    panel.clear_feedback();
+                }
+                ProfileCommand(Command::RetrySave) if problem.retry => {
+                    let old = panel.form.as_ref().and_then(|f| f.original.clone());
+                    panel.review = Some(Review::new(old, panel.saving.take()));
+                    panel.save_problem = None;
+                    // Reuse the approved snapshot, including the certificate fingerprint.
+                    self.profile_action(Confirm);
+                }
+                ProfileCommand(Command::SessionOnly) if problem.session => {
+                    let f = panel.form.as_mut().unwrap();
+                    f.fields[STORAGE] = SESSION.into();
+                    #[cfg(target_os = "linux")]
+                    {
+                        panel.saving.as_mut().unwrap().secret_service = false;
+                    }
+                    let next = panel.saving.take().unwrap();
+                    panel.review = Some(Review::new(f.original.clone(), Some(next)));
+                    panel.save_problem = None;
+                }
+                _ => {}
             }
             return;
         }
@@ -935,6 +1220,7 @@ impl App {
                         .as_ref()
                         .filter(|f| !f.secret.is_empty())
                         .map(|f| f.secret.clone());
+                    panel.saving = review.next.clone();
                     panel.message = "Updating profile…";
                     let open = panel.setup;
                     panel.job = Some(start(move || change(review.old, review.next, secret, open)));
@@ -948,11 +1234,12 @@ impl App {
                 self.dialog = None;
                 self.act(Quit);
             }
+            Dismiss if panel.picker.is_some() => panel.picker = None,
+            Dismiss if panel.show_details => panel.show_details = false,
             Dismiss if panel.edit_group.is_some() => self.dialog = None,
             Dismiss if panel.form.is_some() => {
                 panel.form = None;
-                panel.error = false;
-                panel.message = "";
+                panel.clear_feedback();
             }
             Dismiss => self.dialog = None,
             ProfileCommand(Command::Open)
@@ -966,6 +1253,13 @@ impl App {
             }
             ProfileCommand(cmd) if panel.loaded => {
                 if let Err(e) = panel.command(cmd) {
+                    if let Some(f) = &mut panel.form
+                        && f.connection()
+                        && (f.fields[TRUST] == "true"
+                            || [PIN, GROUP, COLOR].iter().any(|&i| !f.fields[i].is_empty()))
+                    {
+                        f.advanced = true;
+                    }
                     panel.fail(e);
                 }
             }
@@ -980,6 +1274,12 @@ impl App {
         let Some(result) = poll(&mut panel.job) else {
             return;
         };
+        if panel.listing.take().is_some_and(|stop| stop.is_cancelled()) {
+            panel.sign_in = None;
+            panel.clear_feedback();
+            panel.message = "Database lookup cancelled.";
+            return;
+        }
         if let Some(flow) = panel.sign_in.take()
             && flow.stop.is_cancelled()
         {
@@ -988,8 +1288,50 @@ impl App {
             return;
         }
         match result {
-            Err("Connection test timed out.") if panel.setup => {
-                panel.fail("Timed out. Check the server, port and network, then retry.");
+            Ok(Update::SaveFailed(error)) => {
+                panel.clear_feedback();
+                let editing = panel.form.as_ref().is_some_and(|f| f.original.is_some());
+                let persistent = panel
+                    .saving
+                    .as_ref()
+                    .is_some_and(Profile::uses_secret_service);
+                panel.save_problem = Some(SaveProblem::failed(error, editing, persistent));
+            }
+            Err(reason) if panel.saving.is_some() => {
+                panel.clear_feedback();
+                panel.save_problem = Some(SaveProblem::unavailable(reason));
+            }
+            Ok(Update::Databases(names)) => {
+                panel.clear_feedback();
+                let f = panel.form.as_ref().unwrap();
+                panel.picker = Some(DatabasePicker::new(names, &f.fields[DATABASE]));
+            }
+            Ok(Update::TestFailed(failure)) => {
+                panel.fail(failure.message);
+                if let Some(f) = &mut panel.form {
+                    f.field = match failure.field {
+                        Some(TestField::Server) => HOST,
+                        Some(TestField::Port) if f.fields[HOST].contains('\\') => HOST,
+                        Some(TestField::Port) => PORT,
+                        Some(TestField::Certificate) => {
+                            f.advanced = true;
+                            PIN
+                        }
+                        Some(TestField::Password) if f.kerberos() || f.entra() => AUTH,
+                        Some(TestField::Password) => PASSWORD,
+                        Some(TestField::Database) => DATABASE,
+                        None => f.field,
+                    };
+                }
+                // Saved Kerberos and Entra profiles have their own diagnostic view.
+                if panel.form.is_some()
+                    || panel
+                        .profiles
+                        .get(panel.selected)
+                        .is_some_and(Profile::uses_password)
+                {
+                    panel.failure = Some(failure);
+                }
             }
             Err(e) => panel.fail(e),
             Ok(Update::PasswordRequired(profile, reason)) => {
@@ -1002,9 +1344,8 @@ impl App {
                 )));
             }
             Ok(Update::Connected(profile)) if panel.setup => {
-                panel.error = false;
+                panel.clear_feedback();
                 panel.review = Some(Review::new(None, Some(*profile)));
-                panel.message = "";
             }
             Ok(Update::Connected(_)) => {
                 panel.error = false;
@@ -1072,8 +1413,14 @@ impl App {
                 self.quit = true;
             }
             Ok(Update::Changed(change)) => {
-                let Change { old, next, message } = *change;
-                panel.message = message;
+                panel.saving = None;
+                let Change { old, next, warning } = *change;
+                panel.message = if next.is_some() {
+                    "Profile saved."
+                } else {
+                    "Profile removed."
+                };
+                panel.save_problem = warning.map(SaveProblem::saved);
                 panel.error = false;
                 panel.form = None;
                 if let Some(p) = &old {
@@ -1169,6 +1516,53 @@ mod setup_tests {
     }
 
     #[test]
+    fn setup_validation_does_not_count_as_a_connection_attempt() {
+        let mut app = App::new();
+        app.dialog = Some(Dialog::Profiles(Box::new(Panel::welcome(
+            Profiles::default(),
+        ))));
+        key(&mut app, Enter);
+        for (shortcut, message) in [
+            ('s', "test before saving"),
+            ('t', "Fill in the highlighted field"),
+        ] {
+            app.input(Event::Key(KeyEvent::new(Char(shortcut), Mods::CONTROL)));
+            let screen = paint(&mut app, 80, 24);
+            assert!(screen.contains(message) && screen.contains("Test connection"));
+            assert!(!screen.contains("Retry connection") && !app.busy());
+        }
+    }
+
+    #[test]
+    fn remote_dev_form_shows_the_risk_and_rechecks_when_environment_changes() {
+        let mut app = App::new();
+        let mut panel = Panel::welcome(Profiles::default());
+        panel.command(Command::Add).unwrap();
+        let f = panel.form.as_mut().unwrap();
+        f.fields[NAME] = "lab".into();
+        f.fields[HOST] = "sql.example.test".into();
+        f.fields[DATABASE] = "Sample".into();
+        f.fields[USER] = "reader".into();
+        f.secret = Secret::new("hidden107".into());
+        f.advanced = true;
+        f.field = TRUST;
+        f.cycle(1);
+        assert!(f.profile().unwrap().trust_server_certificate);
+        app.dialog = Some(Dialog::Profiles(Box::new(panel)));
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains("Skip verification · Server identity unchecked"));
+        assert!(!screen.contains("loopback") && !screen.contains("hidden107"));
+        app.act(ProfileCommand(Command::Field(ENV)));
+        app.input(Event::Key(KeyEvent::new(Char('t'), Mods::CONTROL)));
+        let screen = paint(&mut app, 80, 24);
+        assert!(
+            screen.contains("Enable certificate verification")
+                && screen.contains("Test connection")
+        );
+        assert!(!app.busy());
+    }
+
+    #[test]
     fn failed_test_keeps_draft_and_only_a_painted_success_can_be_approved() {
         let mut app = App::new();
         let mut panel = Panel::welcome(Profiles::default());
@@ -1179,13 +1573,27 @@ mod setup_tests {
         f.fields[DATABASE] = "Wrong".into();
         f.fields[USER] = "reader".into();
         f.secret = Secret::new("hidden96".into());
-        f.field = DATABASE;
-        panel.job = Some(start(|| Err("Connection test timed out.")));
+        f.field = PASSWORD;
+        panel.job = Some(start(|| {
+            Ok(Update::TestFailed(Failure {
+                message: "Cannot open database. Check its name and your access permissions.",
+                field: Some(TestField::Database),
+                stage: "Database",
+                code: "4060, 18456".into(),
+            }))
+        }));
         app.dialog = Some(Dialog::Profiles(Box::new(panel)));
         settle(&mut app);
         let screen = paint(&mut app, 80, 24);
-        assert!(screen.contains("Check the server") && screen.contains("Retry connection"));
-        assert!(!screen.contains("hidden96"));
+        assert!(screen.contains("Cannot open database") && screen.contains("Retry connection"));
+        assert!(screen.contains("› Database") && screen.contains("F2 Details"));
+        assert!(!screen.contains("hidden96") && !screen.contains("4060"));
+        key(&mut app, F(2));
+        let details = paint(&mut app, 80, 24);
+        assert!(details.contains("4060, 18456") && details.contains("Retry connection"));
+        assert!(!details.contains("hidden96") && !app.busy());
+        key(&mut app, Esc);
+        assert!(paint(&mut app, 80, 24).contains("F2 Details"));
         app.input(Event::Key(KeyEvent::new(Char('u'), Mods::CONTROL)));
         app.input(Event::Paste("Sample".into()));
         let Some(Dialog::Profiles(panel)) = &mut app.dialog else {

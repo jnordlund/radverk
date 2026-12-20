@@ -1,6 +1,7 @@
 //! SQL Server adapter. A preview is always generated from an object, never from editor text.
 mod batches;
 pub mod browse;
+pub mod connection_test;
 pub mod designer;
 pub mod edit;
 pub mod execution;
@@ -125,7 +126,7 @@ pub fn config(p: &Profile, password: &Secret) -> Result<Config> {
 fn authenticated(p: &Profile, auth: AuthMethod) -> Result<Config> {
     p.validate()?;
     let mut cfg = mssql_rs::Config::new();
-    // Do not rely on DNS or the hosts file when skipping certificate verification.
+    // Keep unchecked localhost connections on loopback regardless of DNS or the hosts file.
     let host = server_host(p);
     cfg.host(host);
     if let Some(instance) = &p.instance {
@@ -498,15 +499,13 @@ pub fn read_cancellable<T>(
 }
 
 pub fn test_profile(profile: &Profile, password: &Secret) -> Result<()> {
+    if profile.uses_password() {
+        return connection_test::run(config(profile, password)?, &profile.database)
+            .map_err(|failure| failure.message);
+    }
     with_connection(
         profile,
-        |p| {
-            if p.uses_password() {
-                config(p, password)
-            } else {
-                login(p)
-            }
-        },
+        login,
         Duration::from_secs(20),
         "Connection test timed out.",
         async |_| Ok(()),

@@ -408,6 +408,65 @@ def check_plan_tree(binary):
             raise
 
 
+def check_profile_save_errors(binary):
+    if not sys.platform.startswith("linux"):
+        return
+    import fcntl
+
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="save-") as home:
+        root = Path(home)
+        config = root / "config.toml"
+        label = "radverk-save-" + secrets.token_hex(4)
+        with rex_session(label, "--cwd", home, "--shell=none", "--", "/usr/bin/env",
+                         f"RADVERK_CONFIG_DIR={home}", f"DBUS_SESSION_BUS_ADDRESS=unix:path={home}/missing",
+                         binary) as pair:
+            t = Terminal(*pair)
+            t.resize(80, 24)
+            t.expect("Try the demo")
+            t.send("d")
+            t.expect("SIMULATED")
+            t.send("1p")
+            t.expect("a Add")
+            t.click("a Add")
+            t.expect("F4 Advanced")
+            marker = "synthetic-" + secrets.token_hex(8)
+            t.send("lab\t\tsql.example.test\t\tSample\treader\t")
+            t.paste(marker)
+            t.click("Password storage")
+            t.expect("Secret Service", "••••••••", absent=(marker,))
+            t.send("\x13")
+            t.expect("Save connection profile", "y  Save")
+            t.send("y")
+            t.expect("Profile not saved", "Secret Service", "Enter Retry", "S Session only",
+                     absent=(marker,))
+            t.click("S Session only")
+            t.expect("Save connection profile", "memory until exit", "y  Save")
+            assert not config.exists()
+            t.send("y")
+            t.expect("Profile saved.", "lab")
+            before = config.read_bytes()
+            assert marker.encode() not in before and b"secret_service = true" not in before
+            t.send("e")
+            t.expect("Edit connection profile")
+            t.send("2\x13")
+            t.expect("Save connection profile", "lab2", "y  Save")
+            with (root / "config.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                t.send("y")
+                t.expect("Profile not saved", "Settings locked", "Enter Retry",
+                         absent=("Session only", marker))
+                assert config.read_bytes() == before
+            t.click("Enter Retry")
+            t.expect("Profile saved.", "lab2")
+            after = config.read_bytes()
+            assert after.count(b"[[profiles]]") == 1 and marker.encode() not in after
+            t.send("\x1b")
+            t.expect("SIMULATED", absent=("Connection profiles",))
+            t.send("q")
+            assert t.child.wait(timeout=10) == 0
+    print("PASS  Secret Service fallback, explicit review and locked settings retry", flush=True)
+
+
 def check_profile_picker(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="picker-") as home:
         root = Path(home)
@@ -782,6 +841,7 @@ def main():
             lambda: run_in_rex(binary, check_editor),
             lambda: check_local_history(binary),
             lambda: check_profile_picker(binary),
+            lambda: check_profile_save_errors(binary),
             lambda: run_in_rex(runner, replay),
             lambda: run_in_rex(runner, lambda t: replay(t, minimum=True)),
             lambda: run_in_rex(runner, cancel_guide, expected_status=101),

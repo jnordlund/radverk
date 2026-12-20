@@ -269,12 +269,8 @@ impl Snapshot {
         app.focus(focus.unwrap_or(Pane::Connections));
         app.notice = if skipped + missing > 0 {
             format!("Skipped {skipped} tabs · {missing} unavailable files")
-        } else if app.connections.group.is_some() {
-            "Restored · Expand the group to choose a profile".into()
-        } else if app.maximized && app.focus != Pane::Connections {
-            "Restored · 1 then Enter to connect".into()
         } else {
-            "Restored · Enter to connect".into()
+            "Restored".into()
         };
     }
 }

@@ -160,13 +160,7 @@ impl Canvas<'_, '_> {
         );
         self.put(x, y, width, &clip(&target, width), ink(color).bold());
         if p.trust_server_certificate {
-            self.put(
-                x,
-                y + 1,
-                width,
-                "Local TLS certificate unchecked",
-                ink(GOLD),
-            );
+            self.put(x, y + 1, width, "TLS certificate unchecked", ink(GOLD));
         }
         (Rect::new(x, y, width, bottom - y), target)
     }

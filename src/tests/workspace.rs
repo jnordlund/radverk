@@ -287,3 +287,28 @@ fn concurrent_and_unreadable_workspaces_are_preserved() {
     assert!(c.workspace.is_none());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "broken");
 }
+
+#[test]
+fn reconnect_refreshes_only_the_opened_profile_and_preserves_tab_targets() {
+    let mut app = query_fixture("DEV");
+    app.sources[0].login = |_| Err("Synthetic metadata login");
+    app.sources.push(query_fixture("PROD").sources.remove(0));
+    app.sources[1].login = |_| panic!("Unexpected login");
+    let id = app.sources[0].profile.id.clone();
+    let alternate = app.database_target(&id, "Other").unwrap();
+    app.tabs[0] = app.blank(1, "saved.sql", "SELECT 33;");
+    for (tree, expected) in [(1, 0), (alternate, alternate)] {
+        app.select_target(tree);
+        app.reconnect_restored(0);
+        assert_eq!(app.target, expected);
+        for (i, source) in app.sources.iter().enumerate() {
+            assert_eq!(source.job.is_some(), i == expected);
+        }
+        settle(&mut app);
+        assert_eq!(app.sources[expected].status, "Synthetic metadata login");
+        assert_eq!(app.tab().target, 1);
+        assert_eq!(app.tab().editor.text(), "SELECT 33;");
+        assert!(app.tab().last_sql.is_empty() && app.tab().query.session.is_none());
+        assert!(app.history.is_empty());
+    }
+}

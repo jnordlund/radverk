@@ -50,7 +50,10 @@ impl App {
                 continue;
             }
             self.last_click = None;
-            if self.notice == crate::change_password::SUCCESS {
+            if self.notice == crate::change_password::SUCCESS
+                || self.notice == "Restored"
+                || self.notice.ends_with(" unavailable files")
+            {
                 self.notice.push(' ');
                 self.notice.push_str(source.status);
             } else {
