@@ -40,6 +40,67 @@ impl Endings {
         self.mixed.as_mut().map(Arc::make_mut)
     }
 
+    pub fn newline(&self) -> &'static str {
+        match self.default {
+            Ending::Lf => "\n",
+            Ending::CrLf => "\r\n",
+        }
+    }
+
+    pub fn normalize_input(&self, input: &str) -> (String, Vec<Ending>) {
+        let mut text = String::with_capacity(input.len());
+        let mut breaks = Vec::new();
+        let mut chars = input.chars().peekable();
+        while let Some(c) = chars.next() {
+            let ending = match c {
+                '\r' if chars.next_if_eq(&'\n').is_some() => Ending::CrLf,
+                '\r' => self.default,
+                '\n' => Ending::Lf,
+                _ => {
+                    if c == '\t' || !c.is_control() {
+                        text.push(c);
+                    }
+                    continue;
+                }
+            };
+            breaks.push(ending);
+            text.push('\n');
+        }
+        (text, breaks)
+    }
+
+    // Pasted SQL supplies its own breaks, even when the visible text is
+    // unchanged. Keep the document default for subsequent Enter presses.
+    pub fn with_inserted_breaks(
+        &self,
+        text: &str,
+        range: Range<usize>,
+        breaks: &[Ending],
+    ) -> Option<Self> {
+        if (breaks.is_empty() && !text[range.clone()].contains('\n'))
+            || (self.mixed.is_none() && breaks.iter().all(|&e| e == self.default))
+        {
+            return None;
+        }
+        let start = text[..range.start].matches('\n').count();
+        let end = start + text[range].matches('\n').count();
+        if let Some(rows) = &self.mixed
+            && &rows[start..end] == breaks
+        {
+            return None;
+        }
+        let mut rows = self
+            .mixed
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| vec![self.default; text.matches('\n').count() + 1]);
+        rows.splice(start..end, breaks.iter().copied());
+        Some(Self {
+            default: self.default,
+            mixed: Some(Arc::new(rows)),
+        })
+    }
+
     pub fn replace(&mut self, text: &str, range: Range<usize>, replacement: &str) {
         let Some(rows) = &mut self.mixed else {
             return;

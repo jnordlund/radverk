@@ -29,7 +29,7 @@ fn utf8_open_save_conflict_and_save_as() {
     settle(&mut a);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        "-- 12345\r\nSELECT N'Malmö';\r\n"
+        "-- 12345\nSELECT N'Malmö';\r\n"
     );
     assert!(!a.tab().editor.dirty());
     fs::write(&path, "-- external").unwrap();
@@ -69,7 +69,7 @@ fn mixed_line_endings_survive_save_edit_undo_and_save_as() {
     app.input(Event::Paste(copy.to_string_lossy().into()));
     key(&mut app, Enter);
     settle(&mut app);
-    let edited = format!("-- new\r\n{original}");
+    let edited = format!("-- new\n{original}");
     assert_eq!(fs::read_to_string(&copy).unwrap(), edited);
     assert!(!app.tab().editor.dirty());
     ctrl(&mut app, 'z');

@@ -366,20 +366,20 @@ impl Editor {
         self.revision += 1;
     }
 
-    pub fn insert(&mut self, s: &str) {
-        let s: String = s
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .chars()
-            .filter(|&c| matches!(c, '\n' | '\t') || !c.is_control())
-            .collect();
+    pub fn insert(&mut self, input: &str) {
+        let (s, breaks) = self.endings.normalize_input(input);
         let range = self.range();
         let mut text = self.text();
         let start = at_char(&text, range.start).unwrap();
         let end = at_char(&text, range.end).unwrap();
-        if text[start..end] != s {
+        let endings = self
+            .endings
+            .with_inserted_breaks(&text, start..end, &breaks);
+        if text[start..end] != s || endings.is_some() {
             self.capture();
-            self.endings.replace(&text, start..end, &s);
+            if let Some(endings) = endings {
+                self.endings = endings;
+            }
             text.replace_range(start..end, &s);
             self.state.lines = Lines::from(text.as_str());
         }

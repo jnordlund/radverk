@@ -63,7 +63,8 @@ fn pasted_tabs_survive_selection_and_undo_at_their_display_width() {
     let mut a = App::new();
     a.act(New);
     let text = "SELECT N'å\t12345' AS city;\n-- q/?";
-    a.input(Event::Paste(text.replace('\n', "\r\n")));
+    let pasted = text.replace('\n', "\r\n");
+    a.input(Event::Paste(pasted.clone()));
     assert_eq!(a.tab().editor.text(), text);
     assert!(paint(&mut a, 80, 24).contains("å    12345"));
     let r = find(&a, Editor);
@@ -76,5 +77,5 @@ fn pasted_tabs_survive_selection_and_undo_at_their_display_width() {
     ctrl(&mut a, 'z');
     assert_eq!(a.tab().editor.text(), text);
     ctrl(&mut a, 'a');
-    assert_eq!(a.tab().editor.selected().as_deref(), Some(text));
+    assert_eq!(a.tab().editor.selected().as_deref(), Some(pasted.as_str()));
 }

@@ -281,7 +281,7 @@ impl Editor {
             .anchor
             .filter(|a| self.offset(*a) < self.offset(self.state.cursor))
             .unwrap_or(self.state.cursor);
-        let mut s = String::from("\n");
+        let mut s = String::from(self.endings.newline());
         if let Some(line) = self.state.lines.iter_row().nth(p.row) {
             s.extend(
                 line.iter()

@@ -95,6 +95,45 @@ fn editor_blocks_exclude_next_line_and_follow_move_and_duplicate() {
 }
 
 #[test]
+fn paste_preserves_mixed_line_endings_and_surrounding_sql() {
+    let mut app = with_text("-- Å\r\nSELECT 2;\r\n");
+    key(&mut app, Down);
+    let pasted = "SELECT N'🌲\nB\r\nC';\n";
+    app.input(Event::Paste(pasted.into()));
+    let sql = format!("-- Å\r\n{pasted}SELECT 2;\r\n");
+    assert_eq!(app.tab().editor.sql_input(), sql);
+    key(&mut app, Enter);
+    assert_eq!(
+        app.tab().editor.file_text(),
+        format!("-- Å\r\n{pasted}\r\nSELECT 2;\r\n")
+    );
+    ctrl(&mut app, 'z');
+    ctrl(&mut app, 'z');
+    assert!(!app.tab().editor.dirty());
+    ctrl(&mut app, 'y');
+    key(&mut app, F(5));
+    assert!(matches!(&app.dialog, Some(Dialog::Approve(r)) if r.snapshot.sql == sql));
+}
+
+#[test]
+fn paste_changing_only_line_endings_is_one_undoable_edit() {
+    let original = "SELECT N'A\nB';\r\n";
+    let pasted = "SELECT N'A\r\nB';\n";
+    let mut app = with_text(original);
+    for _ in 0..2 {
+        ctrl(&mut app, 'a');
+        app.input(Event::Paste(pasted.into()));
+        assert_eq!(app.tab().editor.file_text(), pasted);
+        assert!(app.tab().editor.dirty());
+    }
+    ctrl(&mut app, 'z');
+    assert_eq!(app.tab().editor.file_text(), original);
+    assert!(!app.tab().editor.can_undo());
+    ctrl(&mut app, 'y');
+    assert_eq!(app.tab().editor.file_text(), pasted);
+}
+
+#[test]
 fn mixed_endings_follow_line_edits_and_undo_history() {
     let original = "Å\r\nB\nC\r\nD";
     let mut app = with_text(original);

@@ -101,6 +101,37 @@ def check_paste_and_save(t, root):
     print("PASS  Ctrl+S immediately after a paste at terminal read boundaries", flush=True)
 
 
+def check_paste_and_snippet(t, root):
+    pasted = "SELECT N'Å\r\nB';\n"
+    snippet = "SELECT N'C\nD';\r\n"
+    folder = root / "config/library/snippets"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Mixed.sql").write_bytes(snippet.encode())
+    t.send("n")
+    t.expect("INSERT")
+    t.paste(pasted)
+    t.expect("SELECT N'Å", "B';")
+    t.send("\x1bOR")
+    t.expect("SQL library", "Save query")
+    t.send("\t")
+    t.expect("Save snippet", "Mixed.sql")
+    t.send("\r")
+    t.expect("Snippet inserted", "SELECT N'C")
+    t.send("\x1a")
+    t.expect("SELECT N'Å", absent=("SELECT N'C",))
+    t.send("\x19")
+    t.expect("SELECT N'C")
+    t.send("\x13")
+    t.expect("Save SQL as")
+    t.paste("~/inserted.sql")
+    t.send("\r")
+    t.expect("Saved inserted.sql")
+    assert (root / "inserted.sql").read_bytes() == (pasted + snippet).encode()
+    t.send("\x1b")
+    t.expect("Enter Edit")
+    print("PASS  Paste and library insertion preserve mixed line endings through undo and redo", flush=True)
+
+
 def check_sql_files(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="sql-files-") as home:
         root = Path(home)
@@ -149,6 +180,7 @@ def check_sql_files(binary):
             t.send("\x1b")
             t.expect("Enter Edit")
             check_paste_and_save(t, root)
+            check_paste_and_snippet(t, root)
             t.send("q")
             assert t.child.wait(timeout=10) == 0
     print("PASS  Home-relative SQL paths and mixed line endings on Save and Save As", flush=True)

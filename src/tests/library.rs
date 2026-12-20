@@ -109,6 +109,30 @@ fn query_copies_use_regular_files_and_never_overwrite_or_execute() {
 }
 
 #[test]
+fn snippet_preserves_mixed_line_endings_when_replacing_a_selection() {
+    let (mut app, dir) = fixture();
+    let folder = dir.path().join("library/snippets");
+    fs::create_dir_all(&folder).unwrap();
+    let snippet = "N'Å\r\nB\nC'";
+    fs::write(folder.join("literal.sql"), snippet).unwrap();
+    let original = "SELECT 1\nFROM t;";
+    app.active().editor = crate::editor::Editor::new(original);
+    key(&mut app, End);
+    app.input(Event::Key(KeyEvent::new(Left, Mods::SHIFT)));
+    library(&mut app);
+    key(&mut app, Tab);
+    settle(&mut app);
+    key(&mut app, Enter);
+    settle(&mut app);
+    let expected = format!("SELECT {snippet}\nFROM t;");
+    assert_eq!(app.tab().editor.file_text(), expected);
+    ctrl(&mut app, 'z');
+    assert_eq!(app.tab().editor.file_text(), original);
+    ctrl(&mut app, 'y');
+    assert_eq!(app.tab().editor.sql_input(), expected);
+}
+
+#[test]
 fn snippet_round_trip_preserves_selection_undo_and_active_database() {
     let (mut app, dir) = fixture();
     app.sources.push(query_fixture("DEV").sources.remove(0));

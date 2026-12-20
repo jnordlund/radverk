@@ -41,7 +41,9 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 2. Press `Ctrl+S` to save. For a new tab, enter a path in an existing folder.
 3. Press `Ctrl+G` to save under a new name, such as `~/queries/report copy.sql`. The tab now uses the new file. If another program changed the original, use this command to keep both versions.
 
-Radverk preserves existing LF and CRLF line endings when you save, run or copy SQL, even when both occur in one file. This keeps multiline string values intact in selections and query history. New line breaks use the first line ending in the file. New files and files without a line break use LF.
+Radverk preserves LF and CRLF line endings when you save, run or copy SQL, even when both occur in one file. When you paste SQL or insert a saved snippet from **F3 → Snippets**, Radverk keeps the incoming line endings so multiline strings retain their values. Press `Ctrl+Z` to undo the insertion in one step.
+
+`Enter` uses the first line ending in the file when you opened it. New files and files without a line break use LF.
 
 ## Complete and edit SQL
 
