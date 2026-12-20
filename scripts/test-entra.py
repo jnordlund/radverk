@@ -49,6 +49,8 @@ def identity(server):
         claims["aud"] = TENANT
     elif server.case == "expired_id":
         claims["exp"] = 1
+    elif server.case == "success":
+        claims["nbf"] = int(time.time()) + 30
     data = b64(b'{"alg":"RS256","kid":"fixture"}') + "." + b64(json.dumps(claims).encode())
     signature = subprocess.check_output(["openssl", "dgst", "-sha256", "-sign", server.key],
                                         input=data.encode())
@@ -103,12 +105,13 @@ class Provider(BaseHTTPRequestHandler):
 
     def do_GET(self):
         s = self.server
-        assert self.path == "/common/discovery/v2.0/keys"
+        assert self.path == f"/{TENANT}/discovery/v2.0/keys"
         if s.case == "success":
             # Make SQL setup stop at the pin check after a successful sign-in, before DNS.
             s.pin.unlink()
         self.reply({"keys": [{"kid": "fixture", "use": "sig", "kty": "RSA",
-                              "issuer": s.issuer, "n": s.modulus, "e": "AQAB"}]})
+                              "issuer": s.issuer.replace("{tenantid}", TENANT),
+                              "n": s.modulus, "e": "AQAB"}]})
 
 
 def configure(server, root, authority, resource):
