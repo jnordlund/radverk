@@ -186,7 +186,7 @@ def exercise(t, root, host, verification, server, full, args):
         t.click("Pin certificate")
         t.paste(str(server.pin))
         t.expect("pin.pem")
-        test("success", "Cannot read server certificate", ["authorization_pending", "slow_down"])
+        test("success", "File or directory not found.", ["authorization_pending", "slow_down"])
         t.send("\x15")
         t.expect("Ctrl+T Test", absent=("pin.pem",))
     t.send("\x13")

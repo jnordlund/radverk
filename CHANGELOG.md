@@ -1,8 +1,17 @@
-# Unreleased
+# Radverk 0.7.1
+
+## Agent access and upgrade notes
 
 - Granting agent access now requires a terminal and the exact profile name. Revocation remains scriptable.
 - New saved SQL passwords are bound to the profile environment. [Re-enter older passwords](docs/manual/agent-permissions.md#upgrade-a-saved-password) before agent use. Ordinary connections can still use existing entries.
 - Agent activity under `RADVERK_CONFIG_DIR` also appears in the default audit log with the active configuration path. The local PROD label helps prevent mistakes. [Isolate agents with shell access](docs/manual/agent-permissions.md#isolate-the-agent).
+- The SQL guard rejects writes and session commands immediately after numeric literals. Keep using a restricted SQL login.
+
+## Connections and CLI
+
+- Use the arrow keys to navigate the welcome screen. The connection form can list databases, show connection diagnostics and retry failed profile saves.
+- Run `radverk profile add --help` for named connection options or add `--help` to an individual command. Existing positional connection arguments still work.
+- Local file errors now distinguish a locked or missing file from other failures.
 
 # Radverk 0.7.0
 

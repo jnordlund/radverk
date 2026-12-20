@@ -453,7 +453,7 @@ def check_profile_save_errors(binary):
             with (root / "config.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 t.send("y")
-                t.expect("Profile not saved", "Settings locked", "Enter Retry",
+                t.expect("Profile not saved", "File is locked.", "Enter Retry",
                          absent=("Session only", marker))
                 assert config.read_bytes() == before
             t.click("Enter Retry")
