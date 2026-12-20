@@ -15,6 +15,7 @@ use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    CycleChoice(bool),
     FilterOperator(Operator),
     SortDirection(bool),
     PickRule(usize),
@@ -65,8 +66,10 @@ impl Draft {
         use KeyCode::*;
         let ctrl = k.modifiers.contains(Mods::CONTROL);
         let command = match k.code {
-            Tab | BackTab => self.cycle(k.code == BackTab || k.modifiers.contains(Mods::SHIFT)),
-            Left | Right if k.modifiers.is_empty() => self.cycle(k.code == Left),
+            Tab | BackTab => {
+                Command::CycleChoice(k.code == BackTab || k.modifiers.contains(Mods::SHIFT))
+            }
+            Left | Right if k.modifiers.is_empty() => Command::CycleChoice(k.code == Left),
             Char('r') if ctrl => Command::RemoveRule,
             Char('x') if ctrl => Command::ClearRules,
             Char('n') if ctrl => Command::AddFilter,
@@ -350,6 +353,10 @@ impl App {
         let tab = &self.tabs[self.current];
         let page = &tab.cell.page;
         let count = d.count(page);
+        let command = match command {
+            Command::CycleChoice(backward) => d.cycle(backward),
+            other => other,
+        };
         let index = match command {
             Command::RemoveRule | Command::ClearRules => {
                 let change = if command == Command::RemoveRule {

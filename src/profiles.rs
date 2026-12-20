@@ -45,7 +45,7 @@ pub enum Command {
     Remove,
     Save,
     Field(usize),
-    Cycle(isize),
+    Cycle(usize, isize),
 }
 
 pub const WELCOME: [(&str, &str, Action); 3] = [
@@ -246,6 +246,13 @@ impl Form {
     pub fn entra(&self) -> bool {
         self.fields[AUTH] != SQL && !self.kerberos()
     }
+    fn select_field(&mut self, field: usize, delta: isize) {
+        if self.order().contains(&field) {
+            self.field = field;
+            self.cycle(delta);
+        }
+    }
+
     fn cycle(&mut self, delta: isize) {
         let next = |i: usize, len: usize| (i as isize + delta).rem_euclid(len as isize) as usize;
         if self.field == AUTH {
@@ -794,9 +801,11 @@ impl Panel {
                 Left | Right
                     if k.modifiers.is_empty() && matches!(form.field, AUTH | ENV | STORAGE) =>
                 {
-                    C::Cycle(if k.code == Left { -1 } else { 1 })
+                    C::Cycle(form.field, if k.code == Left { -1 } else { 1 })
                 }
-                Char(' ') if matches!(form.field, AUTH | ENV | TRUST | STORAGE) => C::Cycle(1),
+                Char(' ') if matches!(form.field, AUTH | ENV | TRUST | STORAGE) => {
+                    C::Field(form.field)
+                }
                 Char('s') if k.modifiers == Mods::CONTROL => C::Save,
                 Char('t') if k.modifiers == Mods::CONTROL => C::Test,
                 _ => {
@@ -940,14 +949,8 @@ impl Panel {
                 }
             }
             Select(i) if self.form.is_none() && i < self.profiles.len() => self.selected = i,
-            Field(i)
-                if let Some(f) = &mut self.form
-                    && f.order().contains(&i) =>
-            {
-                f.field = i;
-                f.cycle(1);
-            }
-            Cycle(delta) if let Some(f) = &mut self.form => f.cycle(delta),
+            Field(i) if let Some(f) = &mut self.form => f.select_field(i, 1),
+            Cycle(i, delta) if let Some(f) = &mut self.form => f.select_field(i, delta),
             Add | Import if self.form.is_none() => self.form = Some(Form::new(None, cmd == Import)),
             Edit if self.form.is_none()
                 && let Some(p) = current =>

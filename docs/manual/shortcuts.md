@@ -15,7 +15,7 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 
 ## Find a shortcut
 
-**All** applies in both the demo and a connected workspace. **Live** requires a SQL Server connection. Keys can have different meanings in different panels and dialogs.
+**All** applies in both the demo and a connected workspace. **Live** requires a SQL Server connection. Keys can have different meanings in different panels and dialogs. In profile, Docker and CSV forms, clicking ◀ or ▶ focuses the field and has the same effect as pressing `←` or `→` on it.
 
 <div id="shortcut-filter"></div>
 

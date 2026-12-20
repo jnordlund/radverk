@@ -294,7 +294,7 @@ impl Canvas<'_, '_> {
             &clip(&format!("Column   {column}"), 68),
             ink(FG).bold(),
         );
-        self.put(x - 1, y + 4, 1, "◀", ink(DIM));
+        self.button(x - 1, y + 4, "◀", ink(CYAN), CycleChoice(true));
         let mut left = x;
         let mut choice = |label: &str, active, action| {
             let label = format!(" {label} ");
@@ -354,7 +354,7 @@ impl Canvas<'_, '_> {
                 );
             }
         }
-        self.put(left, y + 4, 1, "▶", ink(DIM));
+        self.button(left, y + 4, "▶", ink(CYAN), CycleChoice(false));
         let count = d.count(page);
         let title = if sorting {
             "Sort priority"

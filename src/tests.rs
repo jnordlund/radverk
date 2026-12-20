@@ -111,6 +111,25 @@ fn click(app: &mut App, a: impl Into<Action>) {
     mouse(app, Mouse::Up(L), r.x, r.y);
 }
 
+// Find the painted arrow independently of the registered mouse targets.
+#[track_caller]
+pub(crate) fn click_choice(app: &mut App, width: u16, height: u16, label: &str, arrow: char) {
+    let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+    term.draw(|f| ui::draw(f, app)).unwrap();
+    let cells = &term.backend().buffer().content;
+    for (y, row) in cells.chunks(width as usize).enumerate() {
+        let line: String = row.iter().map(|cell| cell.symbol()).collect();
+        if line.contains(label)
+            && let Some(x) = row.iter().position(|cell| cell.symbol().starts_with(arrow))
+        {
+            mouse(app, Mouse::Down(L), x as u16, y as u16);
+            mouse(app, Mouse::Up(L), x as u16, y as u16);
+            return;
+        }
+    }
+    panic!("Missing {arrow} on {label}");
+}
+
 pub(crate) fn settle(a: &mut App) {
     settle_with_timeout(a, Duration::from_secs(3));
 }

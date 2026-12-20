@@ -54,6 +54,29 @@ def check_inspector(t, name):
         raise RuntimeError(f"Expected the inspector to show {name}")
 
 
+def check_choice_arrows(t):
+    t.expect("terminal-ready")
+    before = modes(t)
+    t.resize(80, 24)
+    t.send("\r")
+    t.expect("Connect to SQL Server", "Try the demo")
+    t.send("c")
+    t.expect("◀  DEV  ▶", "◀  SQL password  ▶")
+    t.click("◀  DEV")
+    t.expect("› Environment", "◀  LOCAL  ▶")
+    t.click("▶")  # Environment is the first choice on the form.
+    t.expect("◀  DEV  ▶")
+    t.click("◀  SQL password")
+    t.expect("› Authentication", "◀  Kerberos  ▶")
+    t.send("\x1b[C")
+    t.expect("◀  SQL password  ▶")
+    t.send("\x1b")
+    t.expect("Try the demo")
+    t.send("q")
+    restored(t, before)
+    print("PASS  Profile choice arrows focus the clicked field and follow keyboard direction", flush=True)
+
+
 def check_editor(t):
     t.expect("terminal-ready")
     before = modes(t)
@@ -318,9 +341,9 @@ def cancel_guide(t):
 def run_in_rex(binary, scenario, expected_status=0):
     with tempfile.TemporaryDirectory(prefix="radverk-terminal-") as home:
         label = "radverk-terminal-" + secrets.token_hex(4)
-        with rex_session(label, "--cwd", home, "--shell=none", "--env", f"HOME={home}",
-                         "--env", f"RADVERK_CONFIG_DIR={home}/.config/radverk",
-                         "--", "/bin/sh", "-c", SHELL, "terminal-check", binary,
+        with rex_session(label, "--cwd", home, "--shell=none", "--", "/usr/bin/env",
+                         f"HOME={home}", f"RADVERK_CONFIG_DIR={home}/.config/radverk",
+                         "/bin/sh", "-c", SHELL, "terminal-check", binary,
                          str(expected_status)) as (block, child):
             t = Terminal(block, child)
             try:
@@ -347,6 +370,34 @@ def check_store_comparison(binary):
         if child.wait(timeout=8):
             raise RuntimeError("Query Store replay failed")
         print("PASS  Query Store comparison with missing and changing values at 80x24", flush=True)
+
+
+def check_preview_choices(binary):
+    label = "radverk-choices-" + secrets.token_hex(4)
+    with rex_session(label, "--shell=none", "--", binary, "--nocapture", "--ignored",
+                     "--exact", "tests::paging::interactive_choices") as pair:
+        t = Terminal(*pair)
+        t.resize(80, 24)
+        t.expect("LIVE SQL", "Table preview")
+        t.send("f")
+        t.expect("Server filter", "Equals", "Value")
+        t.click("◀")
+        t.expect("No value needed")
+        t.click("▶")
+        t.expect("Value", absent=("No value needed",))
+        t.send("\x1b")
+        t.expect("Table preview", absent=("Filters · AND",))
+        t.send("2c")
+        t.expect("Delimiter", "◀  Comma (,)  ▶")
+        t.click("◀")
+        t.expect("◀  Pipe (|)  ▶")
+        t.click("▶")
+        t.expect("◀  Comma (,)  ▶")
+        t.send("\x1b")
+        t.expect("LIVE SQL", absent=("Delimiter",))
+        t.send("q")
+        assert t.child.wait(timeout=10) == 0
+    print("PASS  Server filter and CSV delimiter arrows wrap in both directions", flush=True)
 
 
 def check_plan_tree(binary):
@@ -839,6 +890,7 @@ def main():
         scenarios = [
             lambda: run_in_rex(binary, check),
             lambda: run_in_rex(binary, check_editor),
+            lambda: run_in_rex(binary, check_choice_arrows),
             lambda: check_local_history(binary),
             lambda: check_profile_picker(binary),
             lambda: check_profile_save_errors(binary),
@@ -850,7 +902,7 @@ def main():
         for scenario in scenarios + [
             lambda fn=fn: fn(fixture) for fn in (
                 check_activity, check_shortcuts, check_object_search, check_quick_queries,
-                check_connection_groups, check_plan_tree, check_store_comparison,
+                check_connection_groups, check_plan_tree, check_store_comparison, check_preview_choices,
             )
         ]:
             try:

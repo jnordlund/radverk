@@ -126,18 +126,20 @@ impl Canvas<'_, '_> {
                         label,
                         if active { ink(MINT).bold() } else { ink(DIM) },
                     );
-                    let mut value = if file && i == 3 {
-                        choice_value(value)
-                    } else {
-                        input_tail(value, (width - 17) as usize)
-                    };
+                    self.hits
+                        .push((Rect::new(x, yy, width, 1), CsvCommand(C::Field(i))));
+                    if file && i == 3 {
+                        self.choice(Rect::new(x + 14, yy, width - 14, 1), value, style, |step| {
+                            CsvCommand(C::CycleDelimiter(step))
+                        });
+                        continue;
+                    }
+                    let mut value = input_tail(value, (width - 17) as usize);
                     if active && matches!((p.stage, i), (Stage::File, 0..=2) | (Stage::Edit, 0..=1))
                     {
                         value.push('▏');
                     }
                     self.put(x + 14, yy, width - 14, &value, style);
-                    self.hits
-                        .push((Rect::new(x, yy, width, 1), CsvCommand(C::Field(i))));
                 }
                 let hint = if file {
                     "Empty → NULL   \"\" → empty text   UTF-8 · up to 8 MiB"
