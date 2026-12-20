@@ -17,10 +17,8 @@ pub fn run(
     // Check both grants before retrieving either credential or disclosing a target.
     policy::check(source, database, false)?;
     policy::check(target, None, false)?;
-    for profile in [source, target] {
-        crate::db::provision::check_helper_tls(profile)
-            .map_err(|message| Error::new("comparison_failed", message))?;
-    }
+    let pair = crate::db::provision::HelperProfile::pair([source, target])
+        .map_err(|message| Error::new("comparison_failed", message))?;
     let secrets = [
         policy::authorize(source, database, false)?,
         policy::authorize(target, None, false)?,
@@ -28,7 +26,7 @@ pub fn run(
     if stop.is_cancelled() {
         return Err(Error::new("cancelled", "Comparison cancelled."));
     }
-    let changes = report([source, target], secrets, stop).map_err(|e| match e {
+    let changes = report(pair, secrets, stop).map_err(|e| match e {
         "cancelled" => Error::new("cancelled", "Comparison cancelled."),
         "timeout" => Error::new("timeout", "Comparison timed out."),
         "VIEW DEFINITION required on both databases." => Error::new("permission_denied", e),

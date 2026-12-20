@@ -67,9 +67,22 @@ For SQL login imports, you can instead include `ServerCertificate=/path/to/serve
 
 Radverk saves the path and SHA-256 fingerprint. Each new connection checks the file and its validity dates, then requires the server to present the exact certificate. This replaces the usual issuer and hostname checks. A CA certificate cannot authorize other certificates. The driver treats pinning and `HostNameInCertificate` as mutually exclusive. Radverk does not expose a hostname override. Kerberos still needs the correct DNS name for the SPN. Entra still requires a fully qualified DNS name and [explicit approval for custom hosts](#private-link-and-custom-dns). Prefer system trust for servers that rotate certificates automatically.
 
-**Rotation.** Verify the replacement independently. In **Pin certificate**, clear the field with `Ctrl+U` and enter the path again, even if it is unchanged. Review the new fingerprint before saving. In the CLI, repeat the full `profile edit` command with the replacement path. Omitting the flag on a full edit restores system verification. Changing the pin creates a new connection identity. Re-enter SQL credentials and review any agent permissions.
+**DacFx.** With a SQL login and the matching helper, you can [compare a DACPAC or two live databases](database-tools.md#certificate-pins). BACPAC import and export, DACPAC extraction and publishing require a different TLS setup.
 
-**DacFx.** BACPAC, DACPAC and live schema comparison operations stop before connecting if either profile has a pin. The helper cannot enforce this verification mode.
+### Rotate a pinned certificate
+
+Obtain the replacement leaf and its SHA-256 fingerprint through independent trusted channels. Replacing the file alone leaves the old pin in force. To rotate an existing pin without retyping the connection settings, supply the expected fingerprint as 64 hexadecimal digits, without colons.
+
+```sh
+radverk profile repin lab /path/to/replacement.pem "$EXPECTED_SHA256"
+radverk profile test lab
+```
+
+The path can stay the same. A mismatch, expired replacement or unchanged fingerprint leaves the profile untouched. In **Profiles**, you can instead clear **Pin certificate** with `Ctrl+U`, enter the path again and review the new fingerprint before saving. Omitting the pin on a full CLI `profile edit` restores system verification.
+
+Rotation starts a new workspace and keeps the login method, password storage choice and other connection settings. Enter the SQL password again when prompted and review agent grants for the new identity. Reconnect any existing sessions that should use the new certificate.
+
+For automatic rotation, ask your administrator to configure the internal CA in the operating system trust store. Use the DNS name on the server certificate and system verification. Radverk's SQL driver and the helper's SqlClient support exact leaf matching. Neither exposes a profile-specific CA trust store with chain and hostname validation.
 
 ## Connect to a named SQL Server instance
 

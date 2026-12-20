@@ -34,6 +34,7 @@ radverk profile add|edit NAME ENV FQDN[,PORT] DATABASE [GROUP] --kerberos
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --entra-mfa TENANT_ID [--client-id GUID]
 radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --azure-cli TENANT_ID
 radverk profile import NAME ENV [GROUP]
+radverk profile repin NAME /absolute/server.pem SHA256
 radverk profile color NAME RRGGBB|default
 radverk profile test NAME [--diagnostics]    Interactive diagnostics for one test
 radverk profile remove NAME
@@ -284,6 +285,18 @@ fn test_profile(p: &Profile, diag: &Diagnostics, session_only: bool) -> Result<(
     Ok(())
 }
 
+fn new_profile_password(profile: &Profile) -> Result<Option<Secret>> {
+    if !profile.uses_password() {
+        Ok(None)
+    } else if profile.uses_secret_service() {
+        prompt("SQL password (save in Secret Service): ").map(Some)
+    } else if cfg!(target_os = "linux") {
+        Ok(None)
+    } else {
+        prompt("SQL password: ").map(Some)
+    }
+}
+
 fn profile(args: &[String]) -> Result<()> {
     let command = args.first().ok_or(HELP)?.as_str();
     if command == "list" && args.len() == 1 {
@@ -372,6 +385,25 @@ fn profile(args: &[String]) -> Result<()> {
     let _lock = Profiles::lock()?;
     let mut settings = Profiles::load()?;
     let existing = settings.find(name).ok();
+    if command == "repin" {
+        let [path, expected] = &args[2..] else {
+            return Err(HELP);
+        };
+        let current = &settings.profiles[existing.ok_or("Unknown profile.")?];
+        let next = current.repin(path, expected)?;
+        eprintln!(
+            "Rotating the certificate for {name} on {} starts a new workspace.",
+            next.endpoint()
+        );
+        let password = new_profile_password(&next)?;
+        if let Some(warning) = settings.put(existing, next, password.as_ref())? {
+            return Err(warning);
+        }
+        println!(
+            "Pinned SHA-256 {expected}. Review agent grants and test with radverk profile test {name}"
+        );
+        return Ok(());
+    }
     if command == "color" {
         if args.len() != 3 {
             return Err(HELP);
@@ -544,15 +576,7 @@ fn profile(args: &[String]) -> Result<()> {
                 secret_service: !kerberos && entra.is_none() && persistent,
             };
             profile.validate()?;
-            let password = if !profile.uses_password() {
-                None
-            } else if profile.uses_secret_service() {
-                Some(prompt("SQL password (save in Secret Service): ")?)
-            } else if cfg!(target_os = "linux") {
-                None
-            } else {
-                Some(prompt("SQL password: ")?)
-            };
+            let password = new_profile_password(&profile)?;
             (profile, password)
         }
         "import" if (3..=4).contains(&args.len()) => {

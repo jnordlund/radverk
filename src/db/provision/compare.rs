@@ -1,5 +1,5 @@
 //! A single private DacFx process owns both models for the lifetime of the review.
-use super::{Endpoint, HELPER, Profile, Result, save_package};
+use super::{Endpoint, HELPER, HelperProfile, Profile, Result, save_package};
 use crate::{diagnostics::Diagnostics, helper::Helper, storage::Secret};
 use serde::Deserialize;
 use std::{
@@ -58,17 +58,20 @@ impl Session {
         let (commands, rx) = mpsc::channel();
         let (tx, events) = mpsc::sync_channel(4);
         std::thread::spawn(move || {
-            let result = pair
-                .iter()
-                .try_for_each(super::check_helper_tls)
-                .and_then(|()| {
-                    run(
-                        || credentials(&pair, diagnostics.enabled()),
-                        rx,
-                        tx.clone(),
-                        diagnostics.clone(),
-                    )
-                });
+            let result = HelperProfile::pair([&pair[0], &pair[1]]).and_then(|prepared| {
+                run(
+                    || {
+                        encode(
+                            &prepared,
+                            [pair[0].password()?, pair[1].password()?],
+                            diagnostics.enabled(),
+                        )
+                    },
+                    rx,
+                    tx.clone(),
+                    diagnostics.clone(),
+                )
+            });
             if let Err(e) = result {
                 let _ = tx.send(Err(e));
             }
@@ -87,23 +90,15 @@ impl Session {
     }
 }
 
-fn credentials(pair: &[Profile; 2], diagnostics: bool) -> Result<Zeroizing<Vec<u8>>> {
-    encode(
-        [&pair[0], &pair[1]],
-        [pair[0].password()?, pair[1].password()?],
-        diagnostics,
-    )
-}
-
 fn encode(
-    [a, b]: [&Profile; 2],
+    [a, b]: &[HelperProfile<'_>; 2],
     [source, target]: [Secret; 2],
     diagnostics: bool,
 ) -> Result<Zeroizing<Vec<u8>>> {
     let mut bytes = Zeroizing::new(Vec::new());
     let mut endpoints = [
-        Endpoint::new(a, &a.database, &source),
-        Endpoint::new(b, &b.database, &target),
+        Endpoint::new(a, &a.profile.database, &source),
+        Endpoint::new(b, &b.profile.database, &target),
     ];
     for endpoint in &mut endpoints {
         endpoint.diagnostics = diagnostics;
@@ -116,18 +111,17 @@ fn encode(
 /// Agent comparisons use already authorized credentials and never expose
 /// the review channel. Disconnect it after the first report and reap the helper.
 pub(crate) fn report(
-    pair: [&Profile; 2],
+    pair: [HelperProfile<'_>; 2],
     secrets: [Secret; 2],
     stop: &CancellationToken,
 ) -> Result<Vec<Change>> {
-    pair.into_iter().try_for_each(super::check_helper_tls)?;
     let (commands, rx) = mpsc::channel();
     let (tx, events) = mpsc::sync_channel(4);
     std::thread::scope(|scope| {
         let task = scope.spawn(move || {
             // Keep the receiver connected until the helper exit code is known.
             let result = run(
-                || encode(pair, secrets, false),
+                || encode(&pair, secrets, false),
                 rx,
                 tx.clone(),
                 Diagnostics::default(),
@@ -297,7 +291,8 @@ mod tests {
         let mut b = a.clone();
         b.instance = None;
         b.port = Some(1544);
-        let wire = encode([&a, &b], [secret.clone(), secret], false).unwrap();
+        let pair = HelperProfile::pair([&a, &b]).unwrap();
+        let wire = encode(&pair, [secret.clone(), secret], false).unwrap();
         let pair: serde_json::Value = serde_json::from_slice(&wire).unwrap();
         assert!(
             pair.as_array()
@@ -306,10 +301,34 @@ mod tests {
                 .all(|e| e.get("Diagnostics").is_none())
         );
         assert_eq!(pair[0]["Host"], "127.0.0.1");
+        assert_eq!(pair[0]["Trust"], true);
         assert_eq!(pair[0]["Instance"], "SQL");
         assert!(pair[0].get("Port").unwrap().is_null());
         assert_eq!(pair[1]["Port"], 1544);
         assert!(pair[1]["Instance"].is_null());
+    }
+
+    #[test]
+    fn each_pinned_endpoint_owns_its_snapshot_until_the_review_ends() {
+        let (mut profile, secret) = Profile::import(
+            "lab".into(),
+            "DEV".into(),
+            String::new(),
+            "Server=sql.example.test;Database=One;UID=test;Pwd=synthetic",
+        )
+        .unwrap();
+        let path = std::path::absolute("tests/fixtures/server.pem").unwrap();
+        profile.server_certificate =
+            Some(crate::storage::ServerCertificate::from_file(path.to_str().unwrap()).unwrap());
+        let pair = HelperProfile::pair([&profile, &profile]).unwrap();
+        let wire = encode(&pair, [secret.clone(), secret], true).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&wire).unwrap();
+        drop(wire);
+        let paths = [0, 1].map(|i: usize| Path::new(json[i]["Trust"].as_str().unwrap()));
+        assert_ne!(paths[0], paths[1]);
+        assert!(paths.iter().all(|p| p.is_file() && *p != path));
+        drop(pair);
+        assert!(paths.iter().all(|p| !p.exists()));
     }
 
     #[test]

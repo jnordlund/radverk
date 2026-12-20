@@ -39,15 +39,8 @@ const CANCELLED: &str = "Import cancelled. Check for a partially created databas
 const EXPORT_CANCELLED: &str = "Export cancelled. No BACPAC saved.";
 const FILE_EXISTS: &str = "File already exists. Choose a new file name.";
 const HELPER: &str = "Cannot start the BACPAC helper. Reinstall Radverk or see README.";
-
-pub(crate) fn check_helper_tls(profile: &Profile) -> Result<()> {
-    if profile.server_certificate.is_some() {
-        return Err(
-            "The DacFx helper cannot verify a pinned server certificate. No connection made.",
-        );
-    }
-    Ok(())
-}
+const PIN_UNSUPPORTED: &str =
+    "DacFx cannot enforce a certificate pin for this operation. Use a system-trusted SQL profile.";
 
 fn validate_name(name: &str) -> Result<()> {
     if name.is_empty()
@@ -257,6 +250,41 @@ fn execute(mut profile: Profile, login: Login, sql: String, creating: bool) -> R
     )
 }
 
+// SqlClient reopens the certificate for each connection, including those
+// DacFx creates internally. Keep the snapshot until the child is reaped.
+pub(crate) struct HelperProfile<'a> {
+    profile: &'a Profile,
+    certificate: Option<tempfile::NamedTempFile>,
+}
+
+impl<'a> HelperProfile<'a> {
+    fn new(profile: &'a Profile) -> Result<Self> {
+        profile.validate()?;
+        let certificate = profile
+            .server_certificate
+            .as_ref()
+            .map(|pin| pin.snapshot())
+            .transpose()?;
+        Ok(Self {
+            profile,
+            certificate,
+        })
+    }
+
+    pub(crate) fn pair([a, b]: [&'a Profile; 2]) -> Result<[Self; 2]> {
+        Ok([Self::new(a)?, Self::new(b)?])
+    }
+}
+
+// Older helpers require a boolean Trust. A path in that same field makes
+// them reject the entire request instead of silently ignoring a new field.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Trust<'a> {
+    Bypass(bool),
+    Pin(&'a Path),
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct Endpoint<'a> {
@@ -267,13 +295,14 @@ struct Endpoint<'a> {
     database: &'a str,
     user: &'a str,
     password: &'a str,
-    trust: bool,
+    trust: Trust<'a>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     diagnostics: bool,
 }
 
 impl<'a> Endpoint<'a> {
-    fn new(p: &'a Profile, database: &'a str, password: &'a str) -> Self {
+    fn new(prepared: &'a HelperProfile<'_>, database: &'a str, password: &'a str) -> Self {
+        let p = prepared.profile;
         Self {
             host: server_host(p),
             port: p.port,
@@ -281,7 +310,10 @@ impl<'a> Endpoint<'a> {
             database,
             user: &p.user,
             password,
-            trust: p.trust_server_certificate,
+            trust: match &prepared.certificate {
+                Some(file) => Trust::Pin(file.path()),
+                None => Trust::Bypass(p.trust_server_certificate),
+            },
             diagnostics: false,
         }
     }
@@ -463,7 +495,13 @@ fn run_helper(
         progress,
         diagnostics,
     } = progress.into();
-    check_helper_tls(profile)?;
+    // DacServices 170.6.60 drops ServerCertificate when rebuilding connections.
+    // In particular, refuse import before its separate CREATE DATABASE step.
+    let compare = matches!(package, Package::Compare(..));
+    if !compare && profile.server_certificate.is_some() {
+        return Err(PIN_UNSUPPORTED);
+    }
+    let prepared = HelperProfile::new(profile)?;
     let missing = || {
         diagnostics.record(
             "DacFx",
@@ -477,7 +515,6 @@ fn run_helper(
         .executable()
         .ok_or_else(missing)?;
     let password = profile.password()?;
-    let compare = matches!(package, Package::Compare(..));
     let publishing = matches!(&package, Package::Publish(req) if req.approval.is_some());
     let deployment = matches!(package, Package::Publish(_));
     let dacpac = deployment || compare || matches!(package, Package::Extract(_));
@@ -490,7 +527,7 @@ fn run_helper(
         compare_path: None,
         script_path: None,
         publication: None,
-        endpoint: Endpoint::new(profile, name, &password),
+        endpoint: Endpoint::new(&prepared, name, &password),
     };
     request.endpoint.diagnostics = diagnostics.enabled();
     match package {
@@ -624,6 +661,9 @@ fn run_helper(
     {
         diagnose::exit(&diagnostics, code);
     }
+    if status.is_some_and(|s| s.code() == Some(10)) && prepared.certificate.is_some() {
+        return Err("Check the package and update the DacFx helper for certificate pinning.");
+    }
     if deployment {
         return match status.and_then(|s| s.code()) {
             Some(0) if complete.is_some() && (publishing || !stop.is_cancelled()) => {
@@ -679,7 +719,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dacfx_refuses_pins_before_opening_a_helper_or_requesting_passwords() {
+    fn dacfx_checks_the_pin_before_opening_a_helper_or_requesting_passwords() {
         let (plain, _) = Profile::import(
             "lab".into(),
             "DEV".into(),
@@ -688,23 +728,48 @@ mod tests {
         )
         .unwrap();
         let mut pinned = plain.clone();
-        pinned.server_certificate = Some(crate::storage::ServerCertificate {
-            path: "/certs/server.pem".into(),
-            sha256: "1".repeat(64),
-        });
+        let path = std::path::absolute("tests/fixtures/server.pem").unwrap();
+        let pin = crate::storage::ServerCertificate::from_file(path.to_str().unwrap()).unwrap();
+        pinned.server_certificate = Some(pin);
+        let prepared = HelperProfile::new(&pinned).unwrap();
+        let wire = serde_json::to_value(Endpoint::new(&prepared, "Lab", "synthetic")).unwrap();
+        let snapshot = Path::new(wire["Trust"].as_str().unwrap());
+        assert_ne!(snapshot, path);
+        let der = x509_parser::pem::parse_x509_pem(&std::fs::read(path).unwrap())
+            .unwrap()
+            .1
+            .contents;
+        assert_eq!(std::fs::read(snapshot).unwrap(), der);
+        drop(prepared);
+        assert!(!snapshot.exists());
+        pinned.trust_server_certificate = true;
+        assert!(HelperProfile::new(&pinned).is_err());
+        pinned.trust_server_certificate = false;
+        pinned.server_certificate.as_mut().unwrap().sha256 = "1".repeat(64);
         let stop = CancellationToken::new();
         let (tx, _) = std::sync::mpsc::sync_channel(1);
         let err = run_helper(
             &pinned,
             "Lab",
-            Package::Export(Path::new("example.bacpac")),
+            Package::Compare(Path::new("example.dacpac"), None),
             stop.clone(),
             tx,
         )
         .unwrap_err();
-        assert!(err.contains("pinned server certificate"));
+        assert!(err.contains("changed"));
+        let (tx, _) = std::sync::mpsc::sync_channel(1);
+        assert_eq!(
+            run_helper(
+                &pinned,
+                "Lab",
+                Package::Import(Path::new("sample.bacpac")),
+                stop,
+                tx
+            ),
+            Err(PIN_UNSUPPORTED)
+        );
         for pair in [[&plain, &pinned], [&pinned, &plain]] {
-            assert!(matches!(compare::report(pair, Default::default(), &stop), Err(e) if e == err));
+            assert!(matches!(HelperProfile::pair(pair), Err(e) if e == err));
         }
     }
 

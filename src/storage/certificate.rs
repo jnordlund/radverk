@@ -110,6 +110,29 @@ impl ServerCertificate {
     }
 }
 
+impl super::Profile {
+    /// Rotate an existing pin without reading the old (possibly expired) file.
+    /// The caller must supply the independently verified replacement digest.
+    pub fn repin(&self, path: &str, expected: &str) -> Result<Self> {
+        let current = self
+            .server_certificate
+            .as_ref()
+            .ok_or("This profile has no certificate pin.")?;
+        let pin = ServerCertificate::from_file(path)?;
+        if !pin.sha256.eq_ignore_ascii_case(expected) {
+            return Err("Certificate does not match the expected SHA-256 fingerprint.");
+        }
+        if pin.sha256 == current.sha256 {
+            return Err("This certificate is already pinned.");
+        }
+        let mut next = self.clone();
+        next.id = uuid::Uuid::new_v4().to_string();
+        next.server_certificate = Some(pin);
+        next.validate()?;
+        Ok(next)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +140,33 @@ mod tests {
     use std::fs;
 
     const CERT: &[u8] = include_bytes!("../../tests/fixtures/server.pem");
+
+    #[test]
+    fn rotation_requires_an_existing_pin_and_an_independent_digest() {
+        let path = std::path::absolute("tests/fixtures/server.pem").unwrap();
+        let path = path.to_str().unwrap();
+        let (mut p, _) = Profile::import(
+            "lab".into(),
+            "DEV".into(),
+            "Test".into(),
+            "Server=sql.example.test;Database=Lab;UID=reader;Pwd=synthetic",
+        )
+        .unwrap();
+        let pin = ServerCertificate::from_file(path).unwrap();
+        assert!(p.repin(path, &pin.sha256).is_err());
+        p.server_certificate = Some(ServerCertificate {
+            path: path.into(),
+            sha256: "0".repeat(64),
+        });
+        assert!(p.repin(path, &"1".repeat(64)).is_err());
+        let next = p.repin(path, &pin.sha256.to_ascii_uppercase()).unwrap();
+        assert!(next.repin(path, &pin.sha256).is_err());
+        assert_ne!(p.id, next.id);
+        assert_ne!(p.account(), next.account());
+        p.id.clone_from(&next.id);
+        p.server_certificate = Some(pin);
+        assert!(p == next);
+    }
 
     #[test]
     fn exact_pin_round_trip_identity_and_file_replacement() {
