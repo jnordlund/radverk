@@ -15,6 +15,18 @@ try
         return Worker(parser, Console.OpenStandardInput(), Console.OpenStandardOutput());
 
     using var input = new StreamReader(Console.OpenStandardInput(), Console.InputEncoding, false);
+    if (args is ["agent-read"])
+    {
+        // Exit status only. Never return SQL or parser diagnostics to the agent.
+        var script = (TSqlScript)parser.Parse(input, out var errors);
+        if (errors.Count != 0) return 3;
+        if (script.Batches.Count != 1 || script.Batches[0].Statements.Count == 0 ||
+            script.Batches[0].Statements.Any(s => s is not SelectStatement { Into: null }))
+            return 4;
+        var guard = new ReadGuard();
+        script.Accept(guard);
+        return guard.Denied ? 4 : 0;
+    }
     var result = Analyze(parser, args[0], input.ReadToEnd(),
         args[0] == "diagnostics" ? 0 : int.Parse(args[1]),
         args[0] == "diagnostics" ? 0 : int.Parse(args[2]));
@@ -175,6 +187,16 @@ static Token[] Tokens(TSqlParser parser, string sql)
 
 sealed record Request(long id, string operation, string sql, int start, int end);
 sealed record Result(int status, object? data = null);
+
+// A SELECT can still contain a nested write, assign a variable or advance a sequence.
+sealed class ReadGuard : TSqlFragmentVisitor
+{
+    public bool Denied { get; private set; }
+
+    public override void Visit(DataModificationTableReference node) => Denied = true;
+    public override void Visit(SelectSetVariable node) => Denied = true;
+    public override void Visit(NextValueForExpression node) => Denied = true;
+}
 
 sealed class NestedStatement(TSqlStatement root, int position) : TSqlFragmentVisitor
 {

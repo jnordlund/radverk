@@ -135,7 +135,7 @@ version=$(radverk --version) &&
 
 ### SQL formatting and syntax checks
 
-Build the [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql) for [live syntax checks, formatting and running the current statement](editor.md).
+Build the [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql) for [live syntax checks, formatting and running the current statement](editor.md). It also [checks agent SQL](agent-permissions.md#how-radverk-checks-custom-sql) before `query` and `explain`. Rebuild it from the same checkout when you update Radverk.
 
 ```sh
 dotnet restore tools/sql --locked-mode

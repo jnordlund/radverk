@@ -412,6 +412,15 @@ pub(crate) async fn setup(db: &mut TdsClient, mode: Mode, handle: &CancelHandle)
         Mode::Estimate => "SET SHOWPLAN_ALL ON",
         Mode::Profile => "SET STATISTICS IO ON; SET STATISTICS TIME ON; SET STATISTICS PROFILE ON;",
     };
+    control_batch(db, sql, handle).await
+}
+
+/// Run a fixed session command separately and require a complete, rowless response.
+pub(crate) async fn control_batch(
+    db: &mut TdsClient,
+    sql: &'static str,
+    handle: &CancelHandle,
+) -> TdsResult<()> {
     let mut result = db
         .execute(sql.into(), ExecuteOptions::new().cancel(handle))
         .await?;
@@ -420,7 +429,7 @@ pub(crate) async fn setup(db: &mut TdsClient, mode: Mode, handle: &CancelHandle)
     }
     if !matches!(result, StatementResult::End) || db.has_open_batch() {
         return Err(Error::ProtocolError(
-            "Unexpected diagnostics setup result.".into(),
+            "Unexpected session command result.".into(),
         ));
     }
     db.take_info_messages();

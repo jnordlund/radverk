@@ -38,6 +38,8 @@ With saved profiles, `radverk` waits for you to choose one. Use `↑` and `↓` 
 
 ## Manual installation and development
 
+For CLI and MCP reads, use a [dedicated SQL login with restricted permissions](docs/manual/agent-permissions.md#enable-reads-deliberately). If you build from source, keep the optional SQL helper in sync with Radverk. An outdated helper can block `query` and `explain`.
+
 [Install offline](docs/manual/getting-started.md#install-offline) · [Build the optional SQL and BACPAC tools](docs/manual/getting-started.md#build-the-optional-tools) · [Linux settings](docs/manual/connections.md#choose-a-settings-directory) · [Certificate pins for database tools](docs/manual/database-tools.md#certificate-pins) · [Contributing](CONTRIBUTING.md)
 
 [Releases](https://github.com/jnordlund/radverk/releases) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Third-party licenses](licenses)

@@ -8,6 +8,37 @@ import sys
 import time
 
 
+# Static fixtures only. Check the actual effect independently of the agent
+# login's permissions, in the disposable server created by test-mssql.py.
+NUMERIC_CASES = [
+    ("SELECT 0xINSERT dbo.t VALUES(1)", "(SELECT COUNT(*) FROM dbo.t) = 2"),
+    ("SELECT 1e0EXEC('UPDATE dbo.t SET x = 1')", "EXISTS (SELECT 1 FROM dbo.t WHERE x = 1)"),
+    ("SELECT 0xTRUNCATE TABLE dbo.t", "NOT EXISTS (SELECT 1 FROM dbo.t)"),
+    ("SELECT 0x1INSERT dbo.t VALUES(1)", "(SELECT COUNT(*) FROM dbo.t) = 2"),
+    ("SELECT .5e1EXEC('UPDATE dbo.t SET x = 1')", "EXISTS (SELECT 1 FROM dbo.t WHERE x = 1)"),
+    ("SELECT 1e0EXECUTE AS LOGIN = 'x'", "SUSER_SNAME() = N'x'"),
+]
+
+
+def check_numeric_literals(sqlcmd):
+    for statement, effect in NUMERIC_CASES:
+        # Check impersonation inside the dynamic scope, before automatic REVERT.
+        probe = f"{statement}; IF {effect} SET @seen = 1;".replace("'", "''")
+        sql = f"""
+USE Billing;
+BEGIN TRANSACTION;
+CREATE TABLE dbo.t (x int);
+INSERT dbo.t VALUES (0);
+DECLARE @seen bit = 0;
+EXEC sys.sp_executesql N'{probe}', N'@seen bit OUTPUT', @seen OUTPUT;
+ROLLBACK TRANSACTION;
+IF @seen <> 1 THROW 51003, 'Second statement did not execute', 1;
+GO
+"""
+        subprocess.run(sqlcmd, input=sql.encode(), check=True, timeout=15)
+        print(f"SQL Server executed a separate statement: {statement}", flush=True)
+
+
 def check_agents(path, binary, port, ca, sqlcmd):
     from linux_sql import check_profiles
 
@@ -16,8 +47,10 @@ def check_agents(path, binary, port, ca, sqlcmd):
 CREATE DATABASE Billing;
 GO
 CREATE LOGIN billing_reader WITH PASSWORD=N'{password}';
+CREATE LOGIN x WITH PASSWORD=N'Aa1!{secrets.token_hex(18)}';
 GO
 USE Billing;
+CREATE USER x FOR LOGIN x;
 CREATE USER billing_reader FOR LOGIN billing_reader;
 CREATE TABLE dbo.Customers (Id int PRIMARY KEY, InternalNote nvarchar(50));
 CREATE TABLE dbo.Invoices (Id int PRIMARY KEY, CustomerId int REFERENCES dbo.Customers(Id),
@@ -35,6 +68,7 @@ GO
 """
     subprocess.run(sqlcmd, input=seed.encode(), check=True, timeout=30,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    check_numeric_literals(sqlcmd)
     # Bypass the CLI guard. Compile each probe in its own scope so that SQL
     # permission errors reach CATCH. Other errors and unexpected success fail.
     subprocess.run(sqlcmd, input=b"""
@@ -86,6 +120,12 @@ def add_profile(binary, port, password, name, database, *, environment="DEV"):
 
 
 def check_query_errors(call):
+    for statement, _ in NUMERIC_CASES:
+        call("query", sql=statement, error="forbidden")
+    transaction = call("query", sql="SELECT @@TRANCOUNT, XACT_STATE()")
+    if transaction["data"]["result_sets"][0]["rows"] != [["1", "1"]]:
+        raise RuntimeError("Agent read outside the expected transaction")
+
     # Both transports reject hidden-marker anywhere in the response. Exercise
     # compile errors, a value quoted by SQL Server and a discarded result set.
     for operation, number, statement in [

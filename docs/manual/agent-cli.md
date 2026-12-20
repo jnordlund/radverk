@@ -101,6 +101,8 @@ Errors contain `version`, `ok: false`, `error.code` and `error.message`. Branch 
 
 ### Check a failed query or estimate
 
+The [local SQL checks](agent-permissions.md#how-radverk-checks-custom-sql) can return `forbidden` for a disallowed statement or `invalid_input` for a parse error before SQL Server sees the batch. For a SQL helper `config_error`, install the helper from the same release as Radverk.
+
 For common SQL mistakes, `query` and `explain` return `server_error` (exit 1) with fixed guidance and an optional `error.sql_number`. For example, a misspelled column on the second line can produce this response.
 
 ```json

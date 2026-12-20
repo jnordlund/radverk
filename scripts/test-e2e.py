@@ -11,7 +11,7 @@ from e2e_diagnostics import record_errors
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = "target/release/radverk"
-SCRIPTDOM = ("cargo", "test", "--locked", "--bin", "radverk", "scriptdom", "--", "--ignored")
+SCRIPTDOM = ("cargo", "test", "--locked", "--lib", "--bin", "radverk", "scriptdom", "--", "--ignored")
 
 
 def sql(*modes):

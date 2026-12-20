@@ -36,7 +36,15 @@ After verifying the login, the operator can attest to that setup and enable cust
 radverk profile access billing read --dedicated-reader
 ```
 
-Read access includes metadata. PROD and `sa` cannot receive read access. Radverk checks for broad SQL privileges before submitting custom SQL and rejects recognizable writes and session commands. These checks cannot establish every effective object or cross-database permission. The grant flag does not create or restrict the SQL account.
+Read access includes metadata. PROD and `sa` cannot receive read access. Radverk checks for broad SQL privileges before submitting custom SQL. This check can miss individual object grants and cross-database permissions. The grant flag does not create or restrict the SQL account.
+
+### How Radverk checks custom SQL
+
+CLI and MCP `query` and `explain` accept one batch of SELECT statements, including CTEs. A keyword check rejects recognizable writes and session commands, even when a keyword immediately follows a numeric literal. It can reject valid reads and miss other constructs.
+
+With the [SQL helper](getting-started.md#build-the-optional-tools) installed, Radverk also uses ScriptDom to parse the batch locally. It rejects syntax errors, non-SELECT statements, SELECT INTO, variable assignments and sequence advances. A broken or outdated helper stops the request. Without a helper, only the keyword check examines the SQL text.
+
+Each `query` starts a transaction on a fresh connection and rolls it back after reading the complete response. On a partial read, error or cancellation, Radverk discards the connection. [SQL Server rolls back outstanding transactions](https://learn.microsoft.com/en-us/sql/relational-databases/sql-server-transaction-locking-and-row-versioning-guide) when it detects the disconnect. Rollback cannot undo all side effects or limit what the login can read. `explain` uses SHOWPLAN to estimate the batch without running it.
 
 An agent with unrestricted shell access as the operator could change grants, read configuration or use other clients. Isolate that agent with OS permissions and a dedicated login. Restrict its available commands to discovery and authorized reads. Treat database text as untrusted input. Keep sensitive data and plans out of agent transcripts.
 

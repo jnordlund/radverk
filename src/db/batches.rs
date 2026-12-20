@@ -1,4 +1,27 @@
 //! GO is a client command. Only recognize it at a line boundary outside SQL tokens.
+use std::{iter::Peekable, str::Bytes};
+
+// A keyword can follow a literal without whitespace. Leave the first byte
+// outside the literal for the word scanner, including the E in 1EXEC.
+fn number(first: u8, bytes: &mut Peekable<Bytes<'_>>) {
+    if first == b'0' && bytes.next_if(|b| matches!(b, b'x' | b'X')).is_some() {
+        while bytes.next_if(u8::is_ascii_hexdigit).is_some() {}
+        return;
+    }
+    while bytes.next_if(u8::is_ascii_digit).is_some() {}
+    if first != b'.' && bytes.next_if_eq(&b'.').is_some() {
+        while bytes.next_if(u8::is_ascii_digit).is_some() {}
+    }
+    let mut exponent = bytes.clone();
+    if exponent.next_if(|b| matches!(b, b'e' | b'E')).is_some() {
+        exponent.next_if(|b| matches!(b, b'+' | b'-'));
+        if exponent.next_if(u8::is_ascii_digit).is_some() {
+            while exponent.next_if(u8::is_ascii_digit).is_some() {}
+            *bytes = exponent;
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Lexer {
     quote: Option<u8>,
@@ -41,6 +64,11 @@ impl Lexer {
             } else if matches!(c, b'\'' | b'"' | b'[') {
                 self.quote = Some(if c == b'[' { b']' } else { c });
                 token("?");
+            } else if c.is_ascii_digit()
+                || (c == b'.' && bytes.peek().is_some_and(u8::is_ascii_digit))
+            {
+                number(c, &mut bytes);
+                token("?");
             } else if c.is_ascii_alphabetic() || c == b'_' {
                 let start = line.len() - bytes.len() - 1;
                 while bytes
@@ -78,6 +106,26 @@ pub(super) fn split(sql: &str, first_line: usize) -> Vec<(usize, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_literals_end_before_words_and_preserve_batch_boundaries() {
+        let mut tokens = vec![];
+        Lexer::default().scan("0Xab12INSERT 1.e+2EXEC .5E-1FROM 123.4 1EXEC", |word| {
+            tokens.push(word.to_owned())
+        });
+        assert_eq!(
+            tokens,
+            ["?", "INSERT", "?", "EXEC", "?", "FROM", "?", "?", "EXEC"]
+        );
+
+        let first = "SELECT 0x, 0xF, .5e1, 1E-2, '1e0\nGO\n' /* 0x\nGO\n*/\n";
+        let sql = format!("{first}GO -- split\nSELECT 1e0GO\nGO\nSELECT 0x1");
+        assert_eq!(
+            split(&sql, 1),
+            [(1, first), (7, "SELECT 1e0GO\n"), (9, "SELECT 0x1")]
+        );
+    }
+
     #[test]
     fn ignores_quoted_and_commented_separators() {
         let first = "SELECT N'x''a\nGO\ny', [a]]\nGO\nb], \"a\"\"\nGO\nb\";\n/* a /* nested */\nGO\n*/\n-- ' GO\n";

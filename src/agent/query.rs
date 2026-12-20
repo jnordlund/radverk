@@ -3,7 +3,7 @@ use super::{Error, Output, Result};
 use crate::{
     db::{
         self,
-        execution::{self, Mode},
+        execution::{self, Mode, Transaction},
     },
     grid::{Column, Value},
     storage::Profile,
@@ -15,7 +15,8 @@ use mssql_tds::{
     error::{Error as TdsError, SqlErrorInfo},
 };
 use serde_json::{Value as Json, json};
-use std::{io, time::Duration};
+use std::{io, path::Path, process::Stdio, time::Duration};
+use tokio::{io::AsyncWriteExt, process::Command};
 use tokio_util::sync::CancellationToken;
 
 pub struct Limits {
@@ -26,6 +27,10 @@ pub struct Limits {
 }
 
 const INVALID: Error = Error::new("invalid_input", "Supply a complete SELECT batch.");
+const FORBIDDEN: Error = Error::new(
+    "forbidden",
+    "Only a single batch of SELECT statements is allowed.",
+);
 const TIMEOUT: Error = Error::new("timeout", "SQL time limit reached.");
 const CANCELLED: Error = Error::new("cancelled", "SQL request cancelled.");
 const DISCONNECTED: Error = Error::new("disconnected", "SQL connection failed or was lost.");
@@ -68,15 +73,38 @@ fn validate(sql: &str) -> Result<()> {
         return Err(INVALID);
     }
     if denied {
-        return Err(Error::new(
-            "forbidden",
-            "Only a single batch of SELECT statements is allowed.",
-        ));
+        return Err(FORBIDDEN);
     }
     if !select {
         return Err(INVALID);
     }
     Ok(())
+}
+
+// The optional helper gets SQL on stdin only. A broken or outdated helper
+// must not silently downgrade an installed parser to the keyword check.
+async fn check_script(path: &Path, sql: &str) -> Result<()> {
+    const FAILED: Error = Error::new(
+        "config_error",
+        "Cannot validate SQL. Check or update the SQL helper.",
+    );
+    let mut child = Command::new(path)
+        .arg("agent-read")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| FAILED)?;
+    let mut input = child.stdin.take().ok_or(FAILED)?;
+    input.write_all(sql.as_bytes()).await.map_err(|_| FAILED)?;
+    drop(input);
+    match child.wait().await.map_err(|_| FAILED)?.code() {
+        Some(0) => Ok(()),
+        Some(3) => Err(INVALID),
+        Some(4) => Err(FORBIDDEN),
+        _ => Err(FAILED),
+    }
 }
 
 // Only the caller's batch can receive authoring guidance. Never interpolate
@@ -210,12 +238,17 @@ pub fn run_cancellable(
             }
         };
         tokio::pin!(stop);
-        // Never poll preparation again after cancellation. The supplied SQL
-        // is only available to the second phase.
+        // Parsing shares the deadline and must succeed before connecting.
+        let prepare_read = async {
+            if let Some(path) = crate::helper::Helper::Sql.executable() {
+                check_script(&path, &sql).await?;
+            }
+            prepare(cfg, &profile.database, estimate, &handle).await
+        };
         let db = tokio::select! {
             biased;
             error = &mut stop => return Err(error),
-            result = prepare(cfg, &profile.database, estimate, &handle) => result?,
+            result = prepare_read => result?,
         };
         if tokio::time::Instant::now() >= deadline {
             return Err(TIMEOUT);
@@ -291,6 +324,13 @@ async fn prepare(
         execution::setup(&mut db, Mode::Estimate, handle)
             .await
             .map_err(failure)?;
+    } else {
+        execution::control_batch(&mut db, Transaction::Begin.sql(), handle)
+            .await
+            .map_err(failure)?;
+        if !db.has_active_transaction() {
+            return Err(SERVER);
+        }
     }
     Ok(db)
 }
@@ -302,6 +342,8 @@ async fn read(
     limits: Limits,
     handle: &CancelHandle,
 ) -> Result<Output> {
+    // Early returns (including limits, errors and cancellation) drop the
+    // unpooled session. Never drain an unbounded response just to roll back.
     let lines = sql.lines().count();
     let batch_failure = |error| classify(error, Some(lines));
     let mut results = Results::new(limits);
@@ -316,6 +358,14 @@ async fn read(
             }
             if results.sets.is_empty() {
                 return Err(SERVER);
+            }
+            if !estimate {
+                execution::control_batch(&mut db, Transaction::Rollback.sql(), handle)
+                    .await
+                    .map_err(failure)?;
+                if db.has_active_transaction() {
+                    return Err(SERVER);
+                }
             }
             return Ok(results.finish(None));
         }
@@ -473,6 +523,53 @@ impl Results {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires the current ScriptDom helper"]
+    async fn scriptdom_requires_a_read_only_select_batch() {
+        let path = crate::helper::Helper::Sql.executable().unwrap();
+        check_script(
+            &path,
+            "WITH c AS (SELECT 1 n) SELECT n FROM c; SELECT N'EXEC', 0x, .5e1",
+        )
+        .await
+        .unwrap();
+        for (sql, code) in [
+            ("SELECT FROM t", "invalid_input"),
+            ("SELECT 1; EXEC p", "forbidden"),
+            ("SELECT 1 INTO #t", "forbidden"),
+            ("SELECT 1\nGO\nSELECT 2", "forbidden"),
+            ("SELECT @x = 1", "forbidden"),
+            ("SELECT NEXT VALUE FOR dbo.seq", "forbidden"),
+            (
+                "SELECT * FROM (DELETE FROM t OUTPUT deleted.id) AS d",
+                "invalid_input",
+            ),
+        ] {
+            assert_eq!(
+                check_script(&path, sql).await.unwrap_err().code,
+                code,
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn numeric_literals_do_not_hide_statement_keywords() {
+        for sql in [
+            "SELECT 0xINSERT dbo.t VALUES(1)",
+            "SELECT 1e0EXEC('UPDATE dbo.t SET x = 1')",
+            "SELECT 0xTRUNCATE TABLE dbo.t",
+            "SELECT 0x1INSERT dbo.t VALUES(1)",
+            "SELECT .5e1EXEC('UPDATE dbo.t SET x = 1')",
+            "SELECT 1e0EXECUTE AS LOGIN = 'x'",
+            "SELECT 1EXEC('SELECT 1')",
+            "SELECT 1.2E-3eXeC('SELECT 1')",
+        ] {
+            assert_eq!(validate(sql).unwrap_err().code, "forbidden", "{sql}");
+        }
+        validate("SELECT 0x, 0xDeAd, 12.5E+2, .5e1, 1e0, col1e0EXEC FROM t").unwrap();
+    }
 
     #[test]
     fn read_guard_observes_statement_and_quote_boundaries() {
