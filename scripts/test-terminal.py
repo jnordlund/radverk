@@ -77,6 +77,30 @@ def check_choice_arrows(t):
     print("PASS  Profile choice arrows focus the clicked field and follow keyboard direction", flush=True)
 
 
+def check_paste_and_save(t, root):
+    # Send the paste and Ctrl+S together. When the paste fills a whole
+    # terminal read, the next byte must be handled without another key.
+    for size in (1024, 2048):
+        path = root / f"paste-{size}.sql"
+        original = b"SELECT 1;\n"
+        path.write_bytes(original)
+        t.send("\x0f")
+        t.expect("Open UTF-8")
+        t.paste(str(path))
+        t.send("\r")
+        t.expect(path.name, "SELECT 1;", absent=("Open UTF-8",))
+        t.send("\r")
+        t.expect("INSERT")
+        start, end = "\x1b[200~", "\x1b[201~"
+        comment = "--".ljust(size - len(start + end) - 1, "a") + "\n"
+        t.send(start + comment + end + "\x13")
+        t.expect(f"Saved {path.name}")
+        assert path.read_bytes() == comment.encode() + original
+        t.send("\x1b")
+        t.expect("Enter Edit")
+    print("PASS  Ctrl+S immediately after a paste at terminal read boundaries", flush=True)
+
+
 def check_sql_files(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="sql-files-") as home:
         root = Path(home)
@@ -124,6 +148,7 @@ def check_sql_files(binary):
             assert (root / "new.sql").read_bytes() == b"SELECT 123;"
             t.send("\x1b")
             t.expect("Enter Edit")
+            check_paste_and_save(t, root)
             t.send("q")
             assert t.child.wait(timeout=10) == 0
     print("PASS  Home-relative SQL paths and mixed line endings on Save and Save As", flush=True)
