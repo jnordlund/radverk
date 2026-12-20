@@ -1,8 +1,7 @@
 use super::*;
 
-#[test]
-fn server_filter_shortcuts_stay_inside_the_dialog() {
-    use radverk::db::{Kind, Object, browse::Operator};
+fn preview_fixture() -> App {
+    use radverk::db::{Kind, Object};
     let mut app = query_fixture("PROD");
     app.sources[0].login = |_| Err("Unexpected read".into());
     let tab = app.active();
@@ -15,8 +14,27 @@ fn server_filter_shortcuts_stay_inside_the_dialog() {
         columns: vec![("Preview".into(), "nvarchar".into())],
     });
     app.focus(Pane::Results);
+    app
+}
+
+#[test]
+#[ignore = "Rex replay with a synthetic preview and no SQL connection"]
+fn interactive_choices() {
+    crate::run_ui(preview_fixture()).unwrap();
+}
+
+#[test]
+fn server_filter_shortcuts_stay_inside_the_dialog() {
+    use radverk::db::browse::Operator;
+    let mut app = preview_fixture();
     paint(&mut app, 80, 24);
     click(&mut app, ServerFilter);
+    click_choice(&mut app, 80, 24, "Equals", '◀');
+    assert!(paint(&mut app, 80, 24).contains("No value needed"));
+    click_choice(&mut app, 120, 34, "Equals", '▶');
+    assert!(
+        matches!(&app.dialog, Some(Dialog::Server(d)) if matches!(&d.rule, crate::browse::Rule::Filter(f) if f.op == Operator::Equals))
+    );
     assert_no_modified_arrow_actions(&mut app, [Left, Right]);
     key(&mut app, Tab);
     key(&mut app, Enter);
@@ -90,6 +108,12 @@ fn preview_rules_scroll_and_cancel_without_changing_the_page() {
     assert!(paint(&mut app, 80, 24).contains("Apply adds rule 7"));
     key(&mut app, Esc);
     key(&mut app, Char('o'));
+    for (arrow, descending) in [('◀', false), ('▶', true)] {
+        click_choice(&mut app, 80, 24, "Ascending", arrow);
+        assert!(
+            matches!(&app.dialog, Some(Dialog::Server(d)) if matches!(&d.rule, crate::browse::Rule::Sort(s) if s.descending == descending))
+        );
+    }
     assert_no_modified_arrow_actions(&mut app, [Left, Right]);
     for (code, descending) in [(Left, false), (Right, true), (BackTab, false)] {
         key(&mut app, code);

@@ -94,9 +94,6 @@ fn display_text(s: &str) -> String {
         .map(|c| if c.is_control() { '�' } else { c })
         .collect()
 }
-fn choice_value(value: &str) -> String {
-    format!("◀  {value}  ▶")
-}
 fn input_tail(value: &str, width: usize) -> String {
     if width == 0 {
         return String::new();
@@ -206,6 +203,19 @@ impl Canvas<'_, '_> {
         let w = label.width() as u16;
         self.put(x, y, w, label, style);
         self.hits.push((Rect::new(x, y, w, 1), a))
+    }
+    // Register the arrows after the row so they take precedence over its default click.
+    fn choice(&mut self, area: Rect, value: &str, style: Style, command: impl Fn(isize) -> Action) {
+        let value = clip(value, area.width - 6);
+        self.button(area.x, area.y, "◀  ", style, command(-1));
+        self.put(area.x + 3, area.y, area.width - 6, &value, style);
+        self.button(
+            area.x + 3 + value.width() as u16,
+            area.y,
+            "  ▶",
+            style,
+            command(1),
+        );
     }
     fn panel(&mut self, r: Rect, pane: Pane, focus: Pane, title: &str) {
         let color = if pane == focus { MINT } else { EDGE };

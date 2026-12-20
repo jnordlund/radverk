@@ -279,6 +279,7 @@ impl Panel {
     }
 
     fn cycle_delimiter(&mut self, step: isize) {
+        self.field = 3;
         self.delimiter =
             (self.delimiter as isize + step).rem_euclid(DELIMITERS.len() as isize) as usize;
     }

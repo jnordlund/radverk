@@ -697,6 +697,34 @@ fn welcome_arrows_move_the_highlight_and_enter_opens_only_that_choice() {
 }
 
 #[test]
+fn choice_clicks_focus_and_cycle_profile_fields_in_both_directions() {
+    for entry in ['c', 'i'] {
+        let mut app = first_launch();
+        key(&mut app, Char(entry));
+        click_choice(&mut app, 80, 24, "Environment", '◀');
+        assert!(paint(&mut app, 80, 24).contains("◀  LOCAL  ▶"));
+        key(&mut app, Right);
+        assert!(paint(&mut app, 80, 24).contains("◀  DEV  ▶"));
+        click_choice(&mut app, 120, 34, "Environment", '▶');
+        assert!(paint(&mut app, 120, 34).contains("◀  STAGE  ▶"));
+    }
+
+    let mut app = first_launch();
+    key(&mut app, Char('c'));
+    click_choice(&mut app, 80, 24, "Authentication", '◀');
+    assert!(paint(&mut app, 80, 24).contains("◀  Kerberos  ▶"));
+    click_choice(&mut app, 120, 34, "Authentication", '▶');
+    assert!(paint(&mut app, 120, 34).contains("◀  SQL password  ▶"));
+    #[cfg(target_os = "linux")]
+    {
+        click_choice(&mut app, 80, 24, "Password storage", '◀');
+        assert!(paint(&mut app, 80, 24).contains("◀  Secret Service  ▶"));
+        click_choice(&mut app, 80, 24, "Password storage", '▶');
+        assert!(paint(&mut app, 80, 24).contains("◀  Session only  ▶"));
+    }
+}
+
+#[test]
 fn profile_arrows_cycle_options_in_both_directions_without_leaving_the_field() {
     let mut app = first_launch();
     key(&mut app, Char('i'));

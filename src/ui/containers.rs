@@ -79,10 +79,16 @@ impl Canvas<'_, '_> {
                 let style = if active { selected() } else { ink(FG) };
                 self.put(x, yy, width, &" ".repeat(width as usize), style);
                 self.put(x, yy, 16, label, if active { style } else { ink(DIM) });
+                self.hits
+                    .push((Rect::new(x, yy, width, 1), DockerCommand(C::Select(i))));
+                if matches!(i, 3 | 4) {
+                    self.choice(Rect::new(x + 16, yy, width - 16, 1), value, style, |step| {
+                        DockerCommand(C::Cycle(i, step))
+                    });
+                    continue;
+                }
                 let value = if active && i < 3 {
                     format!("{value}▏")
-                } else if matches!(i, 3 | 4) {
-                    choice_value(value)
                 } else {
                     value.to_string()
                 };
@@ -93,10 +99,6 @@ impl Canvas<'_, '_> {
                     &input_tail(&value, (width - 17) as usize),
                     style,
                 );
-                if !p.busy() {
-                    self.hits
-                        .push((Rect::new(x, yy, width, 1), DockerCommand(C::Select(i))))
-                }
             }
             self.put(
                 x,
@@ -288,7 +290,9 @@ impl Canvas<'_, '_> {
                 .wrap(Wrap { trim: false }),
             Rect::new(x, end - 4, width, 3),
         );
-        if !p.busy() {
+        if p.busy() {
+            self.hits.clear();
+        } else {
             let mut xx = x;
             for (label, cmd) in buttons {
                 self.button(

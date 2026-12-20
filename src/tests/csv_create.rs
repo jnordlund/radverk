@@ -1,6 +1,20 @@
 use super::*;
 use crate::csv_create::Command as C;
 
+#[test]
+fn choice_clicks_focus_and_cycle_the_csv_delimiter() {
+    let mut app = query_fixture("DEV");
+    app.focus(Pane::Objects);
+    paint(&mut app, 80, 24);
+    click(&mut app, NewCsv);
+    click_choice(&mut app, 80, 24, "Delimiter", '◀');
+    assert!(paint(&mut app, 80, 24).contains("◀  Pipe (|)  ▶"));
+    key(&mut app, Right);
+    assert!(paint(&mut app, 80, 24).contains("◀  Comma (,)  ▶"));
+    click_choice(&mut app, 120, 34, "Delimiter", '▶');
+    assert!(paint(&mut app, 120, 34).contains("◀  Semicolon (;)  ▶"));
+}
+
 fn review(path: &std::path::Path) -> App {
     std::fs::write(path, "001;first\n002;second\n").unwrap();
     let mut app = query_fixture("PROD");

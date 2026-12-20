@@ -20,6 +20,7 @@ pub enum Command {
     New,
     Step(isize),
     Select(usize),
+    Cycle(usize, isize),
     Toggle,
     Create,
     Start,
@@ -85,9 +86,11 @@ impl Form {
             _ => None,
         }
     }
-    fn toggle(&mut self) {
+    fn cycle(&mut self, step: isize) {
         match self.field {
-            3 => self.image = (self.image + 1) % IMAGES.len(),
+            3 => {
+                self.image = (self.image as isize + step).rem_euclid(IMAGES.len() as isize) as usize
+            }
             4 => self.named = !self.named,
             5 => self.accepted = !self.accepted,
             _ => {}
@@ -240,7 +243,9 @@ impl Panel {
                 }
                 Tab | Down | Enter => C::Step(1),
                 Up | BackTab => C::Step(-1),
-                Left | Right if k.modifiers.is_empty() && matches!(f.field, 3 | 4) => C::Toggle,
+                Left | Right if k.modifiers.is_empty() && matches!(f.field, 3 | 4) => {
+                    C::Cycle(f.field, if k.code == Left { -1 } else { 1 })
+                }
                 Char(' ') if f.field >= 3 && k.kind == KeyEventKind::Press => C::Toggle,
                 _ => {
                     let input = f.input()?;
@@ -314,9 +319,13 @@ impl Panel {
                 Step(n) => f.field = (f.field as isize + n).rem_euclid(6) as usize,
                 Select(i) if i < 6 => {
                     f.field = i;
-                    f.toggle();
+                    f.cycle(1);
                 }
-                Toggle => f.toggle(),
+                Cycle(i @ (3 | 4), step) => {
+                    f.field = i;
+                    f.cycle(step);
+                }
+                Toggle => f.cycle(1),
                 Create => {
                     if let Err(e) = f.validate() {
                         self.status = e.into();
@@ -410,6 +419,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn choice_clicks_focus_and_cycle_docker_options_without_accepting_the_license() {
+        use crate::tests::{click_choice, key, paint};
+        let mut app = App::new();
+        app.dialog = Some(Dialog::Docker(Box::new(Panel {
+            form: Some(Form::default()),
+            ..Default::default()
+        })));
+        click_choice(&mut app, 80, 24, "Image", '◀');
+        assert!(paint(&mut app, 80, 24).contains(IMAGES[1]));
+        click_choice(&mut app, 120, 34, "Image", '▶');
+        assert!(paint(&mut app, 120, 34).contains(IMAGES[0]));
+        click_choice(&mut app, 80, 24, "Storage", '◀');
+        assert!(paint(&mut app, 80, 24).contains("Named volume"));
+        key(&mut app, Right);
+        assert!(paint(&mut app, 80, 24).contains("Container only"));
+        click_choice(&mut app, 120, 34, "Storage", '▶');
+        let screen = paint(&mut app, 120, 34);
+        assert!(screen.contains("Named volume") && screen.contains("[ ] I accept"));
+    }
+
     #[test]
     fn arrows_change_docker_choices_but_never_accept_the_license() {
         let mut panel = Panel {

@@ -473,18 +473,25 @@ impl Canvas<'_, '_> {
                     ENV => f.environment.as_str(),
                     _ => &f.fields[i],
                 };
-                let value = if matches!(i, AUTH | ENV | STORAGE) {
-                    choice_value(value)
-                } else if active && i != TRUST && i != PASSWORD {
-                    format!("{value}▏")
-                } else {
-                    value.to_owned()
-                };
                 let color = match i {
                     ENV => env_color(f.environment),
                     TRUST if f.fields[TRUST] == "true" => GOLD,
                     _ if f.fields[i].is_empty() && !active => DIM,
                     _ => FG,
+                };
+                if matches!(i, AUTH | ENV | STORAGE) {
+                    self.choice(
+                        Rect::new(x + 21, line, width - 21, 1),
+                        value,
+                        style.fg(color),
+                        |step| ProfileCommand(C::Cycle(i, step)),
+                    );
+                    continue;
+                }
+                let value = if active && i != TRUST && i != PASSWORD {
+                    format!("{value}▏")
+                } else {
+                    value.to_owned()
                 };
                 self.put(
                     x + 21,

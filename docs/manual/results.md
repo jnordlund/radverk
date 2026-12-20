@@ -14,7 +14,7 @@ This demo narrows 100 sample rows to the 17 containing Stockholm. It filters the
 </ol>
 </div>
 
-Press `Esc` to clear the filter. With **Results** focused, `s` sorts loaded rows. In a live table preview, `f` filters and `o` sorts on the server. Use `Tab` and `Shift+Tab` or `←` and `→` to change the comparison or sort direction. Use `↑` and `↓` to select an existing rule. Review the rules before applying them. Use `[` and `]` to change pages, or to switch result sets after running a script.
+Press `Esc` to clear the filter. With **Results** focused, `s` sorts loaded rows. In a live table preview, `f` filters and `o` sorts on the server. Click ◀ or ▶ to change the comparison or sort direction. You can also use `←` and `→` or `Shift+Tab` and `Tab`. Use `↑` and `↓` to select an existing rule. Review the rules before applying them. Use `[` and `]` to change pages, or to switch result sets after running a script.
 
 ## Inspect and copy
 
