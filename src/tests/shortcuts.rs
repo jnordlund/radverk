@@ -71,6 +71,9 @@ fn help_preserves_full_keys_and_descriptions_at_minimum_size() {
                 let mut count = 0;
                 loop {
                     let screen = paint(&mut app, width, height);
+                    if category == Category::General && count == 0 {
+                        assert!(screen.contains("Quit ›"), "Quit hidden at {width}x{height}");
+                    }
                     let chars: Vec<_> = screen.chars().collect();
                     let view = panel(&app);
                     for entry in entries.iter().skip(view.top).take(view.page) {
