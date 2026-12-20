@@ -199,7 +199,11 @@ impl App {
         let mut target = self.query_target();
         let (sql, selection) = match control {
             Some(action) => {
-                target.push_str(&format!("\nTab {} · {}", self.current + 1, t.name));
+                target.push_str(&format!(
+                    "\nTab {} · {}",
+                    self.current + 1,
+                    self.tab_label(self.current)
+                ));
                 (action.sql().to_owned(), None)
             }
             None => (t.editor.sql_input(), t.editor.selection_start()),

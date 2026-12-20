@@ -1,5 +1,28 @@
 use super::*;
 
+fn tab_caption(app: &App, index: usize, width: u16, show_env: bool) -> String {
+    let tab = &app.tabs[index];
+    let dirty = if tab.editor.dirty() { " *" } else { "" };
+    let env = if show_env && app.environment(tab.target) == Environment::Prod {
+        " PROD"
+    } else {
+        ""
+    };
+    let available = width.saturating_sub((dirty.len() + env.len()) as u16);
+    let mut name = app.tab_label(index);
+    // Number ambiguous labels without hiding the dirty or PROD indicators.
+    let repeated = tab.file.as_ref().is_some_and(|doc| {
+        app.tabs
+            .iter()
+            .enumerate()
+            .any(|(i, other)| i != index && other.file.as_ref().is_some_and(|f| f.path == doc.path))
+    });
+    if repeated || (name.width() > usize::from(available) && name.contains('/')) {
+        name = format!("#{} {name}", index + 1);
+    }
+    format!("{}{dirty}{env}", clip(&name, available))
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn queries(&mut self, app: &App, c: Rect) {
         if app.tabs.len() > (c.height - 2) as usize {
@@ -11,30 +34,22 @@ impl Canvas<'_, '_> {
         let height = (c.height - 2) as usize;
         let start = (app.tab_cursor + 1).saturating_sub(height);
         for (j, tab) in app.tabs.iter().enumerate().skip(start).take(height) {
-            let label = format!(
-                "{} {}{}{}",
-                if tab.job.is_some()
-                    || tab.query.run.is_some()
-                    || tab.read.is_some()
-                    || tab.cell.pending.is_some()
-                    || tab.saving.is_some()
-                {
-                    "◌"
-                } else if tab.query.transaction {
-                    "TX"
-                } else if app.current == j {
-                    "●"
-                } else {
-                    " "
-                },
-                tab.name,
-                if tab.editor.dirty() { " *" } else { "" },
-                if app.environment(tab.target) == Environment::Prod {
-                    " PROD"
-                } else {
-                    ""
-                }
-            );
+            let marker = if tab.job.is_some()
+                || tab.query.run.is_some()
+                || tab.read.is_some()
+                || tab.cell.pending.is_some()
+                || tab.saving.is_some()
+            {
+                "◌"
+            } else if tab.query.transaction {
+                "TX"
+            } else if app.current == j {
+                "●"
+            } else {
+                " "
+            };
+            let width = c.width.saturating_sub(5 + marker.width() as u16);
+            let label = format!("{marker} {}", tab_caption(app, j, width, true));
             let style = if app.focus == Pane::Queries && j == app.tab_cursor {
                 selected()
             } else if j == app.current {
@@ -66,9 +81,8 @@ impl Canvas<'_, '_> {
     }
 
     pub(super) fn query_name(&mut self, app: &App, x: u16, y: u16, width: u16) {
-        let t = app.tab();
-        let name = format!(" {}{} ", t.name, if t.editor.dirty() { " *" } else { "" });
-        self.put(x, y, width, &clip(&name, width), ink(DIM));
+        let name = tab_caption(app, app.current, width.saturating_sub(2), false);
+        self.put(x, y, width, &format!(" {name} "), ink(DIM));
     }
 
     pub(super) fn query_header(&mut self, app: &App, r: Rect) -> Action {

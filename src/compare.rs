@@ -62,7 +62,11 @@ impl Source {
         } else {
             format!("Result {}", set + 1)
         };
-        let label = format!("Tab {} · {result} · {target} · {}", tab + 1, t.name);
+        let label = format!(
+            "Tab {} · {result} · {target} · {}",
+            tab + 1,
+            app.tab_label(tab)
+        );
         let mut source = Self {
             tab,
             set,

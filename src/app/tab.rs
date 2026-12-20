@@ -6,7 +6,7 @@ use crate::{
     workspace::{Job, poll, start},
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver},
     time::Instant,
 };
@@ -34,7 +34,64 @@ pub struct Tab {
     pub restoring: Option<Job<Document>>,
     pub saving: Option<Job<Document>>,
 }
+
+impl super::App {
+    // Derive labels from the open documents. Save As, close and background
+    // restores can all change which parent folders are needed.
+    pub(crate) fn tab_label(&self, index: usize) -> String {
+        let tab = &self.tabs[index];
+        let name = tab.name.replace(char::is_control, "�");
+        let Some(path) = tab.document_path() else {
+            return name;
+        };
+        let mut depth = 1;
+        for (i, other) in self.tabs.iter().enumerate() {
+            if i == index || other.name != tab.name {
+                continue;
+            }
+            let Some(other) = other.document_path() else {
+                depth = depth.max(2);
+                continue;
+            };
+            if path == other {
+                // A longer path cannot distinguish two targets for the same file.
+                continue;
+            }
+            let shared = path
+                .components()
+                .rev()
+                .zip(other.components().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            depth = depth.max(shared + 1);
+        }
+        if depth == 1 {
+            return name;
+        }
+        let mut parts: Vec<_> = path
+            .components()
+            .rev()
+            .take(depth)
+            .map(|part| match part {
+                std::path::Component::RootDir => "".into(),
+                _ => part.as_os_str().to_string_lossy(),
+            })
+            .collect();
+        parts.reverse();
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let status = tab.name.strip_suffix(file.as_ref()).unwrap_or_default();
+        format!("{status}{}", parts.join("/")).replace(char::is_control, "�")
+    }
+}
+
 impl Tab {
+    fn document_path(&self) -> Option<&Path> {
+        self.file
+            .as_ref()
+            .map(|doc| doc.path.as_path())
+            .or(self.missing_file.as_deref())
+    }
+
     pub(super) fn new(name: &str, target: usize, sql: &str, table: usize, count: usize) -> Self {
         let grid = Grid::new(demo::schema(table), demo::rows(table, 0..count));
         Self {

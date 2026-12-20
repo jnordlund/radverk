@@ -29,6 +29,7 @@ If a save fails, `Esc` returns to the draft. Use `Enter` to retry when offered. 
 With saved profiles, `radverk` waits for you to choose one. Use `↑` and `↓` or click a row, check the target, then press `Enter` or click **Open**. Radverk loads objects for that profile automatically and restores SQL tabs without running them. Press `a` to add a profile, `i` to import one or `d` to try the demo. In the demo, press `c` in navigation mode to return to the picker.
 
 - Open a SQL file with `Ctrl+O`, save with `Ctrl+S` or choose a new path with `Ctrl+G`. Use `~/` for your home folder, for example `~/queries/report.sql`. [The editor](docs/manual/editor.md#open-and-save-sql-files) preserves LF and CRLF line endings in files, pasted SQL and snippets inserted from the library, even when they mix both styles.
+- When open SQL files share a name, **Queries** shows the folders that distinguish them. Press `3` in navigation mode to select a tab and `z` to expand the list.
 - In profile, Docker and CSV forms, click ◀ or press `←` for the previous value. Click ▶ or press `→` or `Space` for the next. Clicking an arrow also focuses that field.
 - `Tab`, `←` and `→` switch sections in the SQL library, SQL project and help. They also change the server filter operator or sort direction, as do the ◀ and ▶ buttons.
 - `Tab`, `↑` and `↓` switch fields in restore, BACPAC import and DACPAC forms. In the CSV preview, all four arrows select columns.

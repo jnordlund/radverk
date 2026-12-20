@@ -132,6 +132,26 @@ def check_paste_and_snippet(t, root):
     print("PASS  Paste and library insertion preserve mixed line endings through undo and redo", flush=True)
 
 
+def check_tab_names(t, root):
+    for folder, sql in (("east", "SELECT 101;"), ("west", "SELECT 202;")):
+        (root / folder).mkdir()
+        (root / folder / "plan.sql").write_text(sql)
+        t.send("\x0f")
+        t.expect("Open UTF-8")
+        t.paste(f"~/{folder}/plan.sql")
+        t.send("\r")
+        t.expect("plan.sql", sql, absent=("Open UTF-8",))
+    t.send("3")
+    t.expect("east/plan.sql", "● west/plan.sql")
+    t.click("east/plan.sql")
+    t.expect("● east/plan.sql", "SELECT 101;")
+    t.send("\x1b[B\r")
+    t.expect("● west/plan.sql", "SELECT 202;")
+    t.send("\x17")
+    t.expect("● plan.sql", "SELECT 101;", absent=("east/plan.sql", "west/plan.sql"))
+    print("PASS  Same-name SQL tabs, mouse and keyboard switching, and close", flush=True)
+
+
 def check_sql_files(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="sql-files-") as home:
         root = Path(home)
@@ -181,6 +201,7 @@ def check_sql_files(binary):
             t.expect("Enter Edit")
             check_paste_and_save(t, root)
             check_paste_and_snippet(t, root)
+            check_tab_names(t, root)
             t.send("q")
             assert t.child.wait(timeout=10) == 0
     print("PASS  Home-relative SQL paths and mixed line endings on Save and Save As", flush=True)

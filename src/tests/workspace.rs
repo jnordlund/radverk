@@ -369,3 +369,106 @@ fn reconnect_refreshes_only_the_opened_profile_and_preserves_tab_targets() {
         assert!(app.history.is_empty());
     }
 }
+
+#[test]
+fn matching_file_names_follow_switch_save_as_and_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new();
+    let first = app.tabs.len();
+    for (folder, sql) in [("finance", "SELECT 1;"), ("support", "SELECT 2;")] {
+        let path = dir.path().join(folder);
+        std::fs::create_dir(&path).unwrap();
+        let file = path.join("report.sql");
+        std::fs::write(&file, sql).unwrap();
+        app.open(file);
+        settle(&mut app);
+        if folder == "finance" {
+            assert!(!paint(&mut app, 160, 46).contains("finance/"));
+        }
+    }
+    let screen = paint(&mut app, 160, 46);
+    assert!(screen.contains("finance/report.sql"));
+    assert_eq!(screen.matches("support/report.sql").count(), 2);
+    click(&mut app, Switch(first));
+    assert_eq!(app.tab().editor.text(), "SELECT 1;");
+    assert_eq!(app.tab().name, "report.sql");
+    assert!(paint(&mut app, 80, 24).contains("finance/report.sql"));
+    key(&mut app, Char('3'));
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    assert_eq!(app.tab().editor.text(), "SELECT 2;");
+    ctrl(&mut app, 'g');
+    let copy = dir.path().join("renamed.sql");
+    app.input(Event::Paste(copy.to_string_lossy().into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 160, 46);
+    assert!(screen.contains("renamed.sql") && !screen.contains("finance/"));
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), "SELECT 2;");
+    app.open(dir.path().join("support/report.sql"));
+    settle(&mut app);
+    assert!(paint(&mut app, 160, 46).contains("finance/report.sql"));
+    ctrl(&mut app, 'w');
+    let screen = paint(&mut app, 160, 46);
+    assert!(screen.contains("report.sql") && !screen.contains("finance/"));
+}
+
+#[test]
+fn matching_file_names_after_restore_show_only_distinguishing_folders() {
+    use crate::{files, restore::Workspace};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let mut app = query_fixture("PROD");
+    Workspace::load(path.clone(), &mut app).unwrap();
+    for folder in ["Åby/sql", "West/sql", "Other"] {
+        let parent = dir.path().join("private").join(folder);
+        std::fs::create_dir_all(&parent).unwrap();
+        let file = parent.join("id.sql");
+        std::fs::write(&file, "SELECT 1;").unwrap();
+        app.tabs.push(app.file_tab(0, files::load(file).unwrap()));
+    }
+    app.act(Switch(1));
+    app.workspace.as_ref().unwrap().save(&app).unwrap();
+    let mut restored = query_fixture("PROD");
+    restored.sources[0].profile = app.sources[0].profile.clone();
+    Workspace::load(path, &mut restored).unwrap();
+    settle(&mut restored);
+    restored.active().editor.insert("-- draft\n");
+    let screen = paint(&mut restored, 160, 46);
+    assert!(screen.contains("Åby/sql/id.sql * PROD"));
+    assert!(screen.contains("West/sql/id.sql PROD"));
+    assert!(screen.contains("Other/id.sql PROD"));
+    assert!(!screen.contains("private/"));
+    restored.focus(Pane::Queries);
+    let sidebar = paint(&mut restored, 80, 24);
+    assert!(sidebar.contains("#2 Åby") && sidebar.contains("… * PROD"));
+    assert!(sidebar.contains("#3 West"));
+    restored.focus(Pane::Editor);
+    let compact = paint(&mut restored, 80, 24);
+    assert!(compact.contains("Åby/sql/id.sql *"));
+    assert!(compact.contains("PROD / radverk_test") && compact.contains("Run F5"));
+}
+
+#[test]
+fn matching_file_names_on_two_targets_do_not_expose_the_full_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared.sql");
+    std::fs::write(&path, "SELECT 1;").unwrap();
+    let mut app = query_fixture("DEV");
+    app.sources.push(query_fixture("PROD").sources.remove(0));
+    for target in 0..2 {
+        app.tabs
+            .push(app.file_tab(target, crate::files::load(path.clone()).unwrap()));
+    }
+    app.act(Switch(2));
+    let screen = paint(&mut app, 160, 46);
+    assert!(screen.contains("#2 shared.sql") && screen.contains("#3 shared.sql PROD"));
+    assert!(!screen.contains(&*dir.path().to_string_lossy()));
+    key(&mut app, F(12));
+    assert!(paint(&mut app, 120, 34).contains("Tab 3 · shared.sql"));
+    key(&mut app, Char('b'));
+    assert!(matches!(&app.dialog, Some(Dialog::Approve(review))
+        if review.snapshot.target.contains("Tab 3 · shared.sql")));
+    key(&mut app, Esc);
+    assert!(app.tab().query.session.is_none());
+}
