@@ -34,10 +34,12 @@ def record_errors():
     try:
         yield
     except BaseException as error:
+        if isinstance(error, SystemExit) and not error.code:
+            raise
         # Keep source locations, never exception values, argv, source text or locals.
         if os.getenv("RADVERK_E2E_REPORT"):
             for frame in traceback.extract_tb(error.__traceback__):
                 source = Path(frame.filename)
-                if source.parent == Path(__file__).parent:
+                if source.parent == Path(__file__).parent and source.name != "e2e_diagnostics.py":
                     report(f"  {source.name}:{frame.lineno} {frame.name}")
         raise

@@ -362,6 +362,7 @@ def server(directory, password):
     name = "radverk-test-" + secrets.token_hex(8)
     container = run(*docker, "run", "--detach", "--rm", "--pull=never",
                        "--platform", "linux/amd64", "--name", name,
+                       "--label", "io.radverk.e2e=fixture",
                        "--publish", "127.0.0.1::1433", "--env", "ACCEPT_EULA=Y",
                        "--env", "MSSQL_PID=Developer", "--env", "MSSQL_SA_PASSWORD",
                        "--volume", f"{directory}:/fixture:ro",

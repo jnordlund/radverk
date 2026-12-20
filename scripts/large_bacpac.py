@@ -74,9 +74,12 @@ class Terminal:
         self.child.send("y")
         self.expect("● LIVE", f"F6  Cancel {operation}", timeout=60)
         self.expect("dbo.Batch", timeout=120)
+        started = monotonic()
         self.child.send("\x1b[17~")
         self.expect("Finished", "Enter  Close", timeout=30)
-        if f"{operation.capitalize()} cancelled" not in self.text and "unknown" not in self.text:
+        forced_stop = (operation == "import" and monotonic() - started >= 10
+                       and "Outcome unknown. Check the server before retrying." in self.text)
+        if f"{operation.capitalize()} cancelled" not in self.text and not forced_stop:
             raise RuntimeError(f"Expected {operation} cancellation")
         if operation == "export" and (path.exists() or list(path.parent.glob(".radverk-*"))):
             raise RuntimeError("Cancelled export left files behind")

@@ -121,6 +121,7 @@ def main():
     name = "radverk-test-" + secrets.token_hex(6)
     other = "unrelated-" + secrets.token_hex(6)
     unrelated = docker("create", "--platform", "linux/amd64", "--name", other,
+                       "--label", "io.radverk.e2e=fixture",
                        "--entrypoint", "/bin/true", IMAGE)
     owned = []
     try:
