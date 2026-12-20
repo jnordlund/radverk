@@ -77,6 +77,58 @@ def check_choice_arrows(t):
     print("PASS  Profile choice arrows focus the clicked field and follow keyboard direction", flush=True)
 
 
+def check_sql_files(binary):
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="sql-files-") as home:
+        root = Path(home)
+        work = root / "work"
+        work.mkdir()
+        original = b"SELECT N'A\nB';\r\n"
+        source = root / "mixed file.sql"
+        source.write_bytes(original)
+        label = "radverk-files-" + secrets.token_hex(4)
+        with rex_session(label, "--cwd", work, "--shell=none", "--", "/usr/bin/env",
+                         f"HOME={home}", f"RADVERK_CONFIG_DIR={home}/config", binary) as pair:
+            t = Terminal(*pair)
+            t.resize(120, 34)
+            t.expect("Try the demo")
+            t.send("d")
+            t.expect("SIMULATED")
+            t.send("\x0f")
+            t.expect("Open UTF-8")
+            t.paste("~/mixed file.sql")
+            t.send("\r")
+            t.expect("mixed file.sql", "SELECT N'A")
+            t.send("\x13")
+            t.expect("Saved mixed file.sql")
+            assert source.read_bytes() == original
+            t.send("\r")
+            t.expect("INSERT")
+            t.paste("-- note\n")
+            t.send("\x07")
+            t.expect("Save SQL as")
+            t.paste("~/copy.sql")
+            t.send("\r")
+            t.expect("Saved copy.sql")
+            assert (root / "copy.sql").read_bytes() == b"-- note\n" + original
+            assert source.read_bytes() == original
+            t.send("\x1b")
+            t.expect("Enter Edit")
+            t.send("n")
+            t.expect("INSERT")
+            t.paste("SELECT 123;")
+            t.send("\x13")
+            t.expect("Save SQL as")
+            t.paste("~/new.sql")
+            t.send("\r")
+            t.expect("Saved new.sql")
+            assert (root / "new.sql").read_bytes() == b"SELECT 123;"
+            t.send("\x1b")
+            t.expect("Enter Edit")
+            t.send("q")
+            assert t.child.wait(timeout=10) == 0
+    print("PASS  Home-relative SQL paths and mixed line endings on Save and Save As", flush=True)
+
+
 def check_editor(t):
     t.expect("terminal-ready")
     before = modes(t)
@@ -891,6 +943,7 @@ def main():
             lambda: run_in_rex(binary, check),
             lambda: run_in_rex(binary, check_editor),
             lambda: run_in_rex(binary, check_choice_arrows),
+            lambda: check_sql_files(binary),
             lambda: check_local_history(binary),
             lambda: check_profile_picker(binary),
             lambda: check_profile_save_errors(binary),

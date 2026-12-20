@@ -35,6 +35,14 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 
 **Check the active tab before running SQL.** Your login determines what you can change. On a `PROD` profile, Radverk asks you to confirm every custom query, including `SELECT`. The built-in table preview runs immediately.
 
+## Open and save SQL files
+
+1. Press `Ctrl+O`, type `~/queries/report.sql` and press `Enter`. The path starts in your home folder. Spaces are part of the name, so leave out quotes.
+2. Press `Ctrl+S` to save. For a new tab, enter a path in an existing folder.
+3. Press `Ctrl+G` to save under a new name, such as `~/queries/report copy.sql`. The tab now uses the new file. If another program changed the original, use this command to keep both versions.
+
+Radverk preserves existing LF and CRLF line endings, even when both occur in one file. New line breaks use the first line ending in the file. New files and files without a line break use LF.
+
 ## Complete and edit SQL
 
 Press `Ctrl+Space` after a table alias and a dot to see column suggestions. Move with `↑` and `↓` and accept with `Tab`. After `JOIN`, type a space for suggestions based on foreign keys. Use `Esc` to dismiss the list and again to return to navigation.

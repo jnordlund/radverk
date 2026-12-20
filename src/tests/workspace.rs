@@ -48,6 +48,63 @@ fn utf8_open_save_conflict_and_save_as() {
 }
 
 #[test]
+fn mixed_line_endings_survive_save_edit_undo_and_save_as() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mixed.sql");
+    let copy = dir.path().join("copy.sql");
+    let original = "-- Åby\r\nSELECT N'A\nB';\r\n-- end";
+    fs::write(&path, original).unwrap();
+    let mut app = App::new();
+    app.open(path.clone());
+    settle(&mut app);
+    assert_eq!(app.tab().editor.text(), original.replace("\r\n", "\n"));
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+    app.act(Editor);
+    app.input(Event::Paste("-- new\n".into()));
+    ctrl(&mut app, 'g');
+    app.input(Event::Paste(copy.to_string_lossy().into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let edited = format!("-- new\r\n{original}");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), edited);
+    assert!(!app.tab().editor.dirty());
+    ctrl(&mut app, 'z');
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(&copy).unwrap(), original);
+    ctrl(&mut app, 'y');
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(&copy).unwrap(), edited);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert!(!app.tab().editor.dirty());
+}
+
+#[test]
+fn restored_file_keeps_lf_inside_a_literal_and_crlf_at_eof() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("restored.sql");
+    let original = "SELECT N'A\nB';\r\n";
+    std::fs::write(&path, original).unwrap();
+    let mut app = query_fixture("DEV");
+    let tab = app.active();
+    tab.missing_file = Some(path.clone());
+    tab.finish_restore(crate::files::load(path.clone()));
+    app.act(Editor);
+    app.input(Event::Paste("-- note\n".into()));
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        format!("-- note\n{original}")
+    );
+}
+
+#[test]
 fn restore_keeps_file_order_across_missing_files_and_profiles() {
     use crate::{files, restore::Workspace};
     let dir = tempfile::tempdir().unwrap();

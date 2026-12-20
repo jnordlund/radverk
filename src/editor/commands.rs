@@ -354,6 +354,18 @@ impl Editor {
         let new = lines.join("\n");
         if new != text {
             self.capture();
+            if command != Comment
+                && let Some(rows) = self.endings.rows_mut()
+            {
+                match command {
+                    Duplicate => {
+                        rows.splice(end..end, rows[start..end].to_vec());
+                    }
+                    MoveUp => rows[start - 1..end].rotate_left(1),
+                    MoveDown => rows[start..=end].rotate_right(1),
+                    _ => unreachable!(),
+                }
+            }
             self.state.lines = Lines::from(new);
         }
         if selected {

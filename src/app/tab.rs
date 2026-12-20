@@ -83,7 +83,7 @@ impl Tab {
         if self.editor.revision != 0 || self.editor.dirty() || self.saving.is_some() {
             self.name = format!("Draft · {name}");
         } else if let Ok(doc) = result {
-            let mut editor = Editor::new(&doc.original.replace("\r\n", "\n"));
+            let mut editor = Editor::new(&doc.original);
             editor.catalog = self.editor.catalog.take();
             self.editor = editor;
             self.document(doc);
@@ -99,20 +99,15 @@ impl Tab {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.editor.original = doc.original.replace("\r\n", "\n");
+        self.editor.original.clone_from(&doc.original);
         self.file = Some(doc);
         self.missing_file = None;
     }
     pub(super) fn save(&mut self, path: PathBuf, expected: Option<String>) {
-        let mut text = self.editor.text();
-        if self
-            .file
-            .as_ref()
-            .is_some_and(|doc| doc.original.contains("\r\n"))
-        {
-            text = text.replace('\n', "\r\n");
-        }
-        self.saving = Some(start(move || files::save(path, expected, text)));
+        let text = self.editor.file_text();
+        self.saving = Some(start(move || {
+            files::save(radverk::expand_home(path)?, expected, text)
+        }));
     }
     pub(super) fn execute(&mut self, sql: String) {
         assert!(

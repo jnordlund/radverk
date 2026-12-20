@@ -229,7 +229,7 @@ impl App {
         tab
     }
     pub fn file_tab(&self, target: usize, doc: Document) -> Tab {
-        let mut tab = self.blank(target, "", &doc.original.replace("\r\n", "\n"));
+        let mut tab = self.blank(target, "", &doc.original);
         tab.document(doc);
         tab
     }
@@ -245,7 +245,9 @@ impl App {
             return;
         }
         let target = self.target;
-        self.opening = Some(start(move || files::load(path).map(|d| (target, d))));
+        self.opening = Some(start(move || {
+            files::load(radverk::expand_home(path)?).map(|d| (target, d))
+        }));
     }
     pub fn tab(&self) -> &Tab {
         &self.tabs[self.current]

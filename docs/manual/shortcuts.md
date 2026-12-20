@@ -246,9 +246,9 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | --- | --- | --- |
 | <kbd>Ctrl+P xel</kbd> | Open offline XEL event file | All |
 | <kbd>Ctrl+B</kbd> | SQL project · Open or return | All |
-| <kbd>Ctrl+O</kbd> | Open SQL file or .sqlproj | All |
+| <kbd>Ctrl+O</kbd> | Open a SQL file or .sqlproj, including paths starting with `~/` | All |
 | <kbd>Ctrl+S</kbd> | Save SQL file | All |
-| <kbd>Ctrl+G</kbd> | Save SQL as a new file | All |
+| <kbd>Ctrl+G</kbd> | Save SQL as a new file, including paths starting with `~/` | All |
 | <kbd>Ctrl+U</kbd> | Clear file path | All |
 | <kbd>F3</kbd> | Open SQL library | All |
 | <kbd>Tab</kbd> / <kbd>← →</kbd> | SQL project · Scripts or Diagnostics | All |
