@@ -163,6 +163,9 @@ def exercise(binary, port, ca, sqlcmd, password):
         assert first("proposal_status", id="edit")["status"] == "pending"
         verify(sqlcmd, 0)
         tui.send("y")
+        # At 80 columns the endpoint can crowd the tab name out of the
+        # editor header. Focus Queries to see the new tab in the sidebar.
+        tui.send("3")
         wait("Agent result")
         deadline = time.monotonic() + 35
         while time.monotonic() < deadline:
