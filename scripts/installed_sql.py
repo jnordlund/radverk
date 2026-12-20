@@ -298,7 +298,7 @@ def check_timeout(t):
 
 
 @contextmanager
-def installed_terminal(binary, settings, *, home=None):
+def installed_terminal(binary, settings, *args, home=None):
     if not HEADLESS and not Path(REX).is_file():
         raise RuntimeError("Rex CLI not found")
     label = "radverk-installed-" + secrets.token_hex(4)
@@ -307,7 +307,7 @@ def installed_terminal(binary, settings, *, home=None):
     if home is not None:
         env.append(f"HOME={home}")
     with rex_session(label, "--cwd", settings, "--shell=none", "--", "/usr/bin/env",
-                     *env, binary, "r05") as (block, child):
+                     *env, binary, "r05", *args) as (block, child):
         t = Terminal(block, child)
         try:
             yield t
@@ -331,8 +331,51 @@ def installed_terminal(binary, settings, *, home=None):
                 raise RuntimeError("Installed binary failed to exit")
 
 
+def check_launch_file(binary, settings):
+    profile_id = re.search(r'(?m)^id = "([^"]+)"', (settings / "config.toml").read_text())[1]
+    workspace = settings / "workspaces" / f"{profile_id}.json"
+    workspace.parent.mkdir(exist_ok=True)
+    old = settings / "old.sql"
+    old.write_text("SELECT 999 AS PreviousQuery;")
+    (settings / "valid.sql").write_text("SELECT DB_NAME() AS Actual;")
+    (settings / "invalid.sql").write_bytes(b"\xff")
+    (settings / "directory.sql").mkdir()
+    override = ("-d", "radverk_alt", "--file")
+    for args, database, error in (
+        ((*override, "missing.sql"), "radverk_alt", "Cannot open file."),
+        ((*override, "invalid.sql"), "radverk_alt", "Cannot read UTF-8 file."),
+        ((*override, "directory.sql"), "radverk_alt", "Choose a regular file."),
+        ((*override, "valid.sql"), "radverk_alt", None),
+        (("--file", "missing.sql"), "radverk_test", "Cannot open file."),
+        (("valid.sql",), "radverk_test", None),
+    ):
+        previous = "radverk_test" if database == "radverk_alt" else "radverk_alt"
+        target = {"profile": profile_id, "database": previous}
+        prior = {"target": target, "file": str(old)}
+        workspace.write_text(json.dumps({"active": 0, "tree": target, "tabs": [prior]}))
+        with installed_terminal(binary, settings, *args) as t:
+            t.resize(120, 34)
+            t.expect("LIVE SQL", "dbo.", timeout=30)
+            t.expect(f"DEV / {database}", error or "SELECT DB_NAME()", absent=("PreviousQuery",))
+            t.send(F5)
+            if error:
+                t.expect("No SQL to run", absent=("PreviousQuery",))
+                script(t, "SELECT DB_NAME() AS Actual;")
+            t.expect("Done", "1 row", "Actual", timeout=15)
+            expect_value(t, database)
+        saved = json.loads(workspace.read_text())
+        tabs = saved["tabs"]
+        if len(tabs) != 2 or tabs[0] != prior or saved["active"] != 1:
+            raise RuntimeError("Launch changed the restored tab or left an extra tab")
+        if tabs[1]["target"] != {"profile": profile_id, "database": database}:
+            raise RuntimeError("Launch saved the wrong query target")
+    print("PASS  File launch and F5 use the requested or default database after restore", flush=True)
+
+
 def check_installed(path, port, password, sqlcmd):
     binary = path / "cargo/bin/radverk"
+    with profile(binary, path / "launch", port, password):
+        check_launch_file(binary, path / "launch")
     settings = path / "settings"
     with profile(binary, settings, port, password), installed_terminal(binary, settings) as t:
         t.expect("◆ DEV / radverk_test", "dbo.", "LIVE SQL", timeout=30)

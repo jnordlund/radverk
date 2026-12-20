@@ -265,14 +265,15 @@ def check_tree(t):
     t.send("/tax\r\r")
     t.expect("F reports.Tax", "@price", "RETURNS")
     t.send("/parent\r")
-    t.expect("reports.Detail", "int FK", "int UQ")
+    # The compact Objects footer omits Keys. Wait for the wider layout before clicking.
+    t.resize(120, 34)
+    t.expect("reports.Detail", "int FK", "int UQ", "k Keys")
     t.click("k Keys")
     t.expect("Table keys", "FK ", "[parent] → [dbo].[Probe].[id]", "UQ ")
     t.click("Enter  Close")
     t.expect("reports.Detail", absent=("Table keys",))
     print("PASS  Routine metadata, preview guard and key references", flush=True)
 
-    t.resize(120, 34)
     t.expect("i Indexes", "t Triggers", "reports.Detail")
     t.click("i Indexes")
     t.expect("Type to filter", "Table reports.Detail", "[IX_Detail]]Pair]",
@@ -319,8 +320,8 @@ def check_editor(t, directory, read_board):
     # The tree is still on radverk_alt while the active tab belongs to radverk_test.
     original = directory / "alternate.sql"
     saved = directory / "primary.sql"
-    sql = "SELECT p FROM dbo.Probe AS p;\n-- Malmö\t12345 q/?"
-    original.write_bytes(sql.replace("\n", "\r\n").encode())
+    sql = "SELECT p FROM dbo.Probe AS p;\r\n-- Malmö\t12345 q/?"
+    original.write_bytes(sql.encode())
     t.send("\x0f")  # Ctrl+O
     t.expect("Open UTF-8 SQL")
     t.paste(original)
@@ -338,7 +339,7 @@ def check_editor(t, directory, read_board):
     t.send("\x13")  # Ctrl+S
     t.expect("Saved alternate.sql")
     alternate = sql.replace("SELECT p ", "SELECT p.other ")
-    if original.read_bytes() != alternate.replace("\n", "\r\n").encode():
+    if original.read_bytes() != alternate.encode():
         raise RuntimeError("Saved file changed encoding, tabs or CRLF")
 
     t.send("\x01\x03")  # Ctrl+A, Ctrl+C
@@ -1166,7 +1167,10 @@ def main():
 def run_fixture(directory, helper, token, read_board):
     label = "radverk-test-" + secrets.token_hex(4)
     print(f"Starting {label} with a disposable SQL Server", flush=True)
-    with rex_session(label, "--cwd", ROOT, "--shell=none", "--env", "PATH",
+    # Rex can outlive the invoking shell. Use this run's helper, build and temporary paths.
+    env = [arg for key in ("HOME", "CARGO_HOME", "DOCKER_CONFIG", "DOTNET_ROOT", "TMPDIR")
+           if key in os.environ for arg in ("--env", key)]
+    with rex_session(label, "--cwd", ROOT, "--shell=none", "--env", "PATH", *env,
                      "--env", "ACCEPT_EULA=Y",
                      "--env", f"RADVERK_CONFIG_DIR={directory / 'config'}",
                      "--env", f"RADVERK_REX_BOARD={token}",

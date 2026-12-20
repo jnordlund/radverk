@@ -26,9 +26,11 @@ read -r start
 status=0
 "$1" || status=$?
 test "$status" = "$2"
-test "$before" = "$(stty -g)"
 echo terminal-restored
+# macOS transiently sets PENDIN when leaving raw mode. Reading the
+# acknowledgement clears it before we compare every stty setting.
 read -r finish
+test "$before" = "$(stty -g)"
 """
 
 

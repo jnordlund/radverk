@@ -48,6 +48,8 @@ radverk profile test lab
 radverk lab
 ```
 
+To open a script on a specific database, run `radverk lab -d Sample --file report.sql`. If the file cannot be opened, the active query stays empty on `Sample`. Restored tabs keep their original targets.
+
 Use the same named options with `radverk profile edit`. The positional connection fields still work for one transition release and print a warning.
 
 ## Manual installation and development

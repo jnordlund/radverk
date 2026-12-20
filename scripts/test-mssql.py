@@ -439,7 +439,7 @@ def main():
             (path / "cargo/bin/radverk").symlink_to(installed_binary)
         elif installed or databases or trusted or keychain:
             run("cargo", "install", "--locked", "--path", ".", "--root", path / "cargo")
-        if sys.argv[1:] in (["--profiler"], ["--dacpac"], ["--project"]) or (linux_ui and sys.argv[1] == "--databases"):
+        if not installed_binary and sys.argv[1:] in (["--profiler"], ["--dacpac"], ["--project"], ["--databases"]):
             run("dotnet", "restore", "tools/bacpac", "--locked-mode")
             run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore",
                 "-o", path / "cargo/libexec/radverk")

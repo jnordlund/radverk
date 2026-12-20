@@ -7,6 +7,18 @@ from pathlib import Path
 from installed_sql import F6, profile, installed_terminal, script
 
 
+def check_review_filename(t, name):
+    # Read just the dialog, excluding the underlying panels on both sides.
+    # A long absolute path can wrap inside the basename or at a space.
+    rows = t.screen.splitlines()
+    header = next(row for row in rows if "┌ Confirm " in row)
+    start = header.index("┌ Confirm ")
+    end = header.index("┐", start)
+    lines = [row[start + 1:end].strip() for row in rows if row[start:start + 1] == "│"]
+    if name not in " ".join(lines) and name not in "".join(lines):
+        raise RuntimeError(f"Missing file in database review: {name}")
+
+
 def check_profiler(path, port, password, sqlcmd):
     def sql(text):
         subprocess.run(sqlcmd, input=(text + "\nGO\n").encode(), check=True, timeout=45)
@@ -209,9 +221,12 @@ INSERT dbo.Sample VALUES (1, N'Malmö');""")
                 t.paste(script_name)
             t.send("\r")
             if script_name:
-                t.expect("Confirm schema comparison", "Save SQL", script_name)
+                t.expect("Confirm schema comparison")
                 t.send("\x1b[6~" * 8)
             t.expect("Confirm schema comparison", "y  Compare")
+            if script_name:
+                t.expect("Save SQL")
+                check_review_filename(t, script_name)
             t.click("y  Compare")
             t.expect("Enter  Close", timeout=90)
 
@@ -300,7 +315,8 @@ INSERT dbo.Sample VALUES (1, N'Malmö'), (2, N'Umeå');""")
             t.expect("File", "Database", "Enter  Review")
             t.paste(file)
             t.send("\t" + name + "\r")
-            t.expect("y  Import", "CREATE DATABASE [" + name + "];", file)
+            t.expect("Confirm BACPAC import", "y  Import", "CREATE DATABASE [" + name + "];")
+            check_review_filename(t, file)
 
         review("bad.bacpac", "rv_bad")
         t.send("y")
@@ -341,7 +357,8 @@ IF EXISTS (SELECT 1 FROM rv_created.sys.tables) THROW 51001, 'Existing database 
             t.expect("Export BACPAC", "Save to", "radverk_source", "Enter  Review")
             t.paste(filename)
             t.send("\r")
-            t.expect("Confirm BACPAC export", "Source   radverk_source", filename, "y  Export")
+            t.expect("Confirm BACPAC export", "Source   radverk_source", "y  Export")
+            check_review_filename(t, filename)
 
         original = package.read_bytes()
         export_review(package.name)
