@@ -1,6 +1,6 @@
 """Approval exercise for test-mssql.py --agent-tui, using its private Linux desktop."""
 from contextlib import contextmanager
-from e2e_diagnostics import snapshot_on_error
+from e2e_diagnostics import record_errors, snapshot_on_error
 import json
 import os
 from pathlib import Path
@@ -165,7 +165,6 @@ def exercise(binary, port, ca, sqlcmd, password):
         assert first("proposal_status", id="edit")["status"] == "pending"
         verify(sqlcmd, 0)
         tui.send("y")
-        wait("Agent result")
         deadline = time.monotonic() + 35
         while time.monotonic() < deadline:
             # Drain the PTY as the new tab renders so SQL completion can't block on stdout.
@@ -174,6 +173,9 @@ def exercise(binary, port, ca, sqlcmd, password):
             if status not in ("pending", "running"):
                 break
         assert status == ("completed" if sqlcmd else "failed"), status
+        # At 80 columns the endpoint can leave no room for the tab name in the header.
+        tui.send("3")
+        wait("● Agent result")
         assert first("propose_change", id="edit", **proposal)["status"] == status
         verify(sqlcmd, 1)
         audit = (Path(os.environ["RADVERK_CONFIG_DIR"]) / "agent-audit.jsonl").read_text()
@@ -190,4 +192,5 @@ def exercise(binary, port, ca, sqlcmd, password):
 if __name__ == "__main__":
     if not sys.argv[4:]:
         sys.exit("Run through scripts/test-mssql.py --agent-tui with a disposable SQL Server.")
-    exercise(*sys.argv[1:4], sys.argv[4:], sys.stdin.buffer.read().decode())
+    with record_errors():
+        exercise(*sys.argv[1:4], sys.argv[4:], sys.stdin.buffer.read().decode())
