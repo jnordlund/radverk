@@ -1,3 +1,22 @@
+# Radverk 0.6.0
+
+## Sign in and connect
+
+- Sign in with Microsoft Entra MFA directly in Radverk without Python or MSAL. Save the public application’s client ID in the profile or use `--client-id`. Existing profiles can keep using `RADVERK_ENTRA_CLIENT_ID`.
+- Connect to Azure SQL Database and Managed Instance in Azure public, US Government and China clouds. For a trusted custom DNS name, [map the host to its cloud](https://jnordlund.github.io/radverk/docs/connections/#private-link-and-custom-dns).
+- Enter `HOST\INSTANCE` with the port blank to discover a named SQL Server instance through SQL Server Browser. This works with SQL passwords and Kerberos.
+- Pin a server certificate per profile with **Pin certificate** or `--server-certificate`. Check the fingerprint before saving. BACPAC, DACPAC and live schema comparisons cannot use pinned profiles.
+
+## Diagnose a failed operation
+
+- Press `d` on a saved Entra or Kerberos profile or run `radverk profile test lab --diagnostics`. For BACPAC, DACPAC or live schema comparisons, press `F2` in the dialog before starting. Diagnostics are off by default and apply to one operation. Recognized failures show the stage, code and next step.
+- CLI and MCP `query` and `explain` errors now include guidance for common SQL mistakes and, when available, the SQL error number and batch line. Raw server messages and row values stay out of error responses.
+
+## Editor and dialogs
+
+- Live syntax checks, formatting and current-statement selection reuse a ScriptDom process to avoid repeated startup work.
+- Dialogs discard stale controls when changing steps. CSV table creation requires the current review to appear before confirmation.
+
 # Radverk 0.5.0
 
 ## Native ARM64 Linux support
