@@ -197,3 +197,10 @@ fn isolated_app() -> App {
     }
     app
 }
+
+fn parse_launch(args: &[String]) -> crate::cli::Launch {
+    let crate::cli::Mode::Launch(launch) = crate::cli::parse(args).unwrap() else {
+        panic!("expected a workspace launch")
+    };
+    launch
+}

@@ -67,15 +67,25 @@ radverk profile import lab DEV
 **Have a server name and login instead?** Replace the server, database and username below. On macOS, Radverk prompts for the password when saving. On Linux, it prompts when you test or open the profile. To save the password in your Linux desktop keyring, append `--secret-service` to `profile add` or `profile import`.
 
 ```sh
-radverk profile add lab DEV sql.example.test,1433 Sample reader
+radverk profile add lab DEV --host sql.example.test --port 1433 --database Sample --user reader
 ```
 
-Either command creates a profile called `lab`. Test the connection and open it with
+Both methods create a profile called `lab`. Test the connection and open it with
 
 ```sh
 radverk profile test lab
 radverk lab
 ```
+
+To change a profile, supply the full connection settings again. For example, to use a different database and put the profile in a group, run
+
+```sh
+radverk profile edit lab DEV --host sql.example.test --database Reporting --user reader --group "Analytics Team"
+```
+
+Keep the profile name and environment (`LOCAL`, `DEV`, `STAGE` or `PROD`) first. Named options can follow in any order. The default TCP port is 1433. Include any certificate and authentication options you still need. Run `radverk profile edit --help` to see them. On Linux, `radverk profile edit lab --session-only` and `radverk profile edit lab --secret-service` change password storage without repeating connection fields.
+
+The old positional form `NAME ENV HOST[,PORT] DATABASE USER [GROUP]` is deprecated. It still works for one transition release and prints a warning on standard error. Use either positional or named connection fields in a command.
 
 In **Connections**, select your profile and press `Enter` to browse its tables. To switch databases, press `d` and choose one for **new tabs**. Existing tabs keep their original database.
 
@@ -92,7 +102,7 @@ By default, Radverk checks the server name and certificate chain against system 
 For the CLI, append `--server-certificate` and the path to `profile add`, `profile edit` or `profile import`. For example, with a current Kerberos ticket, run
 
 ```sh
-radverk profile add lab DEV sql.example.test,1433 Sample --kerberos --server-certificate /path/to/server.pem
+radverk profile add lab DEV --host sql.example.test --database Sample --kerberos --server-certificate /path/to/server.pem
 radverk profile list
 radverk profile test lab
 ```
@@ -123,13 +133,13 @@ For automatic rotation, ask your administrator to configure the internal CA in t
 For SQL password or Kerberos authentication, enter `HOST\INSTANCE` in **Server** and leave **Port** blank. When editing a profile, use `Ctrl+U` to clear an existing port. Quote the server argument in your shell to preserve the backslash.
 
 ```sh
-radverk profile add express DEV 'sql.example.test\SQLEXPRESS' Sample reader
-radverk profile edit express DEV 'sql.example.test\REPORTS' Sample reader
+radverk profile add express DEV --host 'sql.example.test\SQLEXPRESS' --database Sample --user reader
+radverk profile edit express DEV --host 'sql.example.test\REPORTS' --database Sample --user reader
 ```
 
 ADO.NET import accepts both `Server=sql.example.test\SQLEXPRESS` and `Server=tcp:sql.example.test\SQLEXPRESS`. Use either an instance name or a port. A bare host defaults to TCP 1433. Radverk supports [instance names](https://learn.microsoft.com/en-us/sql/sql-server/install/instance-configuration) of up to 16 ASCII characters. Start with a letter, then use letters, digits, `$` or underscores. The last character cannot be an underscore.
 
-Enable TCP/IP on the instance and make sure [SQL Server Browser](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/sql-server-browser-service-database-engine-and-ssas) advertises it. The client must reach Browser on UDP 1434 and the instance on its advertised TCP port. If discovery is blocked or the instance is hidden, ask for a fixed port and use `host,port`. By default, TLS verifies the host portion of the name. For Kerberos, use the full DNS name and register the SPN for the actual TCP port. Changing the instance requires fresh login credentials and new agent grants.
+Enable TCP/IP on the instance and make sure [SQL Server Browser](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/sql-server-browser-service-database-engine-and-ssas) advertises it. The client must reach Browser on UDP 1434 and the instance on its advertised TCP port. If discovery is blocked or the instance is hidden, ask for a fixed port and use `--host HOST --port PORT` in the CLI. By default, TLS verifies the host portion of the name. For Kerberos, use the full DNS name and register the SPN for the actual TCP port. Changing the instance requires fresh login credentials and new agent grants.
 
 ## Change an expired SQL password
 
@@ -178,7 +188,7 @@ Use integrated authentication with the domain identity in your current Kerberos 
 Press `1`, then `p` and choose **Add** or **Edit**. Click **Authentication** or use `Space` until **Kerberos** appears. Enter the server and database, press `Ctrl+T` to test and `Ctrl+S` to review. Confirm with `y`. Save open SQL before switching methods. Switching from SQL login removes its saved password and starts a new workspace.
 
 ```sh
-radverk profile add lab DEV sql.example.test,1433 Sample --kerberos
+radverk profile add lab DEV --host sql.example.test --database Sample --kerberos
 radverk profile test lab
 radverk lab
 ```
@@ -245,7 +255,7 @@ Enter the **Application (client) ID** from that registration in **Client ID**. T
 To create the same profile from the terminal, replace the sample account and both GUIDs.
 
 ```sh
-radverk profile add lab-mfa DEV sample.database.windows.net Sample dev@example.test \
+radverk profile add lab-mfa DEV --host sample.database.windows.net --database Sample --user dev@example.test \
   --entra-mfa 11111111-2222-4333-8444-555555555555 \
   --client-id 22222222-2222-4333-8444-555555555555
 radverk profile test lab-mfa
@@ -260,7 +270,7 @@ Open the displayed Microsoft sign-in page in a trusted browser on any device. On
 Install [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/account#az-account-get-access-token) 2.54 or later on PATH. Use a user session with an active subscription in the intended tenant. Check `az cloud show` and `az account show`. If needed, select the correct [Azure CLI cloud](https://learn.microsoft.com/en-us/cli/azure/azure-cli-endpoints) before signing in, for example `az cloud set --name AzureUSGovernment` followed by `az login`. For a terminal without a local browser, use [az login --use-device-code](https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively). Radverk checks the active cloud, account and tenant before and after requesting an Azure SQL token for that subscription. It never switches subscriptions.
 
 ```sh
-radverk profile add lab-cli DEV sample.database.windows.net Sample dev@example.test --azure-cli 11111111-2222-4333-8444-555555555555
+radverk profile add lab-cli DEV --host sample.database.windows.net --database Sample --user dev@example.test --azure-cli 11111111-2222-4333-8444-555555555555
 ```
 
 Use `profile edit` with the same arguments to change either profile. Radverk stores the method, account, tenant and optional public client ID in settings. Tokens stay in process memory. Azure CLI manages its own login cache. For new connections, Radverk discards tokens within two minutes of expiry. Azure CLI can acquire another token for the selected identity. For Entra MFA, open Profiles and press `t` on the saved profile to sign in again. Retry the operation or open a fresh query tab. An authentication failure never replays SQL or falls back to another login. External DacFx operations that require SQL passwords do not support Entra profiles.

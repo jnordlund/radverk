@@ -1,55 +1,18 @@
+mod args;
+use crate::agent_cli::{self, Agent};
+use args::{Action, Cli, Connection, LaunchArgs, ProfileCommand};
+use clap::{CommandFactory, Parser, error::ErrorKind};
 use radverk::{
     db,
     diagnostics::Diagnostics,
     entra::{Entra, Method, SignIn},
-    storage::{Profile, Profiles, Result, Secret, ServerCertificate},
+    storage::{Environment, Profile, Profiles, Result, Secret},
 };
 use std::{
     io::{self, IsTerminal, Write},
     path::PathBuf,
 };
 use uuid::Uuid;
-
-const HELP: &str = "radverk                         Choose a profile, connect or try the demo
-radverk --help | -h             Show this help
-radverk --version | -V          Show the installed version
-radverk [--profile] NAME [-d DATABASE] [--file FILE] [--local-history]
-radverk [--file] FILE.sql       Open without execution in the demo
-radverk [--file] FILE.sqlproj   Browse a SQL project without building
-radverk profile list
-radverk mcp                     Run the MCP server over stdio
-radverk profile list --json     List agent-enabled targets only
-radverk profile access NAME [off|metadata|read --dedicated-reader]
-radverk schema search TERM --profile NAME [--budget BYTES] [--json]
-radverk describe|relations OBJECT --profile NAME [--json]
-radverk context TERM --profile NAME [--budget BYTES] [--json]
-radverk context --between FROM TO --profile NAME [--budget BYTES] [--json]
-radverk definition|dependencies OBJECT --profile NAME [--budget BYTES] [--json]
-radverk modules search TERM --profile NAME [--snippets] [--budget BYTES] [--json]
-radverk compare-schema --profile SOURCE --target TARGET [--budget BYTES] [--json]
-radverk query|explain --profile NAME (--stdin|--file FILE|SQL) [--json]
-    [--limit ROWS] [--max-bytes BYTES] [--timeout SECONDS] [--summary]
-radverk profile add|edit NAME ENV HOST[,PORT] DATABASE USER [GROUP] [--trust-server-certificate]
-radverk profile add|edit NAME ENV FQDN[,PORT] DATABASE [GROUP] --kerberos
-radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --entra-mfa TENANT_ID [--client-id GUID]
-radverk profile add|edit NAME ENV HOST[,PORT] DATABASE ACCOUNT [GROUP] --azure-cli TENANT_ID
-radverk profile import NAME ENV [GROUP]
-radverk profile repin NAME /absolute/server.pem SHA256
-radverk profile color NAME RRGGBB|default
-radverk profile test NAME [--diagnostics]    Interactive diagnostics for one test
-radverk profile remove NAME
-
-Append --server-certificate /absolute/server.pem to profile add, edit or import
-to pin one verified server certificate (PEM or DER) for any login method.
-
---local-history reads and saves submitted SQL in plain text for the launch
-profile or demo only. Without it, query history stays in memory.
-
-SQL and Kerberos also accept 'HOST\\INSTANCE' instead of HOST[,PORT].
-ENV is LOCAL, DEV, STAGE or PROD. SQL passwords and ADO.NET strings are
-prompted without echo. TLS is required. SQL password profiles can skip certificate
-verification in DEV or on LOCAL loopback servers with TrustServerCertificate=True
-or --trust-server-certificate. This leaves the server identity unchecked.";
 
 pub enum NextLaunch {
     Saved(Box<Profile>),
@@ -115,73 +78,153 @@ pub(crate) fn is_document(path: &str) -> bool {
     path.ends_with(".sql") || path.ends_with(".sqlproj")
 }
 
-pub fn parse(args: &[String]) -> Result<Option<Launch>> {
-    if let Some(cmd) = args.first() {
-        match cmd.as_str() {
-            "--version" | "-V" => {
-                let version = env!("CARGO_PKG_VERSION");
-                #[cfg(target_os = "linux")]
-                let version = option_env!("RADVERK_LINUX_VERSION").unwrap_or(version);
-                print_info(&format!("radverk {version}"))?;
-                return Ok(None);
-            }
-            "--help" | "-h" => {
-                print_info(HELP)?;
-                #[cfg(target_os = "linux")]
-                print_info(
-                    "Linux defaults to session passwords. Append --secret-service to profile add, edit or import
-to save a password in your desktop keyring. Edit keeps the previous storage choice.
-radverk profile edit NAME --secret-service|--session-only   Change storage and reset workspace
-Use --session-only on launch or profile test for a temporary override."
-                )?;
-                return Ok(None);
-            }
-            "profile" => {
-                profile(&args[1..])?;
-                return Ok(None);
-            }
-            _ => {}
-        }
+pub enum Mode {
+    Launch(Launch),
+    Exit(u8),
+    Mcp,
+}
+
+fn usage(command: &str, message: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("{message} Run `{command} --help`."),
+    )
+}
+
+fn suggestion<'a>(word: &str, commands: &'a clap::Command) -> Option<&'a str> {
+    if word.len() > 32 || !word.is_ascii() {
+        return None;
     }
-    let (mut name, mut file, mut database) = (None, None, None);
-    let mut local_history = false;
-    let mut session_only = false;
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        match arg.as_str() {
-            "--session-only" if cfg!(target_os = "linux") && !session_only => session_only = true,
-            "--local-history" if !local_history => local_history = true,
-            "--profile" if name.is_none() => name = Some(it.next().ok_or(HELP)?),
-            "--file" if file.is_none() => file = Some(PathBuf::from(it.next().ok_or(HELP)?)),
-            "-d" if database.is_none() => database = Some(it.next().ok_or(HELP)?),
-            s if s.starts_with('-') => return Err(HELP.into()),
-            s if file.is_none() && is_document(s) => file = Some(PathBuf::from(s)),
-            _ if name.is_none() => name = Some(arg),
-            _ => return Err(HELP.into()),
+    commands
+        .get_subcommands()
+        .map(|c| c.get_name())
+        .map(|name| (strsim::osa_distance(word, name), name))
+        .filter(|(d, name)| *d > 0 && *d <= if name.len() > 6 { 2 } else { 1 })
+        .min()
+        .map(|(_, name)| name)
+}
+
+// Build hints from known command names only. Parser diagnostics can contain
+// connection strings, SQL or other arguments that must stay out of logs.
+fn argument_error(args: &[String], kind: ErrorKind) -> io::Error {
+    let root = Cli::command();
+    let mut command = &root;
+    let mut path = String::from("radverk");
+    for word in args {
+        let Some(next) = command.find_subcommand(word) else {
+            if !word.starts_with('-')
+                && let Some(name) = suggestion(word, command)
+            {
+                return usage(&path, &format!("Unknown command. Did you mean '{name}'?"));
+            }
+            break;
+        };
+        path.push(' ');
+        path.push_str(next.get_name());
+        command = next;
+    }
+    let message = match kind {
+        ErrorKind::MissingRequiredArgument | ErrorKind::MissingSubcommand => {
+            "Missing required arguments."
+        }
+        ErrorKind::ArgumentConflict => "Conflicting or repeated arguments.",
+        ErrorKind::UnknownArgument | ErrorKind::InvalidSubcommand => "Unknown command or argument.",
+        _ => "Invalid arguments.",
+    };
+    usage(&path, message)
+}
+
+pub fn parse(args: &[String]) -> io::Result<Mode> {
+    let legacy = agent_cli::legacy_launch(args);
+    let argv = std::iter::once("radverk")
+        .chain(legacy.then_some("--profile"))
+        .chain(args.iter().map(String::as_str));
+    let cli = match Cli::try_parse_from(argv) {
+        Ok(cli) => cli,
+        Err(e) if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) => {
+            print_info(e.to_string().trim_end())?;
+            return Ok(Mode::Exit(0));
+        }
+        Err(_) if agent_cli::is_agent(args) => {
+            return agent_cli::dispatch(Agent::Invalid).map(Mode::Exit);
+        }
+        Err(e) => return Err(argument_error(args, e.kind())),
+    };
+    let agent = match cli.command {
+        Some(Action::Mcp) => return Ok(Mode::Mcp),
+        Some(Action::Database(ref db)) => Agent::Database(db),
+        Some(Action::Profile(ProfileCommand::List { json: true })) => Agent::List,
+        Some(Action::Profile(ProfileCommand::Access {
+            ref name,
+            ref mode,
+            dedicated_reader,
+            ..
+        })) => Agent::Access {
+            name,
+            mode: mode.as_deref(),
+            dedicated: dedicated_reader,
+        },
+        Some(Action::Profile(cmd)) => {
+            profile(cmd)?;
+            return Ok(Mode::Exit(0));
+        }
+        None => return launch(cli.launch).map(Mode::Launch),
+    };
+    agent_cli::dispatch(agent).map(Mode::Exit)
+}
+
+fn launch(args: LaunchArgs) -> io::Result<Launch> {
+    let explicit = args.profile.is_some();
+    let mut name = args.profile;
+    let mut file = args.file;
+    for value in args.positional {
+        if file.is_none() && is_document(&value) {
+            file = Some(value.into());
+        } else if name.is_none() {
+            name = Some(value);
+        } else {
+            return Err(usage(
+                "radverk",
+                "Specify one profile and one file at most.",
+            ));
         }
     }
     let mut launch = if let Some(name) = name {
-        let launch = Launch::saved(Profiles::load()?, name)?;
-        if let Some(db) = database {
+        let settings = Profiles::load()?;
+        if !explicit
+            && settings.find(&name).is_err()
+            && let Some(cmd) = suggestion(&name, &Cli::command())
+        {
+            return Err(usage(
+                &format!("radverk {cmd}"),
+                &format!("Unknown profile or command. Did you mean '{cmd}'?"),
+            ));
+        }
+        let launch = Launch::saved(settings, &name)?;
+        if let Some(db) = &args.database {
             let mut profile = launch.profiles[launch.target].clone();
             profile.database = db.clone();
             profile.validate()?;
         }
+        #[cfg(target_os = "linux")]
+        let session_only = args.session_only;
+        #[cfg(not(target_os = "linux"))]
+        let session_only = false;
         authenticate(
             &launch.profiles[launch.target],
             &Diagnostics::default(),
             session_only,
         )?;
         launch
-    } else if database.is_some() {
-        return Err(HELP.into());
+    } else if args.database.is_some() {
+        return Err(usage("radverk", "A database override requires a profile."));
     } else {
         Launch::default()
     };
-    launch.local_history = local_history;
-    launch.database = database.cloned();
+    launch.local_history = args.local_history;
+    launch.database = args.database;
     launch.file = file;
-    Ok(Some(launch))
+    Ok(launch)
 }
 
 fn hidden(text: &str) -> Result<Secret> {
@@ -337,326 +380,349 @@ fn new_profile_password(profile: &Profile) -> Result<Option<Secret>> {
     }
 }
 
-fn profile(args: &[String]) -> Result<()> {
-    let command = args.first().ok_or(HELP)?.as_str();
-    if command == "list" && args.len() == 1 {
-        for p in Profiles::load()?.profiles {
-            let pin = p
-                .server_certificate
-                .as_ref()
-                .map_or_else(String::new, |cert| {
-                    format!("  [TLS pin {} SHA-256 {}]", cert.path, cert.sha256)
-                });
-            if let Some(a) = &p.entra {
-                let client = a
-                    .client_id
-                    .map(|id| format!(" · client {id}"))
-                    .unwrap_or_default();
-                println!(
-                    "{}  {}  {}  {} / {}  {} · {} · tenant {}{client}{pin}",
-                    p.name,
-                    p.environment,
-                    p.group,
-                    p.endpoint(),
-                    p.database,
-                    a.method.label(),
-                    p.user,
-                    a.tenant
-                );
-                continue;
-            }
+fn list() -> Result<()> {
+    for p in Profiles::load()?.profiles {
+        let pin = p
+            .server_certificate
+            .as_ref()
+            .map_or_else(String::new, |cert| {
+                format!("  [TLS pin {} SHA-256 {}]", cert.path, cert.sha256)
+            });
+        if let Some(a) = &p.entra {
+            let client = a
+                .client_id
+                .map(|id| format!(" · client {id}"))
+                .unwrap_or_default();
             println!(
-                "{}  {}  {}  {} / {}{}{}{}{pin}",
+                "{}  {}  {}  {} / {}  {} · {} · tenant {}{client}{pin}",
                 p.name,
                 p.environment,
                 p.group,
                 p.endpoint(),
                 p.database,
-                p.color
-                    .map_or_else(String::new, |c| format!("  {}", String::from(c))),
-                if p.kerberos {
-                    "  [Kerberos]"
-                } else if p.uses_secret_service() {
-                    "  [Secret Service]"
-                } else {
-                    ""
-                },
-                if p.trust_server_certificate {
-                    "  [TLS certificate unchecked]"
-                } else {
-                    ""
-                }
+                a.method.label(),
+                p.user,
+                a.tenant
             );
-        }
-        return Ok(());
-    }
-    let name = args.get(1).ok_or(HELP)?;
-    if command == "test" {
-        let mut diagnostic = false;
-        let mut session_only = false;
-        for flag in &args[2..] {
-            match flag.as_str() {
-                "--diagnostics" if !diagnostic => diagnostic = true,
-                "--session-only" if cfg!(target_os = "linux") && !session_only => {
-                    session_only = true
-                }
-                _ => return Err(HELP.into()),
-            }
-        }
-        if diagnostic
-            && !(io::stdin().is_terminal()
-                && io::stdout().is_terminal()
-                && io::stderr().is_terminal())
-        {
-            return Err("Diagnostics require an interactive terminal without redirection.".into());
-        }
-        let settings = Profiles::load()?;
-        let p = &settings.profiles[settings.find(name)?];
-        let diag = Diagnostics::new(diagnostic);
-        return test_profile(p, &diag, session_only).inspect_err(|_| {
-            if let Some(detail) = diag.detail() {
-                eprintln!(
-                    "Diagnostics · {} · This test only\nStage   {}\nCode    {}\nNext    {}",
-                    detail.provider, detail.stage, detail.code, detail.next
-                );
-            }
-        });
-    }
-    let _lock = Profiles::lock()?;
-    let mut settings = Profiles::load()?;
-    let existing = settings.find(name).ok();
-    if command == "repin" {
-        let [path, expected] = &args[2..] else {
-            return Err(HELP.into());
-        };
-        let current = &settings.profiles[existing.ok_or("Unknown profile.")?];
-        let next = current.repin(path, expected)?;
-        eprintln!(
-            "Rotating the certificate for {name} on {} starts a new workspace.",
-            next.endpoint()
-        );
-        let password = new_profile_password(&next)?;
-        if let Some(warning) = settings.put(existing, next, password.as_ref())? {
-            return Err(warning.into());
+            continue;
         }
         println!(
-            "Pinned SHA-256 {expected}. Review agent grants and test with radverk profile test {name}"
-        );
-        return Ok(());
-    }
-    if command == "color" {
-        if args.len() != 3 {
-            return Err(HELP.into());
-        }
-        let p = &mut settings.profiles[existing.ok_or("Unknown profile.")?];
-        p.color = match args[2].as_str() {
-            "default" => None,
-            hex => Some(hex.to_owned().try_into()?),
-        };
-        settings.save()?;
-        println!("Profile color updated.");
-        return Ok(());
-    }
-    if command == "remove" && args.len() == 2 {
-        let index = existing.ok_or("Unknown profile.")?;
-        settings.remove(index)?;
-        println!("Profile removed.");
-        return Ok(());
-    }
-    match (command, existing) {
-        ("edit", None) => return Err("Unknown profile.".into()),
-        ("add" | "import", Some(_)) => return Err("Profile exists. Use profile edit.".into()),
-        _ => {}
-    }
-    let mut trust_server_certificate = false;
-    let mut storage = None;
-    let mut args = args;
-    let mut certificate = None;
-    let mut kerberos = false;
-    let mut entra = None;
-    let mut client_id = None;
-    while args.len() > 2 {
-        if args.len() >= 4 {
-            let option = args[args.len() - 2].as_str();
-            let value = args.last().unwrap();
-            match option {
-                "--server-certificate" if certificate.is_none() && !value.starts_with("--") => {
-                    certificate = Some(ServerCertificate::from_file(value)?);
-                    args = &args[..args.len() - 2];
-                    continue;
-                }
-                "--client-id" if client_id.is_none() => {
-                    client_id = Some(Entra::parse_client_id(value)?);
-                    args = &args[..args.len() - 2];
-                    continue;
-                }
-                "--entra-mfa" | "--azure-cli"
-                    if matches!(command, "add" | "edit") && entra.is_none() =>
-                {
-                    let method = if option == "--entra-mfa" {
-                        Method::DeviceCode
-                    } else {
-                        Method::AzureCli
-                    };
-                    entra = Some(Entra {
-                        method,
-                        tenant: value.clone(),
-                        client_id: None,
-                    });
-                    args = &args[..args.len() - 2];
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        let flag = args.last().unwrap();
-        if !flag.starts_with("--") {
-            break;
-        }
-        match flag.as_str() {
-            "--kerberos" if matches!(command, "add" | "edit") && !kerberos => kerberos = true,
-            "--trust-server-certificate" if command != "import" && !trust_server_certificate => {
-                trust_server_certificate = true;
-            }
-            "--secret-service" | "--session-only"
-                if cfg!(target_os = "linux") && storage.is_none() =>
-            {
-                storage = Some(flag == "--secret-service");
-            }
-            _ => return Err(HELP.into()),
-        }
-        args = &args[..args.len() - 1];
-    }
-    if let Some(id) = client_id {
-        entra.as_mut().ok_or(HELP)?.client_id = Some(id);
-    }
-    if args.iter().any(|arg| {
-        matches!(
-            arg.as_str(),
-            "--trust-server-certificate"
-                | "--server-certificate"
-                | "--secret-service"
-                | "--session-only"
-                | "--client-id"
-                | "--entra-mfa"
-                | "--azure-cli"
-                | "--kerberos"
-        )
-    }) {
-        return Err(HELP.into());
-    }
-    #[cfg(target_os = "linux")]
-    let persistent =
-        storage.unwrap_or_else(|| existing.is_some_and(|i| settings.profiles[i].secret_service));
-    if (kerberos && entra.is_some())
-        || ((kerberos || entra.is_some()) && (storage.is_some() || trust_server_certificate))
-    {
-        return Err(HELP.into());
-    }
-    let env = args
-        .get(2)
-        .map(|s| s.to_ascii_uppercase().parse())
-        .transpose()?;
-    if command == "edit"
-        && existing.is_some_and(|i| !settings.profiles[i].uses_password())
-        && entra.is_none()
-        && !kerberos
-    {
-        return Err(
-            "Specify --kerberos or an Entra method. Use Profiles to switch to SQL login.".into(),
-        );
-    }
-    let group_index = if kerberos { 5 } else { 6 };
-    let (mut p, password) = match command {
-        #[cfg(target_os = "linux")]
-        "edit"
-            if args.len() == 2
-                && storage.is_some()
-                && !trust_server_certificate
-                && certificate.is_none() =>
-        {
-            let mut profile = settings.profiles[existing.unwrap()].clone();
-            if !profile.uses_password() {
-                return Err("Only SQL logins use password storage.".into());
-            }
-            if !persistent && !profile.secret_service {
-                return Err("This profile already uses session passwords.".into());
-            }
-            profile.id = Uuid::new_v4().to_string();
-            profile.secret_service = persistent;
-            eprintln!(
-                "Editing starts a new workspace for {} on {}.",
-                profile.name,
-                profile.endpoint()
-            );
-            let password = if persistent {
-                Some(prompt("SQL password (save in Secret Service): ")?)
+            "{}  {}  {}  {} / {}{}{}{}{pin}",
+            p.name,
+            p.environment,
+            p.group,
+            p.endpoint(),
+            p.database,
+            p.color
+                .map_or_else(String::new, |c| format!("  {}", String::from(c))),
+            if p.kerberos {
+                "  [Kerberos]"
+            } else if p.uses_secret_service() {
+                "  [Secret Service]"
             } else {
-                None
-            };
-            (profile, password)
+                ""
+            },
+            if p.trust_server_certificate {
+                "  [TLS certificate unchecked]"
+            } else {
+                ""
+            }
+        );
+    }
+    Ok(())
+}
+
+fn test(name: &str, diagnostic: bool, session_only: bool) -> Result<()> {
+    if diagnostic
+        && !(io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal())
+    {
+        return Err("Diagnostics require an interactive terminal without redirection.".into());
+    }
+    let settings = Profiles::load()?;
+    let p = &settings.profiles[settings.find(name)?];
+    let diag = Diagnostics::new(diagnostic);
+    test_profile(p, &diag, session_only).inspect_err(|_| {
+        if let Some(detail) = diag.detail() {
+            eprintln!(
+                "Diagnostics · {} · This test only\nStage   {}\nCode    {}\nNext    {}",
+                detail.provider, detail.stage, detail.code, detail.next
+            );
         }
-        "add" | "edit" if (group_index..=group_index + 1).contains(&args.len()) => {
-            let (host, port, instance) = Profile::parse_server(&args[3], None)?;
-            let profile = Profile {
-                id: Uuid::new_v4().to_string(),
-                name: name.clone(),
-                environment: env.ok_or(HELP)?,
-                color: existing.and_then(|i| settings.profiles[i].color),
-                group: args.get(group_index).cloned().unwrap_or_default(),
-                host,
-                port,
-                instance,
-                database: args[4].clone(),
-                user: if kerberos {
-                    String::new()
-                } else {
-                    args[5].clone()
-                },
-                kerberos,
-                entra: entra.clone(),
-                trust_server_certificate,
-                server_certificate: certificate.take(),
-                #[cfg(target_os = "linux")]
-                secret_service: !kerberos && entra.is_none() && persistent,
-            };
-            profile.validate()?;
-            let password = new_profile_password(&profile)?;
-            (profile, password)
-        }
-        "import" if (3..=4).contains(&args.len()) => {
-            let env = env.ok_or(HELP)?;
-            let group = args.get(3).cloned().unwrap_or_default();
+    })
+}
+
+fn profile(command: ProfileCommand) -> io::Result<()> {
+    use ProfileCommand::*;
+    match command {
+        List { .. } => list()?,
+        Access { .. } => unreachable!("agent access handled by agent_cli"),
+        Test {
+            name,
+            diagnostics,
             #[cfg(target_os = "linux")]
-            if persistent {
+            session_only,
+        } => {
+            #[cfg(not(target_os = "linux"))]
+            let session_only = false;
+            test(&name, diagnostics, session_only)?;
+        }
+        Add {
+            name,
+            env,
+            connection,
+        } => save_connection(name, Some(env), connection, false)?,
+        Edit {
+            name,
+            env,
+            connection,
+        } => save_connection(name, env, connection, true)?,
+        Import {
+            name,
+            env,
+            group,
+            options,
+        } => {
+            let env = environment(&env, "radverk profile import")?;
+            let _lock = Profiles::lock()?;
+            let mut settings = Profiles::load()?;
+            if settings.find(&name).is_ok() {
+                return Err(io::Error::other("Profile exists. Use profile edit."));
+            }
+            let certificate = options.certificate()?;
+            let group = group.unwrap_or_default();
+            #[cfg(target_os = "linux")]
+            let (mut profile, password) = if options.secret_service {
                 let input =
                     prompt("ADO.NET connection string (save password in Secret Service): ")?;
-                let (mut p, secret) = Profile::import(name.clone(), env, group, &input)?;
+                let (mut p, secret) = Profile::import(name, env, group, &input)?;
                 p.secret_service = true;
                 (p, Some(secret))
             } else {
                 let input = prompt("ADO.NET connection string (password optional, not saved): ")?;
-                (
-                    Profile::import_settings(name.clone(), env, group, &input)?,
-                    None,
-                )
-            }
+                (Profile::import_settings(name, env, group, &input)?, None)
+            };
             #[cfg(not(target_os = "linux"))]
-            {
+            let (mut profile, password) = {
                 let input = prompt("ADO.NET connection string: ")?;
-                let (p, secret) = Profile::import(name.clone(), env, group, &input)?;
+                let (p, secret) = Profile::import(name, env, group, &input)?;
                 (p, Some(secret))
+            };
+            if let Some(pin) = certificate {
+                if profile.server_certificate.is_some() {
+                    return Err(io::Error::other(
+                        "Specify the server certificate only once.",
+                    ));
+                }
+                profile.server_certificate = Some(pin);
+                profile.validate()?;
             }
+            save(&mut settings, None, profile, password)?;
         }
-        _ => return Err(HELP.into()),
-    };
-    if let Some(pin) = certificate {
-        if p.server_certificate.is_some() {
-            return Err("Specify the server certificate only once.".into());
+        Repin { name, path, sha256 } => {
+            let _lock = Profiles::lock()?;
+            let mut settings = Profiles::load()?;
+            let index = settings.find(&name)?;
+            let next = settings.profiles[index].repin(&path, &sha256)?;
+            eprintln!(
+                "Rotating the certificate for {name} on {} starts a new workspace.",
+                next.endpoint()
+            );
+            let password = new_profile_password(&next)?;
+            if let Some(warning) = settings.put(Some(index), next, password.as_ref())? {
+                return Err(io::Error::other(warning));
+            }
+            println!(
+                "Pinned SHA-256 {sha256}. Review agent grants and test with radverk profile test {name}"
+            );
         }
-        p.server_certificate = Some(pin);
-        p.validate()?;
+        Color { name, color } => {
+            let _lock = Profiles::lock()?;
+            let mut settings = Profiles::load()?;
+            let index = settings.find(&name)?;
+            settings.profiles[index].color = match color.as_str() {
+                "default" => None,
+                _ => Some(color.try_into()?),
+            };
+            settings.save()?;
+            println!("Profile color updated.");
+        }
+        Remove { name } => {
+            let _lock = Profiles::lock()?;
+            let mut settings = Profiles::load()?;
+            settings.remove(settings.find(&name)?)?;
+            println!("Profile removed.");
+        }
     }
+    Ok(())
+}
+
+fn environment(value: &str, command: &str) -> io::Result<Environment> {
+    value
+        .to_ascii_uppercase()
+        .parse()
+        .map_err(|_| usage(command, "Use LOCAL, DEV, STAGE or PROD."))
+}
+
+fn save_connection(
+    name: String,
+    env: Option<String>,
+    mut c: Connection,
+    edit: bool,
+) -> io::Result<()> {
+    let command = if edit {
+        "radverk profile edit"
+    } else {
+        "radverk profile add"
+    };
+    #[cfg(target_os = "linux")]
+    if c.options.storage().is_some()
+        && (c.kerberos || c.entra_mfa.is_some() || c.azure_cli.is_some())
+    {
+        return Err(usage(command, "Only SQL logins use password storage."));
+    }
+    #[cfg(target_os = "linux")]
+    if edit
+        && env.is_none()
+        && let Some(persistent) = c.options.storage()
+        && c.host.is_none()
+        && c.port.is_none()
+        && c.database.is_none()
+        && c.user.is_none()
+        && c.group.is_none()
+        && c.legacy.is_empty()
+        && !c.trust_server_certificate
+        && c.options.server_certificate.is_none()
+    {
+        return change_storage(&name, persistent).map_err(Into::into);
+    }
+    let environment = environment(
+        env.as_deref()
+            .ok_or_else(|| usage(command, "Specify the environment."))?,
+        command,
+    )?;
+    if !c.legacy.is_empty() {
+        let required = if c.kerberos { 2 } else { 3 };
+        if !(required..=required + 1).contains(&c.legacy.len()) {
+            return Err(usage(
+                command,
+                "Check the host, database and login arguments.",
+            ));
+        }
+        let mut values = c.legacy.into_iter();
+        c.host = values.next();
+        c.database = values.next();
+        if !c.kerberos {
+            c.user = values.next();
+        }
+        c.group = values.next();
+        eprintln!(
+            "Warning: positional connection arguments are deprecated. Run `{command} --help` for named options."
+        );
+    }
+    let host = c.host.ok_or_else(|| usage(command, "Specify --host."))?;
+    let database = c
+        .database
+        .ok_or_else(|| usage(command, "Specify --database."))?;
+    let user = if c.kerberos {
+        String::new()
+    } else {
+        c.user
+            .ok_or_else(|| usage(command, "Specify --user or use --kerberos."))?
+    };
+    let port = c.port.map(|p| p.to_string());
+    let (host, port, instance) =
+        Profile::parse_server(&host, port.as_deref()).map_err(|e| usage(command, e.message()))?;
+    let entra = if let Some(tenant) = c.entra_mfa {
+        Some(Entra {
+            method: Method::DeviceCode,
+            tenant,
+            client_id: c.client_id,
+        })
+    } else {
+        c.azure_cli.map(|tenant| Entra {
+            method: Method::AzureCli,
+            tenant,
+            client_id: None,
+        })
+    };
+    let _lock = Profiles::lock()?;
+    let mut settings = Profiles::load()?;
+    let existing = settings.find(&name).ok();
+    match (edit, existing) {
+        (true, None) => return Err(io::Error::other("Unknown profile.")),
+        (false, Some(_)) => return Err(io::Error::other("Profile exists. Use profile edit.")),
+        (true, Some(i))
+            if !settings.profiles[i].uses_password() && entra.is_none() && !c.kerberos =>
+        {
+            return Err(usage(
+                command,
+                "Specify --kerberos or an Entra method. Use Profiles to switch to SQL login.",
+            ));
+        }
+        _ => {}
+    }
+    let profile = Profile {
+        id: Uuid::new_v4().to_string(),
+        name,
+        environment,
+        color: existing.and_then(|i| settings.profiles[i].color),
+        group: c.group.unwrap_or_default(),
+        host,
+        port,
+        instance,
+        database,
+        user,
+        kerberos: c.kerberos,
+        #[cfg(target_os = "linux")]
+        secret_service: !c.kerberos
+            && entra.is_none()
+            && c.options
+                .storage()
+                .unwrap_or_else(|| existing.is_some_and(|i| settings.profiles[i].secret_service)),
+        entra,
+        trust_server_certificate: c.trust_server_certificate,
+        server_certificate: c.options.certificate()?,
+    };
+    profile
+        .validate()
+        .map_err(|e| usage(command, e.message()))?;
+    let password = new_profile_password(&profile)?;
+    save(&mut settings, existing, profile, password)?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn change_storage(name: &str, persistent: bool) -> Result<()> {
+    let _lock = Profiles::lock()?;
+    let mut settings = Profiles::load()?;
+    let index = settings.find(name)?;
+    let mut profile = settings.profiles[index].clone();
+    if !profile.uses_password() {
+        return Err("Only SQL logins use password storage.".into());
+    }
+    if !persistent && !profile.secret_service {
+        return Err("This profile already uses session passwords.".into());
+    }
+    profile.id = Uuid::new_v4().to_string();
+    profile.secret_service = persistent;
+    eprintln!(
+        "Editing starts a new workspace for {} on {}.",
+        profile.name,
+        profile.endpoint()
+    );
+    let password = new_profile_password(&profile)?;
+    save(&mut settings, Some(index), profile, password)
+}
+
+fn save(
+    settings: &mut Profiles,
+    existing: Option<usize>,
+    p: Profile,
+    password: Option<Secret>,
+) -> Result<()> {
+    let name = p.name.clone();
+    #[cfg(target_os = "linux")]
+    let storage = (p.uses_password(), p.secret_service);
     if let Some(pin) = &p.server_certificate {
         eprintln!(
             "Pinned TLS certificate {} · SHA-256 {}",
@@ -670,9 +736,9 @@ fn profile(args: &[String]) -> Result<()> {
         return Err(warning.into());
     }
     #[cfg(target_os = "linux")]
-    if kerberos || entra.is_some() {
+    if !storage.0 {
         println!("Profile saved without credentials.");
-    } else if persistent {
+    } else if storage.1 {
         println!("Password saved in Secret Service.");
     } else {
         println!("Password not saved. Enter it when opening or testing this profile.");

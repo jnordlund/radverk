@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    cli,
-    project::{Command as C, build::Item},
-};
+use crate::project::{Command as C, build::Item};
 use std::fs;
 
 fn fixture() -> (tempfile::TempDir, App) {
@@ -23,11 +20,7 @@ fn fixture() -> (tempfile::TempDir, App) {
         "CREATE VIEW dbo.Test AS\nSELECT Id FROM dbo.Missing;",
     )
     .unwrap();
-    let mut app = App::launch(
-        cli::parse(&[project.to_string_lossy().into()])
-            .unwrap()
-            .unwrap(),
-    );
+    let mut app = App::launch(parse_launch(&[project.to_string_lossy().into()]));
     settle(&mut app);
     (temp, app)
 }

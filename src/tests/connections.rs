@@ -186,7 +186,7 @@ fn keychain_denied() {
     // in this dedicated test process and require a real OS denial, not a missing item.
     let port: u16 = env::var("RADVERK_TEST_PORT").unwrap().parse().unwrap();
     assert!(env::var_os("RADVERK_CONFIG_DIR").is_some());
-    let launch = crate::cli::parse(&["r05".into()]).unwrap().unwrap();
+    let launch = parse_launch(&["r05".into()]);
     assert_eq!(launch.profiles.len(), 1);
     let profile = &launch.profiles[0];
     assert_eq!(profile.host, "127.0.0.1");
@@ -204,7 +204,7 @@ fn keychain_denied() {
     eprintln!("Denied Keychain read: OSStatus {code}");
     let args = ["profile", "test", "r05"].map(String::from);
     assert_eq!(
-        crate::cli::parse(&args).err(),
+        crate::cli::parse(&args).err().map(|e| e.to_string()),
         Some("Keychain access denied or password unavailable.".into())
     );
     if std::io::IsTerminal::is_terminal(&std::io::stdout()) {

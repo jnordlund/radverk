@@ -1,5 +1,7 @@
 # CLI for agents
 
+Run `radverk --help` to list commands. Append `--help` or `-h` to any command, including `radverk schema search --help` and `radverk query --help`. Help prints plain text to standard output and exits with code 0 without connecting. Invalid agent arguments still return a JSON error with code `invalid_input` and exit status 2.
+
 Use the CLI from a terminal or a script. [Set up a profile](agents.md#set-up-a-target) first. Use `--json` for machine-readable output. Run this pair of commands before investigating a new target.
 
 ```sh

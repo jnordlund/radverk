@@ -1,4 +1,7 @@
 //! Non-interactive commands. Keep profile launches and the TUI parser separate.
+mod args;
+pub(crate) use args::Database;
+use clap::Subcommand;
 use radverk::{
     agent::{
         self, Error, Output, Result,
@@ -11,10 +14,7 @@ use radverk::{
     storage::{Profile, Profiles},
 };
 use serde_json::{Value, json};
-use std::{
-    io::{self, IsTerminal, Read, Write},
-    time::Duration,
-};
+use std::io::{self, IsTerminal, Read, Write};
 use tokio_util::sync::CancellationToken;
 
 const USAGE: Error = Error::new(
@@ -97,186 +97,85 @@ pub(crate) struct Command<'a> {
     pub op: Operation<'a>,
 }
 
-fn select(args: &[String]) -> Option<(&'static str, &[String])> {
-    let (cmd, rest) = args.split_first()?;
-    if cmd == "profile" {
-        return match rest.split_first()? {
-            (sub, tail) if sub == "list" && tail.iter().any(|a| a == "--json") => {
-                Some(("list", tail))
-            }
-            (sub, tail) if sub == "access" => Some(("access", tail)),
-            _ => None,
-        };
-    }
-    // A profile may itself be named "query" etc. Preserve positional launches,
-    // including the existing -d, --file and --local-history forms.
-    if rest.is_empty()
-        || (!rest
-            .iter()
-            .any(|s| matches!(s.as_str(), "--profile" | "--json"))
-            && (matches!(
+// Keep positional launches available for profiles named "query", etc.
+// Only the routing decision precedes clap. Never expose its diagnostics to agents.
+pub(crate) fn legacy_launch(args: &[String]) -> bool {
+    let Some((cmd, rest)) = args.split_first() else {
+        return false;
+    };
+    Database::has_subcommand(cmd)
+        && (rest.is_empty()
+            || (!rest.iter().any(|s| {
+                matches!(s.as_str(), "--profile" | "--json" | "--help" | "-h")
+                    || s.starts_with("--profile=")
+            }) && (matches!(
                 rest[0].as_str(),
                 "-d" | "--local-history" | "--session-only" | "--file"
-            ) || crate::cli::is_document(&rest[0])))
-    {
-        return None;
-    }
-    Some((
-        match cmd.as_str() {
-            "schema" => "schema",
-            "modules" => "modules",
-            "definition" => "definition",
-            "dependencies" => "dependencies",
-            "compare-schema" => "compare-schema",
-            "describe" => "describe",
-            "relations" => "relations",
-            "context" => "context",
-            "query" => "query",
-            "explain" => "explain",
-            _ => return None,
-        },
-        rest,
-    ))
+            ) || crate::cli::is_document(&rest[0]))))
 }
 
-fn parse<'a>(name: &'static str, args: &'a [String]) -> Result<Command<'a>> {
-    let mut profile = None;
-    let mut database = None;
-    let mut json = false;
-    let mut budget = None;
-    let mut target = None;
-    let mut snippets = false;
-    let mut between = None;
-    let mut rows = None;
-    let mut bytes = None;
-    let mut seconds = None;
-    let mut summary = false;
-    let mut source = None;
-    let mut dedicated = false;
-    let mut positional = vec![];
-    let sql = matches!(name, "query" | "explain");
-    let db = !matches!(name, "list" | "access");
-    let mut args = args.iter().map(String::as_str);
-    while let Some(arg) = args.next() {
-        let mut value = || {
-            args.next()
-                .filter(|s| !s.is_empty() && !s.starts_with('-'))
-                .ok_or(USAGE)
-        };
-        let mut number = |min, max| {
-            value()?
-                .parse::<usize>()
-                .ok()
-                .filter(|n| (min..=max).contains(n))
-                .ok_or(USAGE)
-        };
-        match arg {
-            "--profile" if db && profile.is_none() => profile = Some(value()?),
-            "-d" | "--database" if db && database.is_none() => database = Some(value()?),
-            "--json" if !json => json = true,
-            "--between" if name == "context" && between.is_none() => {
-                between = Some((value()?, value()?))
-            }
-            "--budget"
-                if matches!(
-                    name,
-                    "schema"
-                        | "context"
-                        | "definition"
-                        | "dependencies"
-                        | "modules"
-                        | "compare-schema"
-                ) && budget.is_none() =>
-            {
-                budget = Some(number(
-                    if name == "compare-schema" { 64 } else { 2 },
-                    1_048_576,
-                )?)
-            }
-            "--snippets" if name == "modules" && !snippets => snippets = true,
-            "--target" if name == "compare-schema" && target.is_none() => target = Some(value()?),
-            "--file" if sql && source.is_none() => source = Some(Input::File(value()?)),
-            "--stdin" if sql && source.is_none() => source = Some(Input::Stdin),
-            "--limit" if sql && rows.is_none() => rows = Some(number(1, 10_000)?),
-            "--max-bytes" if sql && bytes.is_none() => bytes = Some(number(1, 16_777_216)?),
-            "--timeout" if sql && seconds.is_none() => seconds = Some(number(1, 120)?),
-            "--summary" if sql && !summary => summary = true,
-            "--dedicated-reader" if name == "access" && !dedicated => dedicated = true,
-            _ if arg.starts_with('-') || arg.trim().is_empty() => return Err(USAGE),
-            _ => positional.push(arg),
+pub(crate) fn is_agent(args: &[String]) -> bool {
+    match args {
+        [cmd, sub, tail @ ..] if cmd == "profile" => {
+            sub == "access" || (sub == "list" && tail.iter().any(|a| a == "--json"))
         }
+        [cmd, ..] => Database::has_subcommand(cmd) && !legacy_launch(args),
+        _ => false,
     }
-    if db && profile.is_none() {
-        return Err(USAGE);
-    }
-    let op = match (name, positional.as_slice()) {
-        ("list", []) => Operation::List,
-        ("access", [p, mode @ ..]) => {
-            profile = Some(*p);
-            Operation::Access(match (mode, dedicated) {
-                ([], false) => None,
-                (["off"], false) => Some(Access::Off),
-                (["metadata"], false) => Some(Access::Metadata),
-                (["read"], true) => Some(Access::Read),
-                (["read"], false) => {
-                    return Err(Error::new(
-                        "invalid_input",
-                        "Confirm a dedicated, restricted SQL login with --dedicated-reader.",
-                    ));
+}
+
+pub(crate) enum Agent<'a> {
+    Invalid,
+    Database(&'a Database),
+    List,
+    Access {
+        name: &'a str,
+        mode: Option<&'a str>,
+        dedicated: bool,
+    },
+}
+
+impl<'a> Agent<'a> {
+    fn command(self) -> Result<Command<'a>> {
+        match self {
+            Self::Invalid => Err(USAGE),
+            Self::Database(db) => db.command(),
+            Self::List => Ok(Command {
+                name: "list",
+                profile: None,
+                database: None,
+                op: Operation::List,
+            }),
+            Self::Access {
+                name,
+                mode,
+                dedicated,
+            } => {
+                let access = match (mode, dedicated) {
+                    (None, false) => None,
+                    (Some("off"), false) => Some(Access::Off),
+                    (Some("metadata"), false) => Some(Access::Metadata),
+                    (Some("read"), true) => Some(Access::Read),
+                    (Some("read"), false) => {
+                        return Err(Error::new(
+                            "invalid_input",
+                            "Confirm a dedicated, restricted SQL login with --dedicated-reader.",
+                        ));
+                    }
+                    _ => return Err(USAGE),
+                };
+                if name.trim().is_empty() || name.starts_with('-') {
+                    return Err(USAGE);
                 }
-                _ => return Err(USAGE),
-            })
+                Ok(Command {
+                    name: "access",
+                    profile: Some(name),
+                    database: None,
+                    op: Operation::Access(access),
+                })
+            }
         }
-        ("schema", ["search", term]) => Operation::Discover(Request::Search { term, budget }),
-        ("modules", ["search", term]) => Operation::Inspect(modules::Request::Search {
-            term,
-            snippets,
-            budget: budget.unwrap_or(4096),
-        }),
-        ("definition", [object]) => Operation::Inspect(modules::Request::Definition {
-            name: object,
-            budget: budget.unwrap_or(16384),
-        }),
-        ("dependencies", [object]) => Operation::Inspect(modules::Request::Dependencies {
-            name: object,
-            budget: budget.unwrap_or(4096),
-        }),
-        ("compare-schema", []) => Operation::Compare {
-            target: target.ok_or(USAGE)?,
-            budget: budget.unwrap_or(16384),
-        },
-        ("describe", [object]) => Operation::Discover(Request::Describe(object)),
-        ("relations", [object]) => Operation::Discover(Request::Relations(object)),
-        ("context", terms) if terms.len() == 1 || (terms.is_empty() && between.is_some()) => {
-            Operation::Discover(Request::Context {
-                terms: terms.first().copied().unwrap_or_default(),
-                between,
-                budget: budget.unwrap_or(4096),
-                text: !json,
-            })
-        }
-        (_, args) if sql => Operation::Sql {
-            source: match (source, args) {
-                (Some(s), []) => s,
-                (None, [s]) => Input::Inline(s),
-                _ => return Err(USAGE),
-            },
-            estimate: name == "explain",
-            limits: query::Limits {
-                rows: rows.unwrap_or(100),
-                bytes: bytes.unwrap_or(1_048_576),
-                timeout: Duration::from_secs(seconds.unwrap_or(15) as u64),
-                summary,
-            },
-        },
-        _ => return Err(USAGE),
-    };
-    Ok(Command {
-        name,
-        profile,
-        database,
-        op,
-    })
+    }
 }
 
 fn target(p: &Profile) -> Value {
@@ -443,7 +342,7 @@ pub(crate) fn error_response(error: Error) -> Value {
     json!({"version":1,"ok":false,"error":error})
 }
 
-fn exit_code(code: &str) -> i32 {
+fn exit_code(code: &str) -> u8 {
     match code {
         "invalid_input" | "ambiguous" | "not_found" => 2,
         "authentication" | "forbidden" | "permission_denied" => 3,
@@ -453,24 +352,21 @@ fn exit_code(code: &str) -> i32 {
     }
 }
 
-pub fn dispatch(args: &[String]) -> io::Result<Option<i32>> {
-    let Some((name, tail)) = select(args) else {
-        return Ok(None);
-    };
-    let result = parse(name, tail).and_then(|cmd| run(cmd, Session::default()));
+pub(crate) fn dispatch(agent: Agent<'_>) -> io::Result<u8> {
+    let command = agent.command();
+    let context = matches!(&command, Ok(cmd) if cmd.name == "context");
+    let result = command.and_then(|cmd| run(cmd, Session::default()));
     let mut writer = io::stdout().lock();
     let (code, response) = match result {
         Ok(response) => {
-            if let Some(text) = response["data"].as_str()
-                && name == "context"
-            {
+            if context && let Some(text) = response["data"].as_str() {
                 let status = if response["partial"] == true {
                     "partial"
                 } else {
                     "complete"
                 };
                 writeln!(writer, "{} · {status}\n{text}", response["target"])?;
-                return Ok(Some(0));
+                return Ok(0);
             }
             (0, response)
         }
@@ -480,7 +376,7 @@ pub fn dispatch(args: &[String]) -> io::Result<Option<i32>> {
     serde_json::to_writer(&mut buffer, &response)?;
     writeln!(buffer)?;
     buffer.flush()?;
-    Ok(Some(code))
+    Ok(code)
 }
 
 #[cfg(test)]
@@ -499,9 +395,9 @@ mod tests {
             &["--profile", "query", "--file", "report.sql"],
         ] {
             let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-            assert!(select(&args).is_none());
+            assert!(!is_agent(&args));
         }
         let args = ["query", "--file", "report.sql", "--profile", "query"].map(String::from);
-        assert_eq!(select(&args).unwrap().0, "query");
+        assert!(is_agent(&args));
     }
 }

@@ -64,21 +64,38 @@ impl Drop for Capture {
         let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
     }
 }
-fn main() -> io::Result<()> {
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(code) => code.into(),
+        Err(error) => {
+            eprintln!("Error: {error}");
+            if error.kind() == io::ErrorKind::InvalidInput {
+                2.into()
+            } else {
+                std::process::ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+fn run() -> io::Result<u8> {
     #[cfg(target_os = "linux")]
     let _session = radverk::storage::vault::Session;
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if args == ["mcp"] {
-        return mcp::serve();
-    }
-    if let Some(code) = agent_cli::dispatch(&args)? {
-        if code != 0 {
-            std::process::exit(code);
-        }
-        return Ok(());
-    }
-    let Some(launch) = cli::parse(&args)? else {
-        return Ok(());
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string().map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Arguments must be valid UTF-8. Run `radverk --help`.",
+                )
+            })
+        })
+        .collect::<io::Result<_>>()?;
+    let launch = match cli::parse(&args)? {
+        cli::Mode::Launch(launch) => launch,
+        cli::Mode::Exit(code) => return Ok(code),
+        cli::Mode::Mcp => return mcp::serve().map(|()| 0),
     };
     let local = launch.local_history.then_some(launch.target);
     let mut app = app::App::launch(launch);
@@ -96,7 +113,7 @@ fn main() -> io::Result<()> {
         let root = radverk::storage::Profiles::path()?.with_file_name("history");
         history::Store::open(&root, &mut app, target)?;
     }
-    run_ui(app)
+    run_ui(app).map(|()| 0)
 }
 
 fn run_ui(mut app: app::App) -> io::Result<()> {

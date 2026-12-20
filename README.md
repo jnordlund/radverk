@@ -36,6 +36,18 @@ With saved profiles, `radverk` waits for you to choose one. Use `↑` and `↓` 
 
 [Try Radverk in your browser](https://radverk.dev/) · [User manual](https://radverk.dev/docs/) · [Keyboard shortcuts](https://radverk.dev/docs/shortcuts/) · [Set up an AI agent](https://radverk.dev/docs/agents/) · [Troubleshooting](https://radverk.dev/docs/troubleshooting/)
 
+## Command line
+
+Run `radverk --help` to list commands. Use `radverk profile add --help` or `radverk query --help` for details. To create and test a [saved profile](docs/manual/connections.md#create-a-profile-from-the-command-line), replace these sample values and enter the password only when prompted.
+
+```sh
+radverk profile add lab DEV --host sql.example.test --port 1433 --database Sample --user reader
+radverk profile test lab
+radverk lab
+```
+
+Use the same named options with `radverk profile edit`. The positional connection fields still work for one transition release and print a warning.
+
 ## Manual installation and development
 
 For CLI and MCP reads, use a [dedicated SQL login with restricted permissions](docs/manual/agent-permissions.md#enable-reads-deliberately). If you build from source, keep the optional SQL helper in sync with Radverk. An outdated helper can block `query` and `explain`.

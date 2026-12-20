@@ -117,13 +117,8 @@ fn clear_requires_confirmation_and_includes_filtered_out_entries() {
 
 #[test]
 fn local_history_requires_opt_in_and_never_retargets_another_profile() {
-    assert!(!crate::cli::parse(&[]).unwrap().unwrap().local_history);
-    assert!(
-        crate::cli::parse(&["--local-history".into()])
-            .unwrap()
-            .unwrap()
-            .local_history
-    );
+    assert!(!parse_launch(&[]).local_history);
+    assert!(parse_launch(&["--local-history".into()]).local_history);
     assert!(crate::cli::parse(&["--local-history".into(), "--local-history".into()]).is_err());
     let dir = tempfile::tempdir().unwrap();
     let mut a = query_fixture("PROD");

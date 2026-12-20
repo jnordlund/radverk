@@ -13,13 +13,13 @@ Run these steps yourself. The example uses a profile called `billing` for the `B
     **macOS** uses Keychain.
 
     ```sh
-    radverk profile add billing DEV sql.example.test,1433 Billing billing_reader
+    radverk profile add billing DEV --host sql.example.test --port 1433 --database Billing --user billing_reader
     ```
 
     **Linux** needs an unlocked desktop keyring with Secret Service.
 
     ```sh
-    radverk profile add billing DEV sql.example.test,1433 Billing billing_reader --secret-service
+    radverk profile add billing DEV --host sql.example.test --port 1433 --database Billing --user billing_reader --secret-service
     ```
 
 2. Test the login, then grant metadata access to this profile. Profiles start private. Metadata may include SQL definitions visible to that login.
