@@ -84,6 +84,8 @@ With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/to
 - Click **!** to jump to a line's first error. Use `Alt+N` and `Alt+P` or the **›** and **‹** buttons to move through errors. Server errors remain in **Messages** with their own `F4` shortcut.
 - Choose **Disable live syntax checks** in `Ctrl+P` to turn checks off for this session. Click **Syntax off** to resume. If **Syntax unavailable** appears, editing still works. Install or update the helper and toggle checks off and on to retry.
 
+`F7` keeps a trailing `--` comment before a comma on the next line. It preserves line endings inside string literals. If Radverk cannot verify the formatted SQL, the original text stays in the editor.
+
 Radverk starts one local helper on first use and reuses it for live checks, `F7` and `F8` until you quit. SQL travels through private pipes. Each request and reply can contain up to 8 MiB of encoded JSON. If the helper stops responding for 10 seconds, Radverk stops it and leaves the SQL unchanged.
 
 Live checks pause for SQLCMD scripts and documents over 1 MiB. Radverk displays up to 100 diagnostics for the current document.

@@ -33,8 +33,13 @@ impl Script {
 const UNAVAILABLE: &str = "Object changed or unavailable. Refresh Objects.";
 const DEFINITION: &str = "Definition unavailable. Check VIEW DEFINITION, encryption or CLR.";
 const UNSUPPORTED: &str = "Cannot safely script this definition.";
-const TABLE: &str = "Unsupported table features or missing VIEW DEFINITION.";
+const TABLE: &str = "Unsupported table features or incomplete metadata.";
 const PARAMETERS: &str = "Unsupported parameter or missing type metadata.";
+
+pub enum Generated {
+    Sql(String),
+    UnsupportedColumn { name: String, datatype: String },
+}
 
 fn kind_name(kind: Kind) -> &'static str {
     match kind {
@@ -48,13 +53,14 @@ fn kind_name(kind: Kind) -> &'static str {
 const LOOKUP: &str = r#"
 SELECT o.object_id, RTRIM(o.type),
        CASE WHEN DATALENGTH(m.definition) <= 1048576 THEN m.definition END,
-       m.uses_ansi_nulls, m.uses_quoted_identifier, DATALENGTH(m.definition)
+       m.uses_ansi_nulls, m.uses_quoted_identifier, DATALENGTH(m.definition),
+       HAS_PERMS_BY_NAME(@P1, 'OBJECT', 'VIEW DEFINITION')
 FROM sys.objects o LEFT JOIN sys.sql_modules m ON m.object_id=o.object_id
 WHERE o.object_id=OBJECT_ID(@P1) AND o.is_ms_shipped=0
   AND SCHEMA_NAME(o.schema_id) COLLATE Latin1_General_100_BIN2=@P2
   AND o.name COLLATE Latin1_General_100_BIN2=@P3;"#;
 
-pub async fn generate(client: &mut Client, object: &Object, action: Script) -> Result<String> {
+pub async fn generate(client: &mut Client, object: &Object, action: Script) -> Result<Generated> {
     if !Script::options(object.kind).contains(&action) {
         return Err(UNSUPPORTED.into());
     }
@@ -76,7 +82,12 @@ pub async fn generate(client: &mut Client, object: &Object, action: Script) -> R
     let sql = match action {
         Script::Drop => format!("DROP {} {name};", kind_name(object.kind)),
         Script::Exec => arguments(client, id, &name).await?,
-        Script::Create if object.kind == Kind::Table => table(client, id, &name).await?,
+        Script::Create if object.kind == Kind::Table => {
+            if row.get::<i32, _>(6) != Some(1) {
+                return Err("CREATE TABLE requires VIEW DEFINITION on this table.".into());
+            }
+            return table(client, id, &name).await;
+        }
         Script::Create | Script::Alter => {
             if row.get::<i64, _>(5).is_some_and(|n| n > 1048576) {
                 return Err("Definition exceeds 1 MiB.".into());
@@ -95,7 +106,7 @@ pub async fn generate(client: &mut Client, object: &Object, action: Script) -> R
             )
         }
     };
-    validate_script(sql)
+    validate_script(sql).map(Generated::Sql)
 }
 
 fn validate_script(sql: String) -> Result<String> {
@@ -232,7 +243,9 @@ async fn arguments(client: &mut Client, id: i32, name: &str) -> Result<String> {
         return Ok(format!("EXEC {name};"));
     }
     let mut sql = format!(
-        "-- Set input values before running.\n{declarations}\nEXEC {name}\n{};",
+        "-- Set input values before running. Uninitialized variables pass NULL.\n\
+         -- To use a procedure default, pass DEFAULT or omit the optional argument.\n\
+         {declarations}\nEXEC {name}\n{};",
         args.join(",\n")
     );
     if !outputs.is_empty() {
@@ -241,7 +254,7 @@ async fn arguments(client: &mut Client, id: i32, name: &str) -> Result<String> {
     Ok(sql)
 }
 
-async fn table(client: &mut Client, id: i32, name: &str) -> Result<String> {
+async fn table(client: &mut Client, id: i32, name: &str) -> Result<Generated> {
     let rows = client
         .query(include_str!("script_fields.sql"), &[&id, &false])
         .await
@@ -252,8 +265,19 @@ async fn table(client: &mut Client, id: i32, name: &str) -> Result<String> {
     }
     let mut fields = Vec::new();
     for row in rows {
-        let col = row.get::<&str, _>(0).ok_or(TABLE)?;
-        let definition = row.get::<&str, _>(1).ok_or(TABLE)?;
+        let col = row
+            .get::<&str, _>(0)
+            .filter(|s| !s.chars().any(char::is_control))
+            .ok_or(TABLE)?;
+        let Some(definition) = row.get::<&str, _>(1) else {
+            if let Some(datatype @ ("text" | "ntext" | "vector")) = row.get::<&str, _>(3) {
+                return Ok(Generated::UnsupportedColumn {
+                    name: quote(col),
+                    datatype: datatype.into(),
+                });
+            }
+            return Err(TABLE.into());
+        };
         fields.push(format!("{} {definition}", quote(col)));
     }
     let constraints = client
@@ -264,10 +288,10 @@ async fn table(client: &mut Client, id: i32, name: &str) -> Result<String> {
     for row in constraints {
         fields.push(row.get::<&str, _>(0).ok_or(TABLE)?.to_owned());
     }
-    Ok(format!(
+    validate_script(format!(
         "-- Columns and constraints only. Review indexes, triggers and storage separately.\nSET ANSI_NULLS ON;\nSET QUOTED_IDENTIFIER ON;\nGO\nCREATE TABLE {name} (\n    {}\n);",
         fields.join(",\n    ")
-    ))
+    )).map(Generated::Sql)
 }
 
 #[cfg(test)]

@@ -326,6 +326,14 @@ impl Import {
             }
             // CREATE is the exclusivity check, even for an object created
             // after review. Never drop, replace or append to an existing table.
+            // Compile the INSERT only after CREATE succeeds. Otherwise SQL
+            // Server can bind the columns to an existing table and report
+            // an invalid column instead of the name conflict.
+            let insert = format!(
+                "{}\nIF @@ROWCOUNT <> {} THROW 51042, 'Unexpected import count', 1;",
+                self.insert,
+                self.snapshot.count()
+            );
             let sql = format!(
                 r#"SET XACT_ABORT ON;
 SET NOCOUNT ON;
@@ -333,9 +341,9 @@ SET LOCK_TIMEOUT 5000;
 BEGIN TRY
     BEGIN TRANSACTION;
     {}
-    {}
-    IF @@ROWCOUNT <> {} OR XACT_STATE() <> 1 OR @@TRANCOUNT <> 1
-        THROW 51042, 'Unexpected import count', 1;
+    EXEC sys.sp_executesql @P2, N'@P1 nvarchar(max)', @P1=@P1;
+    IF XACT_STATE() <> 1 OR @@TRANCOUNT <> 1
+        THROW 51042, 'Unexpected transaction state', 1;
     COMMIT TRANSACTION;
     SELECT 1 AS committed;
 END TRY
@@ -343,11 +351,9 @@ BEGIN CATCH
     IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
     THROW;
 END CATCH"#,
-                self.definition,
-                self.insert,
-                self.snapshot.count()
+                self.definition
             );
-            match timeout(LIMIT, db.query(sql, &[&self.payload])).await {
+            match timeout(LIMIT, db.query(sql, &[&self.payload, &insert])).await {
                 Ok(Ok(response)) => {
                     let sets = response.into_results();
                     if sets.len() == 1

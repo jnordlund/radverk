@@ -65,6 +65,8 @@ In a live table preview, press `l` and choose a relationship to open matching ro
 
 If the file already exists, press `y` to replace it or `Enter` to keep it. If another program creates the file while the export runs, Radverk keeps that file and reports the conflict. For **Permission denied**, choose a writable folder. For **File or directory not found**, create the destination folder first.
 
+SQL Server 2025 `vector` values appear as text such as `[0.5,-1.0,2.25]` in queries and table previews. JSON exports store that text as a string and SQL NULL as `null`. To convert a vector to text in SQL, use `CONVERT(nvarchar(max), [embedding])` with your column name.
+
 Check for **Partial** before relying on an export. A query normally loads up to 10,000 rows per result. `F11` **runs the SQL again** after review and raises the limit to 100,000 rows for that run. Both modes have a 64 MiB limit per run.
 
 For an eligible live table preview, `i` opens a new row and `Delete` proposes deleting the current row. Review the target and values with `Enter`. Confirm a reviewed change with `y` or cancel with `Esc`. For CSV files, distinguish appending rows in Results from [creating a table in Objects](database-tools.md#create-a-table-from-csv).

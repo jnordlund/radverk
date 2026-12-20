@@ -142,6 +142,12 @@ mod tests {
             matches!(analyze(&formatted,cursor..cursor,false),Ok(Output::Statement {start,end})
             if formatted.chars().skip(start).take(end-start).collect::<String>().starts_with("SELECT 2"))
         );
+        let commented = "select 1 as id -- hi\n,\nN'A\r\nB' as [Payload]";
+        let Ok(Output::Format { formatted, .. }) = analyze(commented, 0..0, true) else {
+            panic!("a line comment before the comma should be preserved")
+        };
+        assert!(formatted.contains("SELECT 1 AS id -- hi\n,"));
+        assert!(formatted.contains("N'A\r\nB' AS [Payload]"));
         let missing = "No SQL statement here.";
         let nested = "Nested SQL. Select text and use F5.";
         for (text, marker, expected) in [

@@ -395,6 +395,17 @@ pub(crate) fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<V
             }
             Text(s.to_owned())
         }
+        Cell::Vector(vector) => {
+            let components = vector.as_f32().ok_or(VALUE)?;
+            if !components.iter().all(|v| v.is_finite()) {
+                return Err(VALUE.into());
+            }
+            let text = serde_json::to_string(components).map_err(|_| VALUE)?;
+            if text.len() > remaining {
+                return Err(LIMIT);
+            }
+            Text(text)
+        }
         Cell::Bytes(bytes) => {
             if bytes.len() > remaining / 2 {
                 return Err(LIMIT);
@@ -406,8 +417,22 @@ pub(crate) fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<V
             }
             Text(s)
         }
-        _ => return Err(VALUE.into()),
     })
+}
+
+#[test]
+fn vector_results_preserve_components_nulls_and_the_display_budget() {
+    use mssql_tds::datatypes::sql_vector::SqlVector;
+    for vector in [
+        SqlVector::try_from_f32(vec![0.5, -1.0, 2.25]).unwrap(),
+        SqlVector::try_from_f16(vec![0.5, -1.0, 2.25]).unwrap(),
+    ] {
+        let row = mssql_rs::Row::from_tds(&[], vec![Cell::Null, Cell::Vector(vector)]);
+        assert_eq!(value(&row, 0, 0).unwrap(), Value::Null);
+        let expected = "[0.5,-1.0,2.25]";
+        assert_eq!(value(&row, 1, expected.len()).unwrap().raw(), expected);
+        assert_eq!(value(&row, 1, expected.len() - 1).unwrap_err(), LIMIT);
+    }
 }
 
 pub async fn preview(client: &mut Client, obj: &Object) -> Result<Grid> {

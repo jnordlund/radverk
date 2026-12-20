@@ -1,11 +1,12 @@
 """Script synthetic objects from the installed client in a disposable Rex session."""
+import json
 import subprocess
 
 from installed_sql import expect_value, installed_terminal, profile, script
 from rex_terminal import F5
 
 
-def check_scripts(path, port, password, sqlcmd):
+def check_scripts(path, port, password, sqlcmd, *, vectors=False):
     def sql(text):
         subprocess.run(sqlcmd, input=("USE radverk_test; SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON;\nGO\n" + text + "\nGO\n").encode(),
                        check=True, timeout=30)
@@ -27,7 +28,43 @@ IF (SELECT COUNT(*) FROM sys.computed_columns WHERE object_id=OBJECT_ID('reports
       OR (name='fallback' AND is_persisted=0 AND is_nullable=0))) <> 3
     THROW 51017, 'Unexpected computed column metadata', 1;""")
 
-    sql("""CREATE OR ALTER PROC reports.Original @amount decimal(19,4), @text nvarchar(max) OUTPUT
+    if vectors:
+        sql("""CREATE TABLE reports.FeatureVec (id int PRIMARY KEY, payload vector(3) NULL, wide vector(12) NULL);
+INSERT reports.FeatureVec VALUES (1,NULL,NULL),(2,N'[0.5,-1,2.25]',N'[1,2,3,4,5,6,7,8,9,10,11,12]'),(3,NULL,NULL);
+GRANT SELECT ON reports.FeatureVec TO radverk_probe;""")
+    sql("""CREATE TYPE reports.CodeX FROM varchar(8) NULL;
+GO
+CREATE TYPE reports.WideX FROM nvarchar(10) NULL;
+GO
+CREATE TYPE reports.FixedX FROM char(3) NULL;
+GO
+CREATE TYPE reports.PriceX FROM decimal(10,2) NULL;
+GO
+CREATE TABLE reports.AliasKeys (
+    id int NOT NULL, other int NOT NULL,
+    code reports.CodeX NULL, wide reports.WideX NOT NULL, fixed_code reports.FixedX NULL,
+    price reports.PriceX NULL, label sysname NULL, plain nvarchar(8) COLLATE Latin1_General_BIN2 NULL,
+    CONSTRAINT PK_Alias PRIMARY KEY (id) WITH (IGNORE_DUP_KEY=ON),
+    CONSTRAINT UQ_Alias UNIQUE (other) WITH (IGNORE_DUP_KEY=ON)
+);
+CREATE TABLE reports.StrictKeys (
+    id int PRIMARY KEY WITH (IGNORE_DUP_KEY=OFF),
+    other int UNIQUE WITH (IGNORE_DUP_KEY=OFF)
+);
+GRANT CREATE TABLE TO radverk_probe;
+GRANT ALTER, REFERENCES ON SCHEMA::reports TO radverk_probe;
+SELECT column_id,name,user_type_id,max_length,collation_name,is_nullable INTO dbo.ExpectedColumns
+FROM sys.columns WHERE object_id=OBJECT_ID('reports.AliasKeys');
+CREATE TABLE reports.LegacyText (body text);
+CREATE TABLE reports.LegacyWide (body ntext);
+CREATE TABLE dbo.RestrictedTable (body text);
+GRANT SELECT ON dbo.RestrictedTable TO radverk_probe;
+GO
+CREATE PROC reports.OptionalArg @qty int=42, @result int OUTPUT AS SET @result=ISNULL(@qty,-1);
+GO
+GRANT EXECUTE ON reports.OptionalArg TO radverk_probe;
+GO
+CREATE OR ALTER PROC reports.Original @amount decimal(19,4), @text nvarchar(max) OUTPUT
 AS
 BEGIN
     SET @text=N'CREATE PROC reports.Original';
@@ -90,6 +127,86 @@ GRANT ALTER ON reports.LineFn TO radverk_probe;""")
             t.expect("Saved " + filename)
             # Text mode would silently turn CRLF into LF.
             return (settings / filename).read_bytes().decode("utf-8")
+
+        for name, message in (("RestrictedTable", "requires VIEW DEFINITION"),
+                              ("LegacyText", "column [body] (text)"),
+                              ("LegacyWide", "column [body] (ntext)")):
+            menu(name)
+            t.send("c")
+            t.expect(message)
+            t.send("\x1b")
+        print("PASS  Missing permission and unsupported legacy columns have distinct diagnostics", flush=True)
+
+        if vectors:
+            menu("FeatureVec")
+            t.send("c")
+            t.expect("column [payload] (vector)")
+            t.send("\x1b")
+            script(t, "SELECT * FROM reports.FeatureVec ORDER BY id; SELECT 99 AS NextSet;")
+            t.expect("Done", "1/2", "3 rows", absent=("Partial",))
+            t.send("5x")
+            t.expect("Export result")
+            t.send("vectors.json\r")
+            t.expect("Exported 3 rows")
+            rows = json.loads((settings / "vectors.json").read_bytes())
+            if (len(rows) != 3 or any(rows[i][col] is not None for i in (0, 2) for col in ("payload", "wide"))
+                    or json.loads(rows[1]["payload"]) != [0.5, -1, 2.25]
+                    or json.loads(rows[1]["wide"]) != list(range(1, 13))):
+                raise RuntimeError("Vector export lost components or NULL values")
+            t.send("]")
+            t.expect("NextSet", "2/2", "1 row")
+            expect_value(t, 99)
+            t.send("2/FeatureVec\r")
+            t.expect("reports.FeatureVec", absent=("Find object",))
+            t.send("v")
+            t.expect("Table preview", "[0.5,-1.0")
+            t.send("\x1b")
+            print("PASS  Native vectors, NULLs, export, later result sets and table preview", flush=True)
+
+        def check_keys():
+            sql("""INSERT reports.AliasKeys (id,other,wide) VALUES (1,1,N'a');
+INSERT reports.AliasKeys (id,other,wide) VALUES (1,10,N'b'),(2,2,N'c');
+INSERT reports.AliasKeys (id,other,wide) VALUES (11,1,N'd'),(3,3,N'e');
+IF (SELECT COUNT(*) FROM reports.AliasKeys WHERE id=other) <> 3
+    THROW 51018, 'Incorrect duplicate handling', 1;
+INSERT reports.StrictKeys VALUES (1,1);""")
+            for duplicate in ("(1,10)", "(10,1)"):
+                sql(f"""BEGIN TRY
+    INSERT reports.StrictKeys VALUES {duplicate},(2,2);
+    THROW 51019, 'Strict key ignored a duplicate', 1;
+END TRY
+BEGIN CATCH
+    IF ERROR_NUMBER() <> 2627 THROW;
+END CATCH;
+IF (SELECT COUNT(*) FROM reports.StrictKeys) <> 1
+    THROW 51020, 'Strict key allowed a partial insert', 1;""")
+
+        check_keys()
+        for name in ("AliasKeys", "StrictKeys"):
+            menu(name)
+            t.send("c")
+            t.expect("Not executed", "CREATE TABLE", "Ready")
+            sql(f"DROP TABLE reports.{name};")
+            t.send(F5)
+            t.expect("Done", "0 result sets")
+        sql("""IF EXISTS (SELECT * FROM dbo.ExpectedColumns EXCEPT
+    SELECT column_id,name,user_type_id,max_length,collation_name,is_nullable FROM sys.columns
+    WHERE object_id=OBJECT_ID('reports.AliasKeys'))
+    THROW 51021, 'Alias, collation or nullability changed', 1;""")
+        check_keys()
+        print("PASS  CREATE preserves aliases, collations and duplicate handling for primary and unique keys", flush=True)
+
+        menu("OptionalArg")
+        t.send("e")
+        template = save("defaults.sql")
+        if "Uninitialized variables pass NULL" not in template or "pass DEFAULT or omit" not in template:
+            raise RuntimeError("Missing explanation of procedure defaults")
+        for arg, expected_value in (("@qty", -1), ("DEFAULT", 42), (None, 42), ("7", 7)):
+            call = template.replace("@qty = @qty,", f"@qty = {arg}," if arg else "")
+            script(t, call)
+            t.expect("Done", "1 row", "@result")
+            expect_value(t, expected_value)
+        print("PASS  EXEC explains NULL and DEFAULT and preserves OUTPUT", flush=True)
 
         menu("SecretView")
         t.send("a")

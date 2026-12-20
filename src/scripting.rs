@@ -5,13 +5,16 @@ use crate::{
     workspace::{Job, poll, start},
 };
 use crossterm::event::{KeyCode, KeyEvent};
-use radverk::db::{self, Object, script::Script};
+use radverk::db::{
+    self, Object,
+    script::{Generated, Script},
+};
 
 pub struct Menu {
     pub target: usize,
     pub object: Object,
-    pub job: Option<Job<String>>,
-    pub error: Option<&'static str>,
+    pub job: Option<Job<Generated>>,
+    pub error: Option<String>,
     pub action: Option<Script>,
 }
 
@@ -94,9 +97,15 @@ impl App {
             return;
         };
         let sql = match result {
-            Ok(sql) => sql,
+            Ok(Generated::Sql(sql)) => sql,
+            Ok(Generated::UnsupportedColumn { name, datatype }) => {
+                menu.error = Some(format!(
+                    "Cannot script column {name} ({datatype}). Define it manually."
+                ));
+                return;
+            }
             Err(error) => {
-                menu.error = Some(error.message());
+                menu.error = Some(error.message().into());
                 return;
             }
         };

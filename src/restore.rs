@@ -185,7 +185,11 @@ impl Workspace {
             .open(self.path.with_extension("lock"))
             .io_context(WRITE)?;
         lock.try_lock().io_context(CHANGED)?;
-        if read(&self.path)? != self.previous {
+        let current = read(&self.path)?;
+        if current.as_ref() == Some(&bytes) {
+            return Ok(());
+        }
+        if current != self.previous {
             return Err(CHANGED.into());
         }
         next.persist(&self.path).io_context(WRITE)?;

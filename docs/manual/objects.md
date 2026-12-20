@@ -23,7 +23,11 @@ Press `z` again to see the generated SQL and your other tabs. You can also doubl
 3. Use `PgDn` for more columns, `k` for keys, `i` for indexes or `t` for triggers. Type to filter metadata. Use `r` in the tree to refresh the catalog.
 4. To inspect its SQL, press `s` and pick an available **Script as** action. Review the generated script in the new tab. Running a DROP script can remove data.
 
-**Script as** preserves CRLF and LF inside string literals, including column defaults. For computed columns, **CREATE TABLE** keeps `PERSISTED` and includes `NOT NULL` when the persisted column disallows nulls.
+**Script as** preserves CRLF and LF inside string literals, including column defaults. For computed columns, **CREATE TABLE** keeps `PERSISTED` and includes `NOT NULL` when the persisted column disallows nulls. Primary keys and unique constraints keep `IGNORE_DUP_KEY`. Text alias types inherit their collation from the type, which must exist in the destination. Ordinary text columns keep their explicit collation.
+
+If **CREATE TABLE** identifies a `text`, `ntext` or `vector` column, write the table definition manually. If it reports missing `VIEW DEFINITION`, ask for permission to read the table definition.
+
+In an **EXEC** template, uninitialized variables pass SQL NULL. To use a procedure's default, replace the argument value with `DEFAULT` (for example, `@qty = DEFAULT`) or omit that optional argument. Keep the variable and `OUTPUT` for any result you want to collect.
 
 To explore a relationship, [open related rows](results.md#follow-a-relationship) from a table preview.
 

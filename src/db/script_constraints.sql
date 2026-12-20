@@ -3,7 +3,8 @@ IF ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(OBJECT_SCHEMA_NAME(@P1))+N'.'+QUOTENAME(OB
     THROW 51041, 'Cannot read constraints', 1;
 SELECT N'CONSTRAINT '+QUOTENAME(k.name)+CASE k.type WHEN 'PK' THEN N' PRIMARY KEY ' ELSE N' UNIQUE ' END
     + CASE i.type WHEN 1 THEN N'CLUSTERED' WHEN 2 THEN N'NONCLUSTERED' END
-    + N' ('+cols.names+N')' AS definition
+    + N' ('+cols.names+N')'
+    + CASE WHEN i.ignore_dup_key=1 THEN N' WITH (IGNORE_DUP_KEY = ON)' ELSE N'' END AS definition
 FROM sys.key_constraints k
 JOIN sys.indexes i ON i.object_id=k.parent_object_id AND i.index_id=k.unique_index_id
 CROSS APPLY (

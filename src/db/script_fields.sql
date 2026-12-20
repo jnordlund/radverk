@@ -10,7 +10,7 @@ WITH fields AS (
            xml_collection_id, is_output
     FROM sys.parameters WHERE object_id=@P1 AND @P2=1 AND parameter_id>0
 ), typed AS (
-    SELECT f.ordinal, f.name, f.is_output,
+    SELECT f.ordinal, f.name, f.is_output, t.name AS type_name, t.is_user_defined,
         CASE
           WHEN f.xml_collection_id<>0 OR t.name IN ('cursor','vector') THEN NULL
           WHEN t.is_user_defined=1 THEN QUOTENAME(SCHEMA_NAME(t.schema_id))+N'.'+QUOTENAME(t.name)
@@ -27,6 +27,7 @@ WITH fields AS (
 )
 SELECT f.name, CASE
     WHEN @P2=1 THEN f.datatype
+    WHEN f.is_user_defined=0 AND f.type_name IN ('text','ntext') THEN NULL
     WHEN t.is_memory_optimized=1 OR t.temporal_type<>0 OR t.is_filetable=1 OR t.is_external=1
       OR c.is_hidden=1 OR c.is_filestream=1 OR c.is_sparse=1 OR c.is_column_set=1
       OR c.is_masked=1 OR c.encryption_type IS NOT NULL OR c.generated_always_type<>0
@@ -37,13 +38,13 @@ SELECT f.name, CASE
              WHEN cc.is_persisted=1 THEN N' PERSISTED'
              ELSE N'' END
     ELSE CONVERT(nvarchar(max),f.datatype)
-      + CASE WHEN c.collation_name IS NOT NULL THEN N' COLLATE '+c.collation_name COLLATE DATABASE_DEFAULT ELSE N'' END
+      + CASE WHEN f.is_user_defined=0 AND c.collation_name IS NOT NULL THEN N' COLLATE '+c.collation_name COLLATE DATABASE_DEFAULT ELSE N'' END
       + CASE WHEN c.is_identity=1 THEN N' IDENTITY('+CONVERT(nvarchar(50),i.seed_value)+N','+
         CONVERT(nvarchar(50),i.increment_value)+N')'+CASE WHEN i.is_not_for_replication=1 THEN N' NOT FOR REPLICATION' ELSE N'' END ELSE N'' END
       + CASE WHEN c.is_rowguidcol=1 THEN N' ROWGUIDCOL' ELSE N'' END
       + CASE WHEN c.is_nullable=1 THEN N' NULL' ELSE N' NOT NULL' END
       + CASE WHEN c.default_object_id<>0 THEN N' CONSTRAINT '+QUOTENAME(d.name)+N' DEFAULT '+d.definition ELSE N'' END
-    END AS definition, f.is_output
+    END AS definition, f.is_output, CASE WHEN f.is_user_defined=0 THEN f.type_name END AS type_name
 FROM typed f
 LEFT JOIN sys.tables t ON t.object_id=@P1
 LEFT JOIN sys.columns c ON c.object_id=@P1 AND c.column_id=f.ordinal

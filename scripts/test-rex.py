@@ -574,6 +574,17 @@ def check_production(t, directory):
 
 def check_sql_tools(t, directory):
     t.resize(120, 34)
+    commented = directory / "comment.sql"
+    open_file(t, commented, "select 1 as id -- hi\n,\nN'A\r\nB' as [Payload]")
+    t.send("\x1b[18~")
+    t.expect("SQL formatted", "SELECT 1 AS id -- hi")
+    t.send("\x13")
+    t.expect("Saved comment.sql")
+    saved = commented.read_bytes()
+    if b"SELECT 1 AS id -- hi\n," not in saved or b"N'A\r\nB' AS [Payload]" not in saved:
+        raise RuntimeError("Formatting changed a line comment or a literal's line endings")
+    t.send("\x17")
+    t.expect("LIVE SQL", absent=("comment.sql",))
     source = directory / "tools.sql"
     first = "select N'Malmö; GO' as [a;b];"
     middle = "select  912 as Chosen;"

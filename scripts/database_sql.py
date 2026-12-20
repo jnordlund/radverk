@@ -3,6 +3,7 @@ import json
 import re
 import subprocess
 import time
+from functools import partial
 from pathlib import Path
 from installed_sql import F6, profile, installed_terminal, script
 
@@ -715,6 +716,7 @@ def check_suite(mode, path, port, password, sqlcmd):
         "--large-backup": [check_large_backup],
         "--databases": [check_databases],
         "--scripts": [check_scripts, check_designer, check_csv_create],
+        "--scripts-2025": [partial(check_scripts, vectors=True), check_designer, check_csv_create],
         "--project": [check_project],
     }
     for check in checks[mode]:

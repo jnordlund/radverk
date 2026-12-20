@@ -55,12 +55,28 @@ OR NOT EXISTS (SELECT 1 FROM reports.[Csv]]Orders] WHERE code=N'002' AND [ci]]ty
 THROW 51000, 'Incorrect CSV data', 1;""")
         t.send("\x1b")
         t.expect("c CSV")
-        preview("Csv]Orders")
-        review()
-        t.send("y")
-        t.expect("Name already in use", timeout=20)
-        t.send("\x1b")
-        t.expect("c CSV")
+        for name, matching, race in (("CsvMatch", True, False), ("CsvMatchLate", True, True),
+                                     ("CsvOccupied", False, False), ("CsvConcurrent", False, True)):
+            if matching:
+                create = f"SELECT * INTO reports.{name} FROM reports.[Csv]]Orders] WHERE code=N'001';"
+                sentinel = "code=N'001'"
+            else:
+                create = f"CREATE TABLE reports.{name} (old_col int); INSERT reports.{name} VALUES (42);"
+                sentinel = "old_col=42"
+            if not race:
+                sql(create)
+            preview(name)
+            review()
+            if race:
+                sql(create)
+            t.send("y")
+            t.expect("Name already in use", timeout=20)
+            t.send("\x1b")
+            t.expect("c CSV")
+            sql(f"""IF (SELECT COUNT(*) FROM reports.{name}) <> 1
+OR NOT EXISTS (SELECT 1 FROM reports.{name} WHERE {sentinel})
+THROW 51000, 'Existing CSV destination changed', 1;""")
+        print("PASS  CSV name conflicts with matching or different columns before and after review", flush=True)
         # A conflicting value outside the inference window must stop review.
         (settings / "late.csv").write_text(
             "OrderCode,City,Amount,Delivered\n"

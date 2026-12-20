@@ -221,6 +221,7 @@ impl Message {
             "Reading metadata…"
         } else {
             menu.error
+                .as_deref()
                 .unwrap_or("Open in a new query tab without running SQL.")
         };
         let body = format!(

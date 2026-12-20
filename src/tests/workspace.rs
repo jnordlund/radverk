@@ -326,6 +326,30 @@ fn restore_uses_ids_and_disk_files_without_sql_or_connections() {
 }
 
 #[test]
+fn concurrent_identical_workspace_saves_succeed_without_overwriting_changes() {
+    use crate::restore::Workspace;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let mut a = query_fixture("DEV");
+    let mut b = query_fixture("DEV");
+    b.sources[0].profile.id = a.sources[0].profile.id.clone();
+    for new_tab in [false, true] {
+        for app in [&mut a, &mut b] {
+            Workspace::load(path.clone(), app).unwrap();
+            if new_tab {
+                app.act(New);
+            }
+        }
+        a.workspace.as_ref().unwrap().save(&a).unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        b.workspace.as_ref().unwrap().save(&b).unwrap();
+        b.act(New);
+        assert!(b.workspace.as_ref().unwrap().save(&b).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+    }
+}
+
+#[test]
 fn concurrent_and_unreadable_workspaces_are_preserved() {
     use crate::restore::Workspace;
     let dir = tempfile::tempdir().unwrap();
@@ -336,6 +360,7 @@ fn concurrent_and_unreadable_workspaces_are_preserved() {
     Workspace::load(path.clone(), &mut b).unwrap();
     a.workspace.as_ref().unwrap().save(&a).unwrap();
     let saved = std::fs::read(&path).unwrap();
+    // Different profiles must still conflict even if the display names match.
     assert!(b.workspace.as_ref().unwrap().save(&b).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), saved);
     std::fs::write(&path, "broken").unwrap();

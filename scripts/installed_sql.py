@@ -332,6 +332,48 @@ def installed_terminal(binary, settings, *args, home=None):
                 raise RuntimeError("Installed binary failed to exit")
 
 
+def check_concurrent_saves(binary, settings, workspace):
+    @contextmanager
+    def session():
+        # Keep the terminal alive to read Radverk's own exit code on both Rex and PTY.
+        label = "radverk-save-" + secrets.token_hex(4)
+        with rex_session(label, "--cwd", settings, "--shell=none", "--", "/usr/bin/env",
+                         f"RADVERK_CONFIG_DIR={settings}", "/bin/sh", "-c",
+                         '"$1" r05; echo "save-status=$?"; read done', "sh", binary) as pair:
+            t = Terminal(*pair)
+            t.resize(120, 34)
+            t.expect("LIVE SQL", "dbo.", timeout=30)
+            yield t
+
+    def quit_session(t, status):
+        t.send("q")
+        t.expect(f"save-status={status}")
+        t.send("\r")
+        t.child.wait(timeout=10)
+
+    for case in ("fresh", "unchanged", "same file", "different files"):
+        open_files = case in ("same file", "different files")
+        with session() as a, session() as b:
+            if open_files:
+                for t, name in ((a, "valid.sql"), (b, "old.sql" if case == "different files" else "valid.sql")):
+                    t.send("\x0f")
+                    t.expect("Open UTF-8")
+                    t.send(name + "\r")
+                    t.expect(name, absent=("Open UTF-8",))
+            quit_session(a, 0)
+            first = workspace.read_bytes()
+            snapshot = json.loads(first)
+            expected = str(settings / "valid.sql") if open_files else None
+            if snapshot["tabs"][snapshot["active"]]["file"] != expected:
+                raise RuntimeError(f"Incorrect saved file for {case}")
+            quit_session(b, int(case == "different files"))
+            if workspace.read_bytes() != first:
+                raise RuntimeError(f"Second session changed the saved workspace for {case}")
+        if case != "fresh":
+            workspace.unlink()
+    print("PASS  Identical saves exit successfully and conflicting saves preserve the first session", flush=True)
+
+
 def check_launch_file(binary, settings):
     profile_id = re.search(r'(?m)^id = "([^"]+)"', (settings / "config.toml").read_text())[1]
     workspace = settings / "workspaces" / f"{profile_id}.json"
@@ -341,6 +383,7 @@ def check_launch_file(binary, settings):
     (settings / "valid.sql").write_text("SELECT DB_NAME() AS Actual;")
     (settings / "invalid.sql").write_bytes(b"\xff")
     (settings / "directory.sql").mkdir()
+    check_concurrent_saves(binary, settings, workspace)
     override = ("-d", "radverk_alt", "--file")
     for args, database, error in (
         ((*override, "missing.sql"), "radverk_alt", "Cannot open file."),
