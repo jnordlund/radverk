@@ -1,10 +1,10 @@
 # Explore SQL Server in the terminal
 
-Radverk puts the object tree, SQL editor and results side by side. [Install Radverk](getting-started.md) and run `radverk` without arguments to try this tour with sample data. No SQL Server login is needed.
+Radverk puts the object tree, SQL editor and results side by side. [Install Radverk](getting-started.md) and run `radverk`. Choose **Try the demo** if prompted to follow this tour with sample data. No SQL Server login is needed.
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Start the demo</a></li>
+  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Choose Try the demo (d) if prompted</a></li>
   <li><a href="assets/tour-1.webp"><kbd>2</kbd> Focus Objects</a></li>
   <li><a href="assets/tour-2.webp"><kbd>v</kbd> Preview dbo.Users</a></li>
   <li><a href="assets/tour-3.webp"><kbd>↓</kbd> Select the second row</a></li>
@@ -40,7 +40,7 @@ Choose a task to watch it step by step. Click any key below a recording to jump 
 
 | Task | Walkthroughs |
 | --- | --- |
-| Set up the workspace | [Switch tabs](getting-started.md#switch-between-query-tabs) · [Resize panels](troubleshooting.md#find-a-command-by-name) · [Choose authentication](connections.md#choose-an-authentication-method) |
+| Set up the workspace | [Connect to SQL Server](connections.md#connect-to-sql-server) · [Switch tabs](getting-started.md#switch-between-query-tabs) · [Resize panels](troubleshooting.md#find-a-command-by-name) · [Choose authentication](connections.md#choose-an-authentication-method) |
 | Browse a database | [Preview a table](objects.md#preview-a-table) · [Filter by schema](objects.md#choose-the-right-schema) · [Find a column](objects.md#jump-to-a-column) |
 | Write SQL | [Edit a query](editor.md#try-editing-in-the-demo) · [Expand a snippet](editor.md#expand-a-snippet) · [Browse a project](database-tools.md#work-with-a-sql-database-project) |
 | Reuse SQL | [Assign a shortcut](quick-queries.md#assign-a-shortcut-and-run-it) · [Review a Quick Query](quick-queries.md#review-a-quick-query-on-prod) |

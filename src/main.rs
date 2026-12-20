@@ -82,6 +82,17 @@ fn main() -> io::Result<()> {
     };
     let local = launch.local_history.then_some(launch.target);
     let mut app = app::App::launch(launch);
+    if args.is_empty() {
+        match radverk::storage::Profiles::load() {
+            Ok(settings) if settings.profiles.is_empty() => {
+                app.dialog = Some(app::Dialog::Profiles(Box::new(profiles::Panel::welcome(
+                    settings,
+                ))));
+            }
+            Err(error) => app.notice = error.into(),
+            _ => {}
+        }
+    }
     if let Some(target) = local {
         let root = radverk::storage::Profiles::path()
             .map_err(io::Error::other)?
@@ -92,6 +103,18 @@ fn main() -> io::Result<()> {
 }
 
 fn run_ui(mut app: app::App) -> io::Result<()> {
+    loop {
+        run_workspace(&mut app)?;
+        let Some(launch) = app.next_launch.take() else {
+            return Ok(());
+        };
+        // Finish the demo (including its optional local history) before opening
+        // a fresh workspace. Never assign a real target to a demo tab.
+        app = app::App::launch(launch);
+    }
+}
+
+fn run_workspace(app: &mut app::App) -> io::Result<()> {
     app.load_shortcuts();
     ratatui::run(|terminal| -> io::Result<()> {
         let _capture = Capture;
@@ -99,7 +122,7 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
         let mut next = Instant::now();
         let mut agent_poll = next;
         app.poll_syntax(next);
-        terminal.draw(|f| ui::draw(f, &mut app))?;
+        terminal.draw(|f| ui::draw(f, app))?;
         while !app.quit {
             let timeout = if app.busy() {
                 next.saturating_duration_since(Instant::now())
@@ -138,7 +161,7 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
                 dirty |= app.poll_syntax(Instant::now());
             }
             if dirty && !app.quit {
-                terminal.draw(|f| ui::draw(f, &mut app))?;
+                terminal.draw(|f| ui::draw(f, app))?;
             }
         }
         Ok(())
@@ -149,7 +172,7 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
         .map(|store| store.save(&app.history))
         .transpose();
     if let Some(workspace) = &app.workspace {
-        workspace.save(&app).map_err(io::Error::other)?;
+        workspace.save(app).map_err(io::Error::other)?;
     }
     history.map_err(io::Error::other)?;
     Ok(())

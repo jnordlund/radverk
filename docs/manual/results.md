@@ -6,7 +6,7 @@ This demo narrows 100 sample rows to the 17 containing Stockholm. It filters the
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Start the demo</a></li>
+  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Choose Try the demo (d) if prompted</a></li>
   <li><a href="assets/filter-1.webp"><kbd>Esc</kbd> Close Row detail</a></li>
   <li><a href="assets/filter-2.webp"><kbd>/</kbd> Open the local filter</a></li>
   <li><a href="assets/filter-3.webp"><kbd>Stockholm</kbd> Type the city name</a></li>

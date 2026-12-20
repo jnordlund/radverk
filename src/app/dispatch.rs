@@ -49,6 +49,7 @@ impl App {
 
             #[cfg(target_os = "linux")]
             SessionPassword => {}
+            Connect => self.start_setup(),
             Profiles => {
                 self.dialog = Some(Dialog::Profiles(Box::new(crate::profiles::Panel::open())))
             }

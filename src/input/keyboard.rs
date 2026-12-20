@@ -62,6 +62,7 @@ impl App {
             Tab => Focus((self.focus + 1) % 5),
             BackTab => Focus((self.focus + 4) % 5),
             Char('z') if k.modifiers.is_empty() => Maximize,
+            Char('c') if !self.live() && k.modifiers.is_empty() => Connect,
             Char('q') => Quit,
             Char('?') => Help,
             Char('h') => History,

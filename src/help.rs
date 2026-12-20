@@ -97,6 +97,9 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Connections, "p", "Manage connection profiles").button("Profiles", Action::Profiles),
     entry(Connections, "Enter", "Connect and show objects").sql(),
     entry(Connections, "Enter", "Focus demo objects").demo(),
+    entry(Connections, "c", "Connect to SQL Server")
+        .demo()
+        .button("Connect", Action::Connect),
     #[cfg(target_os = "linux")]
     entry(Connections, "u", "Re-enter session password and refresh").sql(),
     entry(Connections, "d", "Show databases").sql(),

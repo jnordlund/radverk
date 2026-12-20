@@ -6,7 +6,7 @@ From a fresh demo, select `dbo.Accounts` and open the results at full width.
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Start the demo</a></li>
+  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Choose Try the demo (d) if prompted</a></li>
   <li><a href="assets/tour-1.webp"><kbd>2</kbd> Focus Objects</a></li>
   <li><a href="assets/browse-2.webp"><kbd>↓</kbd> Select dbo.Accounts</a></li>
   <li><a href="assets/browse-3.webp"><kbd>v</kbd> Preview up to 100 rows</a></li>

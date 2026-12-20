@@ -15,6 +15,8 @@ from linux_pages import INSTALLERS, render
 
 def desktop(binary, env):
     with pexpect.spawn(str(binary), env=env, encoding="utf-8", dimensions=(34, 120), timeout=30) as demo:
+        demo.expect_exact("Try the demo")
+        demo.send("d")
         demo.expect_exact("SIMULATED")
         demo.send("y")
         demo.expect_exact("Copied")

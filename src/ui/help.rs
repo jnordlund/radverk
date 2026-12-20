@@ -23,7 +23,7 @@ impl Modal for kind::Help {
             ModalOutcome::Keep
         }
         Open | OpenXel | Docker | Project | Save | SaveAs | Quit | History | Export | Library
-        | Profiles => ModalOutcome::Handoff(action),
+        | Profiles | Connect => ModalOutcome::Handoff(action),
         _ => ModalOutcome::prompt(action),
     });
     const DRAW: Draw<Self> = |p, ui, _, r| ui.help(p, r);

@@ -36,9 +36,13 @@ The installer detects `x86_64` or `aarch64` and installs the matching stable rel
 
 If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
 
-### Start the demo
+### Connect or try the demo
 
-Run `radverk`. If your Linux shell can't find it, run `~/.local/bin/radverk`.
+Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, choose **Connect to SQL Server** (`Enter`), **Import a connection string** (`i`) or **Try the demo** (`d`).
+
+To connect, fill in the fields marked `*`. For an ADO.NET string, paste it into the hidden field and press `Ctrl+S` to parse it. Check the target, press `Ctrl+T` to test, then `y` to **Save and open**. Next time, run `radverk lab` to open a profile named `lab` directly.
+
+In the demo, click **Connect** or press `c` in navigation mode to return to setup. Save or close edited tabs first. The live workspace starts with a blank query.
 
 Double-click a table in **Objects** to open a tab with its SQL and up to 100 rows. Click a cell and press `Enter` to inspect the row, or drag across cells and press `y` to copy them. Press `Esc`, then `q` to quit.
 
@@ -104,7 +108,7 @@ shasum -a 256 -c radverk-*-aarch64-apple-darwin.tar.gz.sha256 &&
   ./radverk --version
 ```
 
-Check that the printed version matches the release. Run `./radverk` to open the demo. Queries and table previews work without any additional tools.
+Check that the printed version matches the release. Run `./radverk` and choose **Try the demo** if prompted. Queries and table previews work without any additional tools.
 
 **Optional tools** — Skip this step if you used Homebrew or the standard Linux online installer. To build either tool yourself, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and check out the source for your installed release. If you unpacked the macOS archive, use `./radverk` in the first command.
 

@@ -644,3 +644,85 @@ fn pin_certificate_with_mouse_and_keyboard_and_review_fingerprint() {
     let screen = paint(&mut app, 80, 24);
     assert!(screen.contains("SHA-256") && screen.contains(&prefix));
 }
+
+fn first_launch() -> App {
+    let mut app = App::new();
+    app.dialog = Some(Dialog::Profiles(Box::new(Panel::welcome(
+        Default::default(),
+    ))));
+    app
+}
+
+#[test]
+fn welcome_and_demo_support_keyboard_and_mouse_without_retargeting_edits() {
+    for keyboard in [false, true] {
+        let mut app = first_launch();
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains("Connect to SQL Server") && screen.contains("Try the demo"));
+        assert!(!screen.contains("active.sql"));
+        if keyboard {
+            key(&mut app, Enter);
+        } else {
+            click(&mut app, ProfileCommand(C::Add));
+        }
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains("Server *") && screen.contains("SQL user *"));
+        assert!(screen.contains("Verify server certificate"));
+        assert!(!screen.contains("Ctrl+S Review"));
+        key(&mut app, BackTab);
+        key(&mut app, Char(' '));
+        let entra = paint(&mut app, 80, 24);
+        assert!(entra.contains("Entra account *") && entra.contains("Tenant ID *"));
+        assert!(!entra.contains("SQL user *"));
+        key(&mut app, Char(' '));
+        key(&mut app, Char(' '));
+        let kerberos = paint(&mut app, 80, 24);
+        assert!(kerberos.contains("Kerberos") && !kerberos.contains("Password *"));
+        key(&mut app, Esc);
+        paint(&mut app, 80, 24);
+        if keyboard {
+            key(&mut app, Char('d'));
+        } else {
+            click(&mut app, Dismiss);
+        }
+        let demo = paint(&mut app, 80, 24);
+        assert!(demo.contains("SIMULATED · Samples") && demo.contains("c Connect"));
+        app.act(Editor);
+        key(&mut app, Char('c'));
+        assert!(app.dialog.is_none() && app.tab().editor.dirty());
+        key(&mut app, Esc);
+        paint(&mut app, 80, 24);
+        if keyboard {
+            key(&mut app, Char('c'));
+        } else {
+            click(&mut app, Connect);
+        }
+        assert!(app.notice.contains("Save") && app.dialog.is_none());
+        assert!(!app.live() && app.tab().editor.dirty());
+    }
+}
+
+#[test]
+fn first_connection_import_masks_secrets_and_requires_an_explicit_test() {
+    let mut app = first_launch();
+    key(&mut app, Char('i'));
+    ctrl(&mut app, 's');
+    assert!(panel(&app).error);
+    app.input(Event::Paste("lab".into()));
+    ctrl(&mut app, 's');
+    assert_eq!(panel(&app).form.as_ref().unwrap().field, PASSWORD);
+    app.input(Event::Paste(
+        "Server=sql.example.test;Database=Sample;UID=reader;Password=secret96".into(),
+    ));
+    let form = paint(&mut app, 80, 24);
+    assert!(form.contains("ADO.NET string *") && !form.contains("secret96"));
+    click(&mut app, ProfileCommand(C::Save));
+    let form = paint(&mut app, 80, 24);
+    assert!(form.contains("sql.example.test") && !form.contains("secret96"));
+    ctrl(&mut app, 's');
+    assert!(panel(&app).message.contains("Ctrl+T"));
+    assert!(!app.busy() && panel(&app).review.is_none());
+    key(&mut app, Esc);
+    key(&mut app, Esc);
+    assert!(!app.live() && app.dialog.is_none());
+}

@@ -30,6 +30,18 @@ impl Canvas<'_, '_> {
                 ink(color).bold(),
                 Transactions,
             );
+        } else {
+            self.button(
+                r.right() - 32,
+                r.bottom() - 1,
+                if app.editing {
+                    " Connect "
+                } else {
+                    " c Connect "
+                },
+                selected(),
+                Connect,
+            );
         }
         if app.focus == 3 {
             self.syntax_bar(app, r);
@@ -37,7 +49,7 @@ impl Canvas<'_, '_> {
         if app.focus == 4 && !app.tab().grid.messages && app.tab().query.stats.is_none() {
             let g = &app.tab().grid;
             let hidden = g.cols.iter().filter(|c| c.hidden).count();
-            let label = if hidden > 0 && app.live() && r.width < 90 {
+            let label = if hidden > 0 && r.width < 90 {
                 format!(" v · {hidden} hidden ")
             } else if hidden > 0 {
                 format!(" v Columns · {hidden} hidden ")
@@ -86,7 +98,7 @@ impl Canvas<'_, '_> {
             } else if app.live() {
                 "radverk · LIVE SQL"
             } else {
-                "radverk · SIMULATED"
+                "SIMULATED · Samples"
             },
             ink(if app.tab().query.transaction {
                 GOLD

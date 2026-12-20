@@ -136,6 +136,8 @@ def session(args, *command):
 
 def exercise(t, root, host, verification, server, full, args):
     t.resize(80, 24)
+    t.expect("Try the demo")
+    t.send("d")
     t.expect("SIMULATED")
     t.send("1p")
     t.expect("a Add")

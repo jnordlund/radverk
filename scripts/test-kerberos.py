@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def exercise(t, root):
     t.resize(80, 24)
+    t.expect("Try the demo")
+    t.send("d")
     t.expect("SIMULATED")
     t.send("1p")
     t.expect("a Add")

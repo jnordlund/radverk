@@ -40,21 +40,87 @@ impl Modal for kind::Profiles {
 }
 
 impl Canvas<'_, '_> {
+    fn welcome(&mut self, p: &Panel, r: Rect) {
+        let b = Rect::new((r.width - 68) / 2, (r.height - 17) / 2, 68, 17);
+        self.f
+            .render_widget(Block::bordered().style(ink(FG)).border_style(ink(EDGE)), b);
+        let x = b.x + 4;
+        let y = b.y + 2;
+        self.put(x, y, 60, "Welcome to Radverk", ink(MINT).bold());
+        if !p.loaded {
+            self.put(x, y + 2, 60, p.message, ink(GOLD));
+        } else {
+            for (offset, title, detail, action, style) in [
+                (
+                    2,
+                    " Enter   Connect to SQL Server",
+                    "Enter a server, database and sign-in details.",
+                    ProfileCommand(C::Add),
+                    selected(),
+                ),
+                (
+                    5,
+                    " i       Import a connection string",
+                    "Paste an ADO.NET string into a hidden field.",
+                    ProfileCommand(C::Import),
+                    ink(CYAN).bg(ROW).bold(),
+                ),
+                (
+                    8,
+                    " d       Try the demo",
+                    "Explore sample rows offline. SQL is simulated.",
+                    Dismiss,
+                    ink(CYAN).bg(ROW).bold(),
+                ),
+            ] {
+                self.button(x, y + offset, &format!("{title:<60}"), style, action);
+                self.put(x + 9, y + offset + 1, 52, detail, ink(DIM));
+            }
+        }
+        if !p.busy() {
+            self.button(x, y + 12, " Esc  Demo ", ink(FG), Dismiss);
+            self.button(x + 50, y + 12, " q  Quit ", ink(FG), Quit);
+        }
+    }
+
     pub(super) fn profiles(&mut self, p: &mut Panel, r: Rect, live: bool) {
+        if p.setup {
+            self.f.render_widget(Clear, r);
+            self.f.buffer_mut().set_style(r, ink(FG));
+            if p.form.is_none() {
+                return self.welcome(p, r);
+            }
+        }
         if let Some(review) = &mut p.review {
-            let (title, submit) = if review.group.is_some() {
+            let (title, submit) = if p.setup {
+                (" Login and database verified ", " y  Save and open ")
+            } else if review.group.is_some() {
                 (" Save connection group ", " y  Save ")
             } else if review.next.is_some() {
                 (" Save connection profile ", " y  Save ")
             } else {
                 (" Remove connection profile ", " y  Remove ")
             };
-            self.review_sql(
+            self.review_with_color(
                 &mut review.body,
                 r,
                 title,
-                "Review settings · Enter or Esc cancels",
+                if p.setup {
+                    "Review the target · Esc returns to the form"
+                } else {
+                    "Review settings · Enter or Esc cancels"
+                },
                 submit,
+                match &review.next {
+                    Some(profile) if p.setup && profile.environment != "PROD" => {
+                        if profile.trust_server_certificate {
+                            GOLD
+                        } else {
+                            MINT
+                        }
+                    }
+                    _ => RED,
+                },
             );
             return;
         }
@@ -77,6 +143,7 @@ impl Canvas<'_, '_> {
             Some(f) if f.group_path.is_some() => " Edit connection group ",
             Some(f) if f.import => " Import ADO.NET connection ",
             Some(f) if f.original.is_some() => " Edit connection profile ",
+            Some(_) if p.setup => " Connect to SQL Server ",
             Some(_) => " New connection profile ",
             None => " Connection profiles ",
         };
@@ -93,7 +160,9 @@ impl Canvas<'_, '_> {
                 x,
                 y,
                 width,
-                if f.group_path.is_some() {
+                if p.setup {
+                    "* Required    Tab  Next    Space  Change option    Ctrl+U  Clear"
+                } else if f.group_path.is_some() {
                     "Tab / ↑ ↓  Field    Ctrl+U  Clear"
                 } else {
                     "Tab / ↑ ↓  Field    Ctrl+U  Clear    Space  Change option"
@@ -109,12 +178,13 @@ impl Canvas<'_, '_> {
                 } else {
                     LABELS[i]
                 };
+                let required = if p.setup && f.required(i) { " *" } else { "" };
                 let line = y + 2 + row as u16;
                 let style = if active { selected() } else { ink(FG) };
                 self.item(
                     b,
                     line,
-                    &format!("{} {label}", if active { "›" } else { " " }),
+                    &format!("{} {label}{required}", if active { "›" } else { " " }),
                     style,
                     ProfileCommand(C::Field(i)),
                 );
@@ -196,7 +266,7 @@ impl Canvas<'_, '_> {
                 );
                 "Review the new path and affected profile count before saving."
             } else if f.import {
-                "Parse first. Review the fields before testing or saving."
+                "Parse first. Check the server and TLS settings before testing."
             } else if f.kerberos() {
                 self.put(
                     x,
@@ -224,26 +294,40 @@ impl Canvas<'_, '_> {
             );
             if !p.busy() {
                 self.button(x, bottom, " Esc Back ", ink(CYAN), Dismiss);
-                if !f.import && f.group_path.is_none() {
+                if p.setup && !f.import {
                     self.button(
-                        x + 15,
+                        x + width - 25,
                         bottom,
-                        " Ctrl+T Test ",
-                        ink(CYAN),
+                        if p.error {
+                            " Ctrl+T Retry connection "
+                        } else {
+                            " Ctrl+T Test connection "
+                        },
+                        selected(),
                         ProfileCommand(C::Test),
                     );
+                } else {
+                    if !f.import && f.group_path.is_none() {
+                        self.button(
+                            x + 15,
+                            bottom,
+                            " Ctrl+T Test ",
+                            ink(CYAN),
+                            ProfileCommand(C::Test),
+                        );
+                    }
+                    self.button(
+                        x + width - 19,
+                        bottom,
+                        if f.import {
+                            " Ctrl+S Parse "
+                        } else {
+                            " Ctrl+S Review "
+                        },
+                        selected(),
+                        ProfileCommand(C::Save),
+                    );
                 }
-                self.button(
-                    x + width - 19,
-                    bottom,
-                    if f.import {
-                        " Ctrl+S Parse "
-                    } else {
-                        " Ctrl+S Review "
-                    },
-                    selected(),
-                    ProfileCommand(C::Save),
-                );
             }
         } else {
             let count = p.profiles.len();

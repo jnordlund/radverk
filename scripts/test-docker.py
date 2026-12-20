@@ -25,6 +25,8 @@ def inspect(container, template):
 def exercise(t, name, other, owned, purge):
     password = "Aa7!" + secrets.token_hex(18)
     t.resize(80, 24)
+    t.expect("Try the demo")
+    t.send("d")
     t.expect("SIMULATED")
     t.send("\x10docker\r")
     t.expect("n New", absent=(other,))

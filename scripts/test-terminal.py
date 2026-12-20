@@ -55,6 +55,8 @@ def check_editor(t):
     before = modes(t)
     t.resize(80, 24)
     t.send("\r")
+    t.expect("Try the demo")
+    t.send("d")
     t.expect("SIMULATED")
     t.send("n")
     t.paste("SELECT N'Åby';\n    SELECT N'Åby';")
@@ -105,6 +107,8 @@ def check(t, bundled=False):
     before = modes(t)
     t.resize(120, 34)
     t.send("\r")
+    t.expect("Connect to SQL Server", "Try the demo")
+    t.click("Try the demo")
     t.expect("SIMULATED", "Connections", "Row detail", "Sara")
     screen, flags, inputs = modes(t)
     if (screen != "alternate" or flags["cursor_visible"] or not flags["mouse_format_sgr"]
@@ -129,9 +133,9 @@ def check(t, bundled=False):
     else:
         for button in ("F7 Format", "F8 Run current"):
             t.click(button)
-            t.expect("Install the SQL helper", "Run F5", "Sara", absent=("active.sql *", "Run selection"))
+            t.expect("Install or update the SQL helper", "Run F5", "Sara", absent=("active.sql *", "Run selection"))
             t.send("4")
-            t.expect("Enter Edit", absent=("Install the SQL helper",))
+            t.expect("Enter Edit", absent=("Install or update the SQL helper",))
         print("PASS  Missing SQL helper leaves the script and selection unchanged", flush=True)
 
     t.select_sql("SELECT TOP (100)")
@@ -649,6 +653,9 @@ def check_local_history(binary):
                 t = Terminal(block, child)
                 try:
                     t.resize(80, 24)
+                    if not local:
+                        t.expect("Try the demo")
+                        t.send("d")
                     t.expect("SIMULATED")
                     if step in ("default", "save"):
                         t.send(F5 + F5)

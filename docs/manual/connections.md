@@ -4,6 +4,26 @@
 
 Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. You can also use [Kerberos](#sign-in-with-kerberos) on macOS and Linux and [Microsoft Entra ID](#sign-in-with-microsoft-entra-id) for Azure SQL.
 
+Run `radverk` with no saved profiles. Press `Enter` for **Connect to SQL Server** or `i` to import an ADO.NET string. In the demo, press `Esc` to leave text input, then `c` to open setup. If you have edited SQL, save or close those tabs first.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/setup-welcome.png"><kbd>radverk</kbd> Choose how to connect or try the offline demo</a></li>
+  <li><a href="assets/setup-form.png"><kbd>Enter</kbd> Name the profile and fill in the required fields</a></li>
+  <li><a href="assets/setup-verified.png"><kbd>Ctrl+T</kbd> Test the login and check the server, database and TLS settings</a></li>
+  <li><a href="assets/setup-objects.png"><kbd>y</kbd> Save and open the profile in a new workspace</a></li>
+  <li><a href="assets/setup-preview.png"><kbd>Double-click</kbd> Preview dbo.Customers in the test database</a></li>
+</ol>
+</div>
+
+- Give the profile a short name such as `lab`. Use `Tab` to move between fields and `Space` to change **Environment** or **Authentication**. An asterisk marks each required field. Leave **Port** blank for the default TCP port or a named instance.
+- For import, paste into **ADO.NET string** and press `Ctrl+S` to parse it. Check the destination and certificate settings before testing.
+- Press `Ctrl+T` to make a real connection. If the test fails, check the server, port, certificate, database and login. Select a field, press `Ctrl+U` to clear it and enter the correction. The other fields stay filled. Retry with `Ctrl+T`.
+- After a successful test, press `Esc` to edit or `y` to **Save and open**. Check **LIVE SQL** and the target in **Query**. Demo tabs and sample results stay out of the new workspace.
+- Next time, use `radverk lab` to open that profile. With saved profiles, `radverk` alone opens the demo without connecting.
+
+## Create a profile from the command line
+
 **Have a connection string?** Run this command and paste your ADO.NET connection string at the hidden prompt.
 
 ```sh

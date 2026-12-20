@@ -20,6 +20,7 @@ pub enum Action {
     ScrollReview(isize),
     Quit,
 
+    Connect,
     Profiles,
     ProfileCommand(crate::profiles::Command),
     #[cfg(target_os = "linux")]

@@ -10,7 +10,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const HELP: &str = "radverk                         Synthetic demo
+const HELP: &str = "radverk                         Connect to SQL Server or try the demo
 radverk --help | -h             Show this help
 radverk --version | -V          Show the installed version
 radverk [--profile] NAME [-d DATABASE] [--file FILE] [--local-history]

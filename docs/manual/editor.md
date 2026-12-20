@@ -4,7 +4,7 @@
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Start the demo</a></li>
+  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Choose Try the demo (d) if prompted</a></li>
   <li><a href="assets/query-1.webp"><kbd>4</kbd> Focus Query</a></li>
   <li><a href="assets/query-2.webp"><kbd>Enter</kbd> Start editing</a></li>
   <li><a href="assets/query-3.webp"><kbd>Ctrl+A</kbd> Select the sample SQL</a></li>

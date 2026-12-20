@@ -32,6 +32,20 @@ impl Canvas<'_, '_> {
         if rows.is_empty() {
             self.button(a.x + 2, a.y + 1, " p Profiles ", ink(CYAN), Profiles);
         }
+        // The narrow query header can clip the server after the database.
+        if app.viewport.width < 100
+            && rows.len() < height
+            && let Some(Row::Source(i)) = rows.get(selected_row)
+        {
+            let endpoint = app.sources[*i].profile.endpoint();
+            self.put(
+                a.x + 2,
+                a.bottom() - 2,
+                a.width - 4,
+                &clip(&endpoint, a.width - 4),
+                ink(DIM),
+            );
+        }
         for (index, row) in rows.iter().enumerate().skip(start).take(height) {
             let y = a.y + 1 + (index - start) as u16;
             let active = index == selected_row;

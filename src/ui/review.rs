@@ -160,6 +160,18 @@ impl Canvas<'_, '_> {
         scope: &str,
         submit: &str,
     ) {
+        self.review_with_color(review, r, title, scope, submit, RED);
+    }
+
+    pub(super) fn review_with_color(
+        &mut self,
+        review: &mut crate::query::ReviewBody,
+        r: Rect,
+        title: &str,
+        scope: &str,
+        submit: &str,
+        accent: Color,
+    ) {
         let width = crate::query::REVIEW_WIDTH;
         let w = width + 6;
         let lines = review.sql.as_ref().map_or(1, |sql| sql.lines);
@@ -170,7 +182,7 @@ impl Canvas<'_, '_> {
         self.f.render_widget(
             Block::bordered()
                 .style(ink(FG))
-                .border_style(ink(RED))
+                .border_style(ink(accent))
                 .title(title),
             b,
         );
@@ -185,7 +197,7 @@ impl Canvas<'_, '_> {
         let target_top = review.top.min(review.target.lines - pinned);
         let target_height = (review.target.lines - target_top).min(height);
         for (i, (_, line)) in review.target.page(target_top, target_height).enumerate() {
-            self.put(x, y + i as u16, width, line, ink(RED).bold());
+            self.put(x, y + i as u16, width, line, ink(accent).bold());
         }
         let footer = b.bottom() - 3;
         self.button(x, footer, " Esc  Cancel ", selected(), Dismiss);
@@ -237,6 +249,6 @@ impl Canvas<'_, '_> {
         }
         // Stay left of the grid's Delete button even at 80 columns. Changing
         // the panel height can put both buttons on the same terminal row.
-        self.button(x + 48, footer, submit, ink(RED).bold(), Confirm);
+        self.button(x + 48, footer, submit, ink(accent).bold(), Confirm);
     }
 }

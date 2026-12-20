@@ -66,15 +66,12 @@ impl Canvas<'_, '_> {
             let marker = app.connections.marker(p);
             (
                 format!(
-                    " {}{} / {} · {} ",
+                    " {}{} / {} · {} · {} ",
                     if marker.is_some() { "◆ " } else { "" },
                     p.environment,
                     app.tab().query.database.as_ref().unwrap_or(&p.database),
-                    if p.instance.is_some() {
-                        format!("{} · {}", p.server(), p.name)
-                    } else {
-                        p.name.clone()
-                    }
+                    p.endpoint(),
+                    p.name
                 ),
                 env_color(&p.environment),
                 marker,

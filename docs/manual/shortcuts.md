@@ -4,7 +4,7 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Start the demo</a></li>
+  <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Choose Try the demo (d) if prompted</a></li>
   <li><a href="assets/help-1.webp"><kbd>?</kbd> Open keyboard shortcuts</a></li>
   <li><a href="assets/help-2.webp"><kbd>/</kbd> Search across categories</a></li>
   <li><a href="assets/help-3.webp"><kbd>export</kbd> Find the export key in Results</a></li>
@@ -41,6 +41,11 @@ Use `Esc` to leave text input. Press `?` for help in the current panel, then `/`
 
 | Key | Action | Context |
 | --- | --- | --- |
+| <kbd>Enter</kbd> / <kbd>i</kbd> / <kbd>d</kbd> | [Connect, import an ADO.NET string or try the demo](connections.md#connect-to-sql-server) | Welcome |
+| <kbd>c</kbd> | Return to connection setup in navigation mode | Demo |
+| <kbd>Ctrl+S</kbd> | Parse the hidden connection string | Import |
+| <kbd>Ctrl+T</kbd> | Test or retry the connection | Setup |
+| <kbd>y</kbd> | Save and open the verified profile | Setup review |
 | <kbd>1</kbd> | Focus Connections in navigation mode | All |
 | <kbd>↑ ↓</kbd> | Select a profile or group | All |
 | <kbd>PgUp PgDn</kbd> | Move one page in Connections | Live |
