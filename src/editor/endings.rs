@@ -36,6 +36,11 @@ impl Endings {
         Self { default, mixed }
     }
 
+    /// Whether inserting these breaks leaves every line ending as it is.
+    pub fn keeps(&self, breaks: &[Ending]) -> bool {
+        self.mixed.is_none() && breaks.iter().all(|&e| e == self.default)
+    }
+
     pub fn rows_mut(&mut self) -> Option<&mut Vec<Ending>> {
         self.mixed.as_mut().map(Arc::make_mut)
     }

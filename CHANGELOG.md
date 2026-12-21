@@ -8,7 +8,7 @@
 
 ## Editing and navigation
 
-- SQL files, pasted text, library snippets and generated scripts retain their line endings when saved, copied or run. The editor stays responsive after large pastes. Use `~/` for paths relative to your home directory.
+- SQL files, pasted text, library snippets and generated scripts retain their line endings when saved, copied or run. The editor stays responsive after large pastes, and large scripts no longer slow down scrolling, typing or undo. Use `~/` for paths relative to your home directory.
 - Query tabs distinguish files with the same name. Form arrows now follow keyboard navigation.
 - `F7` handles consecutive line and block comments before a comma.
 
