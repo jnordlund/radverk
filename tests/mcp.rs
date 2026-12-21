@@ -162,6 +162,39 @@ group = "private_group"
 }
 
 #[test]
+fn missing_password_explains_local_access_in_both_transports() {
+    let mut mcp = Client::new();
+    billing_profile(&mcp);
+    mcp.initialize("2025-06-18", "2025-06-18");
+    let args = json!({"profile":"billing","terms":"invoice"});
+    let denied = mcp.call(1, "get_context", args.clone());
+    assert_eq!(denied["error"]["code"], "forbidden");
+
+    grant(mcp.config.path(), "billing", "metadata");
+    let reply = mcp.call(2, "get_context", args);
+    assert_eq!(
+        reply,
+        mcp.cli(&["context", "invoice", "--profile", "billing", "--json"], 3)
+    );
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert_eq!(
+        reply,
+        json!({"version":1,"ok":false,"error":{"code":"authentication","message":message}})
+    );
+    assert!(message.contains("without a prompt"));
+    assert!(message.contains("No login was sent to SQL Server"));
+    assert!(message.contains("profile test"));
+    assert!(message.contains("unlocked"));
+    assert!(message.contains("Save open SQL"));
+    assert!(message.contains("grant access again"));
+    assert!(message.contains(concat!(
+        "https://github.com/jnordlund/radverk/blob/main/docs/manual/",
+        "agent-permissions.md#upgrade-a-saved-password"
+    )));
+    mcp.shutdown();
+}
+
+#[test]
 fn discovery_and_policy_match_the_cli() {
     let mut mcp = Client::new();
     billing_profile(&mcp);

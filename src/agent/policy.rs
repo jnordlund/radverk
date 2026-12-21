@@ -12,9 +12,15 @@ use std::{
 
 const CONFIG: Error = Error::new("config_error", "Cannot read or save agent permissions.");
 pub const FORBIDDEN: Error = Error::new("forbidden", "Agent access denied for this operation.");
-const AUTH: Error = Error::new(
+const PASSWORD_UNAVAILABLE: Error = Error::new(
     "authentication",
-    "Saved SQL password unavailable without interaction.",
+    "Radverk could not read the saved SQL password without a prompt. \
+     No login was sent to SQL Server. An interactive profile test can still succeed. \
+     Check that the credential store is unlocked and accessible to this session. \
+     Save open SQL first if you need to replace credentials. Replacing them creates \
+     a new workspace and profile identity. The operator must grant access again. \
+     For older profiles, see “Upgrade a saved password” before editing. \
+     https://github.com/jnordlund/radverk/blob/main/docs/manual/agent-permissions.md#upgrade-a-saved-password",
 );
 const AUDIT: Error = Error::new("audit_error", "Cannot record the agent operation.");
 const GRANTS: &str = "agent-access.toml";
@@ -286,9 +292,9 @@ fn allowed(access: Access, profile: &Profile, database: Option<&str>, read: bool
 
 pub fn authorize(profile: &Profile, database: Option<&str>, read: bool) -> Result<Secret> {
     check(profile, database, read)?;
-    let password = profile.saved_password().map_err(|_| AUTH)?;
+    let password = profile.saved_password().map_err(|_| PASSWORD_UNAVAILABLE)?;
     if password.is_empty() {
-        return Err(AUTH);
+        return Err(PASSWORD_UNAVAILABLE);
     }
     Ok(password)
 }
