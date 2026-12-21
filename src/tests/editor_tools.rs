@@ -286,3 +286,29 @@ fn editor_go_to_four_digit_line_scrolls_and_shows_matching_parenthesis() {
             .any(|c| c.symbol() == ")" && c.bg == ratatui::style::Color::Rgb(243, 216, 113))
     );
 }
+
+#[test]
+fn messages_scroll_through_a_long_wrapped_script() {
+    let mut app = App::new();
+    let tab = app.active();
+    tab.last_sql = (0..5000)
+        .map(|i| format!("-- line {i:05}{}\n", " ab".repeat(50)))
+        .collect();
+    tab.grid.messages = true;
+    // Each line wraps to two rows. Only the lines on screen are drawn.
+    let shown = |app: &mut App| -> Vec<usize> {
+        let screen = paint(app, 120, 40);
+        screen
+            .match_indices("-- line ")
+            .map(|(i, m)| screen[i + m.len()..][..5].parse().unwrap())
+            .collect()
+    };
+    assert_eq!(shown(&mut app).first(), Some(&0));
+    app.act(ScrollMessages(i16::MAX));
+    let end = shown(&mut app);
+    assert_eq!(end.last(), Some(&4999));
+    app.act(ScrollMessages(-10));
+    let up = shown(&mut app);
+    assert!(up.windows(2).all(|w| w[1] == w[0] + 1), "{up:?}");
+    assert_eq!(up.last(), Some(&(end.last().unwrap() - 5)));
+}

@@ -168,17 +168,23 @@ impl Canvas<'_, '_> {
                     t.last_sql
                 )
             };
-            let p = Paragraph::new(text.as_str())
-                .style(ink(FG))
-                .wrap(Wrap { trim: false });
+            // Wrap the whole script once, then draw only the lines on screen.
+            let wrapped = &mut t.query.wrapped;
+            wrapped.update(&text, area.width);
             t.query.scroll = t.query.scroll.min(
-                p.line_count(area.width)
+                wrapped
+                    .total()
                     .saturating_sub(area.height as usize)
                     .min(u16::MAX as usize) as u16,
             );
-            self.f.render_widget(p.scroll((t.query.scroll, 0)), area);
+            let (lines, skip) = wrapped.window(t.query.scroll.into(), area.height.into());
+            let p = Paragraph::new(lines)
+                .style(ink(FG))
+                .wrap(Wrap { trim: false })
+                .scroll((skip.min(u16::MAX as usize) as u16, 0));
+            self.f.render_widget(p, area);
             if t.query.has_output() && !t.query.errors.is_empty() {
-                self.error_links(t, r, area, &text);
+                self.error_links(t, r, area);
             }
             return;
         }

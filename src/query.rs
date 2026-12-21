@@ -173,6 +173,7 @@ pub struct Query {
     // Plan tabs contain only the selected source.
     source_offset: usize,
     pub scroll: u16,
+    pub wrapped: crate::document::Wrapped,
     pub current: usize,
     // The displayed grid lives in Tab.grid. Its slot here is empty.
     pub sets: Vec<Grid>,
