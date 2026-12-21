@@ -240,7 +240,7 @@ impl Editor {
             }
             let replaced = text.replace(term, &panel.replacement);
             if replaced != text {
-                self.capture();
+                self.capture_change(&text, &replaced);
                 self.state.lines = Lines::from(replaced);
                 self.set_cursor(Index2::new(0, 0), false);
             }
@@ -353,7 +353,7 @@ impl Editor {
         };
         let new = lines.join("\n");
         if new != text {
-            self.capture();
+            self.capture_change(&text, &new);
             if command != Comment
                 && let Some(rows) = self.endings.rows_mut()
             {

@@ -377,7 +377,8 @@ impl Editor {
         let end =
             (self.replacement.start + item.text.len()).saturating_add_signed(item.cursor_delta);
         if text[self.replacement.clone()] != item.text {
-            self.capture();
+            let at = index(&text[..self.replacement.start]);
+            self.capture(at, &text[self.replacement.clone()], &item.text);
             self.endings
                 .replace(&text, self.replacement.clone(), &item.text);
             text.replace_range(self.replacement.clone(), &item.text);

@@ -72,7 +72,7 @@ Type a table name to complete the statement. Inserting a snippet leaves executio
 
 ### Edit and save
 
-Use `Ctrl+F` to find and replace, `Ctrl+K` to comment lines and `Ctrl+Z` to undo. Press `Ctrl+S` to save or `Ctrl+G` to save a copy. Use `h` in navigation mode to reopen a statement from history for review.
+Use `Ctrl+F` to find and replace, `Ctrl+K` to comment lines and `Ctrl+Z` to undo. Undo keeps the last 100 edits. After very large replacements, Radverk drops the oldest edits to keep the history within 64 MiB. Press `Ctrl+S` to save or `Ctrl+G` to save a copy. Use `h` in navigation mode to reopen a statement from history for review.
 
 ## Manage a transaction
 
