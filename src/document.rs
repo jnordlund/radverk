@@ -99,10 +99,150 @@ impl Document {
     }
 }
 
+/// Word-wrapped row counts for each source line of a scrolling paragraph.
+/// Messages show the whole script after a run. Wrapping it again on every
+/// frame stalls the event loop, so keep counts until the text or width changes.
+#[derive(Default)]
+pub struct Wrapped {
+    text: String,
+    width: u16,
+    // Byte offset where each line starts, and the first display row of each
+    // line plus the total.
+    starts: Vec<usize>,
+    rows: Vec<usize>,
+}
+
+fn wrapped_rows(line: &str, width: u16) -> usize {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    ratatui::widgets::Paragraph::new(ratatui::text::Line::raw(line))
+        .wrap(ratatui::widgets::Wrap { trim: false })
+        .line_count(width)
+}
+
+impl Wrapped {
+    pub fn update(&mut self, text: &str, width: u16) {
+        if self.width == width && self.text == text {
+            return;
+        }
+        // While a script runs, the header and messages change above SQL
+        // that stays the same. Keep the counts of identical trailing lines:
+        // `text[keep..]` equals `self.text[old..]` and both start a line.
+        let (old, new) = (self.text.as_bytes(), text.as_bytes());
+        let mut keep = new.len();
+        if self.width == width {
+            let same = old
+                .iter()
+                .rev()
+                .zip(new.iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            keep -= same;
+            let starts_line = |bytes: &[u8], k: usize| k == 0 || bytes[k - 1] == b'\n';
+            while keep < new.len()
+                && !(starts_line(new, keep) && starts_line(old, old.len() - (new.len() - keep)))
+            {
+                keep += 1;
+            }
+        }
+        let old_keep = old.len() - (new.len() - keep);
+        let first = self.starts.partition_point(|&s| s < old_keep);
+        let mut starts = Vec::new();
+        let mut rows = vec![0];
+        let mut at = 0;
+        for line in text[..keep].split_inclusive('\n') {
+            starts.push(at);
+            at += line.len();
+            rows.push(rows[rows.len() - 1] + wrapped_rows(line, width));
+        }
+        if keep < new.len() {
+            for k in first..self.starts.len() {
+                starts.push(self.starts[k] - old_keep + keep);
+                rows.push(rows[rows.len() - 1] + self.rows[k + 1] - self.rows[k]);
+            }
+        }
+        self.text = text.into();
+        self.width = width;
+        self.starts = starts;
+        self.rows = rows;
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn total(&self) -> usize {
+        *self.rows.last().unwrap_or(&0)
+    }
+
+    /// The display row where the line containing `byte` starts.
+    pub fn row_of(&self, byte: usize) -> usize {
+        let line = self
+            .starts
+            .partition_point(|&s| s <= byte)
+            .saturating_sub(1);
+        self.rows.get(line).copied().unwrap_or(0)
+    }
+
+    /// The source lines that cover rows `top..top + height`, and how many
+    /// display rows of the first line lie above `top`.
+    pub fn window(&self, top: usize, height: usize) -> (&str, usize) {
+        let first = self.rows.partition_point(|&r| r <= top).saturating_sub(1);
+        let last = self.rows[..self.starts.len()].partition_point(|&r| r < top + height);
+        if first >= self.starts.len() || last <= first {
+            return ("", 0);
+        }
+        let end = self.starts.get(last).copied().unwrap_or(self.text.len());
+        (&self.text[self.starts[first]..end], top - self.rows[first])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::grid::Value;
+
+    fn whole(text: &str, width: u16) -> usize {
+        ratatui::widgets::Paragraph::new(text)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .line_count(width)
+    }
+
+    #[test]
+    fn wrapped_counts_match_the_paragraph_and_survive_changes_above() {
+        let sql = "SELECT  a,\r\n\n  b FROM dbo.Långtnamn WHERE x = 'ett två tre fyra fem sex'\n"
+            .repeat(50)
+            + "-- slut";
+        let mut wrapped = Wrapped::default();
+        for (header, messages) in [
+            ("Running · 1 ms", ""),
+            ("Running · 12 ms", "(1 row affected)\n"),
+            (
+                "Done · 3 s",
+                "(1 row affected)\nMsg 208, line 3\nInvalid object name.\n",
+            ),
+            ("Done · 3 s", ""),
+        ] {
+            for width in [17, 80, 17] {
+                let text = format!("{header}\n{messages}\n{sql}");
+                wrapped.update(&text, width);
+                assert_eq!(wrapped.total(), whole(&text, width), "{header} {width}");
+                let mut fresh = Wrapped::default();
+                fresh.update(&text, width);
+                assert_eq!(
+                    (&wrapped.starts, &wrapped.rows),
+                    (&fresh.starts, &fresh.rows)
+                );
+                let line = text.find("Invalid").unwrap_or(text.len() - 7);
+                assert_eq!(wrapped.row_of(line), whole(&text[..line], width));
+                for top in [0, 1, 5, wrapped.total() - 3] {
+                    let (slice, skip) = wrapped.window(top, 6);
+                    let rows = whole(slice, width);
+                    assert!(skip < rows && rows - skip >= 6.min(wrapped.total() - top));
+                }
+            }
+        }
+    }
 
     #[test]
     fn wrapping_and_paging_preserve_graphemes_and_long_unbroken_text() {

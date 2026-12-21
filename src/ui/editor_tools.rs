@@ -134,7 +134,7 @@ impl Canvas<'_, '_> {
         }
     }
 
-    pub(super) fn error_links(&mut self, t: &crate::app::Tab, r: Rect, area: Rect, text: &str) {
+    pub(super) fn error_links(&mut self, t: &crate::app::Tab, r: Rect, area: Rect) {
         let y = r.bottom() - 1;
         if t.editor.revision != t.query.revision {
             self.put(
@@ -153,17 +153,12 @@ impl Canvas<'_, '_> {
             None => format!(" F4 Go to error · line {first} "),
         };
         self.button(r.x + 2, y, &hint, ink(CYAN), EditorCommand(Error(first)));
-        // Count wrapped rows between successive offsets, including the status header.
-        let header = text.find('\n').unwrap() + 1;
-        let mut start = 0;
-        let mut row = 0;
+        // Error offsets start lines in the messages, below the status header.
+        let wrapped = &t.query.wrapped;
+        let header = wrapped.text().find('\n').unwrap() + 1;
         let top = usize::from(t.query.scroll);
         for &(byte, line) in &t.query.errors {
-            let at = header + byte;
-            row += Paragraph::new(&text[start..at])
-                .wrap(Wrap { trim: false })
-                .line_count(area.width);
-            start = at;
+            let row = wrapped.row_of(header + byte);
             if row >= top + usize::from(area.height) {
                 break;
             }
