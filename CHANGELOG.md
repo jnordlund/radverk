@@ -14,6 +14,7 @@
 
 ## SQL Server and results
 
+- Docker containers whose `sa` password changed after creation show **Ready · new password** instead of waiting for a login. Press `p` and enter the current password.
 - **Script as** preserves more key settings, user-defined type aliases and computed column nullability. Review the generated comments about inferred nullability and optional procedure arguments before running the SQL.
 - **Objects** keeps ordinary objects available when another identifier contains control characters. **Related rows** handles legacy `datetime` values and text keys with tabs or line breaks.
 - Results display native vector values and sort mixed numeric `sql_variant` values numerically. Use `ORDER BY` for SQL Server text and GUID ordering.
