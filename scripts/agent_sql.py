@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -105,18 +106,32 @@ GO
 
 
 def add_profile(binary, port, password, name, database, *, environment="DEV"):
+    save_login(binary, ["add", name, environment, f"127.0.0.1,{port}", database, "billing_reader"], password)
+
+
+def save_login(binary, args, password):
     import pexpect
 
-    with pexpect.spawn(binary, ["profile", "add", name, environment, f"127.0.0.1,{port}",
-                                database, "billing_reader", "--secret-service"],
+    with pexpect.spawn(binary, ["profile", *args, "--secret-service"],
                        encoding="utf-8", timeout=10) as child:
         if child.expect_exact(["SQL password (save in Secret Service): ", pexpect.TIMEOUT]) or not child.waitnoecho(timeout=2):
             raise RuntimeError("Missing hidden SQL login prompt")
         child.sendline(password)
         if child.expect([pexpect.EOF, pexpect.TIMEOUT]):
-            raise RuntimeError("Profile creation timed out")
+            raise RuntimeError("Profile save timed out")
     if child.exitstatus != 0:
-        raise RuntimeError("Profile creation failed")
+        raise RuntimeError("Profile save failed")
+
+
+def legacy_login(config, port, password):
+    # Only the billing profile exists in this disposable desktop so far.
+    profile_id, = re.findall(r'(?m)^id = "([0-9a-f-]{36})"$', (config / "config.toml").read_text())
+    account = f"false|{profile_id}|127.0.0.1|{port}|billing_reader"
+    attrs = ["service", "radverk.sql-login", "account"]
+    subprocess.run(["secret-tool", "store", "--label=Legacy billing", *attrs, account],
+                   input=password.encode(), check=True, timeout=10)
+    subprocess.run(["secret-tool", "clear", *attrs, "v2|DEV|" + account],
+                   stdin=subprocess.DEVNULL, check=True, timeout=10)
 
 
 def grant(binary, name, level):
@@ -171,6 +186,7 @@ def exercise(binary, port, ca, password):
         raise RuntimeError("Expected the isolated test keyring")
     os.environ["SSL_CERT_FILE"] = ca
     add_profile(binary, port, password, "billing", "Billing")
+    legacy_login(config, port, password)
     measurements = []
 
     def cli(*args, sql=None, error=None, profile="billing"):
@@ -231,6 +247,16 @@ def exercise(binary, port, ca, password):
         dict(profile="billing", database="Billing", environment="DEV", access="metadata")
     ]:
         raise RuntimeError("Unexpected effective agent access")
+    subprocess.run([binary, "profile", "test", "billing"], stdin=subprocess.DEVNULL,
+                   capture_output=True, check=True, timeout=25)
+    legacy = cli("context", "invoice", error="authentication")["error"]
+    if "without a prompt" not in legacy["message"] or "#upgrade-a-saved-password" not in legacy["message"]:
+        raise RuntimeError("Missing credential recovery guidance")
+    # A second request must still fail locally, without migration or revocation.
+    cli("describe", "dbo.Invoices", error="authentication")
+    save_login(binary, ["edit", "billing"], password)
+    cli("describe", "dbo.Invoices", error="forbidden")
+    grant(binary, "billing", "metadata")
     cli("describe", "dbo.Invoices", "-d", "master", error="forbidden")
     cli("query", "--stdin", sql="SELECT 1", error="forbidden")
     cli("explain", "--stdin", sql="SELECT 1", error="forbidden")
@@ -272,7 +298,9 @@ WHERE q.InvoiceId = 501 AND i.SentAt IS NULL AND q.LastError IS NOT NULL ORDER B
                     "/org/freedesktop/secrets", "org.freedesktop.Secret.Service.Lock",
                     "array:objpath:/org/freedesktop/secrets/collection/login"],
                    check=True, timeout=10, stdout=subprocess.DEVNULL)
-    cli("query", "--stdin", sql="SELECT 1", error="authentication")
+    locked = cli("query", "--stdin", sql="SELECT 1", error="authentication")["error"]
+    if locked != legacy:
+        raise RuntimeError("Credential errors disclosed a store-specific cause")
     cli("profile", "access", "billing", "off")
     cli("describe", "dbo.Invoices", error="forbidden")
     if cli("profile", "list")["data"]:

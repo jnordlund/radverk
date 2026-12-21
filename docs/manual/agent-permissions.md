@@ -24,9 +24,15 @@ A grant applies to the saved connection, name, database and identity. Changing t
 
 ## Upgrade a saved password
 
-New Keychain and Secret Service entries include the environment in the account key. Changing `PROD` to `DEV` in a copied profile cannot unlock the original entry, even with a new grant.
+An interactive `radverk profile test billing` can succeed even when an agent cannot read the password without a prompt. A `metadata` grant in `radverk profile list --json` confirms permission only. First check that Keychain or Secret Service is unlocked and accessible from the agent's session. Retry the request before editing the profile.
 
-Older entries have no environment information. They still work for ordinary profile connections. Agent commands cannot use them, even if an old grant appears in the listing. To migrate, verify the target independently, open **Profiles** with **1**, **p**, edit the profile and enter the SQL password again. Keep persistent storage enabled, review with **Ctrl+S** and save. This creates a new profile identity and workspace. Grant access again for the new identity.
+Older entries can still work for interactive connections. Agents require a password saved for the profile's environment. This prevents a copied profile relabeled from `PROD` to `DEV` from using the original password, even with a new grant. An access error alone cannot tell you whether the entry is old, missing or locked.
+
+**Save open SQL first.** Replacing the saved password creates a new workspace and profile identity. Only the operator should do this.
+
+1. Verify the environment, server, database and login independently.
+2. Press **1** then **p** to open **Profiles**. Edit the profile, enter the SQL password again and keep persistent storage enabled. Press **Ctrl+S** to review and **y** to save.
+3. [Grant access again](#choose-a-level) for the new identity. For example, run `radverk profile access billing metadata` and confirm the target. Retry the original agent request.
 
 ## Enable reads deliberately
 

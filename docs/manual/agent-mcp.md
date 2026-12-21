@@ -44,7 +44,7 @@ The client sends these arguments to `get_context`.
 {"profile":"billing","database":"Billing","terms":"customer invoice","budget":2000}
 ```
 
-If you see `authentication`, verify the saved SQL login, unlock Keychain or Secret Service and check that the client can reach your desktop session. For `forbidden`, check the grant and exact database name. See [troubleshooting](agent-troubleshooting.md) for missing tools and profiles.
+For `authentication`, [check whether the failure was local or at SQL Server](agent-troubleshooting.md#the-list-is-empty-or-a-request-is-denied). A successful interactive profile test does not guarantee that the MCP server can read the password without a prompt. For `forbidden`, check the grant and exact database name. See [troubleshooting](agent-troubleshooting.md) for missing tools and profiles.
 
 To give your agent a repeatable investigation workflow, [install the Radverk skill](agent-skill.md).
 
