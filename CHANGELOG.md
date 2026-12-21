@@ -1,3 +1,24 @@
+# Radverk 0.7.2
+
+## Safer saves and startup
+
+- If two Radverk sessions try to replace the same SQL file or export, the second session reports a conflict. Use `Ctrl+G` to save your edits to another file or review the export destination again.
+- Sessions that save identical workspaces can now exit together. Different edits still trigger a conflict.
+- If `--file` cannot open a script, Radverk keeps previously restored SQL inactive so `F5` cannot run it by mistake.
+
+## Editing and navigation
+
+- SQL files, pasted text, library snippets and generated scripts retain their line endings when saved, copied or run. The editor stays responsive after large pastes. Use `~/` for paths relative to your home directory.
+- Query tabs distinguish files with the same name. Form arrows now follow keyboard navigation.
+- `F7` handles consecutive line and block comments before a comma.
+
+## SQL Server and results
+
+- **Script as** preserves more key settings, user-defined type aliases and computed column nullability. Review the generated comments about inferred nullability and optional procedure arguments before running the SQL.
+- **Objects** keeps ordinary objects available when another identifier contains control characters. **Related rows** handles legacy `datetime` values and text keys with tabs or line breaks.
+- Results display native vector values and sort mixed numeric `sql_variant` values numerically. Use `ORDER BY` for SQL Server text and GUID ordering.
+- A hidden match explains why a filtered row is visible. Exports still omit hidden columns. The CSV import wizard lets you rename headers that SQL Server treats as identical.
+
 # Radverk 0.7.1
 
 ## Agent access and upgrade notes
