@@ -15,7 +15,7 @@ fn unavailable() -> Row {
 }
 
 fn procedure() -> Value {
-    object(&module("Set]Status", "P", "")).unwrap()
+    object(&module("Set]Status", "P", "")).unwrap().unwrap()
 }
 
 #[test]
@@ -136,8 +136,30 @@ fn dependencies_distinguish_incomplete_links_from_missing_permissions() {
 }
 
 #[test]
+fn names_with_control_characters_are_omitted_without_failing_the_list() {
+    let rows = [
+        module("sensitive\tname", "P", "sensitive source"),
+        module("OnPaid", "TR", "UPDATE [Invoice]"),
+    ];
+    let out = search(&rows, true, 4096).unwrap();
+    assert!(out.partial);
+    assert_eq!(out.data["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(out.data["matches"][0]["qualified_name"], "[bill].[OnPaid]");
+    assert!(!out.data.to_string().contains("sensitive"));
+    let out = dependencies(procedure(), &rows, 4096).unwrap();
+    assert_eq!(out.data["links"].as_array().unwrap().len(), 1);
+    assert!(!out.data.to_string().contains("sensitive"));
+}
+
+#[test]
 fn invalid_metadata_errors_omit_names_and_text() {
-    let rows = [module("sensitive\nname", "P", "sensitive source")];
+    let rows = [
+        module("OnPaid", "TR", ""),
+        Row::from_tds(
+            &[],
+            vec![sql("bill"), Null, sql("P"), sql("sensitive source")],
+        ),
+    ];
     let err = search(&rows, true, 4096).unwrap_err();
     assert_eq!(err.code, "server_error");
     assert!(!err.message.contains("sensitive"));

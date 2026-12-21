@@ -23,7 +23,7 @@ Press `z` again to see the generated SQL and your other tabs. You can also doubl
 3. Use `PgDn` for more columns, `k` for keys, `i` for indexes or `t` for triggers. Type to filter metadata. Use `r` in the tree to refresh the catalog.
 4. To inspect its SQL, press `s` and pick an available **Script as** action. Review the generated script in the new tab. Running a DROP script can remove data.
 
-When **Objects** reports skipped names, the catalog omits entire objects whose identifiers contain control characters. Other objects remain available. Once the names are corrected, press `r` to refresh.
+When **Objects** reports skipped names, the catalog omits entire objects whose identifiers contain control characters. Other objects remain available. Keys, indexes and triggers skip only the entries with such names and end the list with **Skipped entries with control characters in names**. Once the names are corrected, press `r` to refresh.
 
 **Script as** preserves CRLF and LF inside string literals, including column defaults. For computed columns, **CREATE TABLE** keeps `PERSISTED` and includes `NOT NULL` when the persisted column disallows nulls. Primary keys and unique constraints keep `IGNORE_DUP_KEY`. Text alias types inherit their collation from the type, which must exist in the destination. Ordinary text columns keep their explicit collation. CREATE and EXEC distinguish schema-qualified aliases such as `reports.[cursor]` from built-in types.
 

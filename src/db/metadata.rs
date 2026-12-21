@@ -31,14 +31,56 @@ impl Section {
             .await
             .map_err(|_| "Cannot read metadata. Check permissions and refresh Objects.")?
             .into_first_result();
-        rows.iter()
-            .map(|row| match self {
-                Self::Indexes => index(row),
-                Self::Triggers => trigger(row),
-                Self::Keys => unreachable!(),
-            })
-            .collect()
+        self.entries(&rows)
     }
+
+    pub(super) fn entries(self, rows: &[Row]) -> Result<Vec<String>> {
+        // Check identifiers before adding display line breaks. The SQL-built
+        // column lists and FK target contain only names and fixed punctuation.
+        let identifiers: &[usize] = match self {
+            Self::Keys => &[1, 3, 4],
+            Self::Indexes => &[0, 8, 9, 10],
+            Self::Triggers => &[0],
+        };
+        let mut shown = Vec::new();
+        for row in rows {
+            if identifiers
+                .iter()
+                .filter_map(|&i| row.get::<&str, _>(i))
+                .any(|name| name.chars().any(char::is_control))
+            {
+                continue;
+            }
+            shown.push(match self {
+                Self::Keys => key(row)?,
+                Self::Indexes => index(row)?,
+                Self::Triggers => trigger(row)?,
+            });
+        }
+        if shown.len() < rows.len() {
+            shown.push(SKIPPED.into());
+        }
+        Ok(shown)
+    }
+}
+
+pub const SKIPPED: &str = "Skipped entries with control characters in names.";
+
+fn key(row: &Row) -> Result<String> {
+    let kind = row.get::<&str, _>(0).ok_or(METADATA)?.trim();
+    let name = row.get::<&str, _>(1).ok_or(METADATA)?;
+    let column = row.get::<&str, _>(3).ok_or(METADATA)?;
+    let reference = if kind == "F" {
+        format!(" → {}", row.get::<&str, _>(4).unwrap_or("(not visible)"))
+    } else {
+        String::new()
+    };
+    let label = if kind == "F" { "FK" } else { kind };
+    Ok(format!(
+        "{label}  {}  {}{reference}",
+        quote(name),
+        quote(column)
+    ))
 }
 
 const INDEXES: &str = r#"
@@ -83,10 +125,7 @@ fn flag(row: &Row, i: usize) -> Result<bool> {
 }
 
 fn name(row: &Row) -> Result<String> {
-    row.get::<&str, _>(0)
-        .filter(|s| !s.chars().any(char::is_control))
-        .map(quote)
-        .ok_or(METADATA.into())
+    row.get::<&str, _>(0).map(quote).ok_or(METADATA.into())
 }
 
 fn index(row: &Row) -> Result<String> {
@@ -127,4 +166,91 @@ fn trigger(row: &Row) -> Result<String> {
         "{}\n  {timing} {events} · {status}{replication}",
         name(row)?
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use mssql_rs::ColumnValues::{self, Bit, Null, String as Sql};
+    use mssql_tds::datatypes::sql_string::SqlString;
+
+    fn sql(value: &str) -> ColumnValues {
+        Sql(SqlString::from_utf8_string(value.into()))
+    }
+
+    #[test]
+    fn only_keys_with_invalid_identifiers_are_skipped() {
+        let fk = |name, column, target| {
+            Row::from_tds(
+                &[],
+                vec![sql("F "), sql(name), Null, sql(column), sql(target)],
+            )
+        };
+        let rows = [
+            fk("FK\nOrders", "Id", "[dbo].[Users].[Id]"),
+            fk("FK_Orders", "Id", "[dbo].[Users].[Id]"),
+            fk("FK_Orders", "I\td", "[dbo].[Users].[Id]"),
+            fk("FK_Orders", "Id", "[dbo].[Users].[I\nd]"),
+        ];
+        assert_eq!(
+            Section::Keys.entries(&rows).unwrap(),
+            ["FK  [FK_Orders]  [Id] → [dbo].[Users].[Id]", SKIPPED]
+        );
+    }
+
+    #[test]
+    fn index_filter_whitespace_is_not_part_of_an_identifier() {
+        let row = |name, keys, include, other| {
+            Row::from_tds(
+                &[],
+                vec![
+                    sql(name),
+                    sql("NONCLUSTERED"),
+                    Bit(false),
+                    Bit(false),
+                    Bit(false),
+                    Bit(false),
+                    Bit(true),
+                    sql("[Id]\t>\r\n0"),
+                    sql(keys),
+                    include,
+                    other,
+                ],
+            )
+        };
+        let rows = [
+            row("IX\nId", "[Id]", Null, Null),
+            row("IX_Id", "[I\nd]", Null, Null),
+            row("IX_Id", "[Id]", sql("[X\tY]"), Null),
+            row("IX_Id", "[Id]", Null, sql("[X\rY]")),
+            row("IX_Id", "[Id]", Null, Null),
+        ];
+        assert_eq!(
+            Section::Indexes.entries(&rows).unwrap(),
+            [
+                "[IX_Id]\n  NONCLUSTERED · Enabled\n  Keys  [Id]\n  Filter  [Id]\t>\r\n0",
+                SKIPPED
+            ]
+        );
+    }
+
+    #[test]
+    fn trigger_name_newlines_are_not_display_breaks() {
+        let trigger = |name| {
+            Row::from_tds(
+                &[],
+                vec![sql(name), Bit(false), Bit(false), Bit(false), sql("UPDATE")],
+            )
+        };
+        assert_eq!(
+            Section::Triggers.entries(&[trigger("T\nX")]).unwrap(),
+            [SKIPPED]
+        );
+        assert_eq!(
+            Section::Triggers.entries(&[trigger("TX")]).unwrap(),
+            ["[TX]\n  AFTER UPDATE · Enabled"]
+        );
+        assert!(Section::Triggers.entries(&[]).unwrap().is_empty());
+    }
 }
