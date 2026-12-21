@@ -107,7 +107,33 @@ pub struct Server {
     pub state: String,
     pub port: u16,
     pub volume: Option<String>,
+    /// SQL Server accepts logins.
     pub ready: bool,
+    /// `sa` no longer signs in with the password from container creation.
+    pub password_changed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Probe {
+    Waiting,
+    Ready,
+    // The server answers but rejects the creation password, for example
+    // after ALTER LOGIN sa. A startup rejection names its reason instead.
+    Rejected,
+}
+
+const SQLCMD: &str = "/opt/mssql-tools18/bin/sqlcmd";
+
+// Print only a fixed word. sqlcmd output stays inside the container.
+fn login_script(sqlcmd: &str) -> String {
+    format!(
+        concat!(
+            r#"export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; "#,
+            r#"out=$("{}" -l 2 -t 3 -S localhost -U sa -C -b -Q "SELECT 1" 2>&1) && echo ready && exit; "#,
+            r#"case "$out" in *"script upgrade mode"*) ;; *"Login failed for user"*) echo rejected ;; esac"#
+        ),
+        sqlcmd
+    )
 }
 fn valid_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -154,6 +180,7 @@ impl Server {
             port,
             volume,
             ready: false,
+            password_changed: false,
         })
     }
     pub fn stopped(&self) -> bool {
@@ -217,21 +244,25 @@ impl Docker {
     fn verify(&self, server: &Server) -> Result<()> {
         let mut current = self.inspect(&server.id)?.ok_or(CHANGED)?;
         current.ready = server.ready;
+        current.password_changed = server.password_changed;
         if &current != server {
             return Err(CHANGED.into());
         }
         Ok(())
     }
-    fn probe(&self, id: &str) -> bool {
-        const LOGIN: &str = concat!(
-            r#"export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; "#,
-            r#"exec /opt/mssql-tools18/bin/sqlcmd -l 2 -t 3 -S localhost -U sa -C -b -Q "SELECT 1""#
-        );
-        self.call(
-            &["exec", id, "/bin/sh", "-c", LOGIN],
-            "SQL Server is not ready.",
-        )
-        .is_ok()
+    fn probe(&self, id: &str) -> Probe {
+        let script = login_script(SQLCMD);
+        match self
+            .call(
+                &["exec", id, "/bin/sh", "-c", &script],
+                "SQL Server is not ready.",
+            )
+            .as_deref()
+        {
+            Ok("ready") => Probe::Ready,
+            Ok("rejected") => Probe::Rejected,
+            _ => Probe::Waiting,
+        }
     }
     pub fn list(&self) -> Result<Vec<Server>> {
         let ids = self.call(
@@ -247,7 +278,13 @@ impl Docker {
         let mut rows = Vec::new();
         for id in ids.lines().filter(|s| valid_id(s)) {
             if let Some(mut server) = self.inspect(id)? {
-                server.ready = server.state == "running" && self.probe(id);
+                let probe = if server.state == "running" {
+                    self.probe(id)
+                } else {
+                    Probe::Waiting
+                };
+                server.ready = probe != Probe::Waiting;
+                server.password_changed = probe == Probe::Rejected;
                 rows.push(server);
             }
         }
@@ -340,7 +377,7 @@ impl Docker {
                         .into(),
                 );
             }
-            if self.probe(id) {
+            if self.probe(id) != Probe::Waiting {
                 return Ok(());
             }
             thread::sleep(Duration::from_secs(1));
@@ -451,6 +488,82 @@ mod tests {
             app.act(DockerCommand(C::Back));
             assert!(app.hits.is_empty() && !app.busy());
         }
+    }
+
+    #[test]
+    fn a_changed_sa_password_still_counts_as_ready() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let sqlcmd = dir.path().join("sqlcmd");
+        for (output, code, expected) in [
+            ("", 0, "ready"),
+            (
+                "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..",
+                1,
+                "rejected",
+            ),
+            (
+                "Login failed for user 'sa'. Reason: Server is in script upgrade mode. Only administrator can connect at this time..",
+                1,
+                "",
+            ),
+            (
+                "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login timeout expired.",
+                1,
+                "",
+            ),
+        ] {
+            std::fs::write(
+                &sqlcmd,
+                format!("#!/bin/sh\necho \"{output}\"\nexit {code}\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&sqlcmd, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let out = Command::new("/bin/sh")
+                .args(["-c", &login_script(sqlcmd.to_str().unwrap())])
+                .env("MSSQL_SA_PASSWORD", "synthetic-value")
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap().trim(),
+                expected,
+                "{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_changed_password_still_offers_a_local_profile() {
+        use crate::{
+            app::{Action::DockerCommand, App, Dialog},
+            containers::{Command as C, Panel},
+            tests::paint,
+        };
+        let mut app = App::new();
+        let line = format!(
+            "{}|{}|/dev-db|{}|running|127.0.0.1:1433|",
+            "f".repeat(64),
+            Uuid::new_v4(),
+            IMAGES[0]
+        );
+        let mut server = Server::parse(&line).unwrap();
+        server.ready = true;
+        server.password_changed = true;
+        app.dialog = Some(Dialog::Docker(Box::new(Panel {
+            docker: Some(Docker("unix:///test.sock".into())),
+            rows: vec![server],
+            ..Default::default()
+        })));
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains("Ready · new password"), "{screen}");
+        assert!(
+            app.hits
+                .iter()
+                .any(|(_, a)| *a == DockerCommand(C::Profile))
+        );
+        app.act(DockerCommand(C::Profile));
+        assert!(matches!(app.dialog, Some(Dialog::Profiles(_))));
     }
 
     #[test]

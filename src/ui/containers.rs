@@ -207,7 +207,9 @@ impl Canvas<'_, '_> {
                 let yy = y + 3 + (i - first) as u16;
                 let style = if i == p.selected { selected() } else { ink(FG) };
                 let version = row.image.split(':').next_back().unwrap_or_default();
-                let state = if row.ready {
+                let state = if row.password_changed {
+                    "Ready · new password"
+                } else if row.ready {
                     "Ready"
                 } else if row.state == "running" {
                     "Running · no login"
