@@ -18,7 +18,7 @@ Use `propose_change` with an enabled profile and a unique ID, for example with t
 }
 ```
 
-Submission requires at least metadata access. The TUI checks the profile fingerprint and the grant. It holds up to 128 proposals in one workspace session. SQL is limited to 64 KiB and the explanation to 1,024 UTF-8 bytes. Pending proposals expire after 15 minutes.
+Submission requires at least metadata access. The TUI checks the profile fingerprint and the grant. It holds up to 128 proposals in one workspace session. SQL is limited to 64 KiB and the explanation to 1,024 UTF-8 bytes. Both must use LF or CRLF line endings. Radverk rejects a lone carriage return, which SQL Server treats as the end of a `--` comment, as well as control, direction and other invisible characters. Pending proposals expire after 15 minutes.
 
 Press **Ctrl+P**, choose **Agents** and press **3**. Select a proposal with **Enter**. Check the origin, explanation, profile, environment, server, database and SQL. Treat all agent text as untrusted. Opening a proposal sends no SQL. For a plan or execution, use an active tab on the exact proposed target.
 

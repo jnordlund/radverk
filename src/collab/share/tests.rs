@@ -91,7 +91,7 @@ fn masks_literals_comments_and_partial_tokens_without_sharing_adjacent_text() {
 #[test]
 fn unmask_requires_a_new_preview_and_sends_only_normalized_snapshot() {
     let mut app = App::new();
-    app.active().editor = select("SELECT\t'private_literal\x1b\u{202e}'");
+    app.active().editor = select("SELECT\t'private_literal\x1b\u{202e}\u{e0049}'");
     let mut p = Preview::new(&app, "#3 client");
     app.active().editor = select("SELECT 'changed'");
     press(&mut p, '1');
@@ -99,7 +99,7 @@ fn unmask_requires_a_new_preview_and_sends_only_normalized_snapshot() {
     press(&mut p, 'r');
     assert!(matches!(confirm(&mut p), Decision::Stay));
     let screen = paint(&mut p);
-    let expected = r"SELECT    'private_literal\u{1b}\u{202e}'";
+    let expected = r"SELECT    'private_literal\u{1b}\u{202e}\u{e0049}'";
     assert!(screen.contains(expected));
     assert!(screen.contains("#3 client"));
     assert!(screen.contains("OFF"));

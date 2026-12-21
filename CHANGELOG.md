@@ -18,6 +18,11 @@
 - **Objects** keeps ordinary objects available when another identifier contains control characters. **Related rows** handles legacy `datetime` values and text keys with tabs or line breaks.
 - Results display native vector values and sort mixed numeric `sql_variant` values numerically. Use `ORDER BY` for SQL Server text and GUID ordering.
 - A hidden match explains why a filtered row is visible. Exports still omit hidden columns. The CSV import wizard lets you rename headers that SQL Server treats as identical.
+- CSV exports add a leading `'` to text and column names that start with `=`, `+`, `-`, `@`, a tab or a carriage return, so spreadsheets don't run them as formulas. Numbers are unchanged. Use JSON or Excel to keep text exactly.
+
+## Agent review
+
+- Proposals and explanations with a carriage return outside a CRLF line ending, or with invisible characters such as Unicode tags and variation selectors, are rejected. Shared text shows these characters as escapes.
 
 # Radverk 0.7.1
 

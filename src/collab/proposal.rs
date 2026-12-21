@@ -76,12 +76,46 @@ fn claim(path: &std::path::Path, digest: &[u8; 32]) -> io::Result<()> {
     fs::File::open(path.parent().unwrap())?.sync_all()
 }
 
+/// Characters that terminals typically draw as nothing, or that reorder or
+/// break lines invisibly. Covers Unicode Default_Ignorable_Code_Point plus
+/// line separators and interlinear annotations.
+pub(crate) fn hidden(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{061c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
+// SQL Server ends a `--` comment at a lone CR, but the review draws it inline.
+// Reject it so a statement cannot hide behind what looks like a comment.
 pub(crate) fn clean(text: &str, limit: usize) -> bool {
-    let unsafe_char = |c: char| {
-        (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-            || matches!(c,'\u{061c}'|'\u{200b}'..='\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')
-    };
-    text.len() <= limit && !text.trim().is_empty() && !text.chars().any(unsafe_char)
+    if text.len() > limit || text.trim().is_empty() {
+        return false;
+    }
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let lone_cr = c == '\r' && chars.peek() != Some(&'\n');
+        if lone_cr || hidden(c) || (c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+            return false;
+        }
+    }
+    true
 }
 
 pub(super) fn receive(
@@ -251,5 +285,32 @@ mod tests {
         assert!(!clean("select \u{202e}name", 100));
         assert!(!clean("hello\x1b[2J", 100));
         assert!(clean("SELECT\t1;\r\n", 100));
+    }
+
+    #[test]
+    fn review_cannot_hide_a_statement_behind_a_lone_cr() {
+        assert!(!clean("-- plan:\rDROP TABLE dbo.t;", 100));
+        assert!(!clean("SELECT 1;\r", 100));
+        assert!(clean("-- plan:\r\nSELECT 1;\r\n", 100));
+    }
+
+    #[test]
+    fn review_cannot_hide_invisible_characters() {
+        for c in [
+            '\u{00ad}',
+            '\u{034f}',
+            '\u{115f}',
+            '\u{180e}',
+            '\u{3164}',
+            '\u{fe0f}',
+            '\u{ffa0}',
+            '\u{fff9}',
+            '\u{1d173}',
+            '\u{e0049}',
+            '\u{e0100}',
+        ] {
+            assert!(!clean(&format!("SELECT N'VIP{c}'"), 100), "{c:?}");
+        }
+        assert!(clean("SELECT N'Malmö 日本 ✓'", 100));
     }
 }

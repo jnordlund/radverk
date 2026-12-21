@@ -103,7 +103,7 @@ impl App {
                         let sql = editor.text();
                         if !proposal::clean(&sql, 65536) {
                             panel.message =
-                                "Enter visible SQL up to 64 KiB without direction controls.".into();
+                                "Enter visible SQL up to 64 KiB without hidden characters.".into();
                             return;
                         }
                         if p.sql != sql {

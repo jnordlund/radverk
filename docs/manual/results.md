@@ -65,7 +65,7 @@ In a live table preview, press `l` and choose a relationship to open matching ro
 
 - **Preview a table** — Press `v` on a table or view in **Objects** to preview it.
 - **Edit a cell** — Open a table preview from **Objects** and press `e` on an eligible cell. Review the row and proposed change before confirming. Results from your own SQL are read-only in the grid.
-- **Export rows** — In **Results**, press `x` and enter `~/report.csv`, `~/report.json` or `~/report.xlsx`. The file includes visible columns and filtered rows in their current order. A preview exports only the current page. If the file changed or another Radverk session is replacing it, review the destination and export again or choose a new path.
+- **Export rows** — In **Results**, press `x` and enter `~/report.csv`, `~/report.json` or `~/report.xlsx`. The file includes visible columns and filtered rows in their current order. A preview exports only the current page. In CSV files, text and column names that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'` so spreadsheets treat them as text, not formulas. Numbers are unchanged. Use JSON or Excel to keep text exactly. If the file changed or another Radverk session is replacing it, review the destination and export again or choose a new path.
 
 If the file already exists, press `y` to replace it or `Enter` to keep it. If another program creates the file while the export runs, Radverk keeps that file and reports the conflict. For **Permission denied**, choose a writable folder. For **File or directory not found**, create the destination folder first.
 

@@ -17,12 +17,9 @@ fn visible(text: &str) -> String {
         match c {
             '\n' => out.push(c),
             '\t' => out.push_str("    "),
-            '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{feff}' => out.extend(c.escape_unicode()),
-            _ if c.is_control() => out.extend(c.escape_unicode()),
+            _ if c.is_control() || crate::collab::proposal::hidden(c) => {
+                out.extend(c.escape_unicode())
+            }
             _ => out.push(c),
         }
     }
