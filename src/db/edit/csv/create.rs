@@ -28,7 +28,13 @@ impl From<&'static str> for ValidationError {
     }
 }
 
+pub enum CreateOutcome {
+    Saved,
+    NameConflict(Option<(usize, usize)>),
+}
+
 pub struct Import {
+    names: Vec<String>,
     snapshot: Arc<Snapshot>,
     definition: String,
     insert: String,
@@ -302,6 +308,7 @@ impl Snapshot {
         let insert = insert_statement(&draft.qualified(), &columns, kinds.len(), "");
         let payload = serde_json::to_string(&self.rows).map_err(|_| "Cannot encode CSV data.")?;
         Ok(Import {
+            names: draft.columns.iter().map(|c| c.name.clone()).collect(),
             snapshot: self.clone(),
             definition,
             insert,
@@ -310,11 +317,30 @@ impl Snapshot {
     }
 }
 
+// Only ask for ordinal positions after SQL Server has rejected the DDL.
+// Never surface raw diagnostics or try to emulate catalog collation locally.
+async fn conflicting_columns(db: &mut Client, names: &[String]) -> Option<(usize, usize)> {
+    let json = serde_json::to_string(names).ok()?;
+    let sql = "SELECT TOP (1) MIN(CONVERT(int,[key])), MAX(CONVERT(int,[key]))
+               FROM OPENJSON(@P1)
+               GROUP BY [value] COLLATE CATALOG_DEFAULT
+               HAVING COUNT(*) > 1 ORDER BY MIN(CONVERT(int,[key]))";
+    let rows = timeout(LIMIT, db.query(sql, &[&json]))
+        .await
+        .ok()?
+        .ok()?
+        .into_first_result();
+    let row = rows.first()?;
+    let first = row.get::<i32, _>(0)? as usize;
+    let last = row.get::<i32, _>(1)? as usize;
+    (first < last && last < names.len()).then_some((first, last))
+}
+
 impl Import {
     pub fn definition(&self) -> &str {
         &self.definition
     }
-    pub fn save(self, profile: &Profile, login: Login) -> Result<()> {
+    pub fn save(self, profile: &Profile, login: Login) -> Result<CreateOutcome> {
         if read(&self.snapshot.path)? != self.snapshot.source {
             return Err("CSV changed. Nothing sent. Reload and review again.".into());
         }
@@ -360,7 +386,7 @@ END CATCH"#,
                         && sets[0].len() == 1
                         && sets[0][0].get::<i32, _>(0) == Some(1)
                     {
-                        Ok(())
+                        Ok(CreateOutcome::Saved)
                     } else {
                         Err(UNKNOWN.into())
                     }
@@ -368,6 +394,11 @@ END CATCH"#,
                 Ok(Err(mssql_rs::Error::Tds(mssql_tds::error::Error::SqlServerError {
                     diagnostics,
                 }))) => Err(match diagnostics.errors.first().map(|e| e.number) {
+                    Some(2705) => {
+                        return Ok(CreateOutcome::NameConflict(
+                            conflicting_columns(db, &self.names).await,
+                        ));
+                    }
                     Some(2714) => "Name already in use. Choose a new table.",
                     Some(229 | 230 | 262 | 2760) => {
                         "Check the schema and CREATE TABLE / INSERT permissions."

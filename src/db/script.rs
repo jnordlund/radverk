@@ -264,6 +264,7 @@ async fn table(client: &mut Client, id: i32, name: &str) -> Result<Generated> {
         return Err(TABLE.into());
     }
     let mut fields = Vec::new();
+    let mut review_nullability = false;
     for row in rows {
         let col = row
             .get::<&str, _>(0)
@@ -278,6 +279,7 @@ async fn table(client: &mut Client, id: i32, name: &str) -> Result<Generated> {
             }
             return Err(TABLE.into());
         };
+        review_nullability |= row.get::<bool, _>(4) == Some(true);
         fields.push(format!("{} {definition}", quote(col)));
     }
     let constraints = client
@@ -288,8 +290,13 @@ async fn table(client: &mut Client, id: i32, name: &str) -> Result<Generated> {
     for row in constraints {
         fields.push(row.get::<&str, _>(0).ok_or(TABLE)?.to_owned());
     }
+    let warning = if review_nullability {
+        "-- Review computed column nullability. SQL Server can infer it from primary key declarations.\n"
+    } else {
+        ""
+    };
     validate_script(format!(
-        "-- Columns and constraints only. Review indexes, triggers and storage separately.\nSET ANSI_NULLS ON;\nSET QUOTED_IDENTIFIER ON;\nGO\nCREATE TABLE {name} (\n    {}\n);",
+        "{warning}-- Columns and constraints only. Review indexes, triggers and storage separately.\nSET ANSI_NULLS ON;\nSET QUOTED_IDENTIFIER ON;\nGO\nCREATE TABLE {name} (\n    {}\n);",
         fields.join(",\n    ")
     )).map(Generated::Sql)
 }

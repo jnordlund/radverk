@@ -184,7 +184,18 @@ impl Workspace {
             .append(true)
             .open(self.path.with_extension("lock"))
             .io_context(WRITE)?;
-        lock.try_lock().io_context(CHANGED)?;
+        // Concurrent exits may be writing exactly the same snapshot. Compare
+        // only after the other writer has finished, with a bounded exit delay.
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => return Err(radverk::storage::Error::io(CHANGED, e.into())),
+            }
+        }
         let current = read(&self.path)?;
         if current.as_ref() == Some(&bytes) {
             return Ok(());

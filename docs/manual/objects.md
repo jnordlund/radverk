@@ -23,7 +23,11 @@ Press `z` again to see the generated SQL and your other tabs. You can also doubl
 3. Use `PgDn` for more columns, `k` for keys, `i` for indexes or `t` for triggers. Type to filter metadata. Use `r` in the tree to refresh the catalog.
 4. To inspect its SQL, press `s` and pick an available **Script as** action. Review the generated script in the new tab. Running a DROP script can remove data.
 
-**Script as** preserves CRLF and LF inside string literals, including column defaults. For computed columns, **CREATE TABLE** keeps `PERSISTED` and includes `NOT NULL` when the persisted column disallows nulls. Primary keys and unique constraints keep `IGNORE_DUP_KEY`. Text alias types inherit their collation from the type, which must exist in the destination. Ordinary text columns keep their explicit collation.
+When **Objects** reports skipped names, the catalog omits entire objects whose identifiers contain control characters. Other objects remain available. Once the names are corrected, press `r` to refresh.
+
+**Script as** preserves CRLF and LF inside string literals, including column defaults. For computed columns, **CREATE TABLE** keeps `PERSISTED` and includes `NOT NULL` when the persisted column disallows nulls. Primary keys and unique constraints keep `IGNORE_DUP_KEY`. Text alias types inherit their collation from the type, which must exist in the destination. Ordinary text columns keep their explicit collation. CREATE and EXEC distinguish schema-qualified aliases such as `reports.[cursor]` from built-in types.
+
+If a generated script asks you to review computed column nullability, check the expression and its primary key inputs before pressing `F5`. SQL Server can infer different nullability when an input declares `NOT NULL` explicitly. Where possible, Radverk lets the primary key enforce that constraint and preserves the computed column metadata.
 
 If **CREATE TABLE** identifies a `text`, `ntext` or `vector` column, write the table definition manually. If it reports missing `VIEW DEFINITION`, ask for permission to read the table definition.
 

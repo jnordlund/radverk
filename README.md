@@ -30,6 +30,9 @@ With saved profiles, `radverk` waits for you to choose one. Use `↑` and `↓` 
 
 - Open a SQL file with `Ctrl+O`, save with `Ctrl+S` or choose a new path with `Ctrl+G`. Use `~/` for your home folder, for example `~/queries/report.sql`. [The editor](docs/manual/editor.md#open-and-save-sql-files) preserves LF and CRLF line endings in files, pasted SQL and snippets inserted from the library, even when they mix both styles.
 - In **Objects**, press `s` for [Script as](https://radverk.dev/docs/objects/). Review the generated SQL before pressing `F5`. For an optional procedure argument, use `DEFAULT` or omit the argument to keep its default. An uninitialized variable passes NULL.
+- If another Radverk session is saving the same file, keep your edits with `Ctrl+G`. If two exports compete for the same file, review the destination again before replacing it.
+- In **Results**, `s` sorts loaded rows. Use `o` in a live preview or `ORDER BY` in a query for SQL Server ordering. A **hidden match** means a row matched the filter only in a hidden column.
+- If SQL Server treats two CSV headers as the same name, edit a column in the preview and review the import again.
 - When open SQL files share a name, **Queries** shows the folders that distinguish them. Press `3` in navigation mode to select a tab and `z` to expand the list.
 - In profile, Docker and CSV forms, click ◀ or press `←` for the previous value. Click ▶ or press `→` or `Space` for the next. Clicking an arrow also focuses that field.
 - `Tab`, `←` and `→` switch sections in the SQL library, SQL project and help. They also change the server filter operator or sort direction, as do the ◀ and ▶ buttons.

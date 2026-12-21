@@ -2,7 +2,7 @@ use radverk::storage::IoContext;
 use radverk::storage::Result;
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -29,11 +29,17 @@ pub fn save(path: PathBuf, expected: Option<String>, text: String) -> Result<Doc
     let mut next = tempfile::NamedTempFile::new_in(dir).io_context(err)?;
     next.write_all(text.as_bytes()).io_context(err)?;
     if let Some(before) = expected {
-        if fs::read_to_string(&path).io_context("Cannot reread file.")? != before {
-            return Err("File changed on disk. Save to another path.".into());
+        const CHANGED: &str = "File changed on disk. Save to another path.";
+        let mut locked = radverk::storage::lock_replacement(&path, CHANGED)?;
+        let mut current = String::new();
+        locked
+            .read_to_string(&mut current)
+            .io_context("Cannot reread file.")?;
+        if current != before {
+            return Err(CHANGED.into());
         }
         next.as_file()
-            .set_permissions(fs::metadata(&path).io_context(err)?.permissions())
+            .set_permissions(locked.metadata().io_context(err)?.permissions())
             .io_context(err)?;
         next.persist(&path).io_context(err)?;
     } else {

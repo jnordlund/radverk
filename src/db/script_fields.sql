@@ -1,6 +1,24 @@
 -- Use native catalog widths, never the abbreviated types displayed in Objects.
 IF NOT EXISTS (SELECT 1 FROM sys.objects WHERE object_id=@P1)
     THROW 51040, 'Object unavailable', 1;
+-- Object-scoped permissions suffice for this lookup. Some definitions
+-- cannot be resolved, so warn if dependency metadata is unavailable.
+DECLARE @deps TABLE (computed_id int, input_id int);
+DECLARE @uncertain bit=0;
+IF @P2=0 AND EXISTS (SELECT 1 FROM sys.computed_columns WHERE object_id=@P1 AND is_nullable=1)
+    AND EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=@P1 AND is_primary_key=1)
+BEGIN
+    DECLARE @object nvarchar(517)=QUOTENAME(OBJECT_SCHEMA_NAME(@P1))+N'.'+QUOTENAME(OBJECT_NAME(@P1));
+    BEGIN TRY
+        INSERT @deps
+        SELECT referencing_minor_id, referenced_minor_id
+        FROM sys.dm_sql_referenced_entities(@object,'OBJECT')
+        WHERE referenced_id=@P1 AND referenced_minor_id>0;
+    END TRY
+    BEGIN CATCH
+        SET @uncertain=1;
+    END CATCH;
+END;
 WITH fields AS (
     SELECT column_id AS ordinal, name, user_type_id, max_length, precision, scale,
            xml_collection_id, CAST(0 AS bit) AS is_output
@@ -12,7 +30,7 @@ WITH fields AS (
 ), typed AS (
     SELECT f.ordinal, f.name, f.is_output, t.name AS type_name, t.is_user_defined,
         CASE
-          WHEN f.xml_collection_id<>0 OR t.name IN ('cursor','vector') THEN NULL
+          WHEN f.xml_collection_id<>0 OR (t.is_user_defined=0 AND t.name IN ('cursor','vector')) THEN NULL
           WHEN t.is_user_defined=1 THEN QUOTENAME(SCHEMA_NAME(t.schema_id))+N'.'+QUOTENAME(t.name)
           ELSE QUOTENAME(t.name) + CASE
             WHEN t.name IN ('nvarchar','nchar','varchar','char','binary','varbinary')
@@ -42,13 +60,29 @@ SELECT f.name, CASE
       + CASE WHEN c.is_identity=1 THEN N' IDENTITY('+CONVERT(nvarchar(50),i.seed_value)+N','+
         CONVERT(nvarchar(50),i.increment_value)+N')'+CASE WHEN i.is_not_for_replication=1 THEN N' NOT FOR REPLICATION' ELSE N'' END ELSE N'' END
       + CASE WHEN c.is_rowguidcol=1 THEN N' ROWGUIDCOL' ELSE N'' END
-      + CASE WHEN c.is_nullable=1 THEN N' NULL' ELSE N' NOT NULL' END
+      -- Explicit NOT NULL on an input can change nullability inferred for
+      -- a computed expression. Let the table-level PK enforce it instead.
+      + CASE WHEN c.is_nullable=1 THEN N' NULL'
+             WHEN c.is_identity=0 AND pk.column_id IS NOT NULL AND dep.nullable=1
+                  AND dep.required=0 THEN N''
+             ELSE N' NOT NULL' END
       + CASE WHEN c.default_object_id<>0 THEN N' CONSTRAINT '+QUOTENAME(d.name)+N' DEFAULT '+d.definition ELSE N'' END
-    END AS definition, f.is_output, CASE WHEN f.is_user_defined=0 THEN f.type_name END AS type_name
+    END AS definition, f.is_output, CASE WHEN f.is_user_defined=0 THEN f.type_name END AS type_name,
+    CAST(CASE WHEN pk.column_id IS NOT NULL AND (dep.nullable=1 OR @uncertain=1) THEN 1 ELSE 0 END AS bit) AS review_nullability
 FROM typed f
 LEFT JOIN sys.tables t ON t.object_id=@P1
 LEFT JOIN sys.columns c ON c.object_id=@P1 AND c.column_id=f.ordinal
 LEFT JOIN sys.computed_columns cc ON cc.object_id=c.object_id AND cc.column_id=c.column_id
 LEFT JOIN sys.identity_columns i ON i.object_id=c.object_id AND i.column_id=c.column_id
 LEFT JOIN sys.default_constraints d ON d.object_id=c.default_object_id
+LEFT JOIN sys.index_columns pk ON pk.object_id=c.object_id AND pk.column_id=c.column_id
+    AND pk.key_ordinal>0 AND pk.index_id=(SELECT index_id FROM sys.indexes
+        WHERE object_id=c.object_id AND is_primary_key=1)
+OUTER APPLY (
+    SELECT MAX(CONVERT(int,comp.is_nullable)) AS nullable,
+           MAX(1-CONVERT(int,comp.is_nullable)) AS required
+    FROM @deps d JOIN sys.computed_columns comp
+      ON comp.object_id=c.object_id AND comp.column_id=d.computed_id
+    WHERE d.input_id=c.column_id
+) dep
 ORDER BY f.ordinal;

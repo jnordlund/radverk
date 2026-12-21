@@ -32,7 +32,22 @@ IF (SELECT COUNT(*) FROM sys.computed_columns WHERE object_id=OBJECT_ID('reports
         sql("""CREATE TABLE reports.FeatureVec (id int PRIMARY KEY, payload vector(3) NULL, wide vector(12) NULL);
 INSERT reports.FeatureVec VALUES (1,NULL,NULL),(2,N'[0.5,-1,2.25]',N'[1,2,3,4,5,6,7,8,9,10,11,12]'),(3,NULL,NULL);
 GRANT SELECT ON reports.FeatureVec TO radverk_probe;""")
-    sql("""CREATE TYPE reports.CodeX FROM varchar(8) NULL;
+    aliases = ["cursor"] if vectors else ["cursor", "vector"]
+    for alias in aliases:
+        sql(f"""CREATE TYPE reports.[{alias}] FROM nvarchar(10) NULL;
+GO
+CREATE TABLE reports.Alias_{alias} (v reports.[{alias}] NULL);
+GO
+CREATE PROCEDURE reports.Use_{alias} @arg reports.[{alias}] AS SELECT @arg AS Value;
+GO
+GRANT EXECUTE ON reports.Use_{alias} TO radverk_probe;""")
+    sql("""SET ANSI_NULL_DFLT_ON ON;
+CREATE TABLE reports.PriceInput (
+    price smallmoney, dollars AS ROUND(price,2) PERSISTED,
+    rounded AS ROUND(price,1), PRIMARY KEY(price)
+);
+GO
+CREATE TYPE reports.CodeX FROM varchar(8) NULL;
 GO
 CREATE TYPE reports.WideX FROM nvarchar(10) NULL;
 GO
@@ -196,6 +211,42 @@ IF (SELECT COUNT(*) FROM reports.StrictKeys) <> 1
         check_keys()
         print("PASS  CREATE preserves aliases, collations and duplicate handling for primary and unique keys", flush=True)
 
+        for alias in aliases:
+            menu("Alias_" + alias)
+            t.send("c")
+            table = save(alias + "-table.sql")
+            menu("Use_" + alias)
+            t.send("e")
+            call = save(alias + "-call.sql")
+            if any(f"[reports].[{alias}]" not in text for text in (table, call)):
+                raise RuntimeError("System type restrictions hid a user-defined alias")
+            sql(f"DROP TABLE reports.Alias_{alias};\nGO\n" + table + "\nGO\n" + call)
+        print("PASS  Alias names that overlap built-in types in CREATE and EXEC", flush=True)
+
+        menu("PriceInput")
+        t.send("c")
+        generated = save("computed-pk.sql")
+        if "Review computed column nullability" not in generated:
+            raise RuntimeError("Missing inferred nullability warning")
+        sql("""SELECT name,is_nullable,is_persisted INTO dbo.ExpectedPrice
+FROM sys.computed_columns WHERE object_id=OBJECT_ID('reports.PriceInput');
+IF (SELECT COUNT(*) FROM dbo.ExpectedPrice WHERE is_nullable=1)<>2
+    THROW 51022, 'Unexpected source nullability', 1;
+DROP TABLE reports.PriceInput;
+GO
+SET ANSI_NULL_DFLT_ON ON;
+GO
+""" + generated + """
+GO
+IF EXISTS (SELECT * FROM dbo.ExpectedPrice EXCEPT
+    SELECT name,is_nullable,is_persisted FROM sys.computed_columns
+    WHERE object_id=OBJECT_ID('reports.PriceInput'))
+    THROW 51023, 'Changed computed nullability for primary key input', 1;
+INSERT reports.PriceInput(price) VALUES (17),(23);
+IF (SELECT SUM(dollars) FROM reports.PriceInput)<>40
+    THROW 51024, 'Changed computed values', 1;""")
+        print("PASS  Computed columns with implicit primary key nullability", flush=True)
+
         menu("OptionalArg")
         t.send("e")
         template = save("defaults.sql")
@@ -302,3 +353,17 @@ IF NOT EXISTS (SELECT 1 FROM reports.Example WHERE CONVERT(varbinary(64),marker)
             raise RuntimeError("Unexpected DROP script")
         sql("""IF OBJECT_ID('reports.Example','U') IS NULL THROW 51012, 'Unexpected DROP', 1;""")
         print("PASS  Recreated synthetic table, DROP only opened a tab at 80 x 24", flush=True)
+
+        sql("""DECLARE @ddl nvarchar(max) =
+    N'CREATE TABLE reports.Unusual (id int, [A'+NCHAR(9)+N'B] int, tail int);
+      CREATE TABLE reports.[Odd'+NCHAR(10)+N'Name] (id int);';
+EXEC sys.sp_executesql @ddl;""")
+        t.resize(140, 42)
+        t.send("2r")
+        t.expect("Skipped objects with control characters", "dbo.", timeout=20)
+        t.send("/Unusual")
+        t.expect("Find object", absent=("reports.Unusual",))
+        t.send("\x1b")
+        menu("ComputedSample")
+        t.send("\x1b")
+        print("PASS  Unsafe names omit whole objects while ordinary objects remain available", flush=True)

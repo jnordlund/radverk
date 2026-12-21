@@ -120,4 +120,6 @@ In **Objects** on a live connection, press `c`, click **CSV** or choose **Create
 4. Press `r` to validate every data row. If a value does not fit, Radverk shows the offending row and selects the column. Adjust the definition and try again. A quoted multiline field belongs to one record.
 5. Review the destination, row count and `CREATE TABLE` statement. Scroll with the arrows or mouse wheel. Only `y` or **Create table** confirms the write, including in PROD. `Esc` steps back. Radverk checks the file again, creates the table and inserts the rows in one transaction. If **Name already in use** appears, choose another name. An existing object stays untouched even if another session created it after review. After success, Objects reloads.
 
+SQL Server may treat different spellings as the same column name under the destination collation. In that case the wizard returns to the columns and identifies the conflicting positions when available. Press `Enter` to rename a column, press `r` to validate again, then review and confirm the revised definition.
+
 The import accepts up to 8 MiB, 10,000 data rows, 1,024 columns and 250,000 data cells. SQL Server must support `OPENJSON` (database compatibility level 130 or later). The login needs permission to create a table in the chosen schema and insert rows.

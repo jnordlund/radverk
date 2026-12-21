@@ -103,14 +103,23 @@ impl Filter {
             op: Operator::Equals,
             value: raw,
         };
-        filter.validate()?;
+        filter.validate_bound()?;
         Ok(filter)
     }
 
+    // Manual input is single-line. Related rows bind the original key.
     pub fn validate(&self) -> Result<()> {
+        if self.op.needs_value() && self.value.chars().any(char::is_control) {
+            return Err("Use a single line of up to 4,000 UTF-16 units.".into());
+        }
+        self.validate_bound()
+    }
+
+    fn validate_bound(&self) -> Result<()> {
         if self.op.needs_value()
-            && (self.value.chars().any(char::is_control)
-                || self.value.encode_utf16().count() > 4000)
+            && (self.value.chars().any(|c| {
+                c.is_control() && !(self.op == Operator::Equals && matches!(c, '\r' | '\n' | '\t'))
+            }) || self.value.encode_utf16().count() > 4000)
         {
             return Err("Use a single line of up to 4,000 UTF-16 units.".into());
         }
@@ -118,6 +127,20 @@ impl Filter {
             return Err("Enter text to find or remove the filter.".into());
         }
         Ok(())
+    }
+
+    // Keep editable SQL on one line per predicate, including a bare CR.
+    fn literal(&self) -> String {
+        let mut sql = String::from("N'");
+        for c in self.value.chars() {
+            match c {
+                '\'' => sql.push_str("''"),
+                '\t' | '\r' | '\n' => sql.push_str(&format!("' + NCHAR({}) + N'", c as u32)),
+                _ => sql.push(c),
+            }
+        }
+        sql.push('\'');
+        sql
     }
 
     fn predicate(&self, param: &str) -> String {
@@ -202,11 +225,11 @@ impl Page {
         let mut parameter = 0;
         for (i, f) in self.filters.iter().enumerate() {
             check_column(&f.column)?;
-            f.validate()?;
+            f.validate_bound()?;
             let param = if !f.op.needs_value() {
                 String::new()
             } else if display {
-                format!("N'{}'", f.value.replace('\'', "''"))
+                f.literal()
             } else {
                 parameter += 1;
                 format!("@P{parameter}")
@@ -387,7 +410,16 @@ mod tests {
         }
         assert!(Filter::related("name", "nvarchar", &Value::Null).is_err());
         assert!(Filter::related("id", "binary", &text("0x1234")).is_err());
-        assert!(Filter::related("name", "nvarchar", &text("a\nb")).is_err());
+        let key = "a'\tb\r\nGO\nc";
+        let f = Filter::related("name", "nvarchar", &text(key)).unwrap();
+        assert_eq!(f.value, key);
+        assert!(f.validate().is_err());
+        assert_eq!(
+            f.literal(),
+            "N'a''' + NCHAR(9) + N'b' + NCHAR(13) + N'' + NCHAR(10) + N'GO' + NCHAR(10) + N'c'"
+        );
+        assert!(Filter::related("name", "nvarchar", &text("a\u{1b}b")).is_err());
+        assert!(Filter::related("name", "nvarchar", &text(&"x".repeat(4001))).is_err());
         let timestamp =
             Filter::related("ts", "datetime2 PK", &text("2026-01-02 03:04:05")).unwrap();
         assert_eq!(timestamp.value, "2026-01-02T03:04:05");

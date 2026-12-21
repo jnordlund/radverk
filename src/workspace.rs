@@ -71,7 +71,9 @@ impl Source {
         match result {
             Ok(objects) => {
                 self.install(objects);
-                self.status = if self.catalog.objects.is_empty() {
+                self.status = if self.catalog.omitted_identifiers {
+                    "Skipped objects with control characters in names"
+                } else if self.catalog.objects.is_empty() {
                     "No visible objects"
                 } else {
                     "Schema loaded"

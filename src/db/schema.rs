@@ -6,6 +6,7 @@ use std::collections::HashMap;
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
     pub objects: Vec<Object>,
+    pub omitted_identifiers: bool,
     pub relations: Vec<Relation>,
 }
 
@@ -13,7 +14,7 @@ impl From<Vec<Object>> for Catalog {
     fn from(objects: Vec<Object>) -> Self {
         Self {
             objects,
-            relations: vec![],
+            ..Self::default()
         }
     }
 }
@@ -157,7 +158,8 @@ pub(crate) async fn load_with_details(
     client: &mut Client,
     mut details: Option<&mut Details>,
 ) -> Result<Catalog> {
-    let objects = super::catalog_with_details(client, details.as_deref_mut()).await?;
+    let catalog = super::catalog_with_details(client, details.as_deref_mut()).await?;
+    let objects = &catalog.objects;
     let tables: HashMap<_, _> = objects
         .iter()
         .enumerate()
@@ -191,9 +193,11 @@ pub(crate) async fn load_with_details(
         columns.push((left.to_owned(), right.to_owned()));
         if Some(columns.len() as i32) == row.get::<i32, _>(7) {
             if let Some(details) = &mut details {
-                let name = text(9)
-                    .filter(|s| !s.chars().any(char::is_control))
-                    .ok_or(METADATA)?;
+                let name = text(9).ok_or(METADATA)?;
+                if name.chars().any(char::is_control) {
+                    details.partial = true;
+                    continue;
+                }
                 details.constraints.push(name.into());
             }
             relations.push(Relation {
@@ -207,5 +211,8 @@ pub(crate) async fn load_with_details(
     if let Some(details) = details {
         details.partial |= constraints != relations.len();
     }
-    Ok(Catalog { objects, relations })
+    Ok(Catalog {
+        relations,
+        ..catalog
+    })
 }

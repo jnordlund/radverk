@@ -326,6 +326,22 @@ fn restore_uses_ids_and_disk_files_without_sql_or_connections() {
 }
 
 #[test]
+fn overlapping_save_cannot_replace_the_other_writers_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("query.sql");
+    std::fs::write(&path, "SELECT 1").unwrap();
+    let writer = std::fs::File::open(&path).unwrap();
+    writer.lock().unwrap();
+    let save = || crate::files::save(path.clone(), Some("SELECT 1".into()), "SELECT 2".into());
+    assert!(save().is_err());
+    drop(writer);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "SELECT 1");
+    crate::files::save(path.clone(), Some("SELECT 1".into()), "SELECT 3".into()).unwrap();
+    assert!(save().is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "SELECT 3");
+}
+
+#[test]
 fn concurrent_identical_workspace_saves_succeed_without_overwriting_changes() {
     use crate::restore::Workspace;
     let dir = tempfile::tempdir().unwrap();
@@ -342,7 +358,14 @@ fn concurrent_identical_workspace_saves_succeed_without_overwriting_changes() {
         }
         a.workspace.as_ref().unwrap().save(&a).unwrap();
         let saved = std::fs::read(&path).unwrap();
+        let lock = std::fs::File::open(path.with_extension("lock")).unwrap();
+        lock.lock().unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            drop(lock);
+        });
         b.workspace.as_ref().unwrap().save(&b).unwrap();
+        release.join().unwrap();
         b.act(New);
         assert!(b.workspace.as_ref().unwrap().save(&b).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), saved);

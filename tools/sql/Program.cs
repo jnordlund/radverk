@@ -136,12 +136,15 @@ static Result Run(TSqlParser parser, string operation, string sql, int firstPosi
     // ScriptDom may move a comma ahead of a trailing line comment. Hide
     // just those comments from the layout pass and restore their original
     // gaps below. The complete token stream is still checked before use.
-    bool BeforeComma(int i) => i >= 0 && i + 1 < before.Length &&
-        before[i].TokenType == Kind.SingleLineComment && before[i + 1].TokenType == Kind.Comma;
+    var beforeComma = new bool[before.Length];
     char[]? masked = null;
-    for (int i = 0; i < before.Length; i++)
-        if (BeforeComma(i))
-            Array.Fill(masked ??= part.ToCharArray(), ' ', before[i].Offset, before[i].Text.Length);
+    for (int i = before.Length - 2; i >= 0; i--)
+    {
+        if (before[i].TokenType is not (Kind.SingleLineComment or Kind.MultilineComment) ||
+            !(beforeComma[i + 1] || before[i + 1].TokenType == Kind.Comma)) continue;
+        beforeComma[i] = true;
+        Array.Fill(masked ??= part.ToCharArray(), ' ', before[i].Offset, before[i].Text.Length);
+    }
     if (masked != null) scriptPart = Parse(parser, new string(masked));
     generator.GenerateScript(scriptPart, out string layout);
     var after = Tokens(parser, layout);
@@ -152,12 +155,12 @@ static Result Run(TSqlParser parser, string operation, string sql, int firstPosi
     for (int i = 0; i < before.Length; i++)
     {
         var token = before[i];
-        bool comment = BeforeComma(i);
+        bool comment = beforeComma[i];
         while (!comment && j < after.Length && !Same(token, after[j]) && after[j].TokenType is Kind.Semicolon or Kind.As)
             j++;
         bool matched = !comment && j < after.Length && Same(token, after[j]);
         if (!matched && !comment && token.TokenType != Kind.Semicolon) return new(4);
-        if (i > 0 && (comment || BeforeComma(i - 1)))
+        if (i > 0 && (comment || beforeComma[i - 1]))
             output.Append(part[(before[i - 1].Offset + before[i - 1].Text.Length)..token.Offset]);
         else if (matched && j > 0)
         {

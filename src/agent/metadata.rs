@@ -51,11 +51,9 @@ impl Snapshot {
     pub(super) async fn load(client: &mut Client, search_only: bool) -> Result<Self> {
         let mut details = Details::default();
         let catalog = if search_only {
-            Catalog::from(
-                db::catalog_with_details(client, Some(&mut details))
-                    .await
-                    .map_err(|_| READ_ERROR)?,
-            )
+            db::catalog_with_details(client, Some(&mut details))
+                .await
+                .map_err(|_| READ_ERROR)?
         } else {
             schema::load_with_details(client, Some(&mut details))
                 .await

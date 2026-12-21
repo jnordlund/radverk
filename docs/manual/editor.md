@@ -41,6 +41,8 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 2. Press `Ctrl+S` to save. For a new tab, enter a path in an existing folder.
 3. Press `Ctrl+G` to save under a new name, such as `~/queries/report copy.sql`. The tab now uses the new file. If another program changed the original, use this command to keep both versions.
 
+If two Radverk sessions save different edits to the same file at once, one writer gets a conflict. The editor keeps its unsaved text. Press `Ctrl+G` to save a separate copy before comparing the versions.
+
 If two open files have the same name, **Queries** and the editor show enough of each path to tell them apart, such as `finance/report.sql` and `support/report.sql`. Press `3` in navigation mode and use `↑` or `↓`, then `Enter`, or click a tab. Press `z` in **Queries** to see more of a long path.
 
 A prefix such as `#2` identifies the tab by its position when a path is shortened or the same file is open on multiple connections. Closing a tab or using **Save As** updates the labels automatically.
@@ -84,7 +86,7 @@ With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/to
 - Click **!** to jump to a line's first error. Use `Alt+N` and `Alt+P` or the **›** and **‹** buttons to move through errors. Server errors remain in **Messages** with their own `F4` shortcut.
 - Choose **Disable live syntax checks** in `Ctrl+P` to turn checks off for this session. Click **Syntax off** to resume. If **Syntax unavailable** appears, editing still works. Install or update the helper and toggle checks off and on to retry.
 
-`F7` keeps a trailing `--` comment before a comma on the next line. It preserves line endings inside string literals. If Radverk cannot verify the formatted SQL, the original text stays in the editor.
+`F7` keeps consecutive `--` and `/* … */` comments before a comma in their original order. It preserves line endings inside string literals. If Radverk cannot verify the formatted SQL, the original text stays in the editor.
 
 Radverk starts one local helper on first use and reuses it for live checks, `F7` and `F8` until you quit. SQL travels through private pipes. Each request and reply can contain up to 8 MiB of encoded JSON. If the helper stops responding for 10 seconds, Radverk stops it and leaves the SQL unchanged.
 

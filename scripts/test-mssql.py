@@ -177,6 +177,13 @@ INSERT dbo.LinkChild VALUES (10, 1, N'Malmö''s'), (20, 2, N'Malmö''s'),
     (30, 1, N'Malmö''s'), (40, 1, NULL);
 GRANT SELECT, UPDATE, DELETE, INSERT ON dbo.LinkChild TO radverk_probe;
 GRANT SELECT ON dbo.LinkRoot TO radverk_probe;
+CREATE TABLE dbo.TickParent (stamp datetime, label nvarchar(32), PRIMARY KEY(stamp,label));
+CREATE TABLE dbo.TickChild (id int PRIMARY KEY, ref datetime, label nvarchar(32),
+    FOREIGN KEY(ref,label) REFERENCES dbo.TickParent(stamp,label));
+INSERT dbo.TickParent VALUES ('2025-03-05T12:23:34.003', N'Tab'+NCHAR(9)+N'LF'+NCHAR(10)+N'End');
+INSERT dbo.TickChild SELECT 1, stamp, label FROM dbo.TickParent;
+GRANT SELECT ON dbo.TickParent TO radverk_probe;
+GRANT SELECT ON dbo.TickChild TO radverk_probe;
 CREATE TABLE dbo.LinkMasked (
     id int PRIMARY KEY, owner int MASKED WITH (FUNCTION = 'default()') NULL REFERENCES dbo.LinkMasked(id));
 INSERT dbo.LinkMasked VALUES (1, NULL), (2, 1);

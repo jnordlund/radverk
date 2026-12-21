@@ -18,6 +18,35 @@ fn preview_fixture() -> App {
 }
 
 #[test]
+fn narrow_preview_keeps_hidden_match_clear_and_server_sort_controls() {
+    use radverk::grid::{Column, Grid, Value};
+    let mut app = preview_fixture();
+    let mut grid = Grid::new(
+        vec![
+            Column::new("Preview", "nvarchar", 12),
+            Column::new("Category", "nvarchar", 12),
+        ],
+        vec![vec![
+            Value::Text("Shown".into()),
+            Value::Text("BlueTest".into()),
+        ]],
+    );
+    grid.filter = "Blue".into();
+    grid.toggle_column(1).unwrap();
+    app.active().grid = grid;
+    app.act(Sort(0));
+    assert!(app.notice.contains("o for SQL Server order"));
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("Filter: Blue · hidden match") && screen.contains("l Related"),
+        "{screen}"
+    );
+    assert!(!screen.contains("BlueTest"));
+    click(&mut app, Clear);
+    assert!(app.tab().grid.filter.is_empty());
+}
+
+#[test]
 #[ignore = "Rex replay with a synthetic preview and no SQL connection"]
 fn interactive_choices() {
     crate::run_ui(preview_fixture()).unwrap();

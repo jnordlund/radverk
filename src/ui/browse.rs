@@ -1,10 +1,21 @@
 use super::*;
 
+fn filter_text(value: &str) -> String {
+    value
+        .replace('\t', "\\t")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n")
+}
+
 fn filter_label(f: &radverk::db::browse::Filter) -> String {
     let mut label = format!("{} {}", f.column, f.op.label());
     if f.op.needs_value() {
         label.push(' ');
-        label.push_str(if f.value.is_empty() { "''" } else { &f.value });
+        if f.value.is_empty() {
+            label.push_str("''");
+        } else {
+            label.push_str(&filter_text(&f.value));
+        }
     }
     label
 }
@@ -317,7 +328,7 @@ impl Canvas<'_, '_> {
                         x,
                         y + 6,
                         68,
-                        &format!("Value    {}▏", input_tail(&f.value, 57)),
+                        &format!("Value    {}▏", input_tail(&filter_text(&f.value), 57)),
                         ink(FG),
                     );
                 } else {

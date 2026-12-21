@@ -968,7 +968,11 @@ mod execution {
         let sql = r#"
 SELECT id, CAST(amount AS decimal(38,4)), CAST(n AS numeric(9,2)),
        CAST(n AS money), CAST(n AS smallmoney), CAST(n AS float), CAST(n AS real),
-       CAST(stamp AS datetimeoffset(7)), CAST(n AS varchar(10))
+       CAST(stamp AS datetimeoffset(7)), CAST(n AS varchar(10)),
+       CASE id WHEN 1 THEN CAST(n AS sql_variant)
+               WHEN 2 THEN CAST(CAST(n AS smallint) AS sql_variant)
+               WHEN 3 THEN CAST(CAST(n AS decimal(10,1)) AS sql_variant)
+               ELSE CAST(CAST(n AS money) AS sql_variant) END AS mixed
 FROM (VALUES
  (1, '9999999999999999999999999999999999.0002', 10, '2026-01-01T09:00:00+00:00'),
  (2, '9999999999999999999999999999999999.0001', 2, '2026-01-01T10:00:00+02:00'),
@@ -990,7 +994,7 @@ FROM (VALUES
             }
         }
         assert_eq!(grid.rows.len(), 5);
-        for col in 1..=6 {
+        for col in (1..=6).chain([9]) {
             grid.sort_by(col);
             assert_eq!(grid.visible, [4, 3, 2, 1, 0], "column {col}");
             grid.sort_by(col);
