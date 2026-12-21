@@ -66,6 +66,15 @@ class Radverk < Formula
     end
   end
 
+  def caveats
+    return if version <= Version.new("0.7.2")
+
+    <<~EOS
+      To install or update the optional agent skill for your user, run:
+        radverk skill install --user
+    EOS
+  end
+
   test do
     assert_equal "radverk #{version}", shell_output("#{bin}/radverk --version").strip
     assert_match "--version", shell_output("#{bin}/radverk --help")

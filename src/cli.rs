@@ -1,4 +1,5 @@
 mod args;
+mod skill;
 use crate::agent_cli::{self, Agent};
 use args::{Action, Cli, Connection, LaunchArgs, ProfileCommand};
 use clap::{CommandFactory, Parser, error::ErrorKind};
@@ -151,6 +152,7 @@ pub fn parse(args: &[String]) -> io::Result<Mode> {
         Err(e) => return Err(argument_error(args, e.kind())),
     };
     let agent = match cli.command {
+        Some(Action::Skill(cmd)) => return skill::run(cmd).map(Mode::Exit),
         Some(Action::Mcp) => return Ok(Mode::Mcp),
         Some(Action::Database(ref db)) => Agent::Database(db),
         Some(Action::Profile(ProfileCommand::List { json: true })) => Agent::List,

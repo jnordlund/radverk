@@ -3,12 +3,12 @@ use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
-const VERSION: &str = match option_env!("RADVERK_LINUX_VERSION") {
+pub(super) const VERSION: &str = match option_env!("RADVERK_LINUX_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
 #[cfg(not(target_os = "linux"))]
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Parser)]
 #[command(name = "radverk", version = VERSION, disable_help_subcommand = true,
@@ -50,6 +50,9 @@ pub(super) enum Action {
     /// Manage saved connections and agent access
     #[command(subcommand)]
     Profile(ProfileCommand),
+    /// Install or manage the bundled agent skill offline
+    #[command(subcommand)]
+    Skill(super::skill::Command),
     /// Run the MCP server over standard input and output
     Mcp,
     #[command(flatten)]
