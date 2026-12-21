@@ -1,3 +1,21 @@
+# Radverk 0.7.4
+
+## CSV import and export
+
+- CSV exports prefix text and column names starting with `=`, `+`, `-`, `@`, a tab or a carriage return with an apostrophe to prevent spreadsheets from interpreting them as formulas. Numbers are unchanged. Use JSON or Excel to preserve the original text.
+- CSV imports skip blank lines. In a one-column file, use `""` for empty text and `NULL` for SQL NULL.
+
+## Large SQL scripts
+
+- Scrolling, typing and undo stay responsive in large scripts. Undo keeps up to 100 edits within a 64 MiB history limit.
+- **Messages** reuses wrapped SQL across redraws so long scripts no longer slow down navigation.
+
+## Agent review and SQL Server
+
+- Radverk rejects agent proposals and explanations containing invisible characters or lone carriage returns. Use LF or CRLF line endings. Shared text shows hidden characters as escapes.
+- **Objects** skips individual keys, indexes and triggers with control characters in their names and displays a warning. Agent module searches and dependency links mark incomplete results with `partial`.
+- If you changed the `sa` password after creating a Docker container, **Ready · new password** tells you the server is available. Press `p` and enter the current password.
+
 # Radverk 0.7.3
 
 ## Install the Radverk agent skill offline
