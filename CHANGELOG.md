@@ -1,3 +1,14 @@
+# Radverk 0.7.3
+
+## Install the Radverk agent skill offline
+
+Run `radverk skill install` to install or update the bundled instructions for your user. For Claude Code, add `--harness claude`. To install in the current project, add `--project`. Installing the skill leaves database permissions unchanged.
+
+- Review the instructions with `radverk skill print` and check installed versions with `radverk skill status`.
+- After updating Radverk, run `radverk skill upgrade` to refresh existing managed copies in your home and current directory. Local edits are protected by default.
+- Use `radverk skill remove` to remove an unmodified copy. If you previously copied the skill by hand, [follow the migration instructions](https://radverk.dev/docs/agent-skill/#update-or-remove-the-skill).
+- To open a saved profile named `skill`, use `radverk --profile skill`.
+
 # Radverk 0.7.2
 
 ## Safer saves and startup
@@ -14,7 +25,6 @@
 
 ## SQL Server and results
 
-- Docker containers whose `sa` password changed after creation show **Ready · new password** instead of waiting for a login. Press `p` and enter the current password.
 - **Script as** preserves more key settings, user-defined type aliases and computed column nullability. Review the generated comments about inferred nullability and optional procedure arguments before running the SQL.
 - **Objects** keeps ordinary objects available when another identifier contains control characters. **Related rows** handles legacy `datetime` values and text keys with tabs or line breaks.
 - Results display native vector values and sort mixed numeric `sql_variant` values numerically. Use `ORDER BY` for SQL Server text and GUID ordering.
