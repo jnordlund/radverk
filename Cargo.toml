@@ -1,6 +1,6 @@
 [package]
 name = "radverk"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2024"
 description = "The SQL Server terminal workspace for humans and AI agents, with a TUI, CLI and native MCP support."
 license = "MIT"
