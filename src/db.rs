@@ -267,11 +267,11 @@ pub async fn keys(client: &mut Client, object: &Object) -> Result<Vec<String>> {
             String::new()
         };
         let label = if kind == "F" { "FK" } else { kind };
-        let line = format!("{label}  {}  {}{reference}", quote(name), quote(column));
-        if line.chars().any(char::is_control) {
-            return Err(METADATA.into());
-        }
-        keys.push(line);
+        keys.push(format!(
+            "{label}  {}  {}{reference}",
+            quote(name),
+            quote(column)
+        ));
     }
     Ok(keys)
 }

@@ -15,7 +15,7 @@
 ## SQL Server and results
 
 - **Script as** preserves more key settings, user-defined type aliases and computed column nullability. Review the generated comments about inferred nullability and optional procedure arguments before running the SQL.
-- **Objects** keeps ordinary objects available when another identifier contains control characters. **Related rows** handles legacy `datetime` values and text keys with tabs or line breaks.
+- **Objects** keeps ordinary objects available when another identifier contains control characters. Keys, indexes and triggers, as well as agent module search and dependency links, likewise skip only the affected names. **Related rows** handles legacy `datetime` values and text keys with tabs or line breaks.
 - Results display native vector values and sort mixed numeric `sql_variant` values numerically. Use `ORDER BY` for SQL Server text and GUID ordering.
 - A hidden match explains why a filtered row is visible. Exports still omit hidden columns. The CSV import wizard lets you rename headers that SQL Server treats as identical.
 

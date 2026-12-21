@@ -20,7 +20,7 @@ impl Section {
             return Err("Select a supported object.".into());
         }
         let query = match self {
-            Self::Keys => return keys(client, object).await,
+            Self::Keys => return Ok(visible(keys(client, object).await?)),
             Self::Indexes => INDEXES,
             Self::Triggers => TRIGGERS,
         };
@@ -31,14 +31,32 @@ impl Section {
             .await
             .map_err(|_| "Cannot read metadata. Check permissions and refresh Objects.")?
             .into_first_result();
-        rows.iter()
+        let entries = rows
+            .iter()
             .map(|row| match self {
                 Self::Indexes => index(row),
                 Self::Triggers => trigger(row),
                 Self::Keys => unreachable!(),
             })
-            .collect()
+            .collect::<Result<_>>()?;
+        Ok(visible(entries))
     }
+}
+
+pub const SKIPPED: &str = "Skipped entries with control characters in names.";
+
+// The terminal cannot show control characters, so an entry with one would
+// look like a different name. Skip only that entry, never the whole list.
+fn visible(entries: Vec<String>) -> Vec<String> {
+    let total = entries.len();
+    let mut shown: Vec<_> = entries
+        .into_iter()
+        .filter(|e| !e.split('\n').any(|line| line.chars().any(char::is_control)))
+        .collect();
+    if shown.len() < total {
+        shown.push(SKIPPED.into());
+    }
+    shown
 }
 
 const INDEXES: &str = r#"
@@ -83,10 +101,7 @@ fn flag(row: &Row, i: usize) -> Result<bool> {
 }
 
 fn name(row: &Row) -> Result<String> {
-    row.get::<&str, _>(0)
-        .filter(|s| !s.chars().any(char::is_control))
-        .map(quote)
-        .ok_or(METADATA.into())
+    row.get::<&str, _>(0).map(quote).ok_or(METADATA.into())
 }
 
 fn index(row: &Row) -> Result<String> {
@@ -127,4 +142,29 @@ fn trigger(row: &Row) -> Result<String> {
         "{}\n  {timing} {events} · {status}{replication}",
         name(row)?
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_name_with_control_characters_skips_only_its_entry() {
+        let entries = vec![
+            "[PK_Users]\n  CLUSTERED · PRIMARY KEY · Enabled".to_string(),
+            "[IX\tName]\n  NONCLUSTERED · Enabled".to_string(),
+            "FK  [FK_Orders]  [UserId] → [dbo].[Users].[Id\t2]".to_string(),
+            "UQ  [UQ_Email]  [Email]".to_string(),
+        ];
+        assert_eq!(
+            visible(entries),
+            [
+                "[PK_Users]\n  CLUSTERED · PRIMARY KEY · Enabled",
+                "UQ  [UQ_Email]  [Email]",
+                SKIPPED
+            ]
+        );
+        assert_eq!(visible(vec!["[IX_Clean]".into()]), ["[IX_Clean]"]);
+        assert!(visible(vec![]).is_empty());
+    }
 }

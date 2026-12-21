@@ -152,7 +152,7 @@ pub(super) async fn run(client: &mut Client, request: Request<'_>) -> Result<Out
             ));
         }
     };
-    let obj = object(row)?;
+    let obj = object(row)?.ok_or(READ_ERROR)?;
     if chars > 0 {
         return Ok(definition(obj, row.get(4), budget));
     }
@@ -166,13 +166,18 @@ pub(super) async fn run(client: &mut Client, request: Request<'_>) -> Result<Out
     dependencies(obj, &rows, budget)
 }
 
-fn object(row: &Row) -> Result<Value> {
-    let name = |i: usize| {
-        row.get::<&str, _>(i)
-            .filter(|s| !s.chars().any(char::is_control))
-            .map(quote)
-            .ok_or(READ_ERROR)
+// None for an object whose schema or name contains control characters.
+// Callers omit it and mark the result partial instead of failing the list.
+fn object(row: &Row) -> Result<Option<Value>> {
+    let (Some(schema), Some(name)) = (row.get::<&str, _>(0), row.get::<&str, _>(1)) else {
+        return Err(READ_ERROR);
     };
+    if [schema, name]
+        .iter()
+        .any(|s| s.chars().any(char::is_control))
+    {
+        return Ok(None);
+    }
     let kind = match row.get::<&str, _>(2).ok_or(READ_ERROR)? {
         "U" => "table",
         "V" => "view",
@@ -182,7 +187,9 @@ fn object(row: &Row) -> Result<Value> {
         "SN" => "synonym",
         _ => "other",
     };
-    Ok(json!({"qualified_name": format!("{}.{}", name(0)?, name(1)?), "kind": kind}))
+    Ok(Some(
+        json!({"qualified_name": format!("{}.{}", quote(schema), quote(name)), "kind": kind}),
+    ))
 }
 
 fn too_small() -> Output {
@@ -261,19 +268,23 @@ fn records(
 
 fn search(rows: &[Row], snippets: bool, budget: usize) -> Result<Output> {
     let unavailable = rows.first().is_some_and(|r| r.get::<&str, _>(0).is_none());
-    let hits = rows.iter().skip(usize::from(unavailable)).map(|row| {
-        let mut hit = object(row)?;
-        if snippets {
-            hit["snippet"] = json!(row.get::<&str, _>(3).ok_or(READ_ERROR)?);
-        }
-        Ok(hit)
+    let rows = &rows[usize::from(unavailable)..];
+    let omitted = rows.iter().any(|row| matches!(object(row), Ok(None)));
+    let hits = rows.iter().filter_map(|row| {
+        let hit = object(row).transpose()?;
+        Some(hit.and_then(|mut hit| {
+            if snippets {
+                hit["snippet"] = json!(row.get::<&str, _>(3).ok_or(READ_ERROR)?);
+            }
+            Ok(hit)
+        }))
     });
     records(
         json!({"unavailable_definitions": unavailable}),
         "matches",
         hits,
         budget,
-        unavailable,
+        unavailable || omitted,
     )
 }
 
@@ -284,10 +295,12 @@ fn dependencies(mut data: Value, rows: &[Row], budget: usize) -> Result<Output> 
     data["limitations"] = json!(
         "Visible local SQL expression dependencies only. Dynamic SQL, unresolved names and external references are omitted."
     );
-    let links = rows.iter().filter(|_| available).map(|row| {
-        let mut link = object(row)?;
-        link["direction"] = json!(row.get::<&str, _>(3).ok_or(READ_ERROR)?);
-        Ok(link)
+    let links = rows.iter().filter(|_| available).filter_map(|row| {
+        let link = object(row).transpose()?;
+        Some(link.and_then(|mut link| {
+            link["direction"] = json!(row.get::<&str, _>(3).ok_or(READ_ERROR)?);
+            Ok(link)
+        }))
     });
     records(data, "links", links, budget, true)
 }
