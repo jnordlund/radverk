@@ -33,6 +33,19 @@ fn read(path: &Path) -> Result<String> {
     Ok(data)
 }
 
+// A blank line holds no record. Editors and spreadsheets often leave one at
+// the end, and in a one-column file it would otherwise become a NULL or empty
+// row. Quote an empty value ("") to import one.
+fn skip_blank_lines(input: &mut &str) {
+    while let Some(rest) = input
+        .strip_prefix('\n')
+        .or_else(|| input.strip_prefix("\r\n"))
+        .or_else(|| input.strip_prefix('\r'))
+    {
+        *input = rest;
+    }
+}
+
 // Preserve quoting: the CSV writer emits SQL NULL unquoted and text "NULL" quoted.
 // Append detects the separator in the header. Create supplies it explicitly.
 fn record(
@@ -129,6 +142,7 @@ impl Table {
         let source = read(&path)?;
         let mut input = source.strip_prefix('\u{feff}').unwrap_or(&source);
         let mut delimiter = None;
+        skip_blank_lines(&mut input);
         let header = record(&mut input, &mut delimiter, false)?;
         let mut seen = std::collections::HashSet::new();
         let mut fields = vec![];
@@ -164,7 +178,11 @@ impl Table {
         let mut count = 0;
         let mut payload = String::from("[");
         let mut sample = String::new();
-        while !input.is_empty() {
+        loop {
+            skip_blank_lines(&mut input);
+            if input.is_empty() {
+                break;
+            }
             if count >= MAX_ROWS || (count + 1) * fields.len() > MAX_CELLS {
                 return Err("CSV exceeds 10,000 rows or 250,000 cells.".into());
             }

@@ -186,6 +186,7 @@ impl Snapshot {
         let source = read(&path)?;
         let mut input = source.strip_prefix('\u{feff}').unwrap_or(&source);
         let mut sep = Some(delimiter);
+        skip_blank_lines(&mut input);
         let mut names = if header {
             record(&mut input, &mut sep, false)?
                 .into_iter()
@@ -195,7 +196,11 @@ impl Snapshot {
             vec![]
         };
         let mut rows = Vec::new();
-        while !input.is_empty() {
+        loop {
+            skip_blank_lines(&mut input);
+            if input.is_empty() {
+                break;
+            }
             let n = rows.len() + 1;
             let row =
                 record(&mut input, &mut sep, true).map_err(|e| format!("Data row {n}: {e}"))?;
@@ -516,6 +521,27 @@ mod tests {
         assert!(store(&mut d, 0, dup).is_err());
         assert!(s.validate(&d).is_ok());
     }
+    #[test]
+    fn blank_lines_are_not_rows() {
+        for data in [
+            "\nname\nAlice\n\nBob\n\n",
+            "name\r\nAlice\r\n\r\nBob\r\n\r\n\r\n",
+        ] {
+            let (s, d) = load(data, ',', true).unwrap();
+            assert_eq!(s.count(), 2, "{data:?}");
+            assert!(!d.columns[0].nullable, "{data:?}");
+        }
+        let (s, _) = load("Alice\n\n\nBob", ',', false).unwrap();
+        assert_eq!(s.count(), 2);
+        // A quoted empty value and NULL still count as rows.
+        let (s, d) = load("name\nAlice\n\"\"\nNULL\nBob\n", ',', true).unwrap();
+        assert_eq!(s.count(), 4);
+        assert!(d.columns[0].nullable);
+        let (s, _) = load("a,b\n1,2\n\n3,4\n\n", ',', true).unwrap();
+        assert_eq!(s.count(), 2);
+        assert!(load("name\n\n\n", ',', true).is_err());
+    }
+
     #[test]
     fn invalid_files_never_make_a_plan() {
         for data in ["", "a,b\n", "a,b\n1", "a\n1,2", "a\n\"broken", "a\nb\""] {
