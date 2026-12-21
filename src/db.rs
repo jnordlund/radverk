@@ -256,24 +256,7 @@ pub async fn keys(client: &mut Client, object: &Object) -> Result<Vec<String>> {
         .await
         .map_err(|_| METADATA)?
         .into_first_result();
-    let mut keys = vec![];
-    for row in rows {
-        let kind = row.get::<&str, _>(0).ok_or(METADATA)?.trim();
-        let name = row.get::<&str, _>(1).ok_or(METADATA)?;
-        let column = row.get::<&str, _>(3).ok_or(METADATA)?;
-        let reference = if kind == "F" {
-            format!(" → {}", row.get::<&str, _>(4).unwrap_or("(not visible)"))
-        } else {
-            String::new()
-        };
-        let label = if kind == "F" { "FK" } else { kind };
-        keys.push(format!(
-            "{label}  {}  {}{reference}",
-            quote(name),
-            quote(column)
-        ));
-    }
-    Ok(keys)
+    metadata::Section::Keys.entries(&rows)
 }
 
 const METADATA: &str = "Cannot read schema. Check metadata permissions.";
