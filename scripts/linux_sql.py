@@ -109,6 +109,11 @@ def exercise(binary, port, ca, password):
 
 
 def check_packages(home, exe, port, password, sqlcmd):
+    if sys.platform == "darwin":
+        # Security.framework resolves the login keychain relative to the helper's
+        # temporary HOME. The test owns fresh profile UUIDs and removes its items.
+        (home / "Library").mkdir(exist_ok=True)
+        (home / "Library/Keychains").symlink_to(Path.home() / "Library/Keychains", target_is_directory=True)
     subprocess.run(sqlcmd, input="""CREATE DATABASE radverk_source;
 GO
 ALTER AUTHORIZATION ON DATABASE::radverk_source TO radverk_probe;

@@ -282,24 +282,42 @@ const VALUE: &str = "Cannot display a value of this type.";
 pub(crate) const LIMIT: crate::storage::Error = crate::storage::Error::PreviewLimit;
 
 pub async fn catalog(client: &mut Client) -> Result<Vec<Object>> {
-    catalog_with_details(client, None).await
+    Ok(catalog_with_details(client, None).await?.objects)
 }
 
 pub(crate) async fn catalog_with_details(
     client: &mut Client,
     mut details: Option<&mut schema::Details>,
-) -> Result<Vec<Object>> {
+) -> Result<schema::Catalog> {
     let mut stream = client.simple_query_compat(CATALOG).into_row_stream();
     let mut objects = Vec::new();
     let mut last = None;
+    let mut skipped = None;
     while let Some(row) = stream.try_next().await.map_err(|_| METADATA)? {
-        let text = |i: usize| {
-            row.get::<&str, _>(i)
-                .filter(|s| !s.chars().any(char::is_control))
-                .map(str::to_owned)
-                .ok_or(METADATA)
-        };
+        let text = |i: usize| row.get::<&str, _>(i).map(str::to_owned).ok_or(METADATA);
         let id = row.get::<i32, _>(0).ok_or(METADATA)?;
+        // Rows are contiguous by object. Drop the entire object if even one
+        // identifier is unsafe, so no partial key or parameter list survives.
+        if skipped == Some(id) {
+            continue;
+        }
+        if (1..=4).any(|i| {
+            row.get::<&str, _>(i)
+                .is_some_and(|s| s.chars().any(char::is_control))
+        }) {
+            skipped = Some(id);
+            if last == Some(id) {
+                objects.pop();
+                if let Some(details) = &mut details {
+                    details.object_ids.pop();
+                    details.fields.pop();
+                }
+            }
+            if let Some(details) = &mut details {
+                details.partial = true;
+            }
+            continue;
+        }
         if last != Some(id) {
             objects.push(Object {
                 schema: text(1)?,
@@ -343,7 +361,31 @@ pub(crate) async fn catalog_with_details(
             details.fields.last_mut().unwrap().push(field);
         }
     }
-    Ok(objects)
+    Ok(schema::Catalog {
+        objects,
+        omitted_identifiers: skipped.is_some(),
+        ..Default::default()
+    })
+}
+
+// SQL Server datetime ticks are thirds of a centisecond. Its parser
+// accepts rounded milliseconds, not the driver's fractional ticks.
+fn legacy_datetime(value: chrono::NaiveDateTime) -> String {
+    use chrono::SubsecRound;
+    value.round_subsecs(3).to_string()
+}
+
+#[test]
+fn legacy_datetime_rounds_all_ticks_to_sql_server_milliseconds() {
+    let second = chrono::NaiveDate::from_ymd_opt(2025, 3, 5)
+        .unwrap()
+        .and_hms_opt(12, 23, 34)
+        .unwrap();
+    for tick in 0..300 {
+        let value = second + chrono::Duration::nanoseconds(tick * 1_000_000_000 / 300);
+        let expected = second + chrono::Duration::milliseconds((tick * 10 + 1) / 3);
+        assert_eq!(legacy_datetime(value), expected.to_string());
+    }
 }
 
 fn money(v: i64) -> Value {
@@ -374,12 +416,15 @@ pub(crate) fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<V
             }
         }
         Cell::Uuid(v) => Text(v.to_string()),
-        Cell::Bit(v) => Text(v.to_string()),
+        Cell::Bit(v) => Value::Bit(*v),
         Cell::SmallMoney(v) => money(v.int_val.into()),
         Cell::Money(v) => money(((v.msb_part as i64) << 32) | v.lsb_part as u32 as i64),
         Cell::Date(_) => Text(row.get::<chrono::NaiveDate, _>(i).ok_or(VALUE)?.to_string()),
         Cell::Time(_) => Text(row.get::<chrono::NaiveTime, _>(i).ok_or(VALUE)?.to_string()),
-        Cell::DateTime(_) | Cell::SmallDateTime(_) | Cell::DateTime2(_) => Text(
+        Cell::DateTime(_) => Text(legacy_datetime(
+            row.get::<chrono::NaiveDateTime, _>(i).ok_or(VALUE)?,
+        )),
+        Cell::SmallDateTime(_) | Cell::DateTime2(_) => Text(
             row.get::<chrono::NaiveDateTime, _>(i)
                 .ok_or(VALUE)?
                 .to_string(),
@@ -395,6 +440,17 @@ pub(crate) fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<V
             }
             Text(s.to_owned())
         }
+        Cell::Vector(vector) => {
+            let components = vector.as_f32().ok_or(VALUE)?;
+            if !components.iter().all(|v| v.is_finite()) {
+                return Err(VALUE.into());
+            }
+            let text = serde_json::to_string(components).map_err(|_| VALUE)?;
+            if text.len() > remaining {
+                return Err(LIMIT);
+            }
+            Text(text)
+        }
         Cell::Bytes(bytes) => {
             if bytes.len() > remaining / 2 {
                 return Err(LIMIT);
@@ -406,8 +462,22 @@ pub(crate) fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<V
             }
             Text(s)
         }
-        _ => return Err(VALUE.into()),
     })
+}
+
+#[test]
+fn vector_results_preserve_components_nulls_and_the_display_budget() {
+    use mssql_tds::datatypes::sql_vector::SqlVector;
+    for vector in [
+        SqlVector::try_from_f32(vec![0.5, -1.0, 2.25]).unwrap(),
+        SqlVector::try_from_f16(vec![0.5, -1.0, 2.25]).unwrap(),
+    ] {
+        let row = mssql_rs::Row::from_tds(&[], vec![Cell::Null, Cell::Vector(vector)]);
+        assert_eq!(value(&row, 0, 0).unwrap(), Value::Null);
+        let expected = "[0.5,-1.0,2.25]";
+        assert_eq!(value(&row, 1, expected.len()).unwrap().raw(), expected);
+        assert_eq!(value(&row, 1, expected.len() - 1).unwrap_err(), LIMIT);
+    }
 }
 
 pub async fn preview(client: &mut Client, obj: &Object) -> Result<Grid> {

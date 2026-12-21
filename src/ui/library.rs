@@ -98,7 +98,7 @@ impl Canvas<'_, '_> {
         let context = match panel.section {
             Favorites => format!("Objects   {destination}"),
             Queries => format!("Open on   {destination}"),
-            Snippets => format!("Insert in   {destination} · {}", t.name),
+            Snippets => format!("Insert in   {destination} · {}", app.tab_label(app.current)),
         };
         self.put(x, y + 2, width, &clip(&context, width), ink(color).bold());
         let (description, new, primary) = match panel.section {
@@ -112,7 +112,10 @@ impl Canvas<'_, '_> {
                 " Enter Show in Objects ",
             ),
             Queries => (
-                format!("Save a copy of the entire editor · {}", t.name),
+                format!(
+                    "Save a copy of the entire editor · {}",
+                    app.tab_label(app.current)
+                ),
                 " Ctrl+N Save query ",
                 " Enter Open query ",
             ),

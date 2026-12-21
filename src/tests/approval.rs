@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn review_preserves_line_endings_in_whole_scripts_and_reverse_selections() {
+    let mut app = query_fixture("PROD");
+    let chosen = "SELECT N'Å🌲\r\nB\nC';\r\n";
+    let sql = format!("-- prefix\n{chosen}SELECT 2;");
+    app.active().editor = crate::editor::Editor::new(&sql);
+    key(&mut app, F(5));
+    assert!(matches!(&app.dialog, Some(Dialog::Approve(r))
+        if r.snapshot.sql == sql && r.snapshot.selection.is_none()));
+    key(&mut app, Esc);
+    for _ in 0..4 {
+        key(&mut app, Down);
+    }
+    for _ in 0..3 {
+        app.input(Event::Key(KeyEvent::new(Up, Mods::SHIFT)));
+    }
+    assert_eq!(app.tab().editor.selected().as_deref(), Some(chosen));
+    for f in [5, 9, 10, 11] {
+        key(&mut app, F(f));
+        assert!(matches!(&app.dialog, Some(Dialog::Approve(r))
+            if r.snapshot.sql == chosen && r.snapshot.selection == Some((2, 1))));
+        key(&mut app, Esc);
+    }
+    assert!(app.tab().query.session.is_none());
+}
+
+#[test]
 fn demo_warning_and_confirmation_follow_the_tab_not_the_selected_connection() {
     for (index, (env, server)) in demo::TARGETS.into_iter().enumerate() {
         let mut app = App::new();

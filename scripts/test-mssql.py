@@ -12,7 +12,6 @@ import time
 from cargo_build import test_binary
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
 LINUX = sys.platform.startswith("linux")
 
 LOGIN_TEST = "microsoft::validated_tls_and_login"
@@ -178,6 +177,13 @@ INSERT dbo.LinkChild VALUES (10, 1, N'Malmö''s'), (20, 2, N'Malmö''s'),
     (30, 1, N'Malmö''s'), (40, 1, NULL);
 GRANT SELECT, UPDATE, DELETE, INSERT ON dbo.LinkChild TO radverk_probe;
 GRANT SELECT ON dbo.LinkRoot TO radverk_probe;
+CREATE TABLE dbo.TickParent (stamp datetime, label nvarchar(32), PRIMARY KEY(stamp,label));
+CREATE TABLE dbo.TickChild (id int PRIMARY KEY, ref datetime, label nvarchar(32),
+    FOREIGN KEY(ref,label) REFERENCES dbo.TickParent(stamp,label));
+INSERT dbo.TickParent VALUES ('2025-03-05T12:23:34.003', N'Tab'+NCHAR(9)+N'LF'+NCHAR(10)+N'End');
+INSERT dbo.TickChild SELECT 1, stamp, label FROM dbo.TickParent;
+GRANT SELECT ON dbo.TickParent TO radverk_probe;
+GRANT SELECT ON dbo.TickChild TO radverk_probe;
 CREATE TABLE dbo.LinkMasked (
     id int PRIMARY KEY, owner int MASKED WITH (FUNCTION = 'default()') NULL REFERENCES dbo.LinkMasked(id));
 INSERT dbo.LinkMasked VALUES (1, NULL), (2, 1);
@@ -357,7 +363,8 @@ def populate_catalog(sqlcmd):
 
 
 @contextmanager
-def server(directory, password):
+def server(directory, password, version=2022):
+    image = f"mcr.microsoft.com/mssql/server:{version}-latest"
     docker = local_docker()
     name = "radverk-test-" + secrets.token_hex(8)
     container = run(*docker, "run", "--detach", "--rm", "--pull=never",
@@ -366,13 +373,13 @@ def server(directory, password):
                        "--publish", "127.0.0.1::1433", "--env", "ACCEPT_EULA=Y",
                        "--env", "MSSQL_PID=Developer", "--env", "MSSQL_SA_PASSWORD",
                        "--volume", f"{directory}:/fixture:ro",
-                       "--entrypoint", "/bin/bash", IMAGE, "-ec",
+                       "--entrypoint", "/bin/bash", image, "-ec",
                        "umask 077; cp /fixture/* /var/opt/mssql/; "
                        "exec /opt/mssql/bin/sqlservr",
                        env=dict(os.environ, MSSQL_SA_PASSWORD="Aa7!" + secrets.token_hex(20)),
                        stdout=subprocess.PIPE, text=True).stdout.strip()
     try:
-        print("Preparing temporary SQL Server 2022 Developer", flush=True)
+        print(f"Preparing temporary SQL Server {version} Developer", flush=True)
         sqlcmd = setup(docker, container, password)
         port = output(*docker, "port", container, "1433/tcp").removeprefix("127.0.0.1:")
         if not port.isdecimal():
@@ -404,7 +411,7 @@ def main():
     installed = sys.argv[1:] == ["--installed"]
     databases = manual or sys.argv[1:] in (
         ["--databases"], ["--database-changes"], ["--backup"], ["--large-backup"],
-        ["--scripts"], ["--project"], ["--dacpac"], ["--profiler"]
+        ["--scripts"], ["--scripts-2025"], ["--project"], ["--dacpac"], ["--profiler"]
     )
     trusted = sys.argv[1:] == ["--trusted-tls"]
     keychain = sys.argv[1:] == ["--keychain"]
@@ -414,7 +421,7 @@ def main():
     if LINUX and (installed_binary or keychain):
         sys.exit("Homebrew and Keychain checks require macOS.")
     if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages or large_bacpac):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
+        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --scripts-2025 | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
     linux_ui = LINUX and (databases or installed or trusted)
     if profiles or agents or large_bacpac or linux_ui:
         run("cargo", "build", "--locked", "--release")
@@ -439,7 +446,7 @@ def main():
             (path / "cargo/bin/radverk").symlink_to(installed_binary)
         elif installed or databases or trusted or keychain:
             run("cargo", "install", "--locked", "--path", ".", "--root", path / "cargo")
-        if sys.argv[1:] in (["--profiler"], ["--dacpac"], ["--project"]) or (linux_ui and sys.argv[1] == "--databases"):
+        if not installed_binary and sys.argv[1:] in (["--profiler"], ["--dacpac"], ["--project"], ["--databases"]):
             run("dotnet", "restore", "tools/bacpac", "--locked-mode")
             run("dotnet", "publish", "tools/bacpac", "-c", "Release", "--no-restore",
                 "-o", path / "cargo/libexec/radverk")
@@ -447,7 +454,8 @@ def main():
         if installed and not LINUX:
             check_certificate(path, ca)
         password = "Åa7;" + secrets.token_hex(18)
-        with server(path / "server", password) as (port, sqlcmd):
+        version = 2025 if sys.argv[1:] == ["--scripts-2025"] else 2022
+        with server(path / "server", password, version) as (port, sqlcmd):
             if large_bacpac:
                 from large_bacpac import check_large_bacpac
                 check_large_bacpac(path, ROOT / "target/release/radverk", port, password, ca, sqlcmd)

@@ -279,8 +279,10 @@ impl Destination {
             out.flush().io_context(err)?;
         }
         if self.exists() {
+            const CHANGED: &str = "File changed. Export again.";
+            let _locked = crate::storage::lock_replacement(&self.path, CHANGED)?;
             if stamp(&self.path)? != self.before {
-                return Err("File changed. Export again.".into());
+                return Err(CHANGED.into());
             }
             file.persist(self.path).io_context(err)?;
         } else {
@@ -341,6 +343,28 @@ mod tests {
             }
         ));
         assert!(!error.to_string().contains("private-folder"));
+    }
+
+    #[test]
+    fn concurrent_export_cannot_replace_a_locked_or_changed_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let grid = Grid::new(vec![Column::new("Id", "int", 4)], vec![]);
+        for ext in ["csv", "json", "xlsx"] {
+            let path = dir.path().join(format!("report.{ext}"));
+            fs::write(&path, "original").unwrap();
+            let check = || Destination::check(path.clone()).unwrap();
+            let stale = check();
+            let writer = fs::File::open(&path).unwrap();
+            writer.lock().unwrap();
+            let error = check().save(View::all(&grid)).unwrap_err();
+            assert_eq!(error.message(), "File changed. Export again.");
+            drop(writer);
+            assert_eq!(fs::read(&path).unwrap(), b"original");
+            check().save(View::all(&grid)).unwrap();
+            let saved = fs::read(&path).unwrap();
+            assert!(stale.save(View::all(&grid)).is_err());
+            assert_eq!(fs::read(&path).unwrap(), saved);
+        }
     }
 
     #[test]

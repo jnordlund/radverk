@@ -1,14 +1,17 @@
 pub mod commands;
 mod completion;
 mod context;
+mod endings;
 mod parentheses;
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
 use edtui::{EditorMode, EditorState, EditorTheme, EditorView, Highlight, Index2, Lines};
+use endings::Endings;
 use ratatui::{
     Frame,
     layout::Rect,
     style::{Color, Style},
 };
+use std::collections::VecDeque;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -95,8 +98,9 @@ pub struct Editor {
     anchor: Option<Index2>,
     pub original: String,
     pub catalog: Option<crate::workspace::Catalog>,
-    undo: usize,
-    redo: usize,
+    endings: Endings,
+    undo: VecDeque<Endings>,
+    redo: Vec<Endings>,
     pub document_id: uuid::Uuid,
     pub revision: u64,
     pub choices: Vec<completion::Suggestion>,
@@ -120,15 +124,16 @@ fn at_char(text: &str, pos: usize) -> Option<usize> {
 
 impl Editor {
     pub fn new(sql: &str) -> Self {
-        let mut state = EditorState::new(Lines::from(sql));
+        let mut state = EditorState::new(Lines::from(sql.replace("\r\n", "\n")));
         state.mode = EditorMode::Insert;
         Self {
             state,
             anchor: None,
             original: sql.into(),
             catalog: None,
-            undo: 0,
-            redo: 0,
+            endings: Endings::from_text(sql),
+            undo: VecDeque::new(),
+            redo: Vec::new(),
             document_id: uuid::Uuid::new_v4(),
             revision: 0,
             choices: vec![],
@@ -139,11 +144,17 @@ impl Editor {
     pub fn text(&self) -> String {
         self.state.lines.to_string()
     }
+    pub fn file_text(&self) -> String {
+        self.endings.render(self.text(), 0)
+    }
+    pub fn sql_input(&self) -> String {
+        self.selected().unwrap_or_else(|| self.file_text())
+    }
     pub fn can_undo(&self) -> bool {
-        self.undo > 0
+        !self.undo.is_empty()
     }
     pub fn can_redo(&self) -> bool {
-        self.redo > 0
+        !self.redo.is_empty()
     }
     pub fn has_sql_input(&self) -> bool {
         let range = if self.has_selection() {
@@ -160,10 +171,10 @@ impl Editor {
             .any(|c| !c.is_whitespace())
     }
     pub fn dirty(&self) -> bool {
-        self.text() != self.original
+        self.file_text() != self.original
     }
     pub fn follows_preview(&self, sql: &str) -> bool {
-        self.original == sql && self.redo == 0 && self.range() == (0..0) && !self.dirty()
+        self.original == sql && self.redo.is_empty() && self.range() == (0..0) && !self.dirty()
     }
     pub fn has_selection(&self) -> bool {
         self.anchor.is_some_and(|p| p != self.state.cursor)
@@ -227,8 +238,9 @@ impl Editor {
         } else {
             at_char(formatted, cursor).ok_or(INVALID)?
         };
-        text.replace_range(start..end, formatted);
         self.capture();
+        self.endings.replace(&text, start..end, formatted);
+        text.replace_range(start..end, formatted);
         self.anchor = selected.then(|| index(&text[..start]));
         self.set_cursor(index(&text[..pos]), selected);
         self.state.lines = Lines::from(text);
@@ -248,14 +260,20 @@ impl Editor {
         Some((start.row + 1, start.col + 1))
     }
     pub fn selected(&self) -> Option<String> {
-        self.has_selection().then(|| {
-            let range = self.range();
-            self.text()
-                .chars()
-                .skip(range.start)
-                .take(range.len())
-                .collect()
-        })
+        let first_row = self.anchor?.row.min(self.state.cursor.row);
+        let range = self.range();
+        if range.is_empty() {
+            return None;
+        }
+        // Cursor and ScriptDom offsets count CRLF as one character. Slice
+        // before restoring the original separators for execution and copy.
+        let text = self
+            .text()
+            .chars()
+            .skip(range.start)
+            .take(range.len())
+            .collect();
+        Some(self.endings.render(text, first_row))
     }
     fn set_cursor(&mut self, cursor: Index2, extend: bool) {
         if extend {
@@ -339,29 +357,33 @@ impl Editor {
     }
     fn capture(&mut self) {
         self.state.capture();
-        // edtui 0.11 keeps the last 100 snapshots and exposes no stack length.
-        self.undo = (self.undo + 1).min(100);
-        self.redo = 0;
+        // Mirror edtui 0.11's 100 snapshots, sharing unchanged line endings.
+        if self.undo.len() == 100 {
+            self.undo.pop_front();
+        }
+        self.undo.push_back(self.endings.clone());
+        self.redo.clear();
         self.revision += 1;
     }
 
-    pub fn insert(&mut self, s: &str) {
-        let s: String = s
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .chars()
-            .filter(|&c| matches!(c, '\n' | '\t') || !c.is_control())
-            .collect();
+    pub fn insert(&mut self, input: &str) {
+        let (s, breaks) = self.endings.normalize_input(input);
         let range = self.range();
-        let text = self.text();
-        let mut new: String = text.chars().take(range.start).collect();
-        new.push_str(&s);
-        let pos = index(&new);
-        new.extend(text.chars().skip(range.end));
-        if text != new {
+        let mut text = self.text();
+        let start = at_char(&text, range.start).unwrap();
+        let end = at_char(&text, range.end).unwrap();
+        let endings = self
+            .endings
+            .with_inserted_breaks(&text, start..end, &breaks);
+        if text[start..end] != s || endings.is_some() {
             self.capture();
-            self.state.lines = Lines::from(new);
+            if let Some(endings) = endings {
+                self.endings = endings;
+            }
+            text.replace_range(start..end, &s);
+            self.state.lines = Lines::from(text.as_str());
         }
+        let pos = index(&text[..start + s.len()]);
         self.set_cursor(pos, false);
     }
     fn move_cursor(&mut self, key: crossterm::event::KeyCode, extend: bool) {
@@ -417,22 +439,19 @@ impl Editor {
                     self.anchor = Some(Index2::new(0, 0));
                     self.state.cursor = index(&self.text())
                 }
-                Char('z') => {
-                    let old = self.text();
+                Char('z') if let Some(previous) = self.undo.pop_back() => {
+                    self.redo
+                        .push(std::mem::replace(&mut self.endings, previous));
                     self.state.undo();
-                    self.undo = self.undo.saturating_sub(1);
                     self.anchor = None;
-                    if self.text() != old {
-                        self.revision += 1;
-                        self.redo += 1
-                    }
-                }
-                Char('y') if self.redo > 0 => {
-                    self.redo -= 1;
                     self.revision += 1;
+                }
+                Char('y') if let Some(next) = self.redo.pop() => {
+                    self.undo
+                        .push_back(std::mem::replace(&mut self.endings, next));
                     self.state.redo();
-                    self.undo += 1;
-                    self.anchor = None
+                    self.anchor = None;
+                    self.revision += 1;
                 }
                 Char(' ') | Null => self.suggest(),
                 _ => {}

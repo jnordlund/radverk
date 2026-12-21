@@ -20,6 +20,12 @@ use radverk::storage::Environment;
 use ratatui::layout::Rect;
 use std::{collections::VecDeque, path::PathBuf, time::Instant};
 
+pub(crate) struct OpenedFile {
+    target: usize,
+    doc: Document,
+    placeholder: Option<uuid::Uuid>,
+}
+
 pub struct App {
     pub agents: crate::collab::Hub,
     #[cfg(target_os = "linux")]
@@ -34,7 +40,7 @@ pub struct App {
     pub quick: radverk::storage::Result<crate::library::quick::Bindings>,
     pub library_root: radverk::storage::Result<PathBuf>,
     pub project: crate::project::Project,
-    pub(crate) opening: Option<Job<(usize, Document)>>,
+    pub(crate) opening: Option<Job<OpenedFile>>,
     pub tabs: Vec<Tab>,
     pub current: usize,
     pub target: usize,
@@ -155,29 +161,36 @@ impl App {
             .as_deref()
             .and_then(|db| app.database_target(&id, db))
             .unwrap_or(launch.target);
-        app.select_target(target);
-        if restored != Ok(true) {
-            app.tabs[0] = app.blank(target, "untitled", "");
-        } else if launch.file.is_none() {
-            app.current = app
-                .tabs
-                .iter()
-                .position(|t| t.target == target && t.file.is_none() && t.missing_file.is_none())
-                .unwrap_or_else(|| {
-                    app.tabs.push(app.blank(target, "untitled", ""));
-                    app.tabs.len() - 1
-                });
-            app.tab_cursor = app.current;
-        }
+        let placeholder = app.select_launch_tab(target, restored == Ok(true));
         if restored.is_ok() {
             app.focus(Pane::Objects);
             app.act(Action::Refresh);
         }
         if let Some(path) = launch.file {
-            app.open(path);
+            app.open_with_placeholder(path, placeholder);
         }
         app
     }
+
+    // A file read may stall or fail. F5 must already be safe on the first frame.
+    fn select_launch_tab(&mut self, target: usize, restored: bool) -> Option<uuid::Uuid> {
+        self.select_target(target);
+        if !restored {
+            self.tabs[0] = self.blank(target, "untitled", "");
+        } else if let Some(index) = self.tabs.iter().position(|tab| {
+            tab.target == target && tab.file.is_none() && tab.missing_file.is_none()
+        }) {
+            self.current = index;
+            self.tab_cursor = index;
+            return None;
+        } else {
+            self.tabs.push(self.blank(target, "untitled", ""));
+            self.current = self.tabs.len() - 1;
+            self.tab_cursor = self.current;
+        }
+        Some(self.tab().id)
+    }
+
     pub(crate) fn reconnect_restored(&mut self, opened: usize) {
         // Only the profile explicitly opened has been authenticated for this launch.
         if self.sources[self.target].profile.id != self.sources[opened].profile.id {
@@ -229,11 +242,15 @@ impl App {
         tab
     }
     pub fn file_tab(&self, target: usize, doc: Document) -> Tab {
-        let mut tab = self.blank(target, "", &doc.original.replace("\r\n", "\n"));
+        let mut tab = self.blank(target, "", &doc.original);
         tab.document(doc);
         tab
     }
     pub(crate) fn open(&mut self, path: PathBuf) {
+        self.open_with_placeholder(path, None);
+    }
+
+    fn open_with_placeholder(&mut self, path: PathBuf, placeholder: Option<uuid::Uuid>) {
         if self.opening.is_some() {
             return;
         }
@@ -245,7 +262,14 @@ impl App {
             return;
         }
         let target = self.target;
-        self.opening = Some(start(move || files::load(path).map(|d| (target, d))));
+        self.opening = Some(start(move || {
+            let doc = files::load(radverk::expand_home(path)?)?;
+            Ok(OpenedFile {
+                target,
+                doc,
+                placeholder,
+            })
+        }));
     }
     pub fn tab(&self) -> &Tab {
         &self.tabs[self.current]

@@ -132,20 +132,37 @@ static Result Run(TSqlParser parser, string operation, string sql, int firstPosi
     var generator = new Sql160ScriptGenerator(new SqlScriptGeneratorOptions {
         PreserveComments = true, AlignClauseBodies = false, MultilineSelectElementsList = false
     });
-    generator.GenerateScript(scriptPart, out string layout);
     var before = Tokens(parser, part);
+    // ScriptDom may move a comma ahead of a trailing line comment. Hide
+    // just those comments from the layout pass and restore their original
+    // gaps below. The complete token stream is still checked before use.
+    var beforeComma = new bool[before.Length];
+    char[]? masked = null;
+    for (int i = before.Length - 2; i >= 0; i--)
+    {
+        if (before[i].TokenType is not (Kind.SingleLineComment or Kind.MultilineComment) ||
+            !(beforeComma[i + 1] || before[i + 1].TokenType == Kind.Comma)) continue;
+        beforeComma[i] = true;
+        Array.Fill(masked ??= part.ToCharArray(), ' ', before[i].Offset, before[i].Text.Length);
+    }
+    if (masked != null) scriptPart = Parse(parser, new string(masked));
+    generator.GenerateScript(scriptPart, out string layout);
     var after = Tokens(parser, layout);
     // Apply spacing and keyword casing only. ScriptDom may add AS, terminators,
     // explicit defaults, or even rewrite a literal. Never accept those rewrites.
     var output = new StringBuilder(part[..before[0].Offset]);
     int cursor = first, j = 0;
-    foreach (var token in before)
+    for (int i = 0; i < before.Length; i++)
     {
-        while (j < after.Length && !Same(token, after[j]) && after[j].TokenType is Kind.Semicolon or Kind.As)
+        var token = before[i];
+        bool comment = beforeComma[i];
+        while (!comment && j < after.Length && !Same(token, after[j]) && after[j].TokenType is Kind.Semicolon or Kind.As)
             j++;
-        bool matched = j < after.Length && Same(token, after[j]);
-        if (!matched && token.TokenType != Kind.Semicolon) return new(4);
-        if (matched && j > 0)
+        bool matched = !comment && j < after.Length && Same(token, after[j]);
+        if (!matched && !comment && token.TokenType != Kind.Semicolon) return new(4);
+        if (i > 0 && (comment || beforeComma[i - 1]))
+            output.Append(part[(before[i - 1].Offset + before[i - 1].Text.Length)..token.Offset]);
+        else if (matched && j > 0)
         {
             int gap = after[j - 1].Offset + after[j - 1].Text.Length;
             output.Append(layout[gap..after[j].Offset].Replace("\r\n", "\n").Replace("\n\n\n", "\n\n"));

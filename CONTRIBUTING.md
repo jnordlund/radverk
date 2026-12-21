@@ -207,7 +207,7 @@ Both signatures and `brew test` passed. After `brew upgrade` and `brew cleanup`,
 
 ### Test SQL Server features and authentication
 
-After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --scripts` on macOS with Docker Desktop and Rex to test object scripting and the table designer against a disposable database.
+After accepting the SQL Server Developer license, run `ACCEPT_EULA=Y python3 -B scripts/test-mssql.py --scripts` on macOS with Docker Desktop and Rex to test object scripting, the table designer and CSV creation against a disposable database. Use `--scripts-2025` with the local `mcr.microsoft.com/mssql/server:2025-latest` image to run the same checks plus native vector queries, preview and export.
 
 To test Kerberos without a domain, run `cargo build --locked` and `python3 -B scripts/test-kerberos.py target/debug/radverk` with Rex and the system Kerberos tools. The test uses an empty cache for its own processes. See the [domain test](https://radverk.dev/docs/connections/#verify-the-domain-identity) for a live login.
 

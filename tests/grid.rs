@@ -11,6 +11,49 @@ fn column(values: Vec<Value>) -> Grid {
 }
 
 #[test]
+fn variant_sort_uses_numeric_values_and_exports_the_sorted_rows() {
+    let mut grid = column(vec![
+        Number(9),
+        Decimal {
+            units: -10,
+            scale: 1,
+        },
+        Number(1),
+        Decimal {
+            units: -55000,
+            scale: 4,
+        },
+        Real(1.7),
+        Float(-0.1),
+        Bit(false),
+        Number(9007199254740993),
+        Float(9007199254740992.0),
+    ]);
+    grid.sort_by(0);
+    assert_eq!(grid.visible, [3, 1, 5, 6, 2, 4, 0, 8, 7]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sorted.json");
+    Destination::check(path.clone())
+        .unwrap()
+        .save(View::all(&grid))
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(json[0]["v"], "-5.5000");
+    assert_eq!(json[8]["v"], 9007199254740993_i64);
+    grid.sort_by(0);
+    assert_eq!(grid.visible, [7, 8, 0, 4, 2, 6, 5, 1, 3]);
+    let path = dir.path().join("sorted.csv");
+    Destination::check(path.clone())
+        .unwrap()
+        .save(View::all(&grid))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "\"v\"\r\n9007199254740993\r\n\"9007199254740992\"\r\n9\r\n\"1.7\"\r\n1\r\n\"false\"\r\n\"-0.1\"\r\n\"-1.0\"\r\n\"-5.5000\"\r\n"
+    );
+}
+
+#[test]
 fn exact_decimals_keep_scale_and_selection_through_sort_and_streaming() {
     let max = 10_i128.pow(38) - 1;
     let decimal = |units, scale| Decimal { units, scale };

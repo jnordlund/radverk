@@ -20,6 +20,7 @@ fn self_reference_prioritizes_the_selected_column_and_retries_only_the_related_r
         ],
     };
     let catalog = Catalog {
+        omitted_identifiers: false,
         objects: vec![obj.clone()],
         relations: vec![Relation {
             parent: 0,
@@ -157,6 +158,25 @@ fn isolated_relations() {
     assert!(app.notice.contains("source tab was closed"));
     assert_eq!(app.tab().origin, Some(parent));
 
+    let child = app.sources[0].fixture_row("tickchild");
+    app.act(Preview(child));
+    settle(&mut app);
+    for expected in ["TickParent", "TickChild"] {
+        key(&mut app, Char('l'));
+        key(&mut app, Enter);
+        settle(&mut app);
+        let tab = app.tab();
+        assert_eq!(tab.grid.rows.len(), 1, "{}", app.notice);
+        assert!(tab.last_sql.contains(expected));
+        assert!(tab.last_sql.contains("12:23:34.003'"));
+        assert!(
+            tab.last_sql
+                .contains("N'Tab' + NCHAR(9) + N'LF' + NCHAR(10) + N'End'")
+        );
+        assert_eq!(tab.cell.page.filters[1].value, "Tab\tLF\nEnd");
+    }
+    app.act(BackToSource);
+    app.act(BackToSource);
     let i = app.sources[0].fixture_row("linkmasked");
     app.act(Preview(i));
     settle(&mut app);

@@ -4,6 +4,7 @@ use unicode_width::UnicodeWidthStr;
 #[derive(PartialEq, Debug)]
 pub enum Value {
     Null,
+    Bit(bool),
     Number(i64),
     Decimal { units: i128, scale: u8 },
     Real(f32),
@@ -27,6 +28,9 @@ impl Value {
             (Null, Null) => Ordering::Equal,
             (Null, _) => Ordering::Less,
             (_, Null) => Ordering::Greater,
+            (Bit(a), Bit(b)) => a.cmp(b),
+            (Bit(_), _) => Ordering::Less,
+            (_, Bit(_)) => Ordering::Greater,
             (Number(a), Number(b)) => a.cmp(b),
             (
                 Decimal {
@@ -67,9 +71,49 @@ impl Value {
         }
     }
 
+    // Result comparison keeps type changes visible. Only local sorting
+    // treats equal numeric values of different types as ties.
+    fn sort_cmp(&self, other: &Self) -> Ordering {
+        use Value::*;
+        match (self, other) {
+            // A sql_variant column can mix bit, integral, fixed-point and
+            // floating-point values. Keep their original export representations.
+            (Bit(a), _) => Number(i64::from(*a)).sort_cmp(other),
+            (_, Bit(b)) => self.sort_cmp(&Number(i64::from(*b))),
+            (Number(a), Decimal { .. }) => Decimal {
+                units: (*a).into(),
+                scale: 0,
+            }
+            .sort_cmp(other),
+            (Decimal { .. }, Number(_)) => other.sort_cmp(self).reverse(),
+            (Real(a), _) => Float(f64::from(*a)).sort_cmp(other),
+            (_, Real(b)) => self.sort_cmp(&Float(f64::from(*b))),
+            (Float(a), Number(_) | Decimal { .. }) => {
+                // Never narrow an integer or decimal to f64 for comparison.
+                let Ok(left) = bigdecimal::BigDecimal::try_from(*a) else {
+                    return a.total_cmp(&0.0);
+                };
+                if *a == 0.0 && a.is_sign_negative() && other.sort_cmp(&Number(0)).is_eq() {
+                    return Ordering::Less;
+                }
+                let right = match other {
+                    Number(b) => bigdecimal::BigDecimal::from(*b),
+                    Decimal { units, scale } => {
+                        bigdecimal::BigDecimal::new((*units).into(), (*scale).into())
+                    }
+                    _ => unreachable!(),
+                };
+                left.cmp(&right)
+            }
+            (Number(_) | Decimal { .. }, Float(_)) => other.sort_cmp(self).reverse(),
+            _ => self.compare(other),
+        }
+    }
+
     pub fn raw(&self) -> String {
         match self {
             Self::Null => "NULL".into(),
+            Self::Bit(b) => b.to_string(),
             Self::Number(n) => n.to_string(),
             Self::Decimal { units, scale } => {
                 let scale = *scale as usize;
@@ -190,6 +234,7 @@ pub struct Grid {
     pub anchor: Option<(usize, usize)>,
     pub sort: Option<(usize, bool)>,
     pub filter: String,
+    pub hidden_match: bool,
     pub detail: bool,
     pub scroll: Option<usize>,
     pub messages: bool,
@@ -250,6 +295,9 @@ impl Grid {
             }
         }
         self.cols[col].hidden ^= true;
+        if !self.filter.is_empty() {
+            self.refresh();
+        }
         self.layout_changed();
         Ok(())
     }
@@ -272,6 +320,7 @@ impl Grid {
         Ok(())
     }
     pub fn reset_columns(&mut self) {
+        self.hidden_match = false;
         self.order = (0..self.cols.len()).collect();
         for c in &mut self.cols {
             c.hidden = false;
@@ -317,6 +366,7 @@ impl Grid {
     pub fn refresh(&mut self) {
         let id = self.visible.get(self.row).copied();
         self.visible.clear();
+        self.hidden_match = false;
         self.extend_visible(0, id);
         self.anchor = None;
         self.scroll = None;
@@ -324,14 +374,24 @@ impl Grid {
     fn extend_visible(&mut self, start: usize, selected: Option<usize>) {
         let needle = self.filter.to_lowercase();
         self.visible.extend((start..self.rows.len()).filter(|&id| {
-            needle.is_empty()
-                || self.rows[id]
-                    .iter()
-                    .any(|v| v.label().to_lowercase().contains(&needle))
+            if needle.is_empty() {
+                return true;
+            }
+            let mut hidden = false;
+            for (col, value) in self.cols.iter().zip(self.rows[id].iter()) {
+                if value.label().to_lowercase().contains(&needle) {
+                    if !col.hidden {
+                        return true;
+                    }
+                    hidden = true;
+                }
+            }
+            self.hidden_match |= hidden;
+            hidden
         }));
         if let Some((col, desc)) = self.sort {
             self.visible.sort_by(|&a, &b| {
-                let cmp = self.rows[a][col].compare(&self.rows[b][col]);
+                let cmp = self.rows[a][col].sort_cmp(&self.rows[b][col]);
                 if desc { cmp.reverse() } else { cmp }
             });
         }

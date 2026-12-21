@@ -152,7 +152,10 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
                 timeout
             };
             let mut dirty = false;
-            if event::poll(timeout.min(app.syntax.timeout(Instant::now())))? {
+            // Crossterm's Unix poll backend skips input entirely at zero.
+            // Keep keys responsive even when a slow frame ran past the next tick.
+            let timeout = timeout.min(app.syntax.timeout(Instant::now()));
+            if event::poll(timeout.max(Duration::from_millis(1)))? {
                 let input = event::read()?;
                 if !matches!(input,Event::Mouse(m) if m.kind==MouseEventKind::Moved) {
                     app.input(input);

@@ -281,7 +281,7 @@ impl Editor {
             .anchor
             .filter(|a| self.offset(*a) < self.offset(self.state.cursor))
             .unwrap_or(self.state.cursor);
-        let mut s = String::from("\n");
+        let mut s = String::from(self.endings.newline());
         if let Some(line) = self.state.lines.iter_row().nth(p.row) {
             s.extend(
                 line.iter()
@@ -354,6 +354,18 @@ impl Editor {
         let new = lines.join("\n");
         if new != text {
             self.capture();
+            if command != Comment
+                && let Some(rows) = self.endings.rows_mut()
+            {
+                match command {
+                    Duplicate => {
+                        rows.splice(end..end, rows[start..end].to_vec());
+                    }
+                    MoveUp => rows[start - 1..end].rotate_left(1),
+                    MoveDown => rows[start..=end].rotate_right(1),
+                    _ => unreachable!(),
+                }
+            }
             self.state.lines = Lines::from(new);
         }
         if selected {

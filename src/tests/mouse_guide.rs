@@ -210,7 +210,9 @@ fn script_steps(t: &mut DefaultTerminal) -> io::Result<()> {
     };
     assert_eq!(menu.action, Some(Script::Drop));
     const DROP: &str = "DROP PROCEDURE [dbo].[Report];";
-    menu.job = Some(crate::workspace::start(|| Ok(DROP.into())));
+    menu.job = Some(crate::workspace::start(|| {
+        Ok(radverk::db::script::Generated::Sql(DROP.into()))
+    }));
     super::settle(&mut app);
     assert_eq!(app.tabs.len(), 2);
     assert_eq!(app.tab().editor.text(), DROP);

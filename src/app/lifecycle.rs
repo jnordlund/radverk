@@ -1,5 +1,7 @@
-use super::{Action, App, Dialog, Pane, Tab};
+use super::{Action, App, Dialog, OpenedFile, Pane, Tab};
 use crate::workspace::poll;
+
+const OPEN_FAILED: &str = "Open failed · ";
 
 #[cfg(test)]
 mod tests;
@@ -49,7 +51,8 @@ impl App {
                 continue;
             }
             self.last_click = None;
-            if self.notice == crate::change_password::SUCCESS
+            if self.notice.starts_with(OPEN_FAILED)
+                || self.notice == crate::change_password::SUCCESS
                 || self.notice == "Restored"
                 || self.notice.ends_with(" unavailable files")
             {
@@ -125,13 +128,33 @@ impl App {
             return;
         };
         let jump = self.project.jump.take();
-        let (target, doc) = match result {
+        let OpenedFile {
+            target,
+            doc,
+            placeholder,
+        } = match result {
             Ok(file) => file,
             Err(e) => {
-                self.notice = e.into();
+                self.notice = format!("{OPEN_FAILED}{e}");
                 return;
             }
         };
+        // Discard only the untouched tab created for this launch. A user can
+        // edit, save, run or close it while the file is still being read.
+        if let Some(id) = placeholder
+            && let Some(index) = self.tabs.iter().position(|tab| tab.id == id)
+        {
+            let tab = &self.tabs[index];
+            if tab.editor.revision == 0
+                && !tab.editor.dirty()
+                && tab.file.is_none()
+                && !tab.busy()
+                && tab.query.session.is_none()
+                && !tab.sqlcmd
+            {
+                self.tabs.remove(index);
+            }
+        }
         self.drag = None;
         self.last_click = None;
         self.current = self

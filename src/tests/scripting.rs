@@ -37,7 +37,9 @@ fn script_menu_routes_to_a_new_target_bound_tab_with_prod_review() {
         panic!()
     };
     assert_eq!(menu.action, Some(Script::Drop));
-    menu.job = Some(crate::workspace::start(|| Ok(sql.into())));
+    menu.job = Some(crate::workspace::start(|| {
+        Ok(radverk::db::script::Generated::Sql(sql.into()))
+    }));
     settle(&mut app);
     assert_eq!(app.tabs.len(), 2);
     assert_eq!(app.tabs[0].editor.text(), "SELECT 42");

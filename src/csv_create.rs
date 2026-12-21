@@ -37,7 +37,7 @@ pub enum Stage {
 enum Outcome {
     Loaded(Arc<Snapshot>, Table),
     Validated(Import),
-    Saved,
+    Imported(create::CreateOutcome),
     Invalid(String),
     Rejected(create::ValidationError),
 }
@@ -132,7 +132,7 @@ impl App {
             let login = source.login;
             let profile = p.profile.clone();
             p.job = Some(start(move || {
-                plan.save(&profile, login).map(|_| Outcome::Saved)
+                plan.save(&profile, login).map(Outcome::Imported)
             }));
         } else {
             p.command(cmd);
@@ -177,7 +177,20 @@ impl App {
                 p.error = e.message;
             }
             Ok(Outcome::Invalid(e)) => p.error = e,
-            Ok(Outcome::Saved) => {
+            Ok(Outcome::Imported(create::CreateOutcome::NameConflict(pair))) => {
+                p.stage = Stage::Columns;
+                p.error = if let Some((first, last)) = pair {
+                    p.selected = last;
+                    format!(
+                        "SQL Server treats columns {} and {} as the same name. Rename one.",
+                        first + 1,
+                        last + 1
+                    )
+                } else {
+                    "Duplicate column names in SQL Server. Rename conflicting columns.".into()
+                };
+            }
+            Ok(Outcome::Imported(create::CreateOutcome::Saved)) => {
                 p.stage = Stage::Done;
                 let source = &mut self.sources[p.target];
                 if source.profile == p.profile {

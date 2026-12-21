@@ -35,6 +35,22 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 
 **Check the active tab before running SQL.** Your login determines what you can change. On a `PROD` profile, Radverk asks you to confirm every custom query, including `SELECT`. The built-in table preview runs immediately.
 
+## Open and save SQL files
+
+1. Press `Ctrl+O`, type `~/queries/report.sql` and press `Enter`. The path starts in your home folder. Spaces are part of the name, so leave out quotes.
+2. Press `Ctrl+S` to save. For a new tab, enter a path in an existing folder.
+3. Press `Ctrl+G` to save under a new name, such as `~/queries/report copy.sql`. The tab now uses the new file. If another program changed the original, use this command to keep both versions.
+
+If two Radverk sessions save different edits to the same file at once, one writer gets a conflict. The editor keeps its unsaved text. Press `Ctrl+G` to save a separate copy before comparing the versions.
+
+If two open files have the same name, **Queries** and the editor show enough of each path to tell them apart, such as `finance/report.sql` and `support/report.sql`. Press `3` in navigation mode and use `↑` or `↓`, then `Enter`, or click a tab. Press `z` in **Queries** to see more of a long path.
+
+A prefix such as `#2` identifies the tab by its position when a path is shortened or the same file is open on multiple connections. Closing a tab or using **Save As** updates the labels automatically.
+
+Radverk preserves LF and CRLF line endings when you save, run or copy SQL, even when both occur in one file. When you paste SQL or insert a saved snippet from **F3 → Snippets**, Radverk keeps the incoming line endings so multiline strings retain their values. Press `Ctrl+Z` to undo the insertion in one step.
+
+`Enter` uses the first line ending in the file when you opened it. New files and files without a line break use LF.
+
 ## Complete and edit SQL
 
 Press `Ctrl+Space` after a table alias and a dot to see column suggestions. Move with `↑` and `↓` and accept with `Tab`. After `JOIN`, type a space for suggestions based on foreign keys. Use `Esc` to dismiss the list and again to return to navigation.
@@ -69,6 +85,8 @@ With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/to
 - Look for a red **!** in the gutter and an underline at the reported column. Focus **Query** to see the error count, line and column. Click **Syntax** for the full ScriptDom message.
 - Click **!** to jump to a line's first error. Use `Alt+N` and `Alt+P` or the **›** and **‹** buttons to move through errors. Server errors remain in **Messages** with their own `F4` shortcut.
 - Choose **Disable live syntax checks** in `Ctrl+P` to turn checks off for this session. Click **Syntax off** to resume. If **Syntax unavailable** appears, editing still works. Install or update the helper and toggle checks off and on to retry.
+
+`F7` keeps consecutive `--` and `/* … */` comments before a comma in their original order. It preserves line endings inside string literals. If Radverk cannot verify the formatted SQL, the original text stays in the editor.
 
 Radverk starts one local helper on first use and reuses it for live checks, `F7` and `F8` until you quit. SQL travels through private pipes. Each request and reply can contain up to 8 MiB of encoded JSON. If the helper stops responding for 10 seconds, Radverk stops it and leaves the SQL unchanged.
 

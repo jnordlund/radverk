@@ -257,20 +257,20 @@ impl Canvas<'_, '_> {
             self.put(r.x + 2, r.bottom() - 1, 18, " Read-only grid ", ink(DIM));
         }
         if !g.filter.is_empty() {
-            let text = format!(
-                " Filter: {} × ",
-                clip(
-                    &g.filter,
-                    r.width
-                        - if live && t.preview {
-                            52
-                        } else if t.query.sets.len() > 1 {
-                            45
-                        } else {
-                            20
-                        }
-                )
-            );
+            let space = r.width.saturating_sub(if live && t.preview {
+                52
+            } else if t.query.sets.len() > 1 {
+                45
+            } else {
+                20
+            });
+            let text = if !g.hidden_match {
+                format!(" Filter: {} × ", clip(&g.filter, space))
+            } else if space < 20 {
+                " Hidden match × ".into()
+            } else {
+                format!(" Filter: {} · hidden match × ", clip(&g.filter, space - 15))
+            };
             self.button(r.x + 2, r.bottom() - 1, &text, ink(GOLD), Action::Clear)
         }
     }

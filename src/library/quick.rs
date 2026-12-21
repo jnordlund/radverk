@@ -350,7 +350,7 @@ impl App {
             return;
         }
         // Keep unsaved edits, selections and transactions in the original tab.
-        let tab = self.blank(p.target, &p.file, &sql.replace("\r\n", "\n"));
+        let tab = self.blank(p.target, &p.file, &sql);
         self.tabs.push(tab);
         self.current = self.tabs.len() - 1;
         self.tab_cursor = self.current;

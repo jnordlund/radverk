@@ -116,7 +116,7 @@ impl Message {
             } else {
                 " Open UTF-8 SQL or .sqlproj "
             },
-            format!("Path    {s}▏\n\nCtrl+U clears the path."),
+            format!("Path    {s}▏\n\n~/ starts in your home folder. Ctrl+U clears the path."),
             if save {
                 " Enter  Save "
             } else {

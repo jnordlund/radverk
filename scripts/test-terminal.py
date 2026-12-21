@@ -26,9 +26,11 @@ read -r start
 status=0
 "$1" || status=$?
 test "$status" = "$2"
-test "$before" = "$(stty -g)"
 echo terminal-restored
+# macOS transiently sets PENDIN when leaving raw mode. Reading the
+# acknowledgement clears it before we compare every stty setting.
 read -r finish
+test "$before" = "$(stty -g)"
 """
 
 
@@ -75,6 +77,181 @@ def check_choice_arrows(t):
     t.send("q")
     restored(t, before)
     print("PASS  Profile choice arrows focus the clicked field and follow keyboard direction", flush=True)
+
+
+def check_paste_and_save(t, root):
+    # Send the paste and Ctrl+S together. When the paste fills a whole
+    # terminal read, the next byte must be handled without another key.
+    for size in (1024, 2048):
+        path = root / f"paste-{size}.sql"
+        original = b"SELECT 1;\n"
+        path.write_bytes(original)
+        t.send("\x0f")
+        t.expect("Open UTF-8")
+        t.paste(str(path))
+        t.send("\r")
+        t.expect(path.name, "SELECT 1;", absent=("Open UTF-8",))
+        t.send("\r")
+        t.expect("INSERT")
+        start, end = "\x1b[200~", "\x1b[201~"
+        comment = "--".ljust(size - len(start + end) - 1, "a") + "\n"
+        t.send(start + comment + end + "\x13")
+        t.expect(f"Saved {path.name}")
+        assert path.read_bytes() == comment.encode() + original
+        t.send("\x1b")
+        t.expect("Enter Edit")
+    print("PASS  Ctrl+S immediately after a paste at terminal read boundaries", flush=True)
+
+
+def check_paste_and_snippet(t, root):
+    pasted = "SELECT N'Å\r\nB';\n"
+    snippet = "SELECT N'C\nD';\r\n"
+    folder = root / "config/library/snippets"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Mixed.sql").write_bytes(snippet.encode())
+    t.send("n")
+    t.expect("INSERT")
+    t.paste(pasted)
+    t.expect("SELECT N'Å", "B';")
+    t.send("\x1bOR")
+    t.expect("SQL library", "Save query")
+    t.send("\t")
+    t.expect("Save snippet", "Mixed.sql")
+    t.send("\r")
+    t.expect("Snippet inserted", "SELECT N'C")
+    t.send("\x1a")
+    t.expect("SELECT N'Å", absent=("SELECT N'C",))
+    t.send("\x19")
+    t.expect("SELECT N'C")
+    t.send("\x13")
+    t.expect("Save SQL as")
+    t.paste("~/inserted.sql")
+    t.send("\r")
+    t.expect("Saved inserted.sql")
+    assert (root / "inserted.sql").read_bytes() == (pasted + snippet).encode()
+    t.send("\x1b")
+    t.expect("Enter Edit")
+    print("PASS  Paste and library insertion preserve mixed line endings through undo and redo", flush=True)
+
+
+def check_tab_names(t, root):
+    for folder, sql in (("east", "SELECT 101;"), ("west", "SELECT 202;")):
+        (root / folder).mkdir()
+        (root / folder / "plan.sql").write_text(sql)
+        t.send("\x0f")
+        t.expect("Open UTF-8")
+        t.paste(f"~/{folder}/plan.sql")
+        t.send("\r")
+        t.expect("plan.sql", sql, absent=("Open UTF-8",))
+    t.send("3")
+    t.expect("east/plan.sql", "● west/plan.sql")
+    t.click("east/plan.sql")
+    t.expect("● east/plan.sql", "SELECT 101;")
+    t.send("\x1b[B\r")
+    t.expect("● west/plan.sql", "SELECT 202;")
+    t.send("\x17")
+    t.expect("● plan.sql", "SELECT 101;", absent=("east/plan.sql", "west/plan.sql"))
+    print("PASS  Same-name SQL tabs, mouse and keyboard switching, and close", flush=True)
+
+
+def check_sql_files(binary):
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="sql-files-") as home:
+        root = Path(home)
+        work = root / "work"
+        work.mkdir()
+        original = b"SELECT N'A\nB';\r\n"
+        source = root / "mixed file.sql"
+        source.write_bytes(original)
+        label = "radverk-files-" + secrets.token_hex(4)
+        with rex_session(label, "--cwd", work, "--shell=none", "--", "/usr/bin/env",
+                         f"HOME={home}", f"RADVERK_CONFIG_DIR={home}/config", binary) as pair:
+            t = Terminal(*pair)
+            t.resize(120, 34)
+            t.expect("Try the demo")
+            t.send("d")
+            t.expect("SIMULATED")
+            t.send("\x0f")
+            t.expect("Open UTF-8")
+            t.paste("~/mixed file.sql")
+            t.send("\r")
+            t.expect("mixed file.sql", "SELECT N'A")
+            t.send("\x13")
+            t.expect("Saved mixed file.sql")
+            assert source.read_bytes() == original
+            t.send("\r")
+            t.expect("INSERT")
+            t.paste("-- note\n")
+            t.send("\x07")
+            t.expect("Save SQL as")
+            t.paste("~/copy.sql")
+            t.send("\r")
+            t.expect("Saved copy.sql")
+            assert (root / "copy.sql").read_bytes() == b"-- note\n" + original
+            assert source.read_bytes() == original
+            t.send("\x1b")
+            t.expect("Enter Edit")
+            t.send("n")
+            t.expect("INSERT")
+            t.paste("SELECT 123;")
+            t.send("\x13")
+            t.expect("Save SQL as")
+            t.paste("~/new.sql")
+            t.send("\r")
+            t.expect("Saved new.sql")
+            assert (root / "new.sql").read_bytes() == b"SELECT 123;"
+            t.send("\x1b")
+            t.expect("Enter Edit")
+            check_paste_and_save(t, root)
+            check_paste_and_snippet(t, root)
+            check_tab_names(t, root)
+            t.send("q")
+            assert t.child.wait(timeout=10) == 0
+    print("PASS  Home-relative SQL paths and mixed line endings on Save and Save As", flush=True)
+
+
+def check_sql_literal(binary):
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="literal-") as home:
+        root = Path(home)
+        statement = "SELECT N'Å\r\nB' AS txt;\n"
+        script = "SELECT 10;\n" + statement + "SELECT 20;"
+        (root / "literal.sql").write_bytes(script.encode())
+        env = [f"HOME={home}", f"RADVERK_CONFIG_DIR={home}/config"]
+        if sys.platform.startswith("linux"):
+            # Capture Ctrl+C without access to the user's desktop clipboard.
+            helper = root / "wl-copy"
+            helper.write_text('#!/bin/sh\nexec /bin/cat > "$HOME/copied.sql"\n')
+            helper.chmod(0o700)
+            env.extend([f"PATH={home}", "WAYLAND_DISPLAY=fixture", "DISPLAY="])
+        label = "radverk-literal-" + secrets.token_hex(4)
+        with rex_session(label, "--cwd", root, "--shell=none", "--", "/usr/bin/env",
+                         *env, binary, "--local-history") as pair:
+            t = Terminal(*pair)
+            t.resize(120, 34)
+            t.expect("SIMULATED")
+            t.send("\x0f")
+            t.expect("Open UTF-8")
+            t.paste("literal.sql")
+            t.send("\r")
+            t.expect("literal.sql", "SELECT 10;", "SELECT 20;")
+            t.send(F5)
+            t.expect("Read-only grid", "FirstName")
+            t.send("4\r")
+            t.expect("INSERT")
+            t.send("\x1b[B" + "\x1b[1;2B" * 2)
+            t.expect("Run selection")
+            if sys.platform.startswith("linux"):
+                t.send("\x03")
+                t.expect("Copied")
+                assert (root / "copied.sql").read_bytes() == statement.encode()
+            t.send(F5)
+            t.expect("Read-only grid", "FirstName")
+            t.send("\x1b")
+            t.expect("SIMULATED", absent=("INSERT",))
+            t.send("q")
+            assert t.child.wait(timeout=10) == 0
+        history = json.loads((root / "config/history/demo.json").read_text())
+        assert [entry["sql"] for entry in history] == [statement, script]
+    print("PASS  Script and selection keep mixed line endings in SQL literals", flush=True)
 
 
 def check_editor(t):
@@ -891,6 +1068,8 @@ def main():
             lambda: run_in_rex(binary, check),
             lambda: run_in_rex(binary, check_editor),
             lambda: run_in_rex(binary, check_choice_arrows),
+            lambda: check_sql_files(binary),
+            lambda: check_sql_literal(binary),
             lambda: check_local_history(binary),
             lambda: check_profile_picker(binary),
             lambda: check_profile_save_errors(binary),

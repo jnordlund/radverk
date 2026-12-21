@@ -163,7 +163,15 @@ impl App {
             Columns => self.notice = "Select a finished result grid first.".into(),
             CompareData => self.open_comparison(),
             Sum => self.sum_selection(),
-            Sort(i) => self.active().grid.sort_by(i),
+            Sort(i) => {
+                self.active().grid.sort_by(i);
+                self.notice = if self.live() && self.tab().preview {
+                    "Local sort · o for SQL Server order"
+                } else {
+                    "Local sort · Use ORDER BY for SQL Server order"
+                }
+                .into();
+            }
             Fit(i) => self.active().grid.fit(i),
             Pin => self.toggle_pin(),
             Width(n) => self.adjust_width(n),

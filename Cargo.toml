@@ -11,7 +11,8 @@ keywords = ["sql-server", "mssql", "tui", "cli", "mcp"]
 categories = ["command-line-utilities", "database"]
 
 [dependencies]
-crossterm = "0.29"
+# Use level-triggered poll on Unix so input left after a full read stays readable.
+crossterm = { version = "0.29", features = ["use-dev-tty"] }
 # Paragraph::line_count() measures wrapped text for dialog heights and scroll limits.
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 edtui = { version = "0.11.10", default-features = false }

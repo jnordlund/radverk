@@ -377,8 +377,10 @@ impl Editor {
         let end =
             (self.replacement.start + item.text.len()).saturating_add_signed(item.cursor_delta);
         if text[self.replacement.clone()] != item.text {
-            text.replace_range(self.replacement.clone(), &item.text);
             self.capture();
+            self.endings
+                .replace(&text, self.replacement.clone(), &item.text);
+            text.replace_range(self.replacement.clone(), &item.text);
             self.state.lines = Lines::from(text.as_str());
         }
         self.set_cursor(index(&text[..end]), false);

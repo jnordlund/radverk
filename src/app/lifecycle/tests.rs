@@ -1,5 +1,5 @@
 use crate::{
-    app::{Action, App, Dialog, Pane},
+    app::{Action, App, Dialog, OpenedFile, Pane},
     files::Document,
     tests::query_fixture,
     workspace::Job,
@@ -20,11 +20,76 @@ fn document(name: &str) -> Document {
 }
 
 #[test]
+fn pending_launch_never_runs_the_restored_query_or_overwrites_a_new_draft() {
+    let mut app = query_fixture("PROD");
+    app.tabs[0] = app.file_tab(0, document("prior.sql"));
+    let profile = app.sources[0].profile.id.clone();
+    let target = app.database_target(&profile, "Other").unwrap();
+    let placeholder = app.select_launch_tab(target, true);
+    let (tx, rx) = mpsc::channel();
+    app.opening = Some(rx);
+
+    app.act(Action::Run);
+    assert_eq!(app.notice, "No SQL to run");
+    assert!(app.dialog.is_none());
+    assert_eq!(app.tab().target, target);
+    app.active().editor.insert("SELECT 3;");
+    tx.send(Ok(OpenedFile {
+        target,
+        doc: document("new.sql"),
+        placeholder,
+    }))
+    .unwrap();
+    app.tick();
+
+    assert_eq!(app.tabs.len(), 3);
+    assert_eq!(app.tabs[0].target, 0);
+    assert_eq!(app.tabs[0].name, "prior.sql");
+    assert_eq!(app.tabs[1].editor.text(), "SELECT 3;");
+    assert_eq!(app.tab().name, "new.sql");
+    assert_eq!(app.tab().target, target);
+}
+
+#[test]
+fn launch_reuses_an_empty_tab_but_never_a_missing_file() {
+    let mut app = query_fixture("DEV");
+    app.tabs[0].missing_file = Some("missing.sql".into());
+    let id = app.select_launch_tab(0, true).unwrap();
+    assert_eq!(app.tabs.len(), 2);
+    app.act(Action::Switch(0));
+    assert_eq!(app.select_launch_tab(0, true), None);
+    assert_eq!(app.tab().id, id);
+    assert_eq!(app.tab_cursor, app.current);
+    assert_eq!(app.tabs.len(), 2);
+}
+
+#[test]
+fn launch_of_an_already_restored_file_drops_only_the_temporary_tab() {
+    let mut app = query_fixture("DEV");
+    app.tabs[0] = app.file_tab(0, document("prior.sql"));
+    let prior = app.tab().id;
+    let placeholder = app.select_launch_tab(0, true);
+    app.opening = Some(ready(OpenedFile {
+        target: 0,
+        doc: document("prior.sql"),
+        placeholder,
+    }));
+    app.tick();
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tab().id, prior);
+    assert_eq!(app.tab_cursor, 0);
+}
+
+#[test]
 fn ready_file_cannot_replace_the_tab_under_sql_review() {
     let mut app = query_fixture("PROD");
     app.active().editor.insert("SELECT 1;");
     let original = app.tab().id;
-    app.opening = Some(ready((0, document("next.sql"))));
+    app.opening = Some(ready(OpenedFile {
+        target: 0,
+        doc: document("next.sql"),
+        placeholder: None,
+    }));
     app.act(Action::Run);
     assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
 

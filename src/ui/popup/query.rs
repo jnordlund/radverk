@@ -210,7 +210,7 @@ impl Message {
             "{}\nTab {} · {}\n\n{status}",
             display_text(&app.query_target()),
             app.current + 1,
-            display_text(&t.name)
+            app.tab_label(app.current)
         );
         Self::new(" Transaction status ", body, " Esc Close ", color)
             .with_buttons(Buttons::Transactions(state.actions()))
@@ -221,6 +221,7 @@ impl Message {
             "Reading metadata…"
         } else {
             menu.error
+                .as_deref()
                 .unwrap_or("Open in a new query tab without running SQL.")
         };
         let body = format!(

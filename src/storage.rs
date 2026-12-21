@@ -9,6 +9,39 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+/// Keep the returned handle until the atomic replacement completes. A writer
+/// that opened the old file before a rename must never validate stale bytes.
+pub fn lock_replacement(path: &Path, conflict: &'static str) -> Result<fs::File> {
+    let mut options = fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(|_| conflict)?;
+    match file.try_lock() {
+        Ok(()) => (),
+        Err(fs::TryLockError::WouldBlock) => return Err(conflict.into()),
+        Err(fs::TryLockError::Error(e)) => {
+            return Err(Error::io("Cannot lock file for replacement.", e));
+        }
+    }
+    let meta = file.metadata().io_context("Cannot check locked file.")?;
+    if !meta.is_file() {
+        return Err(conflict.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let current = fs::symlink_metadata(path).map_err(|_| conflict)?;
+        if (current.dev(), current.ino()) != (meta.dev(), meta.ino()) {
+            return Err(conflict.into());
+        }
+    }
+    Ok(file)
+}
+
 mod certificate;
 mod environment;
 pub use environment::Environment;

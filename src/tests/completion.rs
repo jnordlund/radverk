@@ -16,6 +16,7 @@ fn fixture(sql: &str) -> App {
             .collect(),
     };
     app.sources[0].install(Catalog {
+        omitted_identifiers: false,
         objects: vec![
             table("odd]schema", "Main", &["tenant", "key"]),
             table("dbo", "Items", &["tenant", "owner]id", "étoile"]),

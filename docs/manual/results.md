@@ -14,6 +14,10 @@ This demo narrows 100 sample rows to the 17 containing Stockholm. It filters the
 </ol>
 </div>
 
+A filter searches hidden columns too. **hidden match** means that at least one row matched only in a hidden column. Press `v` to review hidden columns. Exports still include only visible columns.
+
+Local sorting compares numeric values across types in a `sql_variant` column. Local text and GUID order can differ from SQL Server collation and GUID ordering. Use `ORDER BY` in a query or `o` in a live preview for server order.
+
 Press `Esc` to clear the filter. With **Results** focused, `s` sorts loaded rows. In a live table preview, `f` filters and `o` sorts on the server. Click ◀ or ▶ to change the comparison or sort direction. You can also use `←` and `→` or `Shift+Tab` and `Tab`. Use `↑` and `↓` to select an existing rule. Review the rules before applying them. Use `[` and `]` to change pages, or to switch result sets after running a script.
 
 ## Inspect and copy
@@ -55,15 +59,17 @@ To restore the column, open **Columns** again and toggle its checkbox. Press `r`
 
 ## Follow a relationship
 
-In a live table preview, press `l` and choose a relationship to open matching rows in another tab. Press `b` to return to the source. To compare loaded results, press `d`, select the second result and choose key columns. The comparison uses visible columns and filtered rows on the current pages.
+In a live table preview, press `l` and choose a relationship to open matching rows in another tab. Press `b` to return to the source. Related rows preserve tabs and line breaks in text keys. The SQL shown in the editor represents them with `NCHAR` expressions. Manual filters still accept a single line. Legacy `datetime` keys and exports use SQL Server millisecond precision. To compare loaded results, press `d`, select the second result and choose key columns. The comparison uses visible columns and filtered rows on the current pages.
 
 ## Review a change or export rows
 
 - **Preview a table** — Press `v` on a table or view in **Objects** to preview it.
 - **Edit a cell** — Open a table preview from **Objects** and press `e` on an eligible cell. Review the row and proposed change before confirming. Results from your own SQL are read-only in the grid.
-- **Export rows** — In **Results**, press `x` and enter `~/report.csv`, `~/report.json` or `~/report.xlsx`. The file includes visible columns and filtered rows in their current order. A preview exports only the current page.
+- **Export rows** — In **Results**, press `x` and enter `~/report.csv`, `~/report.json` or `~/report.xlsx`. The file includes visible columns and filtered rows in their current order. A preview exports only the current page. If the file changed or another Radverk session is replacing it, review the destination and export again or choose a new path.
 
 If the file already exists, press `y` to replace it or `Enter` to keep it. If another program creates the file while the export runs, Radverk keeps that file and reports the conflict. For **Permission denied**, choose a writable folder. For **File or directory not found**, create the destination folder first.
+
+SQL Server 2025 `vector` values appear as text such as `[0.5,-1.0,2.25]` in queries and table previews. JSON exports store that text as a string and SQL NULL as `null`. To convert a vector to text in SQL, use `CONVERT(nvarchar(max), [embedding])` with your column name.
 
 Check for **Partial** before relying on an export. A query normally loads up to 10,000 rows per result. `F11` **runs the SQL again** after review and raises the limit to 100,000 rows for that run. Both modes have a 64 MiB limit per run.
 

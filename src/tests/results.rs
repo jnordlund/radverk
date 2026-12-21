@@ -2,6 +2,25 @@ use super::*;
 use crate::columns::Command as C;
 
 #[test]
+fn local_sort_explains_server_order_and_hidden_filter_matches_are_visible() {
+    let mut app = App::new();
+    app.focus(Pane::Results);
+    key(&mut app, Char('s'));
+    assert!(app.notice.contains("Local sort") && app.notice.contains("ORDER BY"));
+    let g = &mut app.active().grid;
+    g.toggle_column(1).unwrap();
+    g.filter = "Sara".into();
+    g.refresh();
+    assert!(!g.visible.is_empty());
+    let screen = paint(&mut app, 120, 34);
+    assert!(screen.contains("hidden match"));
+    app.active().grid.toggle_column(1).unwrap();
+    assert!(!paint(&mut app, 120, 34).contains("hidden match"));
+    app.act(Clear);
+    assert!(!app.tab().grid.hidden_match);
+}
+
+#[test]
 fn arrange_with_mouse_and_keys_then_sum_in_a_narrow_terminal() {
     let mut app = App::new();
     key(&mut app, Char('5'));

@@ -80,9 +80,10 @@ def profile(binary, settings, port, password):
 def script(t, sql):
     t.send("4\r\x01")  # Edit and replace all text in the same session.
     t.paste(sql)
-    t.expect("INSERT")
+    # INSERT can also occur in the SQL text or a previous server error.
+    t.expect("Esc Done")
     t.send("\x1b")
-    t.expect("Run F5", absent=("INSERT",))
+    t.expect("Run F5", "Enter Edit")
     t.send(F5)
 
 
@@ -298,7 +299,7 @@ def check_timeout(t):
 
 
 @contextmanager
-def installed_terminal(binary, settings, *, home=None):
+def installed_terminal(binary, settings, *args, home=None):
     if not HEADLESS and not Path(REX).is_file():
         raise RuntimeError("Rex CLI not found")
     label = "radverk-installed-" + secrets.token_hex(4)
@@ -307,7 +308,7 @@ def installed_terminal(binary, settings, *, home=None):
     if home is not None:
         env.append(f"HOME={home}")
     with rex_session(label, "--cwd", settings, "--shell=none", "--", "/usr/bin/env",
-                     *env, binary, "r05") as (block, child):
+                     *env, binary, "r05", *args) as (block, child):
         t = Terminal(block, child)
         try:
             yield t
@@ -331,8 +332,94 @@ def installed_terminal(binary, settings, *, home=None):
                 raise RuntimeError("Installed binary failed to exit")
 
 
+def check_concurrent_saves(binary, settings, workspace):
+    @contextmanager
+    def session():
+        # Keep the terminal alive to read Radverk's own exit code on both Rex and PTY.
+        label = "radverk-save-" + secrets.token_hex(4)
+        with rex_session(label, "--cwd", settings, "--shell=none", "--", "/usr/bin/env",
+                         f"RADVERK_CONFIG_DIR={settings}", "/bin/sh", "-c",
+                         '"$1" r05; echo "save-status=$?"; read done', "sh", binary) as pair:
+            t = Terminal(*pair)
+            t.resize(120, 34)
+            t.expect("LIVE SQL", "dbo.", timeout=30)
+            yield t
+
+    def quit_session(t, status):
+        t.send("q")
+        t.expect(f"save-status={status}")
+        t.send("\r")
+        t.child.wait(timeout=10)
+
+    for case in ("fresh", "unchanged", "same file", "different files"):
+        open_files = case in ("same file", "different files")
+        with session() as a, session() as b:
+            if open_files:
+                for t, name in ((a, "valid.sql"), (b, "old.sql" if case == "different files" else "valid.sql")):
+                    t.send("\x0f")
+                    t.expect("Open UTF-8")
+                    t.send(name + "\r")
+                    t.expect(name, absent=("Open UTF-8",))
+            quit_session(a, 0)
+            first = workspace.read_bytes()
+            snapshot = json.loads(first)
+            expected = str(settings / "valid.sql") if open_files else None
+            if snapshot["tabs"][snapshot["active"]]["file"] != expected:
+                raise RuntimeError(f"Incorrect saved file for {case}")
+            quit_session(b, int(case == "different files"))
+            if workspace.read_bytes() != first:
+                raise RuntimeError(f"Second session changed the saved workspace for {case}")
+        if case != "fresh":
+            workspace.unlink()
+    print("PASS  Identical saves exit successfully and conflicting saves preserve the first session", flush=True)
+
+
+def check_launch_file(binary, settings):
+    profile_id = re.search(r'(?m)^id = "([^"]+)"', (settings / "config.toml").read_text())[1]
+    workspace = settings / "workspaces" / f"{profile_id}.json"
+    workspace.parent.mkdir(exist_ok=True)
+    old = settings / "old.sql"
+    old.write_text("SELECT 999 AS PreviousQuery;")
+    (settings / "valid.sql").write_text("SELECT DB_NAME() AS Actual;")
+    (settings / "invalid.sql").write_bytes(b"\xff")
+    (settings / "directory.sql").mkdir()
+    check_concurrent_saves(binary, settings, workspace)
+    override = ("-d", "radverk_alt", "--file")
+    for args, database, error in (
+        ((*override, "missing.sql"), "radverk_alt", "Cannot open file."),
+        ((*override, "invalid.sql"), "radverk_alt", "Cannot read UTF-8 file."),
+        ((*override, "directory.sql"), "radverk_alt", "Choose a regular file."),
+        ((*override, "valid.sql"), "radverk_alt", None),
+        (("--file", "missing.sql"), "radverk_test", "Cannot open file."),
+        (("valid.sql",), "radverk_test", None),
+    ):
+        previous = "radverk_test" if database == "radverk_alt" else "radverk_alt"
+        target = {"profile": profile_id, "database": previous}
+        prior = {"target": target, "file": str(old)}
+        workspace.write_text(json.dumps({"active": 0, "tree": target, "tabs": [prior]}))
+        with installed_terminal(binary, settings, *args) as t:
+            t.resize(120, 34)
+            t.expect("LIVE SQL", "dbo.", timeout=30)
+            t.expect(f"DEV / {database}", error or "SELECT DB_NAME()", absent=("PreviousQuery",))
+            t.send(F5)
+            if error:
+                t.expect("No SQL to run", absent=("PreviousQuery",))
+                script(t, "SELECT DB_NAME() AS Actual;")
+            t.expect("Done", "1 row", "Actual", timeout=15)
+            expect_value(t, database)
+        saved = json.loads(workspace.read_text())
+        tabs = saved["tabs"]
+        if len(tabs) != 2 or tabs[0] != prior or saved["active"] != 1:
+            raise RuntimeError("Launch changed the restored tab or left an extra tab")
+        if tabs[1]["target"] != {"profile": profile_id, "database": database}:
+            raise RuntimeError("Launch saved the wrong query target")
+    print("PASS  File launch and F5 use the requested or default database after restore", flush=True)
+
+
 def check_installed(path, port, password, sqlcmd):
     binary = path / "cargo/bin/radverk"
+    with profile(binary, path / "launch", port, password):
+        check_launch_file(binary, path / "launch")
     settings = path / "settings"
     with profile(binary, settings, port, password), installed_terminal(binary, settings) as t:
         t.expect("◆ DEV / radverk_test", "dbo.", "LIVE SQL", timeout=30)

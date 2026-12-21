@@ -265,14 +265,15 @@ def check_tree(t):
     t.send("/tax\r\r")
     t.expect("F reports.Tax", "@price", "RETURNS")
     t.send("/parent\r")
-    t.expect("reports.Detail", "int FK", "int UQ")
+    # The compact Objects footer omits Keys. Wait for the wider layout before clicking.
+    t.resize(120, 34)
+    t.expect("reports.Detail", "int FK", "int UQ", "k Keys")
     t.click("k Keys")
     t.expect("Table keys", "FK ", "[parent] → [dbo].[Probe].[id]", "UQ ")
     t.click("Enter  Close")
     t.expect("reports.Detail", absent=("Table keys",))
     print("PASS  Routine metadata, preview guard and key references", flush=True)
 
-    t.resize(120, 34)
     t.expect("i Indexes", "t Triggers", "reports.Detail")
     t.click("i Indexes")
     t.expect("Type to filter", "Table reports.Detail", "[IX_Detail]]Pair]",
@@ -319,8 +320,8 @@ def check_editor(t, directory, read_board):
     # The tree is still on radverk_alt while the active tab belongs to radverk_test.
     original = directory / "alternate.sql"
     saved = directory / "primary.sql"
-    sql = "SELECT p FROM dbo.Probe AS p;\n-- Malmö\t12345 q/?"
-    original.write_bytes(sql.replace("\n", "\r\n").encode())
+    sql = "SELECT p FROM dbo.Probe AS p;\r\n-- Malmö\t12345 q/?"
+    original.write_bytes(sql.encode())
     t.send("\x0f")  # Ctrl+O
     t.expect("Open UTF-8 SQL")
     t.paste(original)
@@ -338,7 +339,7 @@ def check_editor(t, directory, read_board):
     t.send("\x13")  # Ctrl+S
     t.expect("Saved alternate.sql")
     alternate = sql.replace("SELECT p ", "SELECT p.other ")
-    if original.read_bytes() != alternate.replace("\n", "\r\n").encode():
+    if original.read_bytes() != alternate.encode():
         raise RuntimeError("Saved file changed encoding, tabs or CRLF")
 
     t.send("\x01\x03")  # Ctrl+A, Ctrl+C
@@ -457,7 +458,7 @@ AS data(Seq,n,Label) ORDER BY Seq;""")
     t.click("│ Amount", double=True)
     t.expect("Seq   │ Amount", absent=("Seq ↑",))
     t.click(" Amount ")
-    t.expect("Amount ↑")
+    t.expect("Amount ↑", "Local sort", "ORDER BY")
     if not re.search(r"│ *1 +2 *│ +-10\.00 │", t.screen):
         raise RuntimeError("Negative decimal did not sort first")
     t.send("p" + RIGHT + "s")
@@ -573,6 +574,17 @@ def check_production(t, directory):
 
 def check_sql_tools(t, directory):
     t.resize(120, 34)
+    commented = directory / "comment.sql"
+    open_file(t, commented, "select 1 as id -- hi\n,\nN'A\r\nB' as [Payload]")
+    t.send("\x1b[18~")
+    t.expect("SQL formatted", "SELECT 1 AS id -- hi")
+    t.send("\x13")
+    t.expect("Saved comment.sql")
+    saved = commented.read_bytes()
+    if b"SELECT 1 AS id -- hi\n," not in saved or b"N'A\r\nB' AS [Payload]" not in saved:
+        raise RuntimeError("Formatting changed a line comment or a literal's line endings")
+    t.send("\x17")
+    t.expect("LIVE SQL", absent=("comment.sql",))
     source = directory / "tools.sql"
     first = "select N'Malmö; GO' as [a;b];"
     middle = "select  912 as Chosen;"
@@ -914,6 +926,8 @@ FROM seq ORDER BY n;""")
     t.expect("Sum   6.00", "4 cells selected", "4 numeric")
     t.send("\x1b")
     t.expect("v Columns", absent=("Selection summary",))
+    t.send("/omit\r")
+    t.expect("Filter: omit", "hidden match")
     t.send("x")
     t.expect("Export result", "100000 of 100000 rows", "2 columns", "1 hidden excluded")
     path = directory / "large.csv"
@@ -929,6 +943,8 @@ FROM seq ORDER BY n;""")
                 raise RuntimeError(f"Wrong values on row {n}")
         if next(rows, None) is not None:
             raise RuntimeError("Too many rows exported")
+    t.click("hidden match")
+    t.expect("1 hidden", absent=("Filter: omit", "hidden match"))
     t.send(F5)
     t.expect("Confirm SQL · PROD", "y  Run SQL")
     t.send("y")
@@ -1166,7 +1182,10 @@ def main():
 def run_fixture(directory, helper, token, read_board):
     label = "radverk-test-" + secrets.token_hex(4)
     print(f"Starting {label} with a disposable SQL Server", flush=True)
-    with rex_session(label, "--cwd", ROOT, "--shell=none", "--env", "PATH",
+    # Rex can outlive the invoking shell. Use this run's helper, build and temporary paths.
+    env = [arg for key in ("HOME", "CARGO_HOME", "DOCKER_CONFIG", "DOTNET_ROOT", "TMPDIR")
+           if key in os.environ for arg in ("--env", key)]
+    with rex_session(label, "--cwd", ROOT, "--shell=none", "--env", "PATH", *env,
                      "--env", "ACCEPT_EULA=Y",
                      "--env", f"RADVERK_CONFIG_DIR={directory / 'config'}",
                      "--env", f"RADVERK_REX_BOARD={token}",
