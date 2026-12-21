@@ -26,6 +26,10 @@ On first launch, press `d` to explore sample data or `c` to [connect to SQL Serv
 
 ![Radverk opens a row in dbo.Users and displays its formatted JSON profile.](assets/radverk-demo.gif)
 
+## Agent skill
+
+If `radverk --help` lists `skill`, run `radverk skill install` to install or update the [bundled skill](docs/manual/agent-skill.md) for your user. Add `--harness claude` for Claude Code or `--project` for the current project. After updating Radverk, run `radverk skill upgrade` to refresh existing copies.
+
 [Installation guide](docs/manual/getting-started.md) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Contributing](CONTRIBUTING.md)
 
 [Releases](https://github.com/jnordlund/radverk/releases) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Third-party licenses](licenses)

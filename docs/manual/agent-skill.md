@@ -4,23 +4,33 @@ The [Radverk skill](https://github.com/jnordlund/radverk/tree/main/.agents/skill
 
 To run Radverk, your agent needs access to the [local MCP server](agent-mcp.md) or the [Radverk CLI](agent-cli.md).
 
-## Add it to one project
+## Install for your user
 
-The Radverk repository includes the skill at `.agents/skills/radverk/SKILL.md`. Check where your agent harness looks for project skills. If it searches `.agents/skills/` and you are working in the Radverk repository, skip to [Verify discovery](#verify-discovery).
-
-To use the skill in another project, get the Radverk source that matches your installed version and review the skill. Set `source_dir` to the skill in your Radverk checkout and `skills_dir` to the directory your harness searches. Run these commands from your project root. They leave an existing installation untouched.
+If `radverk --help` lists `skill`, the executable includes the instructions and agent metadata. You can review and install them offline.
 
 ```sh
-source_dir=/path/to/radverk/.agents/skills/radverk
-skills_dir=.agents/skills
-destination="$skills_dir/radverk"
-test -f "$source_dir/SKILL.md" &&
-  mkdir -p "$skills_dir" &&
-  mkdir "$destination" &&
-  cp -R "$source_dir/." "$destination/"
+radverk skill print
+radverk skill install
+radverk skill status
 ```
 
-For a personal installation across projects, set `skills_dir` to the user-level skills directory supported by your harness. If it cannot load skills, give the agent the reviewed instructions from [SKILL.md](https://github.com/jnordlund/radverk/blob/main/.agents/skills/radverk/SKILL.md) as project context.
+By default, `install` writes to `~/.agents/skills/radverk/` for [Codex](https://developers.openai.com/codex/skills/). Running it again updates that copy to match the executable. For [Claude Code](https://code.claude.com/docs/en/skills), run `radverk skill install --harness claude`.
+
+If your version lacks the command, download the source for your [installed release](https://github.com/jnordlund/radverk/releases), review `.agents/skills/radverk/` and copy that folder into your agent's skills directory. Keep any existing copy safe. If your agent cannot load skills, give it the reviewed instructions as project context.
+
+## Choose a location
+
+Run project commands from the project root. Each example selects one destination.
+
+| Command | Destination |
+| --- | --- |
+| `radverk skill install --user` | `~/.agents/skills/radverk/` |
+| `radverk skill install --project` | `./.agents/skills/radverk/` |
+| `radverk skill install --harness claude` | `~/.claude/skills/radverk/` |
+| `radverk skill install --project --harness claude` | `./.claude/skills/radverk/` |
+| `radverk skill install --dir ./my-skills` | `./my-skills/radverk/` |
+
+The Radverk repository already contains the skill. If your agent discovers that copy, skip installation. To open a saved database profile named `skill`, use `radverk --profile skill`.
 
 ## Verify discovery
 
@@ -34,4 +44,15 @@ In the [billing example](agents.md#reproduce-the-billing-example), the path goes
 
 ## Update or remove the skill
 
-Compare the installed directory with the one in your new checkout. Preserve any local edits before replacing the files. To remove the skill, remove only the copy you installed. To withdraw database access, [revoke the profile grant](agent-permissions.md#revoke-access) separately.
+After updating Radverk, check the installed versions and refresh existing copies.
+
+```sh
+radverk skill status
+radverk skill upgrade
+```
+
+With no location options, both commands check the four standard locations above. `upgrade` skips missing and unmanaged copies. It does not search other projects. To select a single copy, use the same location options as for installation. Repeat `--dir PATH` for custom locations. Add `--json` to any skill command for machine-readable output.
+
+Radverk records the version and file checksums in `.radverk-skill.json`. If you change or delete a managed file, Radverk lists it and leaves that copy alone. Other copies can still update. Back up your edits before using `radverk skill upgrade --user --force` to restore the bundled files for your user. Even with `--force`, Radverk leaves manual copies alone. To switch from a manual copy, move it aside, install the skill and compare your edits.
+
+`radverk skill remove` removes the unmodified user copy. For a project copy, run `radverk skill remove --project`. Add `--harness claude` for Claude Code. Other files stay in place. Reload skills or start a new agent session after changes. To withdraw database access, [revoke the profile grant](agent-permissions.md#revoke-access) separately.
