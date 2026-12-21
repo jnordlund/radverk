@@ -207,7 +207,7 @@ impl Tool {
                 json!({"type":"string","minLength":1,"maxLength":1024,"description":"Reason for the change, up to 1024 UTF-8 bytes."})
             }
             "sql" if self.name == "propose_change" => {
-                json!({"type":"string","minLength":1,"maxLength":65536,"description":"Exact SQL for human review, up to 65536 UTF-8 bytes."})
+                json!({"type":"string","minLength":1,"maxLength":65536,"description":"Exact SQL for human review, up to 65536 UTF-8 bytes. End lines with LF or CRLF. Invisible and direction-control characters are rejected."})
             }
             "sql" => {
                 json!({"type":"string","minLength":1,"description":"One UTF-8 batch up to 1 MiB. No GO or SQLCMD."})
