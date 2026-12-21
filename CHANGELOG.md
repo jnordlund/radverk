@@ -17,7 +17,7 @@
 - **Script as** preserves more key settings, user-defined type aliases and computed column nullability. Review the generated comments about inferred nullability and optional procedure arguments before running the SQL.
 - **Objects** keeps ordinary objects available when another identifier contains control characters. **Related rows** handles legacy `datetime` values and text keys with tabs or line breaks.
 - Results display native vector values and sort mixed numeric `sql_variant` values numerically. Use `ORDER BY` for SQL Server text and GUID ordering.
-- A hidden match explains why a filtered row is visible. Exports still omit hidden columns. The CSV import wizard lets you rename headers that SQL Server treats as identical.
+- A hidden match explains why a filtered row is visible. Exports still omit hidden columns. The CSV import wizard lets you rename headers that SQL Server treats as identical. CSV imports skip blank lines, so a one-column file no longer gains NULL or empty rows.
 
 # Radverk 0.7.1
 

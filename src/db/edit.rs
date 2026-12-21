@@ -617,13 +617,17 @@ mod tests {
             "\u{feff}\"note\";id\r\nNULL;1\r\n\"NULL\";2\r\n;3\r\n\"a;\"\"b\";4\r\n",
         )
         .unwrap();
-        let plan = table.prepare_csv(path).unwrap();
+        let plan = table.prepare_csv(path.clone()).unwrap();
         assert_eq!(plan.count, 4);
         assert!(
             plan.review()
                 .contains("1   NULL | \"1\"\n2   \"NULL\" | \"2\"\n3   \"\" | \"3\"")
         );
         assert!(plan.review().contains(r#"4   "a;\"b" | "4""#));
+        std::fs::write(&path, "id\n1\n\n2\r\n\r\n").unwrap();
+        assert_eq!(table.prepare_csv(path.clone()).unwrap().count, 2);
+        std::fs::write(&path, "id\n\n\n").unwrap();
+        assert!(table.prepare_csv(path).err().unwrap().contains("no data"));
     }
 
     #[test]
