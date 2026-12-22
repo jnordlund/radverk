@@ -48,7 +48,7 @@ An agent with shell access can answer with [one CLI call](agent-cli.md). You can
 radverk context "customer invoice" --profile billing -d Billing --budget 2000 --json
 ```
 
-In the [synthetic example](#reproduce-the-billing-example), `data.joins` connects `Invoices.CustomerId` to `Customers.Id` and `InvoiceQueue.InvoiceId` to `Invoices.Id`. Check `target` and `partial`. If the result is incomplete, narrow the question or request more detail. The agent should never infer a join from similar column names alone.
+In the [synthetic example](#reproduce-the-billing-example), `data.joins` connects `Invoices.CustomerId` to `Customers.Id` and `InvoiceQueue.InvoiceId` to `Invoices.Id`. Check `ok`, `target` and `partial`. If a join is missing, [follow up within the metadata budget](agent-skill.md#recover-missing-schema-metadata). The agent should never infer a join from similar column names alone.
 
 ## Choose how the agent works
 
@@ -69,19 +69,18 @@ In the [synthetic example](#reproduce-the-billing-example), `data.joins` connect
 
 Start with `radverk profile list --json` or MCP `list_profiles`. Stop if the profile, database or environment differs. Choose a central table per workflow and follow its foreign keys to both parent and detail tables. In the billing example, `dbo.Invoices` links a customer to the delivery queue.
 
-With the [CLI](agent-cli.md), describe one object at a time after discovery.
+Use [at most two follow-ups](agent-skill.md#recover-missing-schema-metadata) across both tools. In this [CLI](agent-cli.md) example, context shows the customer relationship. Use the two follow-ups to check invoice and queue indexes if needed. Skip `describe` if a byte ceiling applies.
 
 ```sh
 radverk context "customer invoice" --profile billing -d Billing --budget 2000 --json
-radverk describe dbo.Customers --profile billing -d Billing --json
 radverk describe dbo.Invoices --profile billing -d Billing --json
 radverk describe dbo.InvoiceQueue --profile billing -d Billing --json
 ```
 
-With [MCP](agent-mcp.md), use `get_context` with the same terms and target, then pass the visible names to `describe_objects`.
+Alternatively, use [MCP](agent-mcp.md) `get_context` with the same terms, target and 2,000-byte budget. If all three tables need further inspection, request the missing fields in one `describe_objects` call.
 
 ```json
-{"profile":"billing","database":"Billing","names":["dbo.Customers","dbo.Invoices","dbo.InvoiceQueue"],"fields":["columns","foreign_keys","indexes"]}
+{"profile":"billing","database":"Billing","names":["dbo.Customers","dbo.Invoices","dbo.InvoiceQueue"],"fields":["columns","foreign_keys","indexes"],"budget":2000}
 ```
 
 Check the returned target, `partial` and each requested object for errors or omissions. Name the workflows and objects sampled and explain any visibility limits. Even a complete response for these three tables covers only a sample.

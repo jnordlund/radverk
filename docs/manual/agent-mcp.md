@@ -72,15 +72,15 @@ When `query` or `explain` returns `server_error`, check the optional integer fie
 
 The six discovery tools for finding objects, planning joins and inspecting several objects share up to four in-memory catalogs of at most 16 MiB each for 60 seconds. Calls using the cache run one at a time. Radverk checks the saved profile, grants and credential each time. It resets a reused SQL session and checks the database, principal, visible objects and permissions. Custom SQL, plans, module source and comparisons use separate connections.
 
-Read `cache.hit`, `cache.age_ms` and `cache.ttl_ms` on discovery responses. Use `refresh: true` to discard the saved session and load a fresh catalog, especially after schema changes. For `stale_metadata` or `disconnected`, confirm the target and request fresh metadata. Radverk never automatically replays submitted SQL.
+Read `cache.hit`, `cache.age_ms` and `cache.ttl_ms` on discovery responses. Use `refresh: true` to discard the saved session and load a fresh catalog, especially after schema changes. For `stale_metadata`, confirm the target and request fresh metadata. On `disconnected`, stop and report the lost connection without retrying. Radverk never automatically replays submitted SQL.
 
 For example, call `describe_objects` to fetch only the fields needed for a join.
 
 ```json
-{"profile":"billing","names":["dbo.Customers","dbo.Invoices"],"fields":["columns","foreign_keys"],"budget":4096}
+{"profile":"billing","database":"Billing","names":["dbo.Customers","dbo.Invoices"],"fields":["columns","foreign_keys"],"budget":4096}
 ```
 
-The batch accepts 1–16 names in order. Omitting `fields` or passing an empty list selects all fields, including `indexes` and `row_count`. Look for an error on each item. A short budget can omit trailing items or return `budget_exceeded` for a large object. The batch budget defaults to 16,384 bytes and accepts 2–65,536. MCP schema search defaults to 16,384 bytes. [CLI schema search](agent-cli.md) keeps all matches unless you supply `--budget`.
+The batch accepts 1–16 names in order. Omitting `fields` or passing an empty list selects all fields, including `indexes` and `row_count`. Check each item for errors before [following up on missing metadata](agent-skill.md#recover-missing-schema-metadata). A short budget can omit trailing items or return `budget_exceeded` for a large object. The batch budget defaults to 16,384 bytes and accepts 2–65,536. MCP schema search defaults to 16,384 bytes. [CLI schema search](agent-cli.md) keeps all matches unless you supply `--budget`.
 
 ## Client-specific examples
 

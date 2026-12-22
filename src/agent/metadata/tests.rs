@@ -158,6 +158,37 @@ fn billing_context_is_repeatable_and_compact() {
 }
 
 #[test]
+fn billing_context_can_recover_a_missing_join_or_stay_truncated() {
+    let context = |extra_columns, budget| {
+        let (mut c, mut d) = billing();
+        for i in 0..extra_columns {
+            c.objects[0]
+                .columns
+                .push((format!("CustomerField{i}"), "int".into()));
+            d.fields[0].push(Field {
+                ty: Some("int".into()),
+                ..Default::default()
+            });
+        }
+        context::build(&c, &d, &[], "customer invoice", None, budget, false).unwrap()
+    };
+
+    let first = context(32, 2000);
+    assert!(first.partial);
+    assert_eq!(first.data["joins"], json!([]));
+    let expanded = context(32, 4000);
+    assert_eq!(expanded.data["joins"][0], JOIN);
+    assert!(!expanded.partial);
+
+    // A whole object may still be too large. Doubling adds no evidence.
+    let first = context(100, 2000);
+    let expanded = context(100, 4000);
+    assert!(first.partial && expanded.partial);
+    assert_eq!(first.data, expanded.data);
+    assert_eq!(expanded.data["joins"], json!([]));
+}
+
+#[test]
 fn budget_counts_utf8_and_escaping_and_keeps_paths_atomic() {
     let (mut c, d) = billing();
     c.objects[1].schema = "Ü\"".into();
