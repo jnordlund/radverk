@@ -21,6 +21,10 @@ CREATE DATABASE {db};
 GO
 USE {db};
 CREATE USER billing_reader FOR LOGIN billing_reader;
+GO
+CREATE SCHEMA archive;
+GO
+CREATE TABLE archive.Customers (Id int PRIMARY KEY);
 CREATE TABLE dbo.Customers (Id int CONSTRAINT PK_Customers PRIMARY KEY);
 CREATE TABLE dbo.Invoices (Id int CONSTRAINT PK_Invoices PRIMARY KEY, {column} int,
     CustomerId int CONSTRAINT FK_Customer REFERENCES dbo.Customers(Id));
@@ -137,6 +141,57 @@ class Client:
         assert [item["data"]["qualified_name"] for item in batch] == ["[dbo].[Customers]", "[dbo].[Invoices]"]
 
 
+def check_describe(cli, call):
+    target = ["--profile", "billing", "--database", "Billing"]
+
+    def compare(names, fields=None, budget=None):
+        args = [*names, *target]
+        options = {}
+        if fields is not None:
+            args.extend(["--fields", ",".join(fields)])
+            options["fields"] = fields
+        if budget is not None:
+            args.extend(["--budget", str(budget)])
+            options["budget"] = budget
+        result = cli("describe", *args)
+        expected = call("describe_objects", database="Billing", names=names, **options)
+        del expected["cache"]
+        assert result == expected
+        return result
+
+    legacy = cli("describe", "dbo.Invoices", *target)
+    single = call("describe_object", database="Billing", name="dbo.Invoices")
+    del single["cache"]
+    assert legacy == single and legacy["version"] == 1
+    assert set(legacy["data"]) == {"qualified_name", "kind", "columns", "indexes", "foreign_keys", "row_count"}
+
+    full = compare(["dbo.Invoices", "dbo.Customers"])
+    assert not full["partial"] and full["data"][0]["data"] == legacy["data"]
+    selected = compare(["dbo.Invoices"], fields=["row_count"])
+    assert selected["data"] == [{"name": "dbo.Invoices", "data": {
+        "qualified_name": "[dbo].[Invoices]", "kind": "table", "row_count": {"estimate": True, "rows": 2}}}]
+
+    columns = compare(["dbo.Missing", "dbo.Invoices"], fields=["columns"])
+    assert columns["partial"] and columns["data"][0]["error"]["code"] == "not_found"
+    assert set(columns["data"][1]["data"]) == {"qualified_name", "kind", "columns"}
+
+    names = ["dbo.Invoices", "dbo.Missing", "Customers", "dbo.Customers"]
+    mixed = compare(names, fields=["indexes", "foreign_keys"], budget=16384)
+    assert mixed["partial"] and [item["name"] for item in mixed["data"]] == names
+    invoice, missing, ambiguous, customer = mixed["data"]
+    assert missing["error"]["code"] == "not_found" and ambiguous["error"]["code"] == "ambiguous"
+    assert invoice["data"]["foreign_keys"][0]["to"] == customer["data"]["qualified_name"]
+    for item in (invoice, customer):
+        assert set(item["data"]) == {"qualified_name", "kind", "indexes", "foreign_keys"}
+
+    small = compare(["dbo.Invoices", "dbo.Customers"], budget=150)
+    assert small["partial"] and len(small["data"]) == 1
+    assert small["data"][0]["error"]["code"] == "budget_exceeded"
+    tiny = compare(["dbo.Invoices"], budget=2)
+    assert tiny["partial"] and tiny["data"] == []
+    print("PASS  CLI and MCP describe parity, field selection, mixed errors and byte limits")
+
+
 def exercise(binary, port, ca, sqlcmd, password):
     from agent_sql import add_profile, grant, check_query_errors
 
@@ -166,9 +221,7 @@ def exercise(binary, port, ca, sqlcmd, password):
                 assert data["columns"][1]["name"] == field
                 assert data["row_count"] == dict(estimate=True, rows=2)
                 assert any(i["name"] == "IX_Customer" for i in data["indexes"]) == (profile == "billing")
-            batch = call("describe_objects", names=["dbo.Missing", "dbo.Invoices"], fields=["columns"])
-            assert batch["partial"] and batch["data"][0]["error"]["code"] == "not_found"
-            assert "indexes" not in batch["data"][1]["data"]
+            check_describe(cli, call)
             relation, = call("relations", name="dbo.Invoices")["data"]
             assert relation["direction"] == "outbound" and relation["to"] == "[dbo].[Customers]"
             assert relation["columns"] == [{"from": "CustomerId", "to": "Id"}]

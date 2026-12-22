@@ -262,13 +262,19 @@ def exercise(binary, port, ca, password):
     cli("explain", "--stdin", sql="SELECT 1", error="forbidden")
     measurements.clear()
     cli("schema", "search", "invoice")
-    cli("describe", "dbo.Customers")
-    cli("describe", "dbo.Invoices")
-    cli("describe", "dbo.InvoiceQueue")
+    names = ["dbo.Customers", "dbo.Invoices", "dbo.InvoiceQueue"]
+    descriptions = [cli("describe", name)["data"] for name in names]
     links = cli("relations", "dbo.Invoices")["data"]
     if {link["direction"] for link in links} != {"inbound", "outbound"}:
         raise RuntimeError("Missing foreign key directions")
     report("Separate discovery")
+    batch = cli("describe", *names, "--fields", "indexes,foreign_keys", "--budget", "16384", "-d", "Billing")
+    fields = ("qualified_name", "kind", "indexes", "foreign_keys")
+    expected = [{"name": name, "data": {key: data[key] for key in fields}}
+                for name, data in zip(names, descriptions)]
+    if batch["partial"] or batch["data"] != expected:
+        raise RuntimeError("Batch descriptions differ from individual lookups")
+    report("Batch description")
     ctx = cli("context", "customer invoice", "--budget", "2000")
     if ctx["partial"] or len(ctx["data"]["joins"]) != 2:
         raise RuntimeError("Missing billing relationships")

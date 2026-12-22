@@ -26,6 +26,26 @@ Context ranks names and columns, adds nearby tables and includes related procedu
 
 Without `--json`, context prints a target and status line followed by compact text. `--budget` counts UTF-8 bytes of the text body or compact JSON `data` value, excluding the envelope. The default is 4,096 bytes and the range is 2 to 1,048,576. If `partial` is true and a required relationship is missing, [narrow the request before increasing the budget](agent-skill.md#recover-missing-schema-metadata). Extremely small budgets can return an empty array. All metadata reflects [SQL Server visibility](https://learn.microsoft.com/en-us/sql/relational-databases/security/metadata-visibility-configuration) for this login.
 
+## Describe several objects or select fields
+
+If `radverk describe --help` lists `--fields`, you can inspect up to 16 objects on the same authorized target in one call. Radverk loads the visible catalog once. For example, compare the keys and indexes used for invoice delivery without fetching column lists or row estimates.
+
+```sh
+radverk describe dbo.Customers dbo.Invoices dbo.InvoiceQueue \
+  --fields indexes,foreign_keys --budget 16384 \
+  --profile billing --database Billing --json
+```
+
+With **one name and neither option**, version 1 still returns a single object in `data`. A missing or ambiguous name fails the command. Multiple names, `--fields` or `--budget` opt into the [MCP batch format](agent-mcp.md#reuse-metadata-and-request-less-data), even with just one name.
+
+```sh
+radverk describe dbo.Invoices --fields foreign_keys --profile billing -d Billing --json
+```
+
+- Supply a comma-separated list of distinct fields. Omit `--fields` for all four (`columns`, `indexes`, `foreign_keys`, `row_count`). Each successful description includes `qualified_name`, `kind` and the selected fields. Only tables have a `row_count` estimate. Unknown or repeated fields fail with `invalid_input`.
+- Read the `data` array in request order. Each item contains the requested `name` and either `data` or `error`. For example, `not_found` or `ambiguous` sets `partial` to true while preserving successful items. The batch can exit successfully with item errors. A target mismatch or denied profile access fails the whole command.
+- `--budget` limits the compact JSON array to 2–65,536 UTF-8 bytes, including brackets and separators. The default is 16,384 bytes. If an item cannot fit, Radverk returns `budget_exceeded` for it and continues if the error fits. Otherwise it omits that item and the rest. Both cases set `partial` to true. At two bytes only `[]` fits. Check for omitted names before [following up](agent-skill.md#recover-missing-schema-metadata).
+
 ## Trace a procedure and compare schemas
 
 ```sh
