@@ -24,6 +24,8 @@ curl -fsSL https://radverk.dev/install | sh
 
 On first launch, press `d` to explore sample data or `c` to [connect to SQL Server](https://radverk.dev/docs/connections/).
 
+To [import a BACPAC](docs/manual/database-tools.md#import-or-export-a-bacpac), press `d` then `i` in **Objects**. **Activity** shows step times and SQL Server waits when available. Press `F6` to cancel.
+
 ![Radverk opens a row in dbo.Users and displays its formatted JSON profile.](assets/radverk-demo.gif)
 
 [Installation guide](docs/manual/getting-started.md) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Review database design with metadata](docs/manual/agents.md#review-database-design) · [Contributing](CONTRIBUTING.md)

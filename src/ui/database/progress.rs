@@ -36,12 +36,34 @@ impl Canvas<'_, '_> {
 
     pub(super) fn database_running(&mut self, form: &Form, area: Rect, cancelling: bool) {
         let Rect { x, y, width, .. } = area;
-        let label = if cancelling {
-            "Cancelling…"
+        let log = form.activity.as_ref().unwrap();
+        if form.operation == Operation::Import && !cancelling {
+            let (step, duration) = log.current();
+            let time = format!("Step {}", elapsed(duration.as_secs()));
+            let len = time.width() as u16;
+            self.put(area.right() - len, y + 5, len, &time, ink(MINT));
+            self.put(
+                x,
+                y + 5,
+                width - len - 1,
+                &clip(step, width - len - 1),
+                ink(MINT).bold(),
+            );
+            if let Some((seconds, sample)) = log.quiet() {
+                let status = format!(
+                    "Last event {} ago · SQL Server · {sample}",
+                    elapsed(seconds)
+                );
+                self.put(x, y + 6, width, &clip(&status, width), ink(GOLD));
+            }
         } else {
-            &form.activity.as_ref().unwrap().phase
-        };
-        self.put(x, y + 5, width, label, ink(MINT).bold());
+            let label = if cancelling {
+                "Cancelling…"
+            } else {
+                &log.phase
+            };
+            self.put(x, y + 5, width, label, ink(MINT).bold());
+        }
         let (hint, button) = match form.operation {
             Operation::Publish if form.preparing => {
                 ("Read only. No changes applied.", " F6  Cancel review ")

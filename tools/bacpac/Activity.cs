@@ -2,9 +2,13 @@ using Microsoft.SqlServer.Dac;
 using System.Text.RegularExpressions;
 
 // DacFx diagnostics can contain SQL, values or connection details. Send
-// fixed tokens only, plus simple, fully qualified table identifiers.
+// fixed tokens only, plus simple table and index identifiers.
 static partial class Activity
 {
+    // A helper process handles one request. SQL samples never reset this clock.
+    static long lastEvent = Environment.TickCount64;
+    public static long LastEvent => Interlocked.Read(ref lastEvent);
+
     public static DacServices Observe(DacServices service)
     {
         service.ProgressChanged += (_, e) =>
@@ -16,21 +20,21 @@ static partial class Activity
                 DacOperationStatus.Faulted => "error",
                 _ => null
             };
-            if (status != null) Emit(status, e.Message);
+            if (status != null) Write(status, Classify(e.Message));
         };
         service.Message += (_, e) =>
         {
             switch (e.Message.MessageType)
             {
-                case DacMessageType.Warning: Console.WriteLine("activity warning provider"); break;
-                case DacMessageType.Error: Console.WriteLine("activity error provider"); break;
+                case DacMessageType.Warning: Write("warning", "provider"); break;
+                case DacMessageType.Error: Write("error", "provider"); break;
                 case DacMessageType.Message:
                     // Keep the high-level catalog stages, not every metadata query.
                     if (e.Message.Message is "Gathering schemas" or "Gathering functions" or
                         "Gathering procedures" or "Gathering tables" or "Gathering foreign keys" or
                         "Gathering views" or "Gathering indexes" ||
                         e.Message.Message.StartsWith("Creating Table ", StringComparison.OrdinalIgnoreCase))
-                        Emit("start", e.Message.Message);
+                        Write("start", Classify(e.Message.Message));
                     break;
             }
         };
@@ -40,8 +44,23 @@ static partial class Activity
     [GeneratedRegex(@"^(?:Processing Table '|Processing table: |Extracting data from table |Creating Table )\[?([a-zA-Z0-9_]{1,128})\]?\.\[?([a-zA-Z0-9_]{1,128})\]?'?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Table();
 
-    private static void Emit(string status, string? message)
+    [GeneratedRegex(@"^(Disabling|Enabling) index '([a-zA-Z0-9_]{1,128})'\.?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Index();
+
+    private static void Write(string status, string step)
     {
+        Interlocked.Exchange(ref lastEvent, Environment.TickCount64);
+        Console.WriteLine($"activity {status} {step}");
+    }
+
+    internal static string Classify(string? message)
+    {
+        if (message is { Length: < 180 } && Index().Match(message) is { Success: true } index)
+        {
+            var operation = index.Groups[1].Value == "Enabling" ? "enableindex" : "disableindex";
+            return $"{operation} {index.Groups[2].Value}";
+        }
+
         var step = message?.TrimEnd('.') switch
         {
             "Initializing deployment" => "initialize",
@@ -84,6 +103,6 @@ static partial class Activity
         if (step is "table" or "extract" or "create" && message != null && message.Length < 320
             && Table().Match(message.TrimEnd('.')) is { Success: true } match)
             step += $" {match.Groups[1].Value}.{match.Groups[2].Value}";
-        Console.WriteLine($"activity {status} {step}");
+        return step;
     }
 }

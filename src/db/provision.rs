@@ -44,7 +44,7 @@ const FILE_EXISTS: crate::storage::Error = crate::storage::Error::Io {
 };
 const HELPER: &str = "Cannot start the BACPAC helper. Reinstall Radverk or see README.";
 
-fn validate_name(name: &str) -> Result<()> {
+pub fn validate_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.trim() != name
         || name.encode_utf16().count() > 128
@@ -346,7 +346,7 @@ pub fn import(
     stop: CancellationToken,
     progress: impl Into<PackageProgress>,
 ) -> Result<()> {
-    create_sql(name)?;
+    validate_name(name)?;
     if !path
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("bacpac"))
@@ -598,6 +598,7 @@ fn run_helper(
                 "exporting" => "Exporting schema and data…",
                 "checking" => "Checking BACPAC…",
                 "loading" => "Reading BACPAC…",
+                "target" => "Checking database name…",
                 "creating" => "Creating database…",
                 "importing" => "Importing schema and data…",
                 "extracting" => "Extracting schema…",
@@ -726,10 +727,8 @@ fn run_helper(
         }
         Some(10) => Err("Cannot read BACPAC. Check the file and format.".into()),
         Some(11) => Err("Connection failed. Check host, TLS and login.".into()),
-        Some(12) => Err("CREATE DATABASE failed. Check the server before retrying.".into()),
-        Some(13) => {
-            Err("Import failed after creation. Check permissions and the partial database.".into())
-        }
+        Some(12) => Err("Cannot verify the target. Check the server before retrying.".into()),
+        Some(13) => Err("Import failed. Check permissions and look for a partial database.".into()),
         Some(15) => Err(EXISTS.into()),
         Some(16) => Err(DENIED.into()),
         Some(17) => {

@@ -4,7 +4,7 @@ fn stage(status: i32) -> &'static str {
     match status {
         10 => "Read package",
         11 | 32 => "Connect to SQL Server",
-        12 | 15 | 16 => "Create database",
+        12 | 15 | 16 => "Check import target",
         13 => "Import BACPAC",
         17 => "Export BACPAC",
         18 => "Verify BACPAC",
@@ -101,13 +101,10 @@ pub(super) fn exit(diag: &Diagnostics, status: i32) {
     }
     let (code, next) = match status {
         15 => (
-            "SQL 1801 · Database exists",
+            "Database exists",
             "Check the target and choose an unused database name.",
         ),
-        16 => (
-            "SQL 262 · Permission denied",
-            "Check CREATE DATABASE permission.",
-        ),
+        16 => ("Permission denied", "Check CREATE DATABASE permission."),
         22 => (
             "VIEW DEFINITION required",
             "Verify metadata access to both databases.",

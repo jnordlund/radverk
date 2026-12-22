@@ -20,7 +20,7 @@ impl Canvas<'_, '_> {
             (false, _) => "Finished",
         };
         let position = format!(
-            "{} / {}  {state}",
+            "Log position {} / {}  {state}",
             log.discarded + (top + log.page).min(count),
             log.discarded + count
         );
@@ -51,18 +51,27 @@ impl Canvas<'_, '_> {
                 seconds % 60
             );
             let (icon, color) = match event.kind {
-                Kind::Phase | Kind::Info => ("›", CYAN),
+                Kind::Phase | Kind::Info | Kind::Started => ("›", CYAN),
                 Kind::Completed => ("✓", MINT),
                 Kind::Warning => ("!", GOLD),
                 Kind::Error => ("×", RED),
+                Kind::Server => unreachable!("server samples stay outside the log"),
             };
             self.put(x, row, 10, &stamp, ink(DIM));
             self.put(x + 11, row, 1, icon, ink(color).bold());
+            let duration = event.duration.map(|d| query_time(d.as_millis()));
+            let available = if let Some(time) = duration {
+                let len = time.width() as u16;
+                self.put(area.right() - len, row, len, &time, ink(DIM));
+                width.saturating_sub(14 + len)
+            } else {
+                width - 13
+            };
             self.put(
                 x + 13,
                 row,
-                width - 13,
-                &clip(&event.text, width - 13),
+                available,
+                &clip(&event.text, available),
                 ink(match event.kind {
                     Kind::Error | Kind::Warning => color,
                     _ => FG,

@@ -159,7 +159,9 @@ fn database_commands_require_a_live_database_list_and_validate_input() {
     ctrl(&mut app, 'u');
     app.input(Event::Paste("missing.bacpac".into()));
     key(&mut app, Enter);
-    assert!(paint(&mut app, 80, 24).contains("y  Import"));
+    let review = paint(&mut app, 80, 24);
+    assert!(review.contains("y  Import") && review.contains("New DB   new"));
+    assert!(review.contains("DacFx will create") && !review.contains("CREATE DATABASE"));
     key(&mut app, Char('y'));
     key(&mut app, Esc);
     assert!(app.dialog.is_some());

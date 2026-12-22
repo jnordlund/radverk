@@ -36,9 +36,23 @@ With a live connection, focus **Objects** and press `d` to open **DBs**.
 - **Import** — Press `i`, enter a local file path such as `~/Downloads/Sample.bacpac`, then press `Tab` or `↓` and enter a new database name. Your login needs permission to create databases.
 - **Export** — Select the database, press `x` and enter a new file path such as `~/Sample.bacpac`.
 
-Press `Enter` to review the details. Check the server, database and file before confirming with `y`. If you cancel an import, check for a partially created database before retrying.
+Press `Enter` to review the details. Check the server, database and file before confirming with `y`.
 
-**Activity** follows new events during the transfer. Use the mouse wheel, arrow keys or `PgUp` and `PgDn` to read earlier events. **Paused** means the view has stopped following new events. The transfer continues and the timer keeps running. Press `End` to follow again.
+After you confirm an import, Radverk checks the name on the server. If the name is available, DacFx creates the database and imports the schema and data. If the name is taken, Radverk stops, even if the database is empty.
+
+The check does not reserve the name. Avoid creating a database with the same name during import, since DacFx can use an empty database created after the check. If the import fails or you cancel it, check for a partially created database before retrying.
+
+### Read the activity log
+
+During import, the timer next to the database shows total time. **Step** shows how long the current operation has been running. Each event has a timestamp on the left. When a step finishes, its duration appears on the right if Radverk saw a matching start. Steps can overlap, so adding their durations can overstate the total.
+
+Radverk shows simple table and index names when DacFx provides them. An index event may only name the index. Unrecognized events appear as **DacFx step**. The log omits SQL text, connection details, row values and raw provider messages.
+
+After three seconds without an event, **Last event** shows how long the log has been quiet. Radverk checks for an active SQL Server request from this import. For example, **Alter table · Lock wait** means a table change is waiting for a lock. **Unavailable** means there is no recent sample, no matching request or insufficient access. The import can continue in all three cases.
+
+**Log position** shows the last visible event and the number received so far. Even at `201 / 201`, SQL Server may still be working. Wait for **Finished** and check the result. Press `F6` to request cancellation.
+
+Use the mouse wheel, arrow keys or `PgUp` and `PgDn` to read earlier events. **Paused** means the view has stopped following new events. The transfer continues and the timer keeps running. Press `End` to follow again.
 
 Radverk keeps the latest 500 events. After **Finished** appears, use `Home` for the oldest retained event and `End` for the result. Press `Enter` to close the log.
 

@@ -270,6 +270,7 @@ GO
 ALTER AUTHORIZATION ON DATABASE::radverk_source TO radverk_probe;
 USE radverk_source;
 CREATE TABLE dbo.Sample (id int PRIMARY KEY, city nvarchar(30));
+CREATE INDEX IX_City ON dbo.Sample(city);
 INSERT dbo.Sample VALUES (1, N'Malmö'), (2, N'Umeå');""")
     binary = path / "cargo/bin/radverk"
     settings = path / "databases-settings"
@@ -298,6 +299,22 @@ INSERT dbo.Sample VALUES (1, N'Malmö'), (2, N'Umeå');""")
         t.send("crv_created\ry")
         t.expect("CREATE DATABASE permission denied.", timeout=30)
         t.send("\r")
+
+        def review(file, name):
+            t.expect("i Import BACPAC")
+            t.click("i Import BACPAC")
+            t.expect("File", "Database", "Enter  Review")
+            t.paste(file)
+            t.send("\t" + name + "\r")
+            t.expect("Confirm BACPAC import", "y  Import", "New DB   " + name, "DacFx will create")
+            check_review_filename(t, file)
+
+        review(package.name, "rv_denied")
+        t.send("y")
+        t.expect("CREATE DATABASE permission denied.", "Checking database name",
+                 absent=("Importing schema and data",), timeout=30)
+        t.send("\r")
+        sql("IF DB_ID(N'rv_denied') IS NOT NULL THROW 51003, 'Unexpected import target', 1;")
         sql("GRANT CREATE ANY DATABASE TO radverk_probe;")
         t.send("crv_created\r")
         t.expect("y  Create", "DEV · r05")
@@ -310,25 +327,19 @@ INSERT dbo.Sample VALUES (1, N'Malmö'), (2, N'Umeå');""")
         t.send("\r")
         print("PASS  Cancel, permission denial, create, refresh and duplicate", flush=True)
 
-        def review(file, name):
-            t.expect("i Import BACPAC")
-            t.click("i Import BACPAC")
-            t.expect("File", "Database", "Enter  Review")
-            t.paste(file)
-            t.send("\t" + name + "\r")
-            t.expect("Confirm BACPAC import", "y  Import", "CREATE DATABASE [" + name + "];")
-            check_review_filename(t, file)
-
         review("bad.bacpac", "rv_bad")
         t.send("y")
         t.expect("Cannot read BACPAC", timeout=30)
         t.send("\r")
-        review(package.name, "rv_created")
+        # The name was free at review time. Recheck it on the server after approval.
+        review(package.name, "rv_claimed")
+        sql("CREATE DATABASE rv_claimed;")
         t.send("y")
-        t.expect("Database already exists", timeout=30)
+        t.expect("Database already exists", "Checking database name",
+                 absent=("Importing schema and data",), timeout=30)
         t.send("\r")
         sql("""IF DB_ID(N'rv_bad') IS NOT NULL THROW 51000, 'Unexpected database', 1;
-IF EXISTS (SELECT 1 FROM rv_created.sys.tables) THROW 51001, 'Existing database changed', 1;""")
+IF EXISTS (SELECT 1 FROM rv_claimed.sys.tables) THROW 51001, 'Existing database changed', 1;""")
         print("PASS  Invalid package and existing empty destination rejected", flush=True)
         t.resize(80, 24)
         review(package.name, "rv_cancel")
@@ -343,7 +354,7 @@ IF EXISTS (SELECT 1 FROM rv_created.sys.tables) THROW 51001, 'Existing database 
             print("PASS  Forced stop reported an unknown import outcome", flush=True)
         else:
             raise RuntimeError("Expected import cancellation or a forced stop")
-        sql("IF DB_ID(N'rv_cancel') IS NULL THROW 51003, 'Missing import target', 1;")
+        # DacFx may acknowledge cancellation before creating the database.
         t.send("\r")
         t.expect("i Import BACPAC", absent=("Enter  Close",))
         t.resize(120, 34)
@@ -395,9 +406,13 @@ IF EXISTS (SELECT 1 FROM rv_created.sys.tables) THROW 51001, 'Existing database 
         t.click("y  Import")
         t.expect("BACPAC imported", "Finished", "End  Latest", timeout=120)
         t.send("\x1b[H")
-        t.expect("Reading BACPAC", "Creating database", "Importing schema and data")
+        t.expect("Reading BACPAC", "Checking database name", "Importing schema and data",
+                 absent=("Creating database",))
         t.click("End  Latest")
-        t.expect("Process table · dbo.Sample", "Enable indexes", "Completed", "Enter  Close")
+        t.expect("Process table · dbo.Sample", "Enable index · IX_City", "Log position",
+                 "Enable indexes", "Completed", "Enter  Close")
+        if not re.search(r"✓ Enable index · IX_City +\d+ ?m?s", t.screen):
+            raise RuntimeError("Missing index duration")
         t.click("Enter  Close")
         t.expect("rv_import", "DEV / radverk_test", timeout=15)
         sql("""IF (SELECT COUNT(*) FROM rv_import.dbo.Sample) <> 2

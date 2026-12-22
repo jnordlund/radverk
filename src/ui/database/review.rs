@@ -186,9 +186,10 @@ impl Canvas<'_, '_> {
                 ),
                 " y  Export ",
             ),
-            Plan::Import(sql, file) => (
+            Plan::Import(file) => (
                 format!(
-                    "{sql}\n\nFile     {}\n\nImport schema and data from a trusted file only.\nFailure or cancellation may leave a partial database.",
+                    "New DB   {}\nFile     {}\n\nDacFx will create the database and import schema and data.\nUse a trusted file only. A failed import may leave a partial database.",
+                    form.name,
                     file.display()
                 ),
                 " y  Import ",

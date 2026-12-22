@@ -104,7 +104,7 @@ pub enum State {
 
 pub enum Plan {
     Create(String),
-    Import(String, PathBuf),
+    Import(PathBuf),
     Export(PathBuf),
     Extract(PathBuf),
     PreparePublish(PathBuf),
@@ -250,7 +250,10 @@ impl Form {
                 ));
             }
             Operation::Create => Plan::Create(provision::create_sql(&self.name)?),
-            Operation::Import => Plan::Import(provision::create_sql(&self.name)?, file()?),
+            Operation::Import => {
+                provision::validate_name(&self.name)?;
+                Plan::Import(file()?)
+            }
             Operation::Export => Plan::Export(file()?),
             Operation::Extract => Plan::Extract(file()?),
             Operation::Publish => {
@@ -377,9 +380,7 @@ impl Form {
                 Plan::Backup(plan) => plan.run(p, login, cancel, tx),
                 Plan::Restore(plan) => plan.run(p, login, cancel, tx),
                 Plan::Export(path) => provision::export(&p, &name, &path, cancel, package_progress),
-                Plan::Import(_, path) => {
-                    provision::import(&p, &name, &path, cancel, package_progress)
-                }
+                Plan::Import(path) => provision::import(&p, &name, &path, cancel, package_progress),
                 Plan::Create(_) => provision::create(p, login, &name),
             }
             .map(|()| Output::Done)
