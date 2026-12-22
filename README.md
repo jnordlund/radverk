@@ -26,6 +26,6 @@ On first launch, press `d` to explore sample data or `c` to [connect to SQL Serv
 
 ![Radverk opens a row in dbo.Users and displays its formatted JSON profile.](assets/radverk-demo.gif)
 
-[Installation guide](docs/manual/getting-started.md) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Radverk skill](docs/manual/agent-skill.md) · [Review database design with metadata](docs/manual/agents.md#review-database-design) · [Contributing](CONTRIBUTING.md)
+[Installation guide](https://radverk.dev/docs/getting-started/) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Radverk skill](https://radverk.dev/docs/agent-skill/) · [Review database design with metadata](https://radverk.dev/docs/agents/#review-database-design) · [Contributing](CONTRIBUTING.md)
 
 [Releases](https://github.com/jnordlund/radverk/releases) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Third-party licenses](licenses)
