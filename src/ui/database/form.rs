@@ -179,7 +179,7 @@ impl Canvas<'_, '_> {
         if restore {
             "Trusted .bak on SQL Server's local disk. Use a new database name."
         } else {
-            "Use a new database name. Existing databases are never replaced."
+            "Choose an unused name. Radverk checks it before import."
         }
     }
 }

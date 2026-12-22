@@ -54,6 +54,15 @@ if (args is ["--self-test"])
     if (Diagnostics.Classify(new Exception("private", new System.Security.Authentication.AuthenticationException("secret"))) != "tls"
         || Diagnostics.Classify(new NotSupportedException("private")) != "unsupported"
         || Diagnostics.Classify(new Exception("Password=private")) != "unknown") return 10;
+    if (Activity.Classify("Enabling index 'IX_Child'.") != "enableindex IX_Child"
+        || Activity.Classify("Disabling index 'IX_2'") != "disableindex IX_2"
+        || Activity.Classify("Enabling index 'IX_Child'. SELECT private") != "step"
+        || Activity.Classify("Enabling index 'IX_Child\n'") != "step"
+        || Activity.Classify("Processing Table '[dbo].[Child]'.") != "table dbo.Child"
+        || Activity.Classify("private") != "step"
+        || ImportMonitor.Sample("ALTER TABLE", "LCK_M_SCH_M") != "alter lock"
+        || ImportMonitor.Sample("BULK INSERT", "PAGEIOLATCH_SH") != "bulk io"
+        || ImportMonitor.Sample("SELECT private", "private") != "other other") return 10;
     Console.WriteLine("DacFx ready");
     return 0;
 }
@@ -170,28 +179,37 @@ try
         failure = 11;
         // Set up the provider's pin handler before creating anything on the server.
         var service = DacTls.Service(connection);
-        // CREATE is the gate. Never let ImportBacpac fall back to an existing empty database.
-        Console.WriteLine("creating");
+        // DacFx also accepts empty databases. Reject occupied names just before
+        // import. This check cannot reserve the name against a concurrent CREATE.
+        Console.WriteLine("target");
         using (var db = new SqlConnection(connection.ConnectionString))
         {
             await db.OpenAsync(token);
             using var command = db.CreateCommand();
-            using var builder = new SqlCommandBuilder();
-            command.CommandText = "CREATE DATABASE " + builder.QuoteIdentifier(request.Database);
             failure = 12;
-            await command.ExecuteNonQueryAsync(token);
+            command.CommandText = """
+                SELECT CASE
+                    WHEN EXISTS (SELECT 1 FROM sys.databases WHERE name = @name) THEN 15
+                    WHEN HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE DATABASE') = 1 THEN 0
+                    ELSE 16
+                END;
+                """;
+            command.Parameters.AddWithValue("@name", request.Database);
+            if (await command.ExecuteScalarAsync(token) is not int status) return failure;
+            if (status != 0) return status;
         }
         failure = 13;
         token.ThrowIfCancellationRequested();
         Console.WriteLine("importing");
-        service.ImportBacpac(package, request.Database, token);
+        using var monitor = CancellationTokenSource.CreateLinkedTokenSource(token);
+        _ = ImportMonitor.Watch(service, connection, monitor.Token);
+        try { service.ImportBacpac(package, request.Database, token); }
+        finally { await monitor.CancelAsync(); }
     }
     Console.WriteLine("complete");
     return 0;
 }
 catch (Exception) when (token.IsCancellationRequested) { return 14; }
-catch (SqlException e) when (failure == 12 && e.Number == 1801) { return 15; }
-catch (SqlException e) when (failure == 12 && e.Number == 262) { return 16; }
 catch (Exception e) { return Diagnostics.Fail(failure, e); }
 
 // An export must never supply an import path, even to an older helper.

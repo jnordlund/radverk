@@ -16,7 +16,7 @@ TARGET = "rv_restored"
 PACKAGE = "large.bacpac"
 HOME = "\x1b[H"
 END = "\x1b[F"
-POSITION = re.compile(r"(\d+) / (\d+)  (● LIVE|Paused|Finished)")
+POSITION = re.compile(r"Log position (\d+) / (\d+)  (● LIVE|Paused|Finished)")
 
 
 def seed(sqlcmd):
@@ -181,8 +181,8 @@ def exercise(tui, child, path):
         raise RuntimeError("Expected a nonempty private BACPAC")
     print(f"BACPAC: {package.st_size:,} bytes", flush=True)
     child.send(f"i{PACKAGE}\trv_cancel\r")
-    tui.expect("Confirm BACPAC import", "CREATE DATABASE [rv_cancel]", PACKAGE, "y  Import")
+    tui.expect("Confirm BACPAC import", "New DB   rv_cancel", PACKAGE, "y  Import")
     tui.cancel("import", path / PACKAGE)
     child.send(f"i{PACKAGE}\t{TARGET}\r")
-    tui.expect("Confirm BACPAC import", f"CREATE DATABASE [{TARGET}]", PACKAGE, "y  Import")
+    tui.expect("Confirm BACPAC import", f"New DB   {TARGET}", PACKAGE, "y  Import")
     tui.measure("import", TARGET)

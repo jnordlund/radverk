@@ -1,5 +1,8 @@
 use radverk::db::provision::progress::{Kind, Update};
-use std::{collections::VecDeque, time::Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 pub const LIMIT: usize = 500;
 
@@ -8,6 +11,10 @@ pub struct Activity {
     pub elapsed: Option<u64>,
     pub entries: VecDeque<Update>,
     pub phase: String,
+    phase_start: Instant,
+    // Outer steps can span more events than the retained history.
+    running: Vec<(String, Instant)>,
+    sample: Option<Update>,
     pub page: usize,
     pub pinned: Option<usize>,
     pub discarded: usize,
@@ -21,6 +28,9 @@ impl Activity {
             elapsed: None,
             entries: VecDeque::new(),
             phase: String::new(),
+            phase_start: start,
+            running: Vec::new(),
+            sample: None,
             page: 1,
             pinned: None,
             discarded: 0,
@@ -34,10 +44,56 @@ impl Activity {
             .unwrap_or_else(|| self.start.elapsed().as_secs())
     }
 
-    pub fn push(&mut self, update: Update) {
-        if update.kind == Kind::Phase {
-            self.complete_phase();
-            self.phase.clone_from(&update.text);
+    pub fn current(&self) -> (&str, Duration) {
+        let (label, at) = self
+            .running
+            .last()
+            .map_or((self.phase.as_str(), self.phase_start), |(label, at)| {
+                (label.as_str(), *at)
+            });
+        (label, at.elapsed())
+    }
+
+    pub fn quiet(&self) -> Option<(u64, &str)> {
+        let gap = self.entries.back()?.at.elapsed().as_secs();
+        if self.elapsed.is_some() || gap < 3 {
+            return None;
+        }
+        let server = self
+            .sample
+            .as_ref()
+            .filter(|s| s.at.elapsed() < Duration::from_secs(5))
+            .map_or("Unavailable", |s| s.text.as_str());
+        Some((gap, server))
+    }
+
+    pub fn push(&mut self, mut update: Update) {
+        if update.kind == Kind::Server {
+            self.sample = Some(update);
+            return;
+        }
+        self.sample = None;
+        match update.kind {
+            Kind::Phase => {
+                self.complete_phase(update.at);
+                self.running.clear();
+                self.phase_start = update.at;
+                self.phase.clone_from(&update.text);
+            }
+            Kind::Started if self.running.len() < LIMIT => {
+                self.running.push((update.text.clone(), update.at));
+            }
+            Kind::Completed | Kind::Error => {
+                if let Some(pos) = self
+                    .running
+                    .iter()
+                    .rposition(|(name, _)| name == &update.text)
+                {
+                    let (_, start) = self.running.remove(pos);
+                    update.duration = Some(update.at.saturating_duration_since(start));
+                }
+            }
+            _ => {}
         }
         if self.entries.len() == LIMIT {
             self.entries.pop_front();
@@ -49,7 +105,7 @@ impl Activity {
         self.entries.push_back(update);
     }
 
-    fn complete_phase(&mut self) {
+    fn complete_phase(&mut self, at: Instant) {
         if let Some(last) = self
             .entries
             .iter_mut()
@@ -57,6 +113,7 @@ impl Activity {
             .find(|e| e.kind == Kind::Phase)
         {
             last.kind = Kind::Completed;
+            last.duration = Some(at.saturating_duration_since(last.at));
         }
     }
 
@@ -64,7 +121,7 @@ impl Activity {
         self.elapsed = Some(self.seconds());
         let kind = match result {
             Ok(()) => {
-                self.complete_phase();
+                self.complete_phase(Instant::now());
                 Kind::Completed
             }
             Err(_) => Kind::Error,

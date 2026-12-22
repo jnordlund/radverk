@@ -163,3 +163,67 @@ fn interactive() {
     }));
     crate::run_ui(app).unwrap();
 }
+
+#[test]
+fn overlapping_steps_keep_independent_times_across_log_rollover() {
+    let mut log = Activity::new("Reading");
+    let mut event = |kind, label: &str, millis| {
+        let mut entry = Update::new(kind, label);
+        entry.at = log.start + Duration::from_millis(millis);
+        log.push(entry);
+    };
+    event(Kind::Started, "Update database", 500);
+    for _ in 0..501 {
+        event(Kind::Info, "Create table", 800);
+    }
+    event(Kind::Started, "Process table · dbo.A", 1000);
+    event(Kind::Started, "Process table · dbo.B", 1100);
+    event(Kind::Completed, "Process table · dbo.A", 1123);
+    assert_eq!(
+        log.entries.back().unwrap().duration,
+        Some(Duration::from_millis(123))
+    );
+    assert_eq!(log.current().0, "Process table · dbo.B");
+    let mut done = Update::new(Kind::Completed, "Update database");
+    done.at = log.start + Duration::from_secs(5);
+    log.push(done);
+    assert_eq!(
+        log.entries.back().unwrap().duration,
+        Some(Duration::from_millis(4500))
+    );
+}
+
+#[test]
+fn quiet_import_preserves_log_position_and_expires_sql_samples() {
+    let (mut app, tx) = fixture();
+    let mut step = Update::new(Kind::Started, "Update database");
+    step.at -= Duration::from_secs(99);
+    let mut done = Update::new(Kind::Completed, "Import data");
+    done.at -= Duration::from_secs(94);
+    tx.send(step).unwrap();
+    tx.send(done).unwrap();
+    app.tick();
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Log position 4 / 4") && screen.contains("Last event 1m 34s ago"));
+    assert!(screen.contains("SQL Server · Unavailable") && screen.contains("1m 39s"));
+    tx.send(Update::new(Kind::Server, "Alter table · Lock wait"))
+        .unwrap();
+    app.tick();
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Log position 4 / 4") && screen.contains("Alter table · Lock wait"));
+    let mut stale = Update::new(Kind::Server, "Select · No wait");
+    stale.at -= Duration::from_secs(6);
+    tx.send(stale).unwrap();
+    app.tick();
+    assert!(paint(&mut app, 80, 24).contains("SQL Server · Unavailable"));
+    tx.send(Update::new(Kind::Completed, "Update database"))
+        .unwrap();
+    app.tick();
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Log position 5 / 5") && !screen.contains("Last event"));
+    assert!(
+        screen
+            .lines()
+            .any(|row| row.contains("✓ Update database") && row.contains("1m 39s"))
+    );
+}
