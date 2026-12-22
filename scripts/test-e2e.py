@@ -20,7 +20,8 @@ def sql(*modes):
 
 GROUPS = {
     "terminal": [
-        SCRIPTDOM, ("test-pty.py",), ("test-terminal.py",), ("test-workspace.py",),
+        SCRIPTDOM, ("test-pty.py",), ("test-input.py", BINARY),
+        ("test-terminal.py",), ("test-workspace.py",),
         ("test-kerberos.py", BINARY), ("test-entra.py", BINARY),
     ],
     "sql": sql("", "--profiles", "--packages", "--agent-cli", "--agent-mcp", "--agent-tui"),

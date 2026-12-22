@@ -8,7 +8,7 @@ use rustix::fd::{AsFd, AsRawFd};
 use signal_hook::low_level::pipe;
 
 use crate::event::timeout::PollTimeout;
-use crate::event::Event;
+use crate::event::{Event, KeyCode};
 use filedescriptor::{poll, pollfd, POLLIN};
 
 #[cfg(feature = "event-stream")]
@@ -39,7 +39,12 @@ impl WakePipe {
 // is enough.
 const TTY_BUFFER_SIZE: usize = 1_024;
 
+// A short tty read can end between ESC and the rest of a key or paste marker.
+// Only a bare ESC is ambiguous. Never time out a paste or a partial UTF-8 character.
+const ESCAPE_WAIT: Duration = Duration::from_millis(25);
+
 pub(crate) struct UnixInternalEventSource {
+    escape: Option<PollTimeout>,
     parser: Parser,
     tty_buffer: [u8; TTY_BUFFER_SIZE],
     tty: FileDesc<'static>,
@@ -62,6 +67,7 @@ impl UnixInternalEventSource {
 
     pub(crate) fn from_file_descriptor(input_fd: FileDesc<'static>) -> io::Result<Self> {
         Ok(UnixInternalEventSource {
+            escape: None,
             parser: Parser::default(),
             tty_buffer: [0u8; TTY_BUFFER_SIZE],
             tty: input_fd,
@@ -80,11 +86,7 @@ impl UnixInternalEventSource {
     }
 }
 
-/// read_complete reads from a non-blocking file descriptor
-/// until the buffer is full or it would block.
-///
-/// Similar to `std::io::Read::read_to_end`, except this function
-/// only fills the given buffer and does not read beyond that.
+/// Read one chunk, retrying interrupted reads.
 fn read_complete(fd: &FileDesc, buf: &mut [u8]) -> io::Result<usize> {
     loop {
         match fd.read(buf) {
@@ -128,7 +130,16 @@ impl EventSource for UnixInternalEventSource {
             if let Some(event) = self.parser.next() {
                 return Ok(Some(event));
             }
-            match poll(&mut fds, timeout.leftover()) {
+            // Keep the deadline across short application polls and queued events.
+            // Even after a slow redraw, check for queued continuation bytes first.
+            let wait = match (
+                timeout.leftover(),
+                self.escape.as_ref().and_then(PollTimeout::leftover),
+            ) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            match poll(&mut fds, wait) {
                 Err(filedescriptor::Error::Poll(e)) | Err(filedescriptor::Error::Io(e)) => {
                     match e.kind() {
                         // retry on EINTR
@@ -145,23 +156,20 @@ impl EventSource for UnixInternalEventSource {
                 Ok(_) => (),
             };
             if fds[0].revents & POLLIN != 0 {
-                loop {
-                    let read_count = read_complete(&self.tty, &mut self.tty_buffer)?;
-                    if read_count > 0 {
-                        self.parser.advance(
-                            &self.tty_buffer[..read_count],
-                            read_count == TTY_BUFFER_SIZE,
-                        );
-                    }
-
+                // The tty can be blocking. Poll again before every read.
+                let count = read_complete(&self.tty, &mut self.tty_buffer)?;
+                if count > 0 {
+                    self.parser.advance(&self.tty_buffer[..count]);
+                    self.escape =
+                        (self.parser.buffer == [0x1b]).then(|| PollTimeout::new(Some(ESCAPE_WAIT)));
                     if let Some(event) = self.parser.next() {
                         return Ok(Some(event));
                     }
-
-                    if read_count == 0 {
-                        break;
-                    }
                 }
+            } else if self.escape.as_ref().map_or(false, PollTimeout::elapsed) {
+                self.escape = None;
+                self.parser.buffer.clear();
+                return Ok(Some(InternalEvent::Event(Event::Key(KeyCode::Esc.into()))));
             }
             if fds[1].revents & POLLIN != 0 {
                 #[cfg(feature = "libc")]
@@ -244,13 +252,11 @@ impl Default for Parser {
 }
 
 impl Parser {
-    fn advance(&mut self, buffer: &[u8], more: bool) {
-        for (idx, byte) in buffer.iter().enumerate() {
-            let more = idx + 1 < buffer.len() || more;
-
+    fn advance(&mut self, buffer: &[u8]) {
+        for byte in buffer {
             self.buffer.push(*byte);
 
-            match parse_event(&self.buffer, more) {
+            match parse_event(&self.buffer, true) {
                 Ok(Some(ie)) => {
                     self.internal_events.push_back(ie);
                     self.buffer.clear();

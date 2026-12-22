@@ -1,0 +1,94 @@
+"""Verify the bytes saved by the demo after fragmented Unix terminal input."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+
+from pty_terminal import session
+
+ROOT = Path(__file__).resolve().parents[1]
+ORIGINAL = b"-- original"
+ESC = b"\x1b"
+
+
+def paste(data):
+    return ESC + b"[200~" + data + ESC + b"[201~"
+
+
+def expect(terminal, marker, timeout=3):
+    deadline = time.monotonic() + timeout
+    while marker not in terminal.capture():
+        if time.monotonic() >= deadline or terminal.poll() is not None:
+            raise TimeoutError(f"Missing terminal output {marker!r}")
+
+
+def send(fd, data):
+    if os.write(fd, data) != len(data):
+        raise RuntimeError("Short PTY write")
+
+
+def check(binary, root, chunks, expected, standalone):
+    path = root / "input.sql"
+    path.write_bytes(ORIGINAL)
+    args = ["--cwd", root, "--env", f"HOME={root}", "--env", f"RADVERK_CONFIG_DIR={root}/config",
+            "--", binary, "--file", path]
+    with session(args, wait_for_cleanup=False) as (terminal, _):
+        fd = terminal.process.child_fd
+        expect(terminal, "-- original")
+        send(fd, b"\r")
+        expect(terminal, "INSERT")
+        # Bypass pexpect's per-send delay. Keep each chunk in a single write.
+        for index, chunk in enumerate(chunks):
+            if index:
+                # Once the prefix is known, even a longer pause must be safe.
+                time.sleep(0.005 if index == 1 else 0.04)
+            send(fd, chunk)
+        if standalone:
+            expect(terminal, "Enter Edit", timeout=0.5)
+        send(fd, b"\x13")
+        expect(terminal, "Saved input.sql")
+        saved = path.read_bytes()
+        if saved != expected:
+            raise AssertionError(f"Saved {len(saved)} bytes, expected {len(expected)}")
+        if not standalone:
+            send(fd, ESC)
+            expect(terminal, "Enter Edit", timeout=0.5)
+        send(fd, b"q")
+        if terminal.wait(timeout=3):
+            raise RuntimeError("Demo failed to exit")
+
+
+def cases():
+    # Twelve framing bytes and the next ESC fill a multiple of 1022 bytes on macOS.
+    # A full Linux read can also end on ESC with no following bytes.
+    yield "Escape", [paste(b"a" * 1011) + ESC], b"a" * 1011 + ORIGINAL
+    for boundary in (1009, 2031, 3053):
+        for size in range(boundary - 1, boundary + 2):
+            data = b"a" * size
+            mixed = "Å🙂\r\nB\n".encode()
+            for text in (data, mixed + data[len(mixed):]):
+                yield "paste", [paste(text) + paste(b"TAIL")], text + b"TAIL" + ORIGINAL
+            line = data + ORIGINAL
+            for key, position in [(b"D", size - 1), (b"C", size + 1), (b"H", 0), (b"F", len(line))]:
+                yield key, [paste(data) + ESC + b"[" + key + b"K"], line[:position] + b"K" + line[position:]
+            yield "Escape", [paste(data) + ESC], line
+            yield "Delete", [paste(data) + ESC + b"[3~K"], data + b"K" + ORIGINAL[1:]
+            yield "split Left", [paste(data) + ESC, b"[", b"DK"], data[:-1] + b"Ka" + ORIGINAL
+            tail = "🙂\r\nÅ\n".encode()
+            yield "split paste", [paste(data) + ESC, b"[200~" + tail[:2], tail[2:] + ESC,
+                                  b"[201~"], data + tail + ORIGINAL
+
+
+def main(binary):
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="input-") as home:
+        for count, (name, chunks, expected) in enumerate(cases(), 1):
+            try:
+                check(binary, Path(home), chunks, expected, standalone=name == "Escape")
+            except Exception as error:
+                raise RuntimeError(f"Case {count} ({name}, first write {len(chunks[0])} bytes)") from error
+    print(f"PASS  {count} terminal input and standalone Escape cases")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve(strict=True))

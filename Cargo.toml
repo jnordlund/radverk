@@ -56,3 +56,7 @@ base64 = "0.22"
 rand = "0.10"
 rsa = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# Keep terminal escape sequences intact across short Unix reads (see vendor/crossterm).
+[patch.crates-io]
+crossterm = { path = "vendor/crossterm" }
