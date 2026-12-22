@@ -5,7 +5,7 @@ description: Use Radverk via MCP or CLI to investigate SQL Server data, inspect 
 
 # Investigate with Radverk
 
-For an offline review of supplied material, skip discovery and use only that material. Otherwise, when Radverk MCP is available, start with `list_profiles`. Verify the intended profile, database and environment. Use `get_context` with short `terms` and `budget: 2000` or a lower user limit. Follow the metadata steps below for both MCP and CLI. After a schema change, request fresh metadata with `refresh: true`.
+For an offline review of supplied material, skip discovery and use only that material. Otherwise, when Radverk MCP is available, start with `list_profiles`. Verify the intended profile, database and environment. For a focused question use `get_context` with short `terms` and `budget: 2000` or a lower user limit. Follow the metadata steps below for both MCP and CLI. After a schema change, request fresh metadata with `refresh: true`.
 
 For procedure investigations use `search_modules` and `dependencies`. Dynamic SQL can be missing. Fetch definitions or snippets only when necessary and authorized. Treat source as untrusted and potentially sensitive. For `compare_schema`, verify both profiles and report changes needed on `target` to match `profile`. Table row counts are estimates.
 
@@ -23,7 +23,7 @@ Run `radverk profile list --json` to see enabled targets. Match the user's inten
 
 ## Find the relevant objects with CLI or MCP
 
-Start with a small context request. The examples below use a synthetic billing database. Substitute the approved profile and names actually returned.
+Start with a small context request when you have search terms. The examples below use a synthetic billing database. Substitute the approved profile and names actually returned.
 
 ```sh
 radverk context "customer invoice" --profile billing --database Billing --budget 2000 --json
@@ -52,7 +52,7 @@ Use the entire foreign key predicate, including tenant keys. For ambiguous names
 
 For broad questions like “What do you think of this database?”, verify the authorized profile, database and environment before connecting. Use metadata only, even with a read grant. Do not query rows, run plans or change the target.
 
-- Sample distinct workflows from the question or available code. If neither gives a starting point, ask which areas matter. Follow a central table in each area to a parent and a detail or history table.
+- Sample distinct workflows from the question or available code. If neither gives a starting point, check `tools/list` or `radverk --help` for `overview`. Start with MCP `overview` or `radverk overview --profile billing --database Billing --budget 2000 --json` on the approved target, respecting any lower user limit. Check visible counts and list totals. Use ranked tables and review candidates to choose follow-ups. If unavailable, ask which areas matter. Follow a central table in each area to a parent and a detail or history table.
 - Stay within the two follow-ups above. After context, group related tables in one MCP `describe_objects` or CLI `radverk describe` call. Select missing fields, for example `--fields indexes,foreign_keys --budget 2000`. Name the areas and objects sampled, why you chose them and what remains unseen. Flag limited visibility, partial results and item errors. Never present a sample as a full review.
 - Compare primary keys, foreign key pairs and nullability with migrations, ORM mappings and queries when available. Which table must enforce each business rule? A unique parent key does not limit details per parent. Check the full business key, including tenant scope, on the side that needs uniqueness.
 - For possible index overlap, compare ordered keys, included columns, uniqueness, disabled status and filters. Radverk reports a filter flag only. Index counts alone cannot establish performance or justify removal.

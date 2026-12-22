@@ -80,6 +80,12 @@ const TOOLS: &[Tool] = &[
         &[],
     ),
     tool(
+        "overview",
+        "Review visible database counts, table rankings and key/index candidates. Metadata only. Follow up with describe_objects.",
+        &["profile"],
+        &["database", "refresh", "budget"],
+    ),
+    tool(
         "search_schema",
         "Find visible objects and columns by name, exact matches first.",
         &["profile", "term"],
@@ -162,6 +168,7 @@ impl Tool {
             "max_bytes" => (1, 16_777_216, 1_048_576),
             "timeout" => (1, 120, 15),
             "budget" => match self.name {
+                "overview" => (2, 1_048_576, metadata::DEFAULT_OVERVIEW_BUDGET as usize),
                 "describe_objects" => (2, 65_536, metadata::DEFAULT_BATCH_BUDGET),
                 "compare_schema" => (64, 1_048_576, 16_384),
                 "get_definition" | "search_schema" => (2, 1_048_576, 16_384),
@@ -258,6 +265,11 @@ impl Tool {
                 "properties":{"id":self.parameter("id"),"status":{"enum":pairing::STATUSES}}})
             }
             "list_profiles" => records(&["profile", "environment", "database", "access"]),
+            "overview" => json!({"type":"object","properties":{
+                "counts":{"type":"object","required":["tables","views","procedures","functions","indexes"]},
+                "rankings":{"type":"object"}, "review_candidates":{"type":"object"},
+                "visibility":{"type":"string"}, "note":{"type":"string"}
+            }}),
             "search_schema" => records(&["qualified_name", "kind", "column"]),
             "describe_object" => json!({
                 "type":"object","required":["qualified_name","kind","columns","indexes","foreign_keys"],
@@ -346,6 +358,7 @@ impl Tool {
                 Operation::Collaborate(&collaborate)
             }
             "list_profiles" => Operation::List,
+            "overview" => Operation::Discover(Request::Overview { budget }),
             "search_schema" => Operation::Discover(Request::Search {
                 term: text("term")?,
                 budget: Some(budget),

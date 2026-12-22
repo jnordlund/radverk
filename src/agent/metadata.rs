@@ -2,6 +2,9 @@
 //! one visible catalog. Only a resolved, quoted name is sent back to SQL Server.
 mod batch;
 mod context;
+mod overview;
+
+pub const DEFAULT_OVERVIEW_BUDGET: u32 = 16_384;
 
 pub use batch::{DEFAULT_BATCH_BUDGET, FIELDS, validate as validate_batch};
 
@@ -14,6 +17,9 @@ use mssql_rs::Client;
 use serde_json::{Value, json};
 
 pub enum Request<'a> {
+    Overview {
+        budget: usize,
+    },
     Search {
         term: &'a str,
         budget: Option<usize>,
@@ -131,6 +137,10 @@ pub(super) async fn answer(
     let Snapshot { catalog, details } = snapshot;
     let mut partial = details.partial;
     let data = match request {
+        Request::Overview { budget } => {
+            reads.round_trips += 1;
+            return overview::run(client, snapshot, budget).await;
+        }
         Request::Search { term, budget } => return search(catalog, details, term, budget),
         Request::Describe(name) => {
             description(client, snapshot, name, &[], reads, &mut partial).await?
@@ -391,17 +401,15 @@ fn relations(catalog: &Catalog, details: &Details, id: usize) -> Value {
 
 // Keep key order and include columns as data. Avoid fetching filter expressions
 // or exposing hidden column names in a partially visible index.
-const INDEXES: &str = r#"
-DECLARE @id int = OBJECT_ID(@P1, @P2);
-IF @id IS NULL OR @id<>@P3 THROW 50000, 'Object unavailable', 1;
-SELECT i.index_id, i.name, i.type_desc, i.is_disabled, i.is_primary_key,
+const INDEX_COLUMNS: &str = r#"
+i.index_id, i.name, i.type_desc, i.is_disabled, i.is_primary_key,
        i.is_unique_constraint, i.is_unique, i.has_filter, c.name,
-       ic.key_ordinal, ic.is_descending_key, ic.is_included_column
+       ic.key_ordinal, ic.is_descending_key, ic.is_included_column, i.object_id
 FROM sys.indexes i
 LEFT JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id
 LEFT JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id AND c.is_hidden=0
-WHERE i.object_id=@id AND i.index_id>0 AND i.is_hypothetical=0
-ORDER BY i.index_id, ic.key_ordinal, ic.index_column_id;"#;
+WHERE i.index_id>0 AND i.is_hypothetical=0"#;
+const INDEX_ORDER: &str = "ORDER BY i.object_id, i.index_id, ic.key_ordinal, ic.index_column_id;";
 
 pub(crate) async fn indexes(
     client: &mut Client,
@@ -410,19 +418,53 @@ pub(crate) async fn indexes(
     partial: &mut bool,
 ) -> Result<Vec<Value>> {
     let kind = if obj.kind == Kind::Table { "U" } else { "V" };
+    let sql = format!(
+        "DECLARE @id int = OBJECT_ID(@P1, @P2);
+        IF @id IS NULL OR @id<>@P3 THROW 50000, 'Object unavailable', 1;
+        SELECT {INDEX_COLUMNS} AND i.object_id=@id {INDEX_ORDER}"
+    );
     let rows = client
-        .query(INDEXES, &[&qualified(obj), &kind, &object_id])
+        .query(sql, &[&qualified(obj), &kind, &object_id])
         .await
         .map_err(|_| READ_ERROR)?
         .into_first_result();
-    index_data(&rows, obj, partial)
+    Ok(index_data(&rows, obj, partial)?
+        .into_iter()
+        .map(|index| json!(index))
+        .collect())
 }
 
-fn index_data(rows: &[mssql_rs::Row], obj: &Object, partial: &mut bool) -> Result<Vec<Value>> {
+#[derive(serde::Serialize, Default)]
+struct Index {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    disabled: bool,
+    primary_key: bool,
+    unique_constraint: bool,
+    unique: bool,
+    filtered: bool,
+    keys: Vec<IndexKey>,
+    included: Vec<String>,
+    other: Vec<String>,
+}
+
+#[derive(serde::Serialize, PartialEq)]
+struct IndexKey {
+    name: String,
+    descending: bool,
+}
+
+fn index_data(rows: &[mssql_rs::Row], obj: &Object, partial: &mut bool) -> Result<Vec<Index>> {
     let mut indexes = vec![];
     let id = |row: &mssql_rs::Row| row.get::<i32, _>(0);
     'index: for group in rows.chunk_by(|a, b| id(a) == id(b)) {
         let row = &group[0];
+        let name = row.get::<&str, _>(1).ok_or(READ_ERROR)?;
+        if name.chars().any(char::is_control) {
+            *partial = true;
+            continue;
+        }
         let flag = |i: usize| row.get::<bool, _>(i).ok_or(READ_ERROR);
         let (mut keys, mut included, mut other) = (vec![], vec![], vec![]);
         for column in group {
@@ -436,20 +478,28 @@ fn index_data(rows: &[mssql_rs::Row], obj: &Object, partial: &mut bool) -> Resul
             };
             if column.get::<u8, _>(9).ok_or(READ_ERROR)? > 0 {
                 let descending = column.get::<bool, _>(10).ok_or(READ_ERROR)?;
-                keys.push(json!({"name": name, "descending": descending}));
+                keys.push(IndexKey {
+                    name: name.into(),
+                    descending,
+                });
             } else if column.get::<bool, _>(11).ok_or(READ_ERROR)? {
-                included.push(name);
+                included.push(name.into());
             } else {
-                other.push(name);
+                other.push(name.into());
             }
         }
-        indexes.push(json!({
-            "name": row.get::<&str,_>(1).ok_or(READ_ERROR)?,
-            "type": row.get::<&str,_>(2).ok_or(READ_ERROR)?,
-            "disabled": flag(3)?, "primary_key": flag(4)?,
-            "unique_constraint": flag(5)?, "unique": flag(6)?, "filtered": flag(7)?,
-            "keys": keys, "included": included, "other": other,
-        }));
+        indexes.push(Index {
+            name: name.into(),
+            kind: row.get::<&str, _>(2).ok_or(READ_ERROR)?.into(),
+            disabled: flag(3)?,
+            primary_key: flag(4)?,
+            unique_constraint: flag(5)?,
+            unique: flag(6)?,
+            filtered: flag(7)?,
+            keys,
+            included,
+            other,
+        });
     }
     Ok(indexes)
 }

@@ -203,6 +203,7 @@ fn discovery_and_policy_match_the_cli() {
     let tools = list["result"]["tools"].as_array().unwrap();
     for name in [
         "list_profiles",
+        "overview",
         "search_schema",
         "describe_object",
         "get_context",
@@ -422,6 +423,9 @@ fn tool_inputs_reject_unsupported_options_before_database_access() {
             "compare_schema",
             json!({"profile":"billing","target":"alt","deploy":true}),
         ),
+        ("overview", json!({"profile":"billing","budget":1})),
+        ("overview", json!({"profile":"billing","budget":1048577})),
+        ("overview", json!({"profile":"billing","sql":"SELECT 1"})),
         ("describe_objects", json!({"profile":"billing","names":[]})),
         (
             "describe_objects",

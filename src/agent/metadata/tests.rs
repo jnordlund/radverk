@@ -275,6 +275,7 @@ fn restricted_indexes_never_return_a_shortened_key() {
     .unwrap();
     assert!(partial);
     assert_eq!(indexes.len(), 1);
+    let indexes = json!(indexes);
     assert_eq!(indexes[0]["included"], json!(["ParentId"]));
     assert_eq!(
         indexes[0]["keys"],
