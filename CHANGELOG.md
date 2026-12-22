@@ -1,3 +1,20 @@
+# Radverk 0.7.5
+
+## Safer pasting and file handling
+
+- On macOS and Linux, consecutive pastes now keep their original order, even when a terminal read splits a paste marker. Arrow keys, Home, End and Delete immediately after a paste work as expected.
+- **Open**, **Save As** and **Export** reject an entire pasted path if it contains a tab, line break or other control character. The previous path stays visible. Edit it or press `Ctrl+U` to clear it before continuing.
+
+## Database discovery for AI agents
+
+- Use `radverk overview` or MCP `overview` to explore a database without a search term. The report uses metadata only and highlights relationships and areas to review.
+- `radverk describe` accepts up to 16 objects in one call. Use `--fields` to select details such as indexes or foreign keys and `--budget` to limit the response.
+- The [Radverk skill](https://radverk.dev/docs/agent-skill/) now guides agents through database design reviews and limits follow-up requests for partial metadata. Run `radverk skill upgrade` to refresh managed copies. Agent clients also get clearer guidance when a saved password is unavailable.
+
+## BACPAC imports
+
+- DacFx now creates the target database after Radverk checks that the name is available. The activity log shows step timings and, when available, what SQL Server is waiting for.
+
 # Radverk 0.7.4
 
 ## CSV import and export
