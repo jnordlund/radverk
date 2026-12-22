@@ -24,13 +24,9 @@ curl -fsSL https://radverk.dev/install | sh
 
 On first launch, press `d` to explore sample data or `c` to [connect to SQL Server](https://radverk.dev/docs/connections/).
 
-To [import a BACPAC](docs/manual/database-tools.md#import-or-export-a-bacpac), press `d` then `i` in **Objects**. **Activity** shows step times and SQL Server waits when available. Press `F6` to cancel.
-
 ![Radverk opens a row in dbo.Users and displays its formatted JSON profile.](assets/radverk-demo.gif)
 
 [Installation guide](docs/manual/getting-started.md) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Review database design with metadata](docs/manual/agents.md#review-database-design) · [Contributing](CONTRIBUTING.md)
-
-To explore an unfamiliar database, run [`radverk overview --profile billing --database Billing --json`](docs/manual/agent-cli.md#review-a-database-without-a-search-term) or call [`overview` over MCP](docs/manual/agent-mcp.md#review-a-database). Both use metadata access to report visible counts, table rankings and keys or indexes worth reviewing.
 
 Use [`radverk describe`](docs/manual/agent-cli.md#describe-several-objects-or-select-fields) to inspect up to 16 objects on one profile and select just the fields you need with `--fields`.
 
