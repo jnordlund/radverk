@@ -67,6 +67,8 @@ In a live table preview, press `l` and choose a relationship to open matching ro
 - **Edit a cell** — Open a table preview from **Objects** and press `e` on an eligible cell. Review the row and proposed change before confirming. Results from your own SQL are read-only in the grid.
 - **Export rows** — In **Results**, press `x` and enter `~/report.csv`, `~/report.json` or `~/report.xlsx`. The file includes visible columns and filtered rows in their current order. A preview exports only the current page. In CSV files, text and column names that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'` so spreadsheets treat them as text, not formulas. Numbers are unchanged. Use JSON or Excel to keep text exactly. If the file changed or another Radverk session is replacing it, review the destination and export again or choose a new path.
 
+If an export path contains a tab, line break or other control character, Radverk rejects the entire paste and keeps the previous path. Edit the path or press `Ctrl+U` to clear it before trying again.
+
 If the file already exists, press `y` to replace it or `Enter` to keep it. If another program creates the file while the export runs, Radverk keeps that file and reports the conflict. For **Permission denied**, choose a writable folder. For **File or directory not found**, create the destination folder first.
 
 SQL Server 2025 `vector` values appear as text such as `[0.5,-1.0,2.25]` in queries and table previews. JSON exports store that text as a string and SQL NULL as `null`. To convert a vector to text in SQL, use `CONVERT(nvarchar(max), [embedding])` with your column name.

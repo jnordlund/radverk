@@ -85,7 +85,7 @@ impl App {
         if let Some(error) = self.export_error() {
             self.notice = error.into();
         } else {
-            self.dialog = Some(Dialog::Export(String::new()));
+            self.dialog = Some(Dialog::Export(Default::default()));
         }
     }
 

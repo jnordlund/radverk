@@ -586,7 +586,7 @@ fn space_is_text_in_fields_and_only_opens_the_menu_in_navigation() {
     key(&mut app, Esc);
     app.act(Open);
     quick(&mut app, '1');
-    assert!(matches!(&app.dialog,Some(Dialog::Path((false, path))) if path==" 1"));
+    assert!(matches!(&app.dialog,Some(Dialog::Path((false, path))) if path.value==" 1"));
     key(&mut app, Esc);
     app.input(Event::Key(KeyEvent::new(Char('1'), Mods::ALT)));
     assert_eq!(app.focus, Pane::Queries);

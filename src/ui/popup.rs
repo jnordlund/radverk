@@ -105,7 +105,9 @@ impl Canvas<'_, '_> {
         } else {
             b.right() - 3 - action.width() as u16
         };
-        self.button(x, y, action, ink(color).bold(), Confirm);
+        if !action.is_empty() {
+            self.button(x, y, action, ink(color).bold(), Confirm);
+        }
         self.message_buttons(b.x + 3, y, buttons);
     }
 

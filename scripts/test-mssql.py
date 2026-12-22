@@ -25,6 +25,7 @@ ISOLATED_TESTS = (
     "tests::library::isolated_quick_query",
     "tests::live::isolated_live",
     "tests::paging::isolated_paging",
+    "tests::paths::isolated_path_paste",
     "tests::relations::isolated_relations",
     "tests::rows::isolated_rows",
     "tests::sqlcmd::isolated_sqlcmd",

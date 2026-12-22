@@ -23,6 +23,7 @@ mod navigation;
 mod object_search;
 mod paging;
 mod palette;
+mod paths;
 mod plan;
 mod profiles;
 mod project;
