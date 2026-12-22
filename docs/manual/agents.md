@@ -67,7 +67,7 @@ In the [synthetic example](#reproduce-the-billing-example), `data.joins` connect
 
 > Review the design of Billing on the approved `billing` DEV profile. Use metadata only. Sample customer management and invoice delivery. Which rules does the schema enforce, and which does the application assume? Identify gaps in the evidence. Leave the database unchanged.
 
-Start with `radverk profile list --json` or MCP `list_profiles`. Stop if the profile, database or environment differs. Choose a central table per workflow and follow its foreign keys to both parent and detail tables. In the billing example, `dbo.Invoices` links a customer to the delivery queue.
+Start with `radverk profile list --json` or MCP `list_profiles`. Stop if the profile, database or environment differs. If you have no table name or search term, start with [`radverk overview`](agent-cli.md#review-a-database-without-a-search-term) or [MCP `overview`](agent-mcp.md#review-a-database). Choose a central table per workflow and follow its foreign keys to both parent and detail tables. In the billing example, `dbo.Invoices` links a customer to the delivery queue.
 
 Use [at most two follow-ups](agent-skill.md#recover-missing-schema-metadata) across both tools. If context shows the customer relationship but you still need the invoice and queue indexes, [request both in one CLI call](agent-cli.md#describe-several-objects-or-select-fields).
 
@@ -125,7 +125,7 @@ To exercise MCP and live schema comparison, also install the .NET 10 SDK and run
 ACCEPT_EULA=Y python3 scripts/test-mssql.py --agent-mcp
 ```
 
-The runner compares two temporary databases in both directions. It compares CLI and MCP descriptions for single objects, batches, mixed errors and small budgets. It also checks query parity, restricted definitions, catalog changes and revocation. It repeats context, search, batch description and join discovery with a cold cache, a warm cache and forced refresh on every call. Each pass reports elapsed time, bytes of JSON-RPC replies, successful SQL logins and application-level SQL round trips. Counts include resets and visibility checks. They exclude transport packets and TLS negotiation.
+The runner compares two temporary databases in both directions. It checks that CLI and MCP overviews agree with limited visibility, composite keys, overlapping indexes and small budgets. It compares CLI and MCP descriptions for single objects, batches, mixed errors and small budgets. It also checks query parity, restricted definitions, catalog changes and revocation. It repeats context, search, batch description and join discovery with a cold cache, a warm cache and forced refresh on every call. Each pass reports elapsed time, bytes of JSON-RPC replies, successful SQL logins and application-level SQL round trips. Counts include resets and visibility checks. They exclude transport packets and TLS negotiation.
 
 To exercise the approval flow on Linux, also install the Python `pyte` package and run the following under the same license terms.
 

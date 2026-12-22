@@ -192,6 +192,75 @@ def check_describe(cli, call):
     print("PASS  CLI and MCP describe parity, field selection, mixed errors and byte limits")
 
 
+def check_overview(cli, call, sqlcmd):
+    def compare(budget=16384, refresh=False):
+        result = cli("overview", "--profile", "alt", "--database", "BillingAlt", "--budget", str(budget))
+        mcp = call("overview", "alt", database="BillingAlt", budget=budget, refresh=refresh)
+        cache = mcp.pop("cache")
+        assert cache["hit"] == (not refresh)
+        assert mcp == result
+        assert len(json.dumps(result["data"], separators=(",", ":"), ensure_ascii=False).encode()) <= budget
+        return result
+
+    restricted = compare(refresh=True)
+    assert restricted["partial"] and restricted["data"]["visibility"] == "restricted"
+    assert restricted["data"]["counts"]["tables"] == 1
+    assert "Customers" not in json.dumps(restricted)
+    subprocess.run(sqlcmd, check=True, timeout=15, input=b"""
+USE BillingAlt;
+GRANT VIEW DEFINITION TO billing_reader;
+SET QUOTED_IDENTIFIER ON;
+CREATE TABLE dbo.Accounts (Tenant int NOT NULL, Id int NOT NULL, PRIMARY KEY (Tenant, Id));
+CREATE TABLE dbo.Entries (Tenant int, AccountId int, Amount int, Memo int,
+    CONSTRAINT FK_Account FOREIGN KEY (Tenant, AccountId) REFERENCES dbo.Accounts(Tenant, Id));
+CREATE INDEX IX_Short ON dbo.Entries(Tenant) INCLUDE (AccountId);
+CREATE INDEX IX_Long ON dbo.Entries(Tenant, Amount) INCLUDE (AccountId, Memo);
+CREATE INDEX IX_Filtered ON dbo.Entries(Tenant, AccountId) WHERE Amount > 0;
+CREATE INDEX IX_Disabled ON dbo.Entries(Tenant, AccountId);
+ALTER INDEX IX_Disabled ON dbo.Entries DISABLE;
+GO
+CREATE VIEW dbo.EntryAmounts AS SELECT Amount FROM dbo.Entries;
+GO
+CREATE FUNCTION dbo.ConstantValue() RETURNS int AS BEGIN RETURN 1; END;
+GO
+""")
+    full = compare(refresh=True)
+    assert full["target"]["database"] == "BillingAlt" and not full["partial"]
+    data = full["data"]
+    assert data["counts"] == dict(tables=5, indexes=8, functions=1, procedures=1, views=1)
+    assert data["rankings"]["estimated_rows"]["items"][0] == {
+        "qualified_name": "[dbo].[Invoices]", "estimated_rows": 2}
+    assert data["rankings"]["columns"]["items"][0]["qualified_name"] == "[dbo].[Entries]"
+    for metric in ("incoming_foreign_keys", "outgoing_foreign_keys"):
+        ranking = data["rankings"][metric]
+        assert ranking["total"] == 5 and [r[metric] for r in ranking["items"]] == [1, 1, 0, 0, 0]
+    review = data["review_candidates"]
+    assert review["no_visible_primary_key"]["items"] == [{"qualified_name": "[dbo].[Entries]"}]
+    pair, = review["overlapping_indexes"]["items"]
+    assert pair["covered"]["name"] == "IX_Short" and pair["covering"]["name"] == "IX_Long"
+    missing = review["foreign_keys_without_leading_index"]["items"]
+    assert missing[0]["constraint"] == "[dbo].[FK_Account]" and missing[0]["columns"] == ["Tenant", "AccountId"]
+    assert missing[1]["constraint"] == "[dbo].[FK_Customer]"
+    name = missing[0]["qualified_name"]
+    follow_up = call("describe_objects", "alt", database="BillingAlt", names=[name],
+                     fields=["indexes", "foreign_keys"])
+    assert follow_up["cache"]["hit"] and not follow_up["partial"]
+    details = follow_up["data"][0]["data"]
+    assert details["foreign_keys"][0]["constraint"] == missing[0]["constraint"]
+    assert pair["covered"] in details["indexes"] and pair["covering"] in details["indexes"]
+    small = compare(800)
+    assert small["partial"] and small["data"]["counts"] == data["counts"]
+    assert compare(2)["data"] == {}
+    subprocess.run(sqlcmd, check=True, timeout=15, input=b"""
+USE BillingAlt;
+CREATE UNIQUE INDEX IX_Reverse ON dbo.Entries(AccountId, Tenant, Amount);
+GO
+""")
+    covered = compare(refresh=True)["data"]["review_candidates"]
+    assert covered["foreign_keys_without_leading_index"]["total"] == 1
+    assert covered["overlapping_indexes"]["total"] == 1
+
+
 def exercise(binary, port, ca, sqlcmd, password):
     from agent_sql import add_profile, grant, check_query_errors
 
@@ -209,6 +278,7 @@ def exercise(binary, port, ca, sqlcmd, password):
             client = Client(proc, password)
             call = client.call
             assert not call("list_profiles", profile=None)["data"]
+            call("overview", error="forbidden")
             call("describe_object", name="dbo.Invoices", error="forbidden")
             for name in ("billing", "alt"):
                 grant(binary, name, "metadata")
@@ -288,6 +358,7 @@ REVOKE VIEW DEFINITION FROM billing_reader;
 GO
 """)
             call("compare_schema", target="alt", error="permission_denied")
+            check_overview(cli, call, sqlcmd)
             # Replacing a grant between requests must invalidate a warm session,
             # even if the resulting grant file has identical content.
             assert call("describe_object", name="dbo.Invoices", refresh=True)["cache"]["hit"] is False

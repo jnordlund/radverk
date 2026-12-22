@@ -11,6 +11,31 @@ radverk context "customer invoice" --profile billing -d Billing --budget 2000 --
 
 The JSON listing contains only enabled profiles, their environments, databases and access levels. The original `radverk profile list` is an operator command that shows all connections. Each database command requires `--profile NAME`. Use `-d DATABASE` to assert the exact saved database. A different target requires its own grant. Changes to the profile name, connection or login invalidate the current match.
 
+## Review a database without a search term
+
+Use a profile with **metadata** access. Confirm the returned `target` before following up on the same database. For example, start with an overview, then inspect two tables named in the report.
+
+```sh
+radverk overview --profile billing --database Billing --json
+radverk describe dbo.Customers dbo.Invoices --profile billing -d Billing \
+  --fields indexes,foreign_keys --budget 2000 --json
+```
+
+The [MCP overview](agent-mcp.md#review-a-database) returns the same report. Neither overview reads application rows, module bodies, filter expressions or execution plans.
+
+- **Counts** cover all visible user objects in `sys.objects` with `is_ms_shipped = 0`. Tables use type `U`, views `V`, procedures `P` and `PC`, and functions `FN`, `IF`, `TF`, `FS` and `FT`. Indexes count non-hypothetical entries with `index_id > 0` on those tables and views, including disabled and constraint indexes. A heap contributes no index.
+- **Visibility** is `restricted` when Radverk cannot confirm database-level VIEW DEFINITION or sees an explicit denial for the login or its roles. Zero means no visible matches. A null count means unavailable. Even with database-level access, SQL Server controls which metadata the login can see.
+- **Rankings** sort tables by decreasing value, then by quoted schema-qualified name. `estimated_rows` sums `sys.partitions.rows` for the heap or clustered index only. Missing estimates are omitted. Columns exclude hidden columns. Incoming and outgoing counts use enabled, fully visible foreign key constraints. A composite key counts once and a self-reference counts once in each direction.
+- **Review candidates** identify tables without a visible primary key, foreign keys without a matching leading index and pairs of potentially overlapping indexes. Metadata alone cannot establish that an index is unused or a query is slow.
+
+For a foreign key, the first key positions of an enabled, unfiltered clustered or nonclustered rowstore index must contain all child columns in any order. Unique indexes qualify. Included columns do not count as key positions. For example, `(Tenant) INCLUDE (AccountId)` leaves the pair `(Tenant, AccountId)` flagged. `(AccountId, Tenant, Amount)` matches it.
+
+An overlap requires two enabled, unfiltered, nonunique nonclustered rowstore indexes on the same table. The `covering` key starts with the entire `covered` key in the same order and direction. It also contains every included column of the latter as a key or include. Inspect both named definitions before drawing conclusions. Radverk skips comparisons with unclassified index columns.
+
+Each list has a `total` before display limits and at most five complete `items`. Compare the two to spot truncation. `partial` is true for truncated lists, restricted visibility or missing metadata. Radverk examines up to 100,000 index-column records and skips index findings for tables with incomplete definitions. Counts remain independent of that limit.
+
+`--budget` applies to compact UTF-8 JSON `data`, excluding the envelope. It defaults to 16,384 bytes and accepts 2–1,048,576. A small budget can leave just counts and visibility, or `{}` if even those do not fit. Use the names in the report for a focused `describe` request.
+
 ## Find a table and its relationships
 
 ```sh

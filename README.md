@@ -30,6 +30,8 @@ To [import a BACPAC](docs/manual/database-tools.md#import-or-export-a-bacpac), p
 
 [Installation guide](docs/manual/getting-started.md) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Review database design with metadata](docs/manual/agents.md#review-database-design) · [Contributing](CONTRIBUTING.md)
 
+To explore an unfamiliar database, run [`radverk overview --profile billing --database Billing --json`](docs/manual/agent-cli.md#review-a-database-without-a-search-term) or call [`overview` over MCP](docs/manual/agent-mcp.md#review-a-database). Both use metadata access to report visible counts, table rankings and keys or indexes worth reviewing.
+
 Use [`radverk describe`](docs/manual/agent-cli.md#describe-several-objects-or-select-fields) to inspect up to 16 objects on one profile and select just the fields you need with `--fields`.
 
 The [Radverk skill](docs/manual/agent-skill.md#recover-missing-schema-metadata) helps agents check missing schema relationships with up to two follow-up requests on the same target.

@@ -6,6 +6,8 @@ use std::time::Duration;
 
 #[derive(Subcommand)]
 pub(crate) enum Database {
+    /// Review visible database structure, table rankings and index candidates
+    Overview(Overview),
     /// Search the schema for matching tables and columns
     #[command(override_usage = "radverk schema search [OPTIONS] --profile <NAME> <TERM>")]
     Schema(SearchArgs),
@@ -88,6 +90,15 @@ impl Budget {
     fn bytes(&self) -> Option<usize> {
         self.budget.map(|n| n as usize)
     }
+}
+
+#[derive(Args)]
+pub(crate) struct Overview {
+    #[command(flatten)]
+    target: Target,
+    /// Limit compact JSON data to 2–1048576 bytes
+    #[arg(long, default_value_t = metadata::DEFAULT_OVERVIEW_BUDGET, value_name = "BYTES", value_parser = clap::value_parser!(u32).range(2..=1048576))]
+    budget: u32,
 }
 
 #[derive(Args)]
@@ -201,6 +212,13 @@ struct SqlInput {
 impl Database {
     pub(super) fn command(&self) -> Result<Command<'_>> {
         let (name, target, op) = match self {
+            Self::Overview(o) => (
+                "overview",
+                &o.target,
+                Operation::Discover(Request::Overview {
+                    budget: o.budget as usize,
+                }),
+            ),
             Self::Schema(s) => (
                 "schema",
                 &s.target,

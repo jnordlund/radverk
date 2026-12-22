@@ -135,6 +135,7 @@ fn reads_require_a_separate_grant_and_never_log_sql() {
     fs::write(&path, "SELECT 'marker';").unwrap();
     #[cfg(target_os = "linux")]
     for cmd in [
+        vec!["overview"],
         vec!["describe", "dbo.Test"],
         vec!["relations", "dbo.Test"],
         vec!["context", "--between", "A", "B", "--budget", "2"],
@@ -166,6 +167,21 @@ fn reads_require_a_separate_grant_and_never_log_sql() {
                 && v["outcome"] == "forbidden"
                 && v["database"] == "Billing")
     );
+}
+
+#[test]
+fn overview_uses_metadata_grants_and_validates_the_budget() {
+    let lab = Lab::new();
+    let overview = |extra: &[&str], exit| {
+        let args = [&["overview", "--profile", "billing", "--json"][..], extra].concat();
+        lab.call(&args, exit)["error"]["code"].clone()
+    };
+    for value in ["1", "1048577", "bad"] {
+        assert_eq!(overview(&["--budget", value], 2), "invalid_input");
+    }
+    assert_eq!(overview(&["--budget", "2"], 3), "forbidden");
+    grant(lab.0.path(), "billing", "metadata");
+    assert_eq!(overview(&["--database", "Other"], 3), "forbidden");
 }
 
 #[test]

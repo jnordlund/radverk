@@ -55,6 +55,7 @@ Pass the exact `profile` to each database tool. The optional `database` argument
 | Goal | Tools and inputs |
 | --- | --- |
 | Check enabled targets | `list_profiles()` |
+| Review a database | [`overview(budget)`](#review-a-database) |
 | Find objects | `search_schema(term)`, `describe_object(name)`, `relations(name)` |
 | Plan a join | `get_context(terms)`, `find_join_path(from, to)` |
 | Inspect several objects | `describe_objects(names, fields, budget)` |
@@ -68,9 +69,23 @@ For MCP client developers, `tools/list` supplies JSON schemas and defaults. Read
 
 When `query` or `explain` returns `server_error`, check the optional integer fields `error.sql_number` and `error.batch_line`. The line counts from 1 in the submitted SQL and is omitted for procedure errors. Use the [SQL number guide](agent-cli.md#check-a-failed-query-or-estimate) to check the query. For example, on 207, use `describe_object` to verify the column names on the same target. Both fields can be absent. Radverk withholds the original server message and any rows read before the error.
 
+## Review a database
+
+With metadata access, call `overview` without a search term. For example, send these `tools/call` parameters.
+
+```json
+{"name":"overview","arguments":{"profile":"billing","database":"Billing","budget":16384}}
+```
+
+Check `target`, `partial`, `data.visibility` and the [counting and index matching rules](agent-cli.md#review-a-database-without-a-search-term). The byte budget covers compact JSON `data` and accepts 2–1,048,576 bytes. Each list shows up to five items. Follow up on a candidate by passing its qualified name to `describe_objects`.
+
+```json
+{"name":"describe_objects","arguments":{"profile":"billing","database":"Billing","names":["[dbo].[Invoices]"],"fields":["indexes","foreign_keys"],"budget":2000}}
+```
+
 ## Reuse metadata and request less data
 
-The six discovery tools for finding objects, planning joins and inspecting several objects share up to four in-memory catalogs of at most 16 MiB each for 60 seconds. Calls using the cache run one at a time. Radverk checks the saved profile, grants and credential each time. It resets a reused SQL session and checks the database, principal, visible objects and permissions. Custom SQL, plans, module source and comparisons use separate connections.
+The discovery tools, including `overview`, share up to four in-memory catalogs of at most 16 MiB each for 60 seconds. Calls using the cache run one at a time. Radverk checks the saved profile, grants and credential each time. It resets a reused SQL session and checks the database, principal, visible objects and permissions. Custom SQL, plans, module source and comparisons use separate connections.
 
 Read `cache.hit`, `cache.age_ms` and `cache.ttl_ms` on discovery responses. Use `refresh: true` to discard the saved session and load a fresh catalog, especially after schema changes. For `stale_metadata`, confirm the target and request fresh metadata. On `disconnected`, stop and report the lost connection without retrying. Radverk never automatically replays submitted SQL.
 
