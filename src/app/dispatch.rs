@@ -91,7 +91,7 @@ impl App {
                 self.focus(Pane::Queries);
             }
             New => self.new_tab(),
-            Open => self.dialog = Some(Dialog::Path((false, String::new()))),
+            Open => self.dialog = Some(Dialog::Path((false, Default::default()))),
             Save | SaveAs => self.save_document(action == SaveAs),
             Close | Quit => self.request_close(action == Quit),
             Project => self.open_project(),

@@ -152,7 +152,7 @@ impl App {
         }
         match cmd {
             C::Back => self.dialog = None,
-            C::Browse => self.dialog = Some(Dialog::Path((false, String::new()))),
+            C::Browse => self.dialog = Some(Dialog::Path((false, Default::default()))),
             C::Move(d) => {
                 p.selected = p
                     .selected

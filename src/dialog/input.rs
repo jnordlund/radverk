@@ -60,6 +60,38 @@ pub fn paste_text(field: &mut String, text: &str) {
     field.extend(text.chars().filter(|c| !c.is_control()));
 }
 
+#[derive(Default)]
+pub(crate) struct PathInput {
+    pub value: String,
+    pub rejected: bool,
+}
+
+impl PathInput {
+    pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        text_key(k, scroll, || {
+            self.rejected = false;
+            Some(&mut self.value)
+        })
+    }
+
+    pub fn paste(&mut self, text: String) {
+        // Filtering a single character can redirect a read or write to another file.
+        if text.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
+            self.rejected = true;
+        } else if !text.is_empty() {
+            self.rejected = false;
+            self.value.push_str(&text);
+        }
+    }
+
+    pub fn action(&mut self, action: Action) -> super::ModalOutcome {
+        if self.rejected && action == Confirm {
+            return super::ModalOutcome::Keep;
+        }
+        super::ModalOutcome::prompt(action)
+    }
+}
+
 // Looking up a field can clear errors, reset a filter or turn NULL into text.
 // Only do it when the keystroke actually edits the field.
 pub fn text_key<'a>(

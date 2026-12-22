@@ -41,6 +41,8 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 2. Press `Ctrl+S` to save. For a new tab, enter a path in an existing folder.
 3. Press `Ctrl+G` to save under a new name, such as `~/queries/report copy.sql`. The tab now uses the new file. If another program changed the original, use this command to keep both versions.
 
+When you paste a path in **Open** or **Save As**, Radverk keeps spaces and Unicode characters. If the paste contains a tab, line break or other control character, **Paste rejected** appears and the field stays unchanged. Edit the path to continue, or press `Ctrl+U` to clear it and paste a new path.
+
 If two Radverk sessions save different edits to the same file at once, one writer gets a conflict. The editor keeps its unsaved text. Press `Ctrl+G` to save a separate copy before comparing the versions.
 
 If two open files have the same name, **Queries** and the editor show enough of each path to tell them apart, such as `finance/report.sql` and `support/report.sql`. Press `3` in navigation mode and use `↑` or `↓`, then `Enter`, or click a tab. Press `z` in **Queries** to see more of a long path.

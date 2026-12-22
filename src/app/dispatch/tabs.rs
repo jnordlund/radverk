@@ -21,7 +21,7 @@ impl App {
         self.dialog = Some(if self.project.files.is_some() {
             Dialog::Project(())
         } else {
-            Dialog::Path((false, String::new()))
+            Dialog::Path((false, Default::default()))
         });
     }
 
@@ -34,7 +34,7 @@ impl App {
             let original = doc.original.clone();
             self.active().save(path, Some(original))
         } else {
-            self.dialog = Some(Dialog::Path((true, String::new())))
+            self.dialog = Some(Dialog::Path((true, Default::default())))
         }
     }
 
