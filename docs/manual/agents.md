@@ -48,7 +48,7 @@ An agent with shell access can answer with [one CLI call](agent-cli.md). You can
 radverk context "customer invoice" --profile billing -d Billing --budget 2000 --json
 ```
 
-In the [synthetic example](#reproduce-the-billing-example), `data.joins` connects `Invoices.CustomerId` to `Customers.Id` and `InvoiceQueue.InvoiceId` to `Invoices.Id`. Check `target` and `partial`. If the result is incomplete, narrow the question or request more detail. The agent should never infer a join from similar column names alone.
+In the [synthetic example](#reproduce-the-billing-example), `data.joins` connects `Invoices.CustomerId` to `Customers.Id` and `InvoiceQueue.InvoiceId` to `Invoices.Id`. Check `ok`, `target` and `partial`. If a join is missing, [follow up within the metadata budget](agent-skill.md#recover-missing-schema-metadata). The agent should never infer a join from similar column names alone.
 
 ## Choose how the agent works
 

@@ -28,4 +28,6 @@ On first launch, press `d` to explore sample data or `c` to [connect to SQL Serv
 
 [Installation guide](docs/manual/getting-started.md) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Contributing](CONTRIBUTING.md)
 
+The [Radverk skill](docs/manual/agent-skill.md#recover-missing-schema-metadata) helps agents check missing schema relationships with up to two follow-up requests on the same target.
+
 [Releases](https://github.com/jnordlund/radverk/releases) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Third-party licenses](licenses)
