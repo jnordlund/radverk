@@ -2,7 +2,7 @@
 
 Radverk is a **SQL Server client for the terminal** on macOS and Linux.
 
-Double-click a table to see its rows alongside the SQL that fetched them. Follow a foreign key from an order to its customer without writing a join.
+Write SQL and explore your database alongside an AI agent. Agent access is off by default. For each connection, you can limit the agent to metadata or allow read-only queries. When the agent proposes a change, you review the SQL and decide whether to run it.
 
 [Try Radverk in your browser](https://radverk.dev/) · [User manual](https://radverk.dev/docs/) · [Keyboard shortcuts](https://radverk.dev/docs/shortcuts/)
 
