@@ -162,7 +162,7 @@ impl Tool {
             "max_bytes" => (1, 16_777_216, 1_048_576),
             "timeout" => (1, 120, 15),
             "budget" => match self.name {
-                "describe_objects" => (2, 65_536, 16_384),
+                "describe_objects" => (2, 65_536, metadata::DEFAULT_BATCH_BUDGET),
                 "compare_schema" => (64, 1_048_576, 16_384),
                 "get_definition" | "search_schema" => (2, 1_048_576, 16_384),
                 _ => (2, 1_048_576, 4096),

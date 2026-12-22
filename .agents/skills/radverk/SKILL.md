@@ -33,15 +33,15 @@ For CLI and MCP schema discovery, use at most **two follow-ups per question**, i
 
 1. Before using each response, check CLI exit status or MCP `isError`, then `ok` in the JSON or MCP `structuredContent`. On failure, report the operation and error code and stop. Require `target` to match the approved profile, database and environment. Pass the same profile and database every time. Stop if the target is missing or changes.
 2. Check `partial` and match every requested name to its result or `error.code`. Stop without retrying on access failure, cancellation, timeout or lost connection, even for one item. Keep successful items separate from errors. Flag omitted names and `budget_exceeded`. Report `not_found` as unverified. Stop as soon as the needed evidence is present, even in a partial response.
-3. If a partial response lacks evidence, narrow the terms or use `search_schema`, `find_join_path` or a single CLI object. For MCP `describe_objects`, request only the missing names and needed fields such as `["foreign_keys"]`. Avoid full catalog reloads.
+3. If a partial response lacks evidence, narrow the terms or use `search_schema` or `find_join_path`. For CLI `describe` or MCP `describe_objects`, request only the missing names and needed fields. Avoid full catalog reloads.
 4. If already focused and records appear cut off by size, automatically raise `--budget` (CLI) or `budget` (MCP) from 2,000 to 4,000 then 8,000 bytes. Check CLI help or MCP `tools/list`. Clamp each step, including the first, to the command or tool limit and any lower user limit. Never bypass it with an unbounded call. More bytes cannot fix limited visibility or a name error.
 5. Stop if a follow-up adds no relevant evidence, no valid step remains or the two follow-ups are spent. State what you verified, what is still missing and why you stopped. Never report a truncated list length as a total.
 
-For example, if the invoice join is missing, choose the most specific applicable request. CLI `describe` and `relations` take one object and have no byte budget.
+For example, if the invoice join is missing, choose the most specific applicable request. Check `radverk describe --help` for `--fields` and `--budget`. Multiple names (up to 16) or either option return an ordered array of items with `name` and `data` or `error`. One name alone returns a single description. Skip unbounded calls such as `relations` or older versions of `describe` when a byte ceiling applies.
 
 ```sh
 radverk schema search CustomerId --profile billing --database Billing --budget 2000 --json
-radverk describe dbo.Invoices --profile billing --database Billing --json
+radverk describe dbo.Invoices --fields foreign_keys --budget 2000 --profile billing --database Billing --json
 radverk relations dbo.Invoices --profile billing --database Billing --json
 radverk context --between dbo.Customers dbo.InvoiceQueue --profile billing --database Billing --budget 2000 --json
 ```
@@ -53,7 +53,7 @@ Use the entire foreign key predicate, including tenant keys. For ambiguous names
 For broad questions like “What do you think of this database?”, verify the authorized profile, database and environment before connecting. Use metadata only, even with a read grant. Do not query rows, run plans or change the target.
 
 - Sample distinct workflows from the question or available code. If neither gives a starting point, ask which areas matter. Follow a central table in each area to a parent and a detail or history table.
-- Stay within the two follow-ups above. After MCP `get_context`, use `describe_objects` for missing fields such as `columns`, `foreign_keys` and `indexes`. After CLI `radverk context`, prioritize the most relevant tables for `radverk describe` (one per call, only if no byte ceiling applies). Name the areas and objects sampled, why you chose them and what remains unseen. Flag limited visibility, partial results and item errors. Never present a sample as a full review.
+- Stay within the two follow-ups above. After context, group related tables in one MCP `describe_objects` or CLI `radverk describe` call. Select missing fields, for example `--fields indexes,foreign_keys --budget 2000`. Name the areas and objects sampled, why you chose them and what remains unseen. Flag limited visibility, partial results and item errors. Never present a sample as a full review.
 - Compare primary keys, foreign key pairs and nullability with migrations, ORM mappings and queries when available. Which table must enforce each business rule? A unique parent key does not limit details per parent. Check the full business key, including tenant scope, on the side that needs uniqueness.
 - For possible index overlap, compare ordered keys, included columns, uniqueness, disabled status and filters. Radverk reports a filter flag only. Index counts alone cannot establish performance or justify removal.
 - Trace repeated values through writes and reads. An invoice address copied at issue time for reprints suggests a snapshot. Independent edits to two supposed current addresses suggest drift.

@@ -69,12 +69,11 @@ In the [synthetic example](#reproduce-the-billing-example), `data.joins` connect
 
 Start with `radverk profile list --json` or MCP `list_profiles`. Stop if the profile, database or environment differs. Choose a central table per workflow and follow its foreign keys to both parent and detail tables. In the billing example, `dbo.Invoices` links a customer to the delivery queue.
 
-Use [at most two follow-ups](agent-skill.md#recover-missing-schema-metadata) across both tools. In this [CLI](agent-cli.md) example, context shows the customer relationship. Use the two follow-ups to check invoice and queue indexes if needed. Skip `describe` if a byte ceiling applies.
+Use [at most two follow-ups](agent-skill.md#recover-missing-schema-metadata) across both tools. If context shows the customer relationship but you still need the invoice and queue indexes, [request both in one CLI call](agent-cli.md#describe-several-objects-or-select-fields).
 
 ```sh
 radverk context "customer invoice" --profile billing -d Billing --budget 2000 --json
-radverk describe dbo.Invoices --profile billing -d Billing --json
-radverk describe dbo.InvoiceQueue --profile billing -d Billing --json
+radverk describe dbo.Invoices dbo.InvoiceQueue --fields indexes --budget 2000 --profile billing -d Billing --json
 ```
 
 Alternatively, use [MCP](agent-mcp.md) `get_context` with the same terms, target and 2,000-byte budget. If all three tables need further inspection, request the missing fields in one `describe_objects` call.
@@ -118,7 +117,7 @@ docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2022-latest
 ACCEPT_EULA=Y python3 scripts/test-mssql.py --agent-cli
 ```
 
-The runner uses a private keyring and a synthetic Billing database. It checks the failed delivery for invoice 501, three attempts and a mailbox error. It reports call count, elapsed time and response size for separate discovery, context and the evidence query. It also checks estimated plans, private profiles, PROD restrictions, locked and session-only credentials, and revocation. Direct SQL probes verify that the reader cannot update the queue or read a hidden column through an alias.
+The runner uses a private keyring and a synthetic Billing database. It checks the failed delivery for invoice 501, three attempts and a mailbox error. It reports call count, elapsed time and response size for separate discovery, batch description, context and the evidence query. It also checks estimated plans, private profiles, PROD restrictions, locked and session-only credentials, and revocation. Direct SQL probes verify that the reader cannot update the queue or read a hidden column through an alias.
 
 To exercise MCP and live schema comparison, also install the .NET 10 SDK and run the following under the same license terms.
 
@@ -126,7 +125,7 @@ To exercise MCP and live schema comparison, also install the .NET 10 SDK and run
 ACCEPT_EULA=Y python3 scripts/test-mssql.py --agent-mcp
 ```
 
-The runner compares two temporary databases in both directions. It checks query parity, restricted definitions, catalog changes and revocation. It repeats context, search, batch description and join discovery with a cold cache, a warm cache and forced refresh on every call. Each pass reports elapsed time, bytes of JSON-RPC replies, successful SQL logins and application-level SQL round trips. Counts include resets and visibility checks. They exclude transport packets and TLS negotiation.
+The runner compares two temporary databases in both directions. It compares CLI and MCP descriptions for single objects, batches, mixed errors and small budgets. It also checks query parity, restricted definitions, catalog changes and revocation. It repeats context, search, batch description and join discovery with a cold cache, a warm cache and forced refresh on every call. Each pass reports elapsed time, bytes of JSON-RPC replies, successful SQL logins and application-level SQL round trips. Counts include resets and visibility checks. They exclude transport packets and TLS negotiation.
 
 To exercise the approval flow on Linux, also install the Python `pyte` package and run the following under the same license terms.
 

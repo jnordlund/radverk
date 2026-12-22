@@ -1,6 +1,7 @@
 //! Command-line arguments only. MCP constructs the same operations directly.
 use super::{Command, Input, Operation, Request, Result, USAGE, modules, query};
 use clap::{Args, Subcommand};
+use radverk::agent::metadata;
 use std::time::Duration;
 
 #[derive(Subcommand)]
@@ -17,8 +18,14 @@ pub(crate) enum Database {
         #[arg(long)]
         snippets: bool,
     },
-    /// Describe an object and its columns
-    Describe(Object),
+    /// Describe one object or a batch of up to 16 objects
+    ///
+    /// One name alone returns a single object. Multiple names, --fields or
+    /// --budget return an ordered array of results with per-object errors.
+    #[command(
+        after_help = "Example: radverk describe dbo.Customers dbo.Invoices --fields indexes,foreign_keys --budget 16384 --profile billing --database Billing --json"
+    )]
+    Describe(Describe),
     /// Show an object's relationships
     Relations(Object),
     /// Find relevant schema context or a path between two objects
@@ -80,6 +87,39 @@ struct Budget {
 impl Budget {
     fn bytes(&self) -> Option<usize> {
         self.budget.map(|n| n as usize)
+    }
+}
+
+#[derive(Args)]
+pub(crate) struct Describe {
+    #[command(flatten)]
+    target: Target,
+    /// Object names in request order. Qualify ambiguous names with the schema.
+    #[arg(required = true, value_name = "OBJECT", value_parser = nonempty)]
+    names: Vec<String>,
+    /// Comma-separated fields (default all): columns, indexes, foreign_keys, row_count
+    #[arg(long, value_delimiter = ',', action = clap::ArgAction::Set)]
+    fields: Vec<String>,
+    /// Limit the compact JSON data array to 2–65536 bytes (batch default 16384)
+    #[arg(long, value_name = "BYTES")]
+    budget: Option<usize>,
+}
+
+impl Describe {
+    fn request(&self) -> Result<Request<'_>> {
+        if let [name] = self.names.as_slice()
+            && self.fields.is_empty()
+            && self.budget.is_none()
+        {
+            return Ok(Request::Describe(name));
+        }
+        let budget = self.budget.unwrap_or(metadata::DEFAULT_BATCH_BUDGET);
+        metadata::validate_batch(&self.names, &self.fields, budget)?;
+        Ok(Request::Batch {
+            names: &self.names,
+            fields: &self.fields,
+            budget,
+        })
     }
 }
 
@@ -181,11 +221,7 @@ impl Database {
                     budget: s.budget.bytes().unwrap_or(4096),
                 }),
             ),
-            Self::Describe(o) => (
-                "describe",
-                &o.target,
-                Operation::Discover(Request::Describe(&o.object)),
-            ),
+            Self::Describe(o) => ("describe", &o.target, Operation::Discover(o.request()?)),
             Self::Relations(o) => (
                 "relations",
                 &o.target,

@@ -169,6 +169,44 @@ fn reads_require_a_separate_grant_and_never_log_sql() {
 }
 
 #[test]
+fn describe_validates_batches_before_access_and_requires_one_authorized_target() {
+    let lab = Lab::new();
+    let describe = |args: &[&str], exit| {
+        let args = [&["describe"][..], args, &["--profile", "billing", "--json"]].concat();
+        lab.call(&args, exit)["error"]["code"].clone()
+    };
+    for args in [
+        &[][..],
+        &["dbo.Test"; 17],
+        &["A", "B", "--fields", "indexes,marker"],
+        &["A", "--fields", "indexes,indexes"],
+        &["A", "--fields", "columns,"],
+        &["A", "--fields", ""],
+        &["A", "--budget", "1"],
+        &["A", "--budget", "65537"],
+    ] {
+        assert_eq!(describe(args, 2), "invalid_input");
+    }
+    for args in [
+        &["dbo.Test"; 16][..],
+        &[
+            "A",
+            "B",
+            "--fields",
+            "indexes,foreign_keys",
+            "--budget",
+            "65536",
+        ],
+        &["A", "--fields", "columns,row_count"],
+        &["A", "--budget", "2"],
+    ] {
+        assert_eq!(describe(args, 3), "forbidden");
+    }
+    grant(lab.0.path(), "billing", "metadata");
+    assert_eq!(describe(&["A", "B", "-d", "Other"], 3), "forbidden");
+}
+
+#[test]
 fn malformed_commands_fail_before_contacting_a_server() {
     let lab = Lab::new();
     for args in [

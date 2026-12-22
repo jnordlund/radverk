@@ -2,6 +2,7 @@
 //! encoded data array, including delimiters, escaping and UTF-8 bytes.
 use super::{Client, Error, Output, Reads, Result, Snapshot, Value, description, json};
 
+pub const DEFAULT_BATCH_BUDGET: usize = 16_384;
 pub const FIELDS: [&str; 4] = ["columns", "indexes", "foreign_keys", "row_count"];
 
 pub(super) async fn lookup(

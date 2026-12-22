@@ -3,7 +3,7 @@
 mod batch;
 mod context;
 
-pub use batch::{FIELDS, validate as validate_batch};
+pub use batch::{DEFAULT_BATCH_BUDGET, FIELDS, validate as validate_batch};
 
 use super::{Error, Output, Result};
 use crate::db::{
