@@ -26,7 +26,7 @@ On first launch, press `d` to explore sample data or `c` to [connect to SQL Serv
 
 ![Radverk opens a row in dbo.Users and displays its formatted JSON profile.](assets/radverk-demo.gif)
 
-[Installation guide](docs/manual/getting-started.md) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Contributing](CONTRIBUTING.md)
+[Installation guide](docs/manual/getting-started.md) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Review database design with metadata](docs/manual/agents.md#review-database-design) · [Contributing](CONTRIBUTING.md)
 
 The [Radverk skill](docs/manual/agent-skill.md#recover-missing-schema-metadata) helps agents check missing schema relationships with up to two follow-up requests on the same target.
 

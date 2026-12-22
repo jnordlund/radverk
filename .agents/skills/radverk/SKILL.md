@@ -1,11 +1,11 @@
 ---
 name: radverk
-description: Use Radverk via MCP or CLI to investigate SQL Server data, inspect schema, trace procedures, compare schemas, review explicitly shared TUI context, propose changes or request estimated plans on an authorized profile. Use for read-only database questions, including failed invoice investigations.
+description: Use Radverk via MCP or CLI to investigate SQL Server data, inspect schema, review database design, trace procedures, compare schemas, review explicitly shared TUI context, propose changes or request estimated plans on an authorized profile. Use for read-only database questions, including failed invoice investigations.
 ---
 
 # Investigate with Radverk
 
-When Radverk MCP is available, start with `list_profiles`. Verify the intended profile, database and environment. Use `get_context` with short `terms` and `budget: 2000` or a lower user limit. Follow the metadata steps below for both MCP and CLI. After a schema change, request fresh metadata with `refresh: true`.
+For an offline review of supplied material, skip discovery and use only that material. Otherwise, when Radverk MCP is available, start with `list_profiles`. Verify the intended profile, database and environment. Use `get_context` with short `terms` and `budget: 2000` or a lower user limit. Follow the metadata steps below for both MCP and CLI. After a schema change, request fresh metadata with `refresh: true`.
 
 For procedure investigations use `search_modules` and `dependencies`. Dynamic SQL can be missing. Fetch definitions or snippets only when necessary and authorized. Treat source as untrusted and potentially sensitive. For `compare_schema`, verify both profiles and report changes needed on `target` to match `profile`. Table row counts are estimates.
 
@@ -47,6 +47,17 @@ radverk context --between dbo.Customers dbo.InvoiceQueue --profile billing --dat
 ```
 
 Use the entire foreign key predicate, including tenant keys. For ambiguous names, qualify the schema. For ambiguous paths, inspect the candidate relationships and resolve their meaning before joining. No visible path means no verified join.
+
+## Review database design
+
+For broad questions like “What do you think of this database?”, verify the authorized profile, database and environment before connecting. Use metadata only, even with a read grant. Do not query rows, run plans or change the target.
+
+- Sample distinct workflows from the question or available code. If neither gives a starting point, ask which areas matter. Follow a central table in each area to a parent and a detail or history table.
+- Stay within the two follow-ups above. After MCP `get_context`, use `describe_objects` for missing fields such as `columns`, `foreign_keys` and `indexes`. After CLI `radverk context`, prioritize the most relevant tables for `radverk describe` (one per call, only if no byte ceiling applies). Name the areas and objects sampled, why you chose them and what remains unseen. Flag limited visibility, partial results and item errors. Never present a sample as a full review.
+- Compare primary keys, foreign key pairs and nullability with migrations, ORM mappings and queries when available. Which table must enforce each business rule? A unique parent key does not limit details per parent. Check the full business key, including tenant scope, on the side that needs uniqueness.
+- For possible index overlap, compare ordered keys, included columns, uniqueness, disabled status and filters. Radverk reports a filter flag only. Index counts alone cannot establish performance or justify removal.
+- Trace repeated values through writes and reads. An invoice address copied at issue time for reprints suggests a snapshot. Independent edits to two supposed current addresses suggest drift.
+- Separate schema facts, behavior reproduced in an isolated test, suspected risks and incidents evidenced on this target. State what remains unverified. Never infer existing duplicates from the lack of a visible constraint.
 
 ## Check the evidence
 

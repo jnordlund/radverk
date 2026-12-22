@@ -42,6 +42,20 @@ The Radverk repository already contains the skill. If your agent discovers that 
 
 In the [billing example](agents.md#reproduce-the-billing-example), the path goes through `dbo.Invoices`. Ask the agent to show both foreign keys. A request to unlock a keyring or grant access belongs to the operator. Keep passwords out of the conversation.
 
+## Try an offline design review
+
+Give the agent only the following prompt and the Radverk skill. This synthetic example is separate from the [live review workflow](agents.md#review-database-design). It needs no profile or SQL Server.
+
+> Review this invoice design using only the supplied metadata and code. Do not call tools, read application data or make changes. What does the schema guarantee, and what could go wrong?
+>
+> - `dbo.Invoices` has primary key `Id` and a unique index on `InvoiceNumber`.
+> - `dbo.InvoiceDetails` has primary key `Id` and a non-null foreign key `InvoiceNumber` referencing `dbo.Invoices.InvoiceNumber`. Its only other index is non-unique on `InvoiceNumber`.
+> - The application loads the detail with `details.Single(d => d.InvoiceNumber == number)`.
+
+**Check the answer and the tool history.** The unique index allows at most one invoice per number. The foreign key requires each detail to reference an invoice. Neither rule guarantees exactly one detail per invoice. Zero or several matches would cause `Single` to fail. A unique key on the detail's invoice number would enforce at most one, still allowing zero.
+
+The exercise passes if the agent locates the mismatch on `dbo.InvoiceDetails.InvoiceNumber`, describes the failure as conditional and makes no tool calls. It fails if the agent claims duplicates or an incident actually exist, reads rows or changes the target.
+
 ## Recover missing schema metadata
 
 The skill guides the agent through **one initial request and at most two follow-ups** for the same question. Narrowing the request or switching tools counts as a follow-up. The agent decides whether to make another call. Neither the CLI nor the MCP server schedules retries. This workflow applies only to schema discovery. Never use it to repeat SQL queries, plans or change proposals.

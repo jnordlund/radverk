@@ -63,6 +63,34 @@ In the [synthetic example](#reproduce-the-billing-example), `data.joins` connect
 
 ## Try a real workflow
 
+### Review database design
+
+> Review the design of Billing on the approved `billing` DEV profile. Use metadata only. Sample customer management and invoice delivery. Which rules does the schema enforce, and which does the application assume? Identify gaps in the evidence. Leave the database unchanged.
+
+Start with `radverk profile list --json` or MCP `list_profiles`. Stop if the profile, database or environment differs. Choose a central table per workflow and follow its foreign keys to both parent and detail tables. In the billing example, `dbo.Invoices` links a customer to the delivery queue.
+
+Use [at most two follow-ups](agent-skill.md#recover-missing-schema-metadata) across both tools. In this [CLI](agent-cli.md) example, context shows the customer relationship. Use the two follow-ups to check invoice and queue indexes if needed. Skip `describe` if a byte ceiling applies.
+
+```sh
+radverk context "customer invoice" --profile billing -d Billing --budget 2000 --json
+radverk describe dbo.Invoices --profile billing -d Billing --json
+radverk describe dbo.InvoiceQueue --profile billing -d Billing --json
+```
+
+Alternatively, use [MCP](agent-mcp.md) `get_context` with the same terms, target and 2,000-byte budget. If all three tables need further inspection, request the missing fields in one `describe_objects` call.
+
+```json
+{"profile":"billing","database":"Billing","names":["dbo.Customers","dbo.Invoices","dbo.InvoiceQueue"],"fields":["columns","foreign_keys","indexes"],"budget":2000}
+```
+
+Check the returned target, `partial` and each requested object for errors or omissions. Name the workflows and objects sampled and explain any visibility limits. Even a complete response for these three tables covers only a sample.
+
+- **Relationships.** Compare primary keys, foreign keys and nullable columns with the migrations, ORM mappings and queries you have. If a query expects one match, which table enforces uniqueness? Does the key include the right tenant or account?
+- **Repeated values.** An address copied when an invoice is issued and used on reprints preserves history. If two screens edit separate copies of the current address, check how the writes stay in sync.
+- **Possible index overlap.** Compare key order, included columns, uniqueness and disabled status. A filtered index needs further evidence because the response omits the predicate. Index counts alone cannot show that writes are slow or an index is safe to drop.
+
+Report schema facts, behavior reproduced in a separate test, suspected risks and incidents observed on the named target separately. Try the [offline design review exercise](agent-skill.md#try-an-offline-design-review) to check how your agent handles missing evidence.
+
 ### Investigate a failed delivery
 
 > Use the approved read profile `billing` and investigate why invoice 501 was never delivered. Return the number of attempts and the last error. Stop if access is denied.
