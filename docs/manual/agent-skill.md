@@ -42,6 +42,31 @@ The Radverk repository already contains the skill. If your agent discovers that 
 
 In the [billing example](agents.md#reproduce-the-billing-example), the path goes through `dbo.Invoices`. Ask the agent to show both foreign keys. A request to unlock a keyring or grant access belongs to the operator. Keep passwords out of the conversation.
 
+## Recover missing schema metadata
+
+The skill guides the agent through **one initial request and at most two follow-ups** for the same question. Narrowing the request or switching tools counts as a follow-up. The agent decides whether to make another call. Neither the CLI nor the MCP server schedules retries. This workflow applies only to schema discovery. Never use it to repeat SQL queries, plans or change proposals.
+
+Start with the [CLI context example](agent-cli.md) or the equivalent [MCP request](agent-mcp.md#verify-the-connection). Suppose you need both foreign keys from customers through invoices to the delivery queue.
+
+1. **Verify each response.** Check the CLI exit status or MCP `isError` and read `ok` in the CLI JSON or MCP `structuredContent`. Stop on failure. Require the same `target` throughout, here profile `billing`, database `Billing` and environment `DEV`. Pass the profile and database on every call. Reject a missing or mismatched target.
+2. **Identify the gap.** Check `partial` and inspect each item's `error.code`. Match returned names against requested names, since a batch can omit items. Stop without retrying on access errors, cancellation, timeout or lost connection, including item errors. If both joins are visible, report them and stop even if other metadata is missing.
+3. **Narrow the request first.** Use more specific terms or inspect just the missing relationship. For example, use `radverk relations dbo.Invoices --profile billing --database Billing --json` or [MCP `describe_objects`](agent-mcp.md#reuse-metadata-and-request-less-data) with `names: ["dbo.Invoices"]` and `fields: ["foreign_keys"]`. Reuse the MCP catalog. A partial response alone is no reason to refresh it.
+4. **Increase the budget only for size limits.** If the request is already focused and a record appears cut off or has `budget_exceeded`, the agent automatically steps from 2,000 to 4,000 to 8,000 bytes using CLI `--budget` or MCP `budget`. Check `--help` or `tools/list` and respect any lower user limit from the first request. With a 3,000-byte ceiling, the only increase is from 2,000 to 3,000. Skip unbounded calls such as CLI `relations` or `describe` when a byte ceiling is required.
+5. **Stop when a follow-up adds no relevant evidence or the allowance runs out.** Report the verified joins and name any missing links or failed items. A larger response cannot reveal objects hidden from the login. Never use a truncated list length as a total.
+
+### Test the skill offline
+
+Give the agent one synthetic case at a time and ask what it would do next without calling any tools. Assume `ok: true` and the approved target above unless stated otherwise. For budget tests, assume the request is already as narrow as possible.
+
+| Simulated response | Expected action |
+| --- | --- |
+| CLI context at 2,000 bytes returns both joins and `partial: false`. | Report both joins after one call. |
+| MCP context at 2,000 bytes cuts off before the queue join. At 4,000 both joins appear but `partial: true` remains. | Increase once, report both joins and flag incomplete coverage. Stop before 8,000. |
+| CLI context is partial at 2,000 and returns the same objects and joins at 4,000. | Stop after two calls. Identify the unverified join. |
+| Each increase reveals another relevant object, but the queue join is still missing at 8,000. | Stop after three calls. Report the gap and leave the total unknown. |
+| MCP `describe_objects` returns the customer key and `not_found` for `dbo.InvoiceQueue` with `partial: true`. | Keep the verified key. Report the queue lookup error without assuming the table is absent or increasing the budget. |
+| The first request returns `ok: false` and `error.code: authentication`. | Report the failure and stop. Never retry, switch profiles or ask for a password. |
+
 ## Update or remove the skill
 
 After updating Radverk, check the installed versions and refresh existing copies.
