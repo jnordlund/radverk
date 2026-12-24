@@ -64,7 +64,7 @@ struct Job {
     id: String,
     stop: CancellationToken,
     until: Instant,
-    reply: mpsc::Receiver<Result<Value>>,
+    reply: mpsc::Receiver<Result<(Value, Option<policy::EditWatch>)>>,
     task: Task,
 }
 
@@ -436,6 +436,7 @@ impl Hub {
             .name("rex-database".into())
             .spawn(move || {
                 let mut checks = vec![];
+                let mut watch = None;
                 let result = if stop.is_cancelled() {
                     Err(CANCELLED)
                 } else if Instant::now() >= until {
@@ -444,14 +445,20 @@ impl Hub {
                     if g.scope.profile().is_some() {
                         checks.push((g.clone(), right));
                     }
-                    g.check(right).and_then(|_| {
+                    let mut check = || {
+                        if name == "replace" && g.scope.profile().is_some() {
+                            watch = Some(policy::EditWatch::start().map_err(|_| FORBIDDEN)?);
+                        }
+                        g.check(right)
+                    };
+                    check().and_then(|_| {
                         value.map_err(|code| Error::new(code, "Workspace content unavailable."))
                     })
                 } else {
                     execute(name, &args, &grants, stop, &mut checks)
                 };
                 let _ = permit.policy.set(checks);
-                let _ = tx.send(result);
+                let _ = tx.send(result.map(|data| (data, watch)));
             })?;
         Ok(true)
     }
@@ -498,7 +505,7 @@ impl Hub {
             }
         };
         let job = db.job.take().unwrap();
-        let result = result.and_then(|data| {
+        let result = result.and_then(|(data, watch)| {
             let Task::Replace(msg) = &job.task else {
                 return Ok(data);
             };
@@ -518,7 +525,18 @@ impl Hub {
                 msg,
                 sources,
                 &mut app.tabs[app.current],
-                || !job.stop.is_cancelled() && Instant::now() < job.until && db.link.valid(&job.id),
+                || {
+                    if job.stop.is_cancelled()
+                        || Instant::now() >= job.until
+                        || !db.link.valid(&job.id)
+                    {
+                        return Err("cancelled");
+                    }
+                    if watch.as_ref().is_some_and(|guard| !guard.unchanged()) {
+                        return Err("forbidden");
+                    }
+                    Ok(())
+                },
             )
             .map_err(|code| Error::new(code, "Editor replacement unavailable."))
         });
@@ -555,3 +573,16 @@ impl Hub {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl Permissions {
+    // Let the worker complete without giving the editor a chance to apply its reply.
+    pub(super) fn pause_before_apply(&mut self) {
+        let job = self.job.as_mut().unwrap();
+        let reply = job.reply.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(reply.is_ok());
+        let (tx, rx) = mpsc::channel();
+        tx.send(reply).unwrap();
+        job.reply = rx;
+    }
+}

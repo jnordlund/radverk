@@ -694,3 +694,38 @@ fn drafts_check_the_full_profile_and_the_database_even_with_the_same_name() {
     app.poll_agents();
     assert!(app.agents.clients[0].draft.is_none());
 }
+
+#[test]
+fn clipped_target_blocks_confirmation_until_the_full_name_is_visible() {
+    let mut app = crate::tests::query_fixture("DEV");
+    let _peer = Agent::connect(&mut app);
+    let name = "Long".repeat(21);
+    app.sources[0].profile.name.clone_from(&name);
+    app.act(Action::Agents);
+    key(&mut app, Enter);
+    let screen = crate::tests::paint(&mut app, 80, 24);
+    assert!(screen.contains("Widen the terminal"));
+    key(&mut app, Enter);
+    assert!(app.agents.access.is_some());
+    let screen = crate::tests::paint(&mut app, 132, 40);
+    assert!(screen.contains(&name) && screen.contains("Database "));
+    key(&mut app, Enter);
+    assert!(app.agents.access.is_none());
+}
+
+#[test]
+fn click_session_row_then_revoke_and_disconnect_only_that_recipient() {
+    let mut app = App::new();
+    let mut first = allow_all(&mut app);
+    let _second = Agent::connect(&mut app);
+    app.act(Action::Agents);
+    click(&mut app, 5, 8);
+    click(&mut app, 47, 21);
+    assert!(first.call(&mut app, "current_sql")["data"]["text"].is_string());
+    click(&mut app, 6, 6);
+    click(&mut app, 47, 21);
+    assert_eq!(first.call(&mut app, "current_sql")["error"], "not_shared");
+    click(&mut app, 59, 21);
+    assert_eq!(app.agents.clients.len(), 1);
+    assert_eq!(app.agents.clients[0].number, 2);
+}

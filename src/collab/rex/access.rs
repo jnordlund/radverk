@@ -130,6 +130,7 @@ impl Grant {
 pub(in crate::collab) struct Access {
     pub(in crate::collab) client: usize,
     recipient: String,
+    clipped: bool,
     new: bool,
     grant: Grant,
     cursor: usize,
@@ -321,6 +322,7 @@ impl Hub {
         let mut access = Access {
             client: c.number,
             recipient: c.label(),
+            clipped: false,
             new,
             grant,
             cursor: 0,
@@ -336,6 +338,7 @@ impl Hub {
             message: String::new(),
             hits: vec![],
         };
+        access.clipped = access.target_lines().2 > 80;
         access.check(false);
         self.invite = None;
         self.access = Some(access);

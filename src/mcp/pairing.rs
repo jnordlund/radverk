@@ -260,13 +260,18 @@ impl Link {
         if stop.is_cancelled() {
             return Err(CANCELLED);
         }
+        let editing = msg["type"] == "replace";
+        if editing {
+            let now = wire::monotonic_ms().ok_or(FAILED)?;
+            msg["deadline_ms"] = json!(now + wire::REQUEST_LIMIT.as_millis() as u64);
+        }
+        let deadline = Instant::now() + wire::REQUEST_LIMIT;
         let request = Uuid::new_v4().to_string();
         msg["request"] = json!(request);
         let (tx, rx) = mpsc::channel();
         self.send(msg, |channel| {
             channel.pending.insert(request.clone(), tx);
         })?;
-        let deadline = Instant::now() + Duration::from_secs(5);
         let reply = loop {
             if stop.is_cancelled() {
                 break Err(CANCELLED);
@@ -284,7 +289,17 @@ impl Link {
             }
         };
         let mut guard = self.0.lock().unwrap();
-        guard.as_mut().ok_or(NOT_PAIRED)?.pending.remove(&request);
+        if editing
+            && reply
+                .as_ref()
+                .is_err_and(|e| matches!(e.code, "cancelled" | "timeout"))
+        {
+            // Closing the pairing invalidates even a replace frame that has
+            // already reached the editor queue. Never replay a lost reply.
+            *guard = None;
+        } else {
+            guard.as_mut().ok_or(NOT_PAIRED)?.pending.remove(&request);
+        }
         reply
     }
 }
@@ -318,6 +333,7 @@ fn decode(mut msg: Value) -> Result<Value> {
         return Ok(msg["data"].take());
     };
     Err(match error.as_str() {
+        Some("cancelled") => CANCELLED,
         Some("invalid_input") => INVALID,
         Some("forbidden") => policy::FORBIDDEN,
         Some("edit_unavailable") => Error::new(
@@ -389,4 +405,36 @@ impl Drop for Activity<'_> {
             }
         }
     }
+}
+
+#[test]
+fn cancelling_a_pending_replacement_closes_its_pairing() {
+    let mut listener = wire::Listener::new().unwrap();
+    let link = Link::new(wire::connect(listener.code()).unwrap()).unwrap();
+    let stop = CancellationToken::new();
+    let until = Instant::now() + Duration::from_secs(3);
+    thread::scope(|scope| {
+        let task = scope.spawn(|| link.request(json!({"type":"replace"}), &stop));
+        let peer = loop {
+            if let Some(peer) = listener.accept() {
+                break peer;
+            }
+            assert!(Instant::now() < until);
+            thread::yield_now();
+        };
+        loop {
+            if let Some(msg) = peer.receive().unwrap() {
+                assert!(msg["deadline_ms"].as_u64().unwrap() > wire::monotonic_ms().unwrap());
+                break;
+            }
+            assert!(Instant::now() < until);
+            thread::yield_now();
+        }
+        stop.cancel();
+        assert_eq!(task.join().unwrap().unwrap_err().code, "cancelled");
+        while peer.receive().is_ok() {
+            assert!(Instant::now() < until);
+            thread::yield_now();
+        }
+    });
 }

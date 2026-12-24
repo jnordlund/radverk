@@ -438,7 +438,17 @@ async fn saved_policy_is_checked_again_after_queueing() {
         .unwrap();
         file.persist(&access).unwrap();
     };
-    for change in ["off", "metadata", "rename", "replace", "retire"] {
+    for change in [
+        "edit",
+        "edit-ok",
+        "edit-swap",
+        "edit-profile",
+        "off",
+        "metadata",
+        "rename",
+        "replace",
+        "retire",
+    ] {
         save(&profile);
         allow("read");
         let before = fs::read(&access).unwrap();
@@ -464,6 +474,28 @@ async fn saved_policy_is_checked_again_after_queueing() {
             assert_eq!(value["data"][0]["read"], true);
         } else {
             assert_eq!(value["text"], "SELECT City");
+        }
+        if change.starts_with("edit") {
+            let stream = f
+                .pending(json!({"type":"replace","edit_id":value["edit_id"],"sql":"SELECT late"}))
+                .await;
+            f.app.agents.clients[0].database.pause_before_apply();
+            match change {
+                "edit-ok" => (),
+                "edit-swap" => allow("read"),
+                "edit-profile" => save(&profile),
+                _ => fs::remove_file(&access).unwrap(),
+            }
+            f.enqueue();
+            let reply = receive(stream).await;
+            if change == "edit-ok" {
+                assert_eq!(reply["applied"], true);
+                assert_eq!(f.app.tab().editor.text(), "SELECT late");
+            } else {
+                assert_eq!(f.app.tab().editor.text(), "SELECT City", "{change}");
+                assert_eq!(reply["error"], "forbidden", "{change}");
+            }
+            continue;
         }
         let stream = f.pending(msg).await;
         f.enqueue();

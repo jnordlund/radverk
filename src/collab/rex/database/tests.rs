@@ -145,7 +145,7 @@ fn revocation_suppresses_even_a_completed_but_undelivered_read() {
         reply: rx,
         task: Task::Database,
     });
-    tx.send(Ok(json!({"rows":["secret"]}))).unwrap();
+    assert!(tx.send(Ok((json!({"rows":["secret"]}), None))).is_ok());
     db.revoke();
     assert!(token.is_cancelled());
     hub.finish_database(0, &mut App::new()).unwrap();

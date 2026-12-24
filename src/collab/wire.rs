@@ -23,6 +23,22 @@ use tokio::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+pub(crate) const REQUEST_LIMIT: Duration = Duration::from_secs(5);
+
+// Both ends of the pairing are on this host. Unlike a Rust Instant, the
+// kernel monotonic clock has a common origin across processes.
+pub(crate) fn monotonic_ms() -> Option<u64> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: time is valid writable storage for one timespec.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } != 0 {
+        return None;
+    }
+    Some(time.tv_sec as u64 * 1000 + time.tv_nsec as u64 / 1_000_000)
+}
+
 const MAX_FRAME: usize = 1024 * 1024;
 const QUEUE: usize = 16;
 const HANDSHAKE: Duration = Duration::from_secs(5);

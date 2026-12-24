@@ -17,25 +17,43 @@ const GOLD: Color = Color::Rgb(243, 216, 113);
 const FG: Color = Color::Rgb(229, 234, 244);
 const DIM: Color = Color::Rgb(149, 164, 185);
 const BG: Color = Color::Rgb(16, 20, 29);
-const ROWS: [(u16, char, &str); 12] = [
-    (6, '1', "Explore databases, tables and schema"),
-    (7, '2', "Run read-only queries"),
-    (8, '3', "Request estimated plans"),
-    (10, '4', "Read current SQL and selection"),
-    (11, '5', "Read result rows"),
-    (12, '6', "Read errors and messages"),
-    (13, '7', "Read query history"),
-    (14, '8', "Read connection and profile name"),
-    (15, '9', "Read execution plan summaries"),
-    (17, 'd', "Send SQL drafts"),
-    (18, 'e', "Edit SQL for this session"),
-    (19, 'l', "Read selection"),
+const ROWS: [(u16, u16, char, &str); 12] = [
+    (META, 6, '1', "Explore databases, tables and schema"),
+    (QUERY, 7, '2', "Run read-only queries"),
+    (EXPLAIN, 8, '3', "Request estimated plans"),
+    (SQL, 10, '4', "Read current SQL and selection"),
+    (RESULTS, 11, '5', "Read result rows"),
+    (MESSAGES, 12, '6', "Read errors and messages"),
+    (HISTORY, 13, '7', "Read query history"),
+    (CONNECTION, 14, '8', "Read connection and profile name"),
+    (PLAN, 15, '9', "Read execution plan summaries"),
+    (DRAFT, 17, 'd', "Send SQL drafts"),
+    (EDIT, 18, 'e', "Edit SQL for this session"),
+    (SELECTION, 19, 'l', "Read selection"),
 ];
 
 impl Access {
+    pub(super) fn target_lines(&self) -> (String, String, usize) {
+        let (target, database) = self.grant.scope.profile().map_or_else(
+            || ("Target   Demo · simulated data".into(), String::new()),
+            |p| {
+                (
+                    format!("Target   {} · {}", p.environment, p.name),
+                    format!("Database {}", p.database),
+                )
+            },
+        );
+        let needed = target
+            .width()
+            .max(database.width())
+            .max(9 + self.recipient.width())
+            + 3;
+        (target, database, needed)
+    }
+
     fn toggle(&mut self, i: usize) {
         self.cursor = i;
-        let bit = 1 << i;
+        let bit = ROWS[i].0;
         if self.available & bit == 0 {
             return;
         }
@@ -100,12 +118,12 @@ impl Access {
                 }
                 'r' => self.grant.mask = !self.grant.mask,
                 c => {
-                    if let Some(i) = ROWS.iter().position(|&(_, key, _)| key == c) {
+                    if let Some(i) = ROWS.iter().position(|&(_, _, key, _)| key == c) {
                         self.toggle(i)
                     }
                 }
             },
-            Enter => self.check(true),
+            Enter if !self.clipped => self.check(true),
             _ => {}
         }
         false
@@ -113,7 +131,9 @@ impl Access {
 
     pub(in crate::collab) fn draw(&mut self, f: &mut Frame, r: Rect) {
         self.hits.clear();
-        let w = r.width.min(92);
+        let (target, database, needed) = self.target_lines();
+        let w = r.width.min(needed.max(92).min(u16::MAX as usize) as u16);
+        self.clipped = needed > usize::from(w);
         let h = r.height.min(26);
         let area = Rect::new(r.x + (r.width - w) / 2, r.y + (r.height - h) / 2, w, h);
         let base = Style::new().bg(BG).fg(FG);
@@ -146,11 +166,8 @@ impl Access {
             None,
             false,
         );
-        let target = self.grant.scope.profile().map_or_else(
-            || "Demo · simulated data".into(),
-            |p| format!("{} · {} / {}", p.environment, p.name, p.database),
-        );
-        put(2, 2, &format!("Target   {target}"), FG, None, false);
+        put(2, 2, &target, FG, None, false);
+        put(2, 3, &database, FG, None, false);
         for (x, text, key) in [
             (2, "[ A  Allow all ]", 'a'),
             (21, "[ M  Metadata only ]", 'm'),
@@ -165,8 +182,7 @@ impl Access {
         ] {
             put(2, y, title, GOLD, None, false);
         }
-        for (i, &(y, key, label)) in ROWS.iter().enumerate() {
-            let bit = 1 << i;
+        for (i, &(bit, y, key, label)) in ROWS.iter().enumerate() {
             let on = self.grant.allows(bit);
             let enabled = self.available & bit != 0;
             let state = if !enabled {
@@ -236,7 +252,9 @@ impl Access {
         let selected = self.grant.bits.count_ones();
         let summary = format!("{selected} selected");
         put(62, 4, &summary, FG, None, false);
-        let message = if self.checking.is_some() {
+        let message = if self.clipped {
+            "Widen the terminal to see the full agent and target before confirming."
+        } else if self.checking.is_some() {
             "Checking saved permissions…"
         } else if !self.message.is_empty() {
             &self.message
@@ -251,7 +269,9 @@ impl Access {
         put(
             47,
             h - 2,
-            if self.new {
+            if self.clipped {
+                "Confirmation disabled"
+            } else if self.new {
                 "[ Enter  Connect ]"
             } else {
                 "[ Enter  Apply ]"

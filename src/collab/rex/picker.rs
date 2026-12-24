@@ -265,15 +265,12 @@ struct Owner {
 }
 impl Drop for Owner {
     fn drop(&mut self) {
-        if let Ok(mut child) = self
-            .rex
-            .command()
+        let mut command = self.rex.command();
+        command
             .args(["block", "close", "-s", &self.rex.anchor, &self.block])
-            .stdout(Stdio::null())
-            .spawn()
-        {
-            let _ = std::thread::Builder::new().spawn(move || child.wait());
-        }
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        let _ = std::thread::Builder::new().spawn(move || command.status());
     }
 }
 

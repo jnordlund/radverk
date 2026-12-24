@@ -26,7 +26,7 @@ fn session_edit_expires_even_if_the_document_is_unchanged() {
             &request,
             &app.sources,
             &mut app.tabs[0],
-            || true
+            || Ok(())
         ),
         Err("edit_unavailable")
     );

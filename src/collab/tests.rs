@@ -49,6 +49,9 @@ fn until(app: &mut App, mut ready: impl FnMut(&mut App) -> bool) {
 }
 fn request(app: &mut App, peer: &Peer, mut msg: Value) -> Value {
     msg["request"] = "rpc".into();
+    if msg["type"] == "replace" && msg.get("deadline_ms").is_none() {
+        msg["deadline_ms"] = json!(wire::monotonic_ms().unwrap() + 5000);
+    }
     peer.send(msg).unwrap();
     let mut reply = None;
     until(app, |_| {
@@ -679,4 +682,18 @@ fn reversed_multiline_edit_preserves_file_history_and_execution() {
     assert_eq!(app.tab().editor.file_text(), before);
     assert!(!app.tab().editor.dirty());
     unchanged(&app);
+}
+
+#[test]
+fn expired_mcp_request_cannot_spend_a_current_edit_id() {
+    let mut app = App::new();
+    let peer = pair(&mut app, "one");
+    app.active().editor = Editor::new("SELECT old");
+    app.active().editor.select_all();
+    let id = allow_edit(&mut app, &peer);
+    let expired = json!({"type":"replace","edit_id":id,"sql":"SELECT late","deadline_ms":1});
+    let reply = request(&mut app, &peer, expired);
+    assert_eq!(app.tab().editor.text(), "SELECT old");
+    assert_eq!(reply["error"], "cancelled");
+    assert!(app.agents.edit.is_none());
 }

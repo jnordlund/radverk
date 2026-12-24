@@ -61,10 +61,10 @@ Run `rex config check`. Confirm that it lists `dev.radverk` as enabled with the 
 ### Connect an agent
 
 1. In a local Rex terminal, allow at least 80 × 24 cells for Radverk. Run `radverk` (or `./radverk` from the extracted archive) and press **d** for synthetic data. This demo needs no database grant. For an approved test profile, use `radverk --profile billing` with your own profile name. Source builders can use a [signed build](#use-a-signed-build-with-keychain).
-2. Press **Ctrl+E**. With no sessions connected, Radverk opens the Rex picker. Otherwise press **4**. Match the window, pane ID suffix and PID. Select Codex or Claude Code with the arrow keys and **Enter**, or press **n** to start a dedicated Codex pane.
-3. **Agent access** opens with drafts preselected. Nothing is shared yet. Check the pane, PID, environment, profile and database. To share only the selection, press **N** to clear the choices, then **L** for **Read selection**. For broader access, **A** selects **Allow all**, including repeated edits when **E** is checked. Review the checked rows and press **Enter** or click **Connect**. **Esc** cancels a new connection.
+2. Press **Ctrl+E**. With no sessions connected, Radverk opens the Rex picker. Otherwise press **4**. Match the window, pane ID suffix and PID. Click a Rex row to review that agent, or click **New Codex** or **Refresh**. Select Codex or Claude Code with the arrow keys and **Enter**, or press **n** to start a dedicated Codex pane.
+3. **Agent access** opens with drafts preselected. Nothing is shared yet. Check the pane, PID, environment, profile and database. Widen the terminal if any of them are cut off. Confirmation stays disabled until the details fit. To share only the selection, press **N** to clear the choices, then **L** for **Read selection**. For broader access, **A** selects **Allow all**, including repeated edits when **E** is checked. Review the checked rows and press **Enter** or click **Connect**. **Esc** cancels a new connection.
 4. Select a few lines of SQL. Switch to the approved pane and ask “Use the Radverk Rex block to explain only my selection.” Change the selection and ask again. The agent can request fresh content without another snapshot. Clearing the selection returns empty text.
-5. Click the access indicator in the footer or choose **Ctrl+P → Manage agent access**. Both open the same review. To choose another agent, use **Ctrl+E → 1 Sessions**, select the session number and press **Enter**. Press **r** in Sessions to revoke all access or **d** to disconnect. Use **s** for a [one-time snapshot](#share-selected-context).
+5. Click the access indicator in the footer or choose **Ctrl+P → Manage agent access**. Both open the same review. To choose another agent, use **Ctrl+E → 1 Sessions**, select the session number and press **Enter**. Press **r** in Sessions to revoke all access or **d** to disconnect. With the mouse, select the session row first and click **Revoke** or **Disconnect**. Use **s** for a [one-time snapshot](#share-selected-context).
 
 The footer shows the session number, agent and access for the active tab. For example, **#1 Codex · EDIT SQL** means that session can edit here. The editor takes priority when several agents have access. **+1 here** counts another approval on this target and **+1 other** counts one on another target. **Other target** alone means no Rex session has access to this tab. The indicator then opens Sessions with the recipient selected. Switch to the approved target to review its permissions or press **r** to revoke the session everywhere.
 
@@ -178,7 +178,7 @@ JSON
 - In **1 Sessions**, press **r** to revoke access for the selected session on all targets or **d** to disconnect it. Applying new permissions also cancels that session's outstanding call. **Esc** in the access dialog keeps the previous settings.
 - Radverk discards pending edits and stops sending queued content, including snapshots, selection, history, results and database replies. It cannot recall bytes already sent or undo an edit already applied. Other sessions keep their own permissions.
 
-Radverk checks the saved policy for each protected operation and again before sending its output. While Rex has access to a saved profile, Radverk also checks for reductions in the background about every two seconds. The footer can briefly lag behind an external change. Restoring a saved permission does not restore session rights that were removed. Review **Agent access** again to enable them.
+Radverk checks the saved policy for each protected operation and again before sending its output. Changes to the profile or permissions file during a pending session edit can cancel it, even if a later change restores the same settings. While Rex has access to a saved profile, Radverk also checks for reductions in the background about every two seconds. The footer can briefly lag behind an external change. Restoring a saved permission does not restore session rights that were removed. Review **Agent access** again to enable them.
 
 Each call has up to five seconds from socket acceptance through delivery, including queue time. A lost heartbeat can shorten this window. The SQL timeout above runs within that limit. The plugin allows six seconds for the local command, including startup and the reply, and three seconds for a heartbeat.
 
@@ -230,6 +230,7 @@ For Rex, use `selection` followed by `replace`. For MCP, ask the client to read 
 - Only the latest selection read after approval supplies a valid ID. Reading again invalidates the previous ID and leaves the five-minute deadline unchanged. Keep IDs and SQL out of logs.
 - Changing the tab, target, document, revision or range invalidates the edit. Revoking or disconnecting also cancels it. A stale or reused ID returns `edit_unavailable`. Any separate live read permission remains active after the edit.
 - The selection and replacement are each limited to 64 KiB. Replacement text must contain visible SQL. A pending edit cannot create another tab, save a file or run SQL.
+- An MCP replacement has a five-second deadline. A cancellation or timeout while waiting for the reply disconnects that pairing. Pair again before requesting a fresh edit.
 - If the reply is lost, stop. The edit may already have arrived. Inspect the editor and use **Ctrl+Z** if necessary. Never replay the request. If a correction is still needed, select the intended text, approve a new edit and ask for a fresh read.
 
 ### Try a correction in the offline demo
@@ -296,6 +297,6 @@ The example has one query in a maximized editor and one paired client. Start in 
 
 ## Monitor activity
 
-Press **2** to view the 128 most recent tool calls with the session number, target when authorized, local start time, duration and outcome. Press **End** to select the latest call. Press **c** to request cancellation. Wait for the final outcome. A cancellation request can race with completion. A lost session can leave the outcome unknown. The activity list omits SQL, credentials and result values.
+Press **2** to view the 128 most recent tool calls with the session number, target when authorized, local start time, duration and outcome. Press **End** to select the latest call. Press **c** to request cancellation, or select a row and click **Request cancellation**. Wait for the final outcome. A cancellation request can race with completion. A lost session can leave the outcome unknown. The activity list omits SQL, credentials and result values.
 
 Use **3** to [review proposals](agent-review.md) from paired clients. If an invitation fails or a share is unavailable, see [Agent troubleshooting](agent-troubleshooting.md).

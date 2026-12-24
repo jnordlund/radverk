@@ -88,7 +88,7 @@ impl Edit {
         msg: &Value,
         sources: &[Source],
         tab: &mut Tab,
-        can_apply: impl FnOnce() -> bool,
+        can_apply: impl FnOnce() -> Result<(), &'static str>,
     ) -> Reply {
         let edit = pending
             .as_ref()
@@ -108,8 +108,9 @@ impl Edit {
             *pending = None;
             return Err("masked_input");
         }
-        if !can_apply() {
-            return Err("cancelled");
+        if let Err(error) = can_apply() {
+            *pending = None;
+            return Err(error);
         }
         if edit.whole {
             tab.editor.select_all();

@@ -246,6 +246,7 @@ impl Hub {
             let Some(i) = self.activity.iter().position(|o| o.duration.is_some()) else {
                 return;
             };
+            self.panel.hits.clear();
             self.activity.remove(i);
         }
         // Never render agent-supplied arguments, SQL, errors or row data in this log.
@@ -317,9 +318,14 @@ impl Hub {
                 Edit::replace(&mut self.edit, client.number, msg, sources, tab, || {
                     #[cfg(target_os = "macos")]
                     if client.rex.is_some() {
-                        return client.database.valid(msg);
+                        return client.database.valid(msg).then_some(()).ok_or("cancelled");
                     }
-                    !client.peer.closed()
+                    (!client.peer.closed()
+                        && wire::monotonic_ms()
+                            .zip(msg["deadline_ms"].as_u64())
+                            .is_some_and(|(now, deadline)| now < deadline))
+                    .then_some(())
+                    .ok_or("cancelled")
                 })
             }
             Some("draft") => {

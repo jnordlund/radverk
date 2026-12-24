@@ -3,7 +3,9 @@ use crate::{
     document::{Document, Format},
     editor::Editor,
 };
-use crossterm::event::{Event, KeyCode::*, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    Event, KeyCode, KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
 use radverk::db::execution::Mode;
 use ratatui::{
     Frame,
@@ -11,6 +13,7 @@ use ratatui::{
     style::{Color, Style},
     widgets::{Block, Clear},
 };
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub(super) enum Page {
@@ -45,10 +48,38 @@ pub(super) struct Panel {
     editor: Option<Editor>,
     sharing: Option<(usize, share::Preview)>,
     pub message: String,
+    pub(super) hits: Vec<(Rect, PanelHit)>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PanelHit {
+    Key(KeyCode),
+    Row(usize),
 }
 
 impl Panel {
+    // Match only the fixed navigation and shortcut lines, never agent text.
+    fn shortcuts(&mut self, y: u16, text: &str, width: u16) {
+        let mut x = 2;
+        for item in text.split("   ") {
+            let w = item.width() as u16;
+            let key = match item.split_whitespace().next() {
+                Some("Enter") => Some(Enter),
+                Some("Esc") => Some(Esc),
+                Some(s) if s.len() == 1 => s.chars().next().map(Char),
+                _ => None,
+            };
+            if let Some(key) = key
+                && x + w <= width.saturating_sub(2)
+            {
+                self.hits.push((Rect::new(x, y, w, 1), PanelHit::Key(key)));
+            }
+            x += w + 3;
+        }
+    }
+
     pub fn disconnected(&mut self, number: usize) {
+        self.hits.clear();
         if self
             .confirm_edit
             .as_ref()
@@ -65,6 +96,7 @@ impl Panel {
         self.message = format!("Session #{number} closed. Delivered content cannot be recalled.");
     }
     pub(super) fn page(&mut self, page: Page, len: usize) {
+        self.hits.clear();
         self.page = page;
         self.cursor = len.saturating_sub(1);
         self.detail = None;
@@ -124,6 +156,42 @@ impl App {
             }
             return;
         }
+        let panel = &mut self.agents.panel;
+        let event = match event {
+            Event::Mouse(m)
+                if m.kind == MouseEventKind::Down(MouseButton::Left) && m.modifiers.is_empty() =>
+            {
+                let Some((_, hit)) = panel
+                    .hits
+                    .iter()
+                    .find(|(r, _)| r.contains((m.column, m.row).into()))
+                    .copied()
+                else {
+                    return;
+                };
+                panel.hits.clear();
+                let key = match hit {
+                    PanelHit::Key(key) => key,
+                    PanelHit::Row(i) => {
+                        panel.cursor = i;
+                        #[cfg(target_os = "macos")]
+                        if panel.page == Page::Rex {
+                            Enter
+                        } else {
+                            return;
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        return;
+                    }
+                };
+                Event::Key(KeyEvent::new(key, KeyModifiers::NONE))
+            }
+            Event::Key(_) | Event::Resize(..) => {
+                panel.hits.clear();
+                event
+            }
+            _ => event,
+        };
         let Event::Key(k) = event else {
             if let Event::Paste(text) = event
                 && let Some(e) = &mut self.agents.panel.editor
@@ -487,6 +555,7 @@ impl Hub {
     }
 
     pub fn draw(&mut self, f: &mut Frame, area: Rect) {
+        self.panel.hits.clear();
         #[cfg(target_os = "macos")]
         if let Some(access) = self.access.as_mut() {
             access.draw(f, area);
@@ -649,15 +718,12 @@ impl Hub {
         } else {
             rex_tab
         };
-        line(
-            f,
-            1,
-            &format!(
-                "1 Sessions ({})   2 Activity   3 Proposals ({pending} pending){rex_tab}   Esc Close",
-                self.clients.len()
-            ),
-            CYAN,
+        let tabs = format!(
+            "1 Sessions ({})   2 Activity   3 Proposals ({pending} pending){rex_tab}   Esc Close",
+            self.clients.len()
         );
+        line(f, 1, &tabs, CYAN);
+        panel.shortcuts(1, &tabs, area.width);
         let (heading, keys, empty, rows) = match panel.page {
             #[cfg(target_os = "macos")]
             Page::Rex => (
@@ -764,6 +830,13 @@ impl Hub {
         };
         line(f, 3, heading, GOLD);
         line(f, bottom - 3, keys, CYAN);
+        panel.shortcuts(bottom - 3, keys, area.width);
+        #[cfg(target_os = "macos")]
+        if panel.page == Page::Sessions && !rex_tab.is_empty() {
+            panel
+                .hits
+                .push((Rect::new(13, 3, 18, 1), PanelHit::Key(Enter)));
+        }
         if panel.page == Page::Sessions
             && let Some((at, listener)) = &self.invite
         {
@@ -806,6 +879,9 @@ impl Hub {
         let top = (panel.cursor + 1).saturating_sub(count);
         for (i, (a, b)) in rows.iter().enumerate().skip(top).take(count) {
             let y = 6 + 2 * (i - top) as u16;
+            panel
+                .hits
+                .push((Rect::new(2, y, area.width - 4, 2), PanelHit::Row(i)));
             let (prefix, color) = if i == panel.cursor {
                 ("› ", CYAN)
             } else {
