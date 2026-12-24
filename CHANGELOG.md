@@ -1,4 +1,4 @@
-# Unreleased
+# Radverk 0.8.0 (release candidate)
 
 ## Optional Rex Blocks on macOS
 
@@ -6,6 +6,11 @@
 - Review drafts or allow direct editing. Each replacement requires a fresh read and can be undone. It leaves the file and execution history unchanged.
 - The Apple Silicon archive and Homebrew formula include the [Lua plugin](docs/manual/agent-tui.md#set-up-the-plugin). Activation and updates are manual. The primary compatibility target is Rex Server 1.1.0-preview.4. Live client verification is pending.
 - On macOS and Linux, `radverk skill upgrade` adds both offline references to managed Codex and Claude Code installations. Back up local changes before upgrading. Rex is optional.
+
+## Editor and connection safeguards
+
+- On macOS, the editor stays responsive while waiting for Keychain. Cancel a waiting query with **F6**. A late reply cannot start a cancelled query.
+- With a paired MCP client, share a live selection, approve one replacement or receive an unsaved draft. An interrupted replacement ends the pairing. Check the editor before reconnecting.
 
 # Radverk 0.7.5
 
