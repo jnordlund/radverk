@@ -1,6 +1,6 @@
 # Permissions and security
 
-Only the operator should change grants. The CLI and MCP share a policy for each saved profile and database. Authorizing one MCP client through that policy also makes the profile available to other agent processes running with the same configuration and credentials.
+Only the operator should change grants. The CLI, MCP and [Rex database methods](agent-tui.md#approve-database-access-in-rex) share a policy for each saved profile and database. In Rex, review the session and target in **Agent access**. **Allow all** enables available reads, drafts and [editing for the session](agent-tui.md#edit-sql-for-a-rex-session). It keeps SQL masking on. Clear **E** before confirming to prevent repeated edits. Edits never save or execute SQL. Revoking a Rex approval only affects that session. Authorizing one MCP client through that policy also makes the profile available to other agent processes running with the same configuration and credentials.
 
 ## Choose a level
 

@@ -1,6 +1,6 @@
 //! Freeze only the chosen tab's shareable text. Neither drawing nor confirming
 //! consults live state again, even if a job completes while the dialog is open.
-mod content;
+pub(super) mod content;
 
 use crate::{
     app::App,
@@ -25,9 +25,10 @@ pub enum Decision {
 
 pub struct Preview {
     recipient: String,
-    parts: [Option<String>; 3],
+    parts: [Option<String>; 9],
     raw_sql: Option<String>,
-    included: [bool; 3],
+    raw_history: Option<String>,
+    included: [bool; 9],
     mask: bool,
     payload: String,
     document: Document,
@@ -39,11 +40,23 @@ pub struct Preview {
 impl Preview {
     pub fn new(app: &App, recipient: &str) -> Self {
         let (sql, raw_sql) = content::selection(&app.tab().editor).unzip();
+        let (history, raw_history) = content::history(app).unzip();
         Self {
             recipient: recipient.replace(char::is_control, "�"),
-            parts: [sql, content::schema(app), content::plan(app.tab())],
+            parts: [
+                sql,
+                content::schema(app),
+                content::plan(app.tab()),
+                content::cells(app),
+                content::connection(app),
+                content::databases(app),
+                content::messages(app),
+                history,
+                content::profiles(app),
+            ],
             raw_sql,
-            included: [false; 3],
+            raw_history,
+            included: [false; 9],
             mask: true,
             payload: String::new(),
             document: Document::default(),
@@ -59,10 +72,10 @@ impl Preview {
         self.payload.clear();
         for (i, &included) in self.included.iter().enumerate() {
             if included {
-                let part = if i == 0 && !self.mask {
-                    &self.raw_sql
-                } else {
-                    &self.parts[i]
+                let part = match (i, self.mask) {
+                    (0, false) => &self.raw_sql,
+                    (7, false) => &self.raw_history,
+                    _ => &self.parts[i],
                 };
                 if !self.payload.is_empty() {
                     self.payload.push_str("\n\n");
@@ -92,18 +105,18 @@ impl Preview {
                 self.shown = false;
                 return Decision::Share(std::mem::take(&mut self.payload));
             }
-            Char(c @ '1'..='3') if key.kind == KeyEventKind::Press && key.modifiers.is_empty() => {
+            Char(c @ '1'..='9') if key.kind == KeyEventKind::Press && key.modifiers.is_empty() => {
                 let i = (c as u8 - b'1') as usize;
                 if self.parts[i].is_some() {
                     self.included[i] = !self.included[i];
-                    if !self.included[0] {
+                    if matches!(i, 0 | 7) {
                         self.mask = true;
                     }
                     self.rebuild();
                 }
             }
             Char('r' | 'R')
-                if self.included[0]
+                if (self.included[0] || self.included[7])
                     && key.kind == KeyEventKind::Press
                     && key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
             {
@@ -156,6 +169,21 @@ impl Preview {
             ("SQL selection", "Select SQL in this tab (up to 64 KiB)"),
             ("Schema object", "Focus an object in this tab's database"),
             ("Plan summary", "Open a completed estimate or profile tab"),
+            (
+                "Result cells · unmasked",
+                "Select up to 100 cells in Results",
+            ),
+            ("Tab connection", "Choose an active profile"),
+            ("Database names", "Open Databases for this tab’s profile"),
+            (
+                "Errors & messages · unmasked",
+                "No diagnostics for this tab",
+            ),
+            (
+                "Query history · last 5",
+                "No runs for this profile and database",
+            ),
+            ("Profile names", "No loaded profiles"),
         ]
         .into_iter()
         .enumerate()
@@ -171,31 +199,35 @@ impl Preview {
         }
         if self.mask {
             line(
-                5,
-                "R  Mask literals, quoted names and comments   ON",
-                if self.included[0] { accent } else { dim },
+                11,
+                "R  Mask selection and history SQL   ON",
+                if self.included[0] || self.included[7] {
+                    accent
+                } else {
+                    dim
+                },
             );
         } else {
             line(
-                5,
-                "R  Mask literals, quoted names and comments   OFF · Check all values",
+                11,
+                "R  Mask selection and history SQL   OFF · Check all values",
                 warn,
             );
         }
 
-        self.page = (h - 12) as usize;
+        self.page = (h - 17) as usize;
         self.top = self.top.min(self.document.lines.saturating_sub(self.page));
         if self.payload.is_empty() {
-            line(7, "Choose what to include with 1, 2 or 3.", dim);
+            line(13, "Choose what to include with 1–9.", dim);
         } else if self.payload.len() > LIMIT {
             line(
-                7,
+                13,
                 "Over 64 KiB. Choose fewer items or a smaller selection.",
                 warn,
             );
         } else {
             line(
-                6,
+                12,
                 &format!(
                     "Exact preview · {} bytes · lines {}–{} of {}",
                     self.payload.len(),
@@ -206,13 +238,13 @@ impl Preview {
                 accent,
             );
             for (i, (_, text)) in self.document.page(self.top, self.page).enumerate() {
-                line(7 + i as u16, text, fg);
+                line(13 + i as u16, text, fg);
             }
             self.shown = true;
         }
         line(
             h - 4,
-            "Inspect SQL, schema and plans for secrets. Masking can miss values.",
+            "Check for secrets. Messages, result cells and names are unmasked.",
             warn,
         );
         line(

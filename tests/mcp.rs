@@ -220,6 +220,9 @@ fn discovery_and_policy_match_the_cli() {
         "propose_change",
         "proposal_status",
         "get_shared_context",
+        "get_live_selection",
+        "send_query_draft",
+        "replace_selection",
     ] {
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(tool["inputSchema"]["type"], "object");
@@ -407,6 +410,12 @@ fn tool_inputs_reject_unsupported_options_before_database_access() {
         ("proposal_status", json!({"id":"a".repeat(65)})),
         ("proposal_status", json!({"id":"foo bar"})),
         ("get_shared_context", json!({"session":2})),
+        ("get_live_selection", json!({"session":2})),
+        ("replace_selection", json!({"edit_id":"invalid","sql":"SELECT 1"})),
+        ("replace_selection", json!({"edit_id":"a".repeat(32),"sql":"SELECT 1","run":true})),
+        ("replace_selection", json!({"edit_id":"a".repeat(32),"sql":"bad\u{202e}"})),
+        ("send_query_draft", json!({"sql":"SELECT 1","run":true})),
+        ("send_query_draft", json!({"sql":"SELECT 1\u{202e}"})),
         ("propose_change", json!({"profile":"billing","id":"p","sql":"marker","explanation":"test","approve":true})),
         ("propose_change", json!({"profile":"billing","id":"p","sql":"ø".repeat(32769),"explanation":"test"})),
         ("propose_change", json!({"profile":"billing","id":"p","sql":"SELECT 1","explanation":"x".repeat(1025)})),
@@ -667,5 +676,89 @@ fn paired_calls_route_by_request_and_only_tui_cancellation_returns_a_reply() {
     );
     let _peer = pair(&mut mcp, 7);
     assert_eq!(mcp.call(8, "list_profiles", json!({}))["ok"], true);
+    mcp.shutdown();
+}
+
+#[test]
+fn paired_selection_and_draft_have_no_database_target_or_audited_payload() {
+    let mut mcp = Client::new();
+    mcp.initialize("2025-11-25", "2025-11-25");
+    assert_eq!(
+        mcp.call(1, "get_live_selection", json!({}))["error"]["code"],
+        "not_paired"
+    );
+    let peer = pair(&mut mcp, 2);
+    for (id, name, args, kind, expected) in [
+        (
+            3,
+            "get_live_selection",
+            json!({}),
+            "selection",
+            json!({"text":"selected-sample","edit_id":"a".repeat(32)}),
+        ),
+        (
+            4,
+            "send_query_draft",
+            json!({"sql":"SELECT 'draft-marker'"}),
+            "draft",
+            json!({"pending":true}),
+        ),
+        (
+            5,
+            "replace_selection",
+            json!({"edit_id":"a".repeat(32),"sql":"SELECT 'edit-marker'"}),
+            "replace",
+            json!({"applied":true}),
+        ),
+    ] {
+        begin(&mut mcp, id, name, args.clone());
+        let op = start(&peer, name, None);
+        let msg = message(&peer);
+        assert_eq!(msg["type"], kind);
+        assert_eq!(msg["sql"], args["sql"]);
+        assert_eq!(msg["edit_id"], args["edit_id"]);
+        let mut data = expected.clone();
+        data["extra"] = "private".into();
+        peer.send(json!({"type":"reply","request":msg["request"],"data":data}))
+            .unwrap();
+        let reply = mcp.receive();
+        let result = &reply["result"]["structuredContent"];
+        assert_eq!(result["data"], expected);
+        assert!(result["target"].is_null());
+        finish(&peer, &op, "complete");
+    }
+    mcp.shutdown();
+    let log = fs::read_to_string(mcp.config.path().join("agent-audit.jsonl")).unwrap();
+    assert!(
+        !log.contains("marker")
+            && !log.contains("private")
+            && !log.contains("selected-sample")
+            && !log.contains(&"a".repeat(32))
+    );
+}
+
+#[test]
+fn live_selection_never_forwards_an_empty_edit_or_an_oversized_reply() {
+    let mut mcp = Client::new();
+    mcp.initialize("2025-11-25", "2025-11-25");
+    let peer = pair(&mut mcp, 1);
+    for (id, text) in [(2, String::new()), (3, "å".repeat(32769))] {
+        begin(&mut mcp, id, "get_live_selection", json!({}));
+        let op = start(&peer, "get_live_selection", None);
+        let msg = message(&peer);
+        peer.send(json!({"type":"reply","request":msg["request"],
+                        "data":{"text":text,"edit_id":"b".repeat(32)}}))
+            .unwrap();
+        let reply = mcp.receive();
+        let result = &reply["result"]["structuredContent"];
+        if text.is_empty() {
+            assert_eq!(result["data"], json!({"text":""}));
+            finish(&peer, &op, "complete");
+        } else {
+            assert_eq!(result["error"]["code"], "selection_too_large");
+            assert!(result.get("data").is_none());
+            finish(&peer, &op, "selection_too_large");
+        }
+    }
     mcp.shutdown();
 }

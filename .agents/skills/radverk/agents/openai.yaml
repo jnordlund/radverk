@@ -1,4 +1,4 @@
 interface:
   display_name: "Radverk"
-  short_description: "Inspect SQL Server safely through Radverk MCP or CLI"
-  default_prompt: "Use $radverk to investigate a SQL Server question with the authorized profile."
+  short_description: "Explore SQL Server and edit SQL in Radverk"
+  default_prompt: "Use $radverk to investigate a SQL Server question on the approved target."

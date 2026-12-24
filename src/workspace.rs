@@ -6,6 +6,7 @@ use std::sync::{
     Arc,
     mpsc::{self, Receiver, TryRecvError},
 };
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 pub type Job<T> = Receiver<Result<T>>;
 pub fn start<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Job<T> {
@@ -16,16 +17,39 @@ pub fn start<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) 
     rx
 }
 pub fn poll<T>(job: &mut Option<Job<T>>) -> Option<Result<T>> {
-    let result = match job.as_ref()?.try_recv() {
-        Err(TryRecvError::Empty) => return None,
-        Err(TryRecvError::Disconnected) => Err(radverk::storage::Error::WorkerStopped),
-        Ok(result) => result,
-    };
+    let result = try_result(job.as_ref()?)?;
     *job = None;
     Some(result)
 }
 
+fn try_result<T>(job: &Job<T>) -> Option<Result<T>> {
+    match job.try_recv() {
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(Err(radverk::storage::Error::WorkerStopped)),
+        Ok(result) => Some(result),
+    }
+}
+
 pub type Catalog = Arc<db::schema::Catalog>;
+pub struct SchemaJob {
+    // Replacing a job or retiring its profile must also cancel a pending login.
+    _cancel: DropGuard,
+    login: db::LoginWait,
+    result: Job<db::schema::Catalog>,
+}
+
+pub fn start_schema(
+    load: impl FnOnce(db::LoginWait, CancellationToken) -> Result<db::schema::Catalog> + Send + 'static,
+) -> SchemaJob {
+    let stop = CancellationToken::new();
+    let login = db::LoginWait::default();
+    SchemaJob {
+        _cancel: stop.clone().drop_guard(),
+        login: login.clone(),
+        result: start(move || load(login, stop)),
+    }
+}
+
 pub struct Source {
     pub retired: bool,
     pub profile: Profile,
@@ -36,7 +60,7 @@ pub struct Source {
     pub found_column: Option<(usize, usize)>,
     pub password_required: bool,
     pub status: &'static str,
-    pub job: Option<Job<db::schema::Catalog>>,
+    pub job: Option<SchemaJob>,
 }
 impl Source {
     pub fn new(profile: Profile) -> Self {
@@ -61,12 +85,28 @@ impl Source {
         self.install(Default::default());
         let p = self.profile.clone();
         let login = self.login;
-        self.job = Some(start(move || db::read_using(&p, login, db::schema::load)));
+        self.job = Some(start_schema(move |wait, stop| {
+            db::read_cancellable(
+                &p,
+                |profile| wait.resolve(profile, login, &stop),
+                stop.clone(),
+                db::schema::load,
+            )
+        }));
     }
     pub fn tick(&mut self) -> bool {
-        let Some(result) = poll(&mut self.job) else {
+        let Some(job) = &self.job else {
             return false;
         };
+        let Some(result) = try_result(&job.result) else {
+            self.status = if job.login.waiting_for_keychain() {
+                "Waiting for Keychain. Check the macOS prompt."
+            } else {
+                "Connecting…"
+            };
+            return false;
+        };
+        self.job = None;
         self.password_required = matches!(result, Err(e) if db::password::required(e));
         match result {
             Ok(objects) => {

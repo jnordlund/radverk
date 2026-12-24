@@ -46,7 +46,7 @@ Choose a task to watch it step by step. Click any key below a recording to jump 
 | Reuse SQL | [Assign a shortcut](quick-queries.md#assign-a-shortcut-and-run-it) · [Review a Quick Query](quick-queries.md#review-a-quick-query-on-prod) |
 | Inspect results | [Filter rows](results.md#filter-loaded-rows) · [Sum a range](results.md#sum-a-range) · [Hide a column](results.md#hide-a-column-before-export) |
 | Diagnose performance | [Inspect an operator](performance.md#explore-an-execution-plan) · [Compare plans](performance.md#compare-two-captured-plans) · [Read Query Store](performance.md#compare-query-store-performance) |
-| Work with an agent | [Share a masked query](agent-tui.md#walk-through-a-masked-share) · [Reject a proposed index](agent-review.md#reject-a-proposal-without-running-it) |
+| Work with an agent | [Use Rex blocks](agent-tui.md#try-the-two-pane-prototype-in-rex) · [Share a masked query](agent-tui.md#walk-through-a-masked-share) · [Reject a proposed index](agent-review.md#reject-a-proposal-without-running-it) |
 | Get help | [Search shortcuts](shortcuts.md) · [Troubleshoot a problem](troubleshooting.md) |
 
 ## Which version am I using?

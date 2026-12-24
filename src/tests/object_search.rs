@@ -180,7 +180,7 @@ fn opening_during_catalog_load_keeps_the_query() {
     let mut a = fixture();
     let catalog = (*a.sources[0].catalog).clone();
     a.sources[0].install(Default::default());
-    a.sources[0].job = Some(crate::workspace::start(move || Ok(catalog)));
+    a.sources[0].job = Some(crate::workspace::start_schema(move |_, _| Ok(catalog)));
     a.act(FindObject);
     a.input(Event::Paste("@owner".into()));
     assert!(paint(&mut a, 80, 24).contains("Loading catalog"));

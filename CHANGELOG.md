@@ -1,3 +1,12 @@
+# Unreleased
+
+## Optional Rex Blocks on macOS
+
+- Connect a local Codex or Claude Code process from **Ctrl+E**. Review access for the current target before sharing selections, editor text, results or history. Grid cells are unmasked. Saved permissions still limit metadata, reads and estimates.
+- Review drafts or allow direct editing. Each replacement requires a fresh read and can be undone. It leaves the file and execution history unchanged.
+- The Apple Silicon archive and Homebrew formula include the [Lua plugin](docs/manual/agent-tui.md#set-up-the-plugin). Activation and updates are manual. The primary compatibility target is Rex Server 1.1.0-preview.4. Live client verification is pending.
+- On macOS and Linux, `radverk skill upgrade` adds both offline references to managed Codex and Claude Code installations. Back up local changes before upgrading. Rex is optional.
+
 # Radverk 0.7.5
 
 ## Safer pasting and file handling

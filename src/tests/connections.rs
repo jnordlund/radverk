@@ -1,8 +1,47 @@
 use super::*;
 
 #[test]
+fn browsing_connections_does_not_start_a_login() {
+    let mut app = query_fixture("DEV");
+    let mut other = query_fixture("PROD").sources.remove(0);
+    other.profile.name = "other".into();
+    app.sources.push(other);
+    for source in &mut app.sources {
+        source.login = |_| panic!("unexpected login while browsing");
+    }
+    app.act(Focus(Pane::Connections));
+    for (direction, target) in [(Down, 1), (Up, 0)] {
+        key(&mut app, direction);
+        assert_eq!(app.target, target);
+        assert!(app.sources.iter().all(|s| s.job.is_none()));
+        assert!(app.tab().query.session.is_none());
+    }
+}
+
+#[test]
+fn replacing_a_schema_job_cancels_only_its_own_login() {
+    use crate::workspace::start_schema;
+    use std::sync::mpsc;
+
+    let mut app = query_fixture("DEV");
+    let (tx, rx) = mpsc::channel();
+    app.sources[0].job = Some(start_schema(move |_, stop| {
+        tx.send(stop).unwrap();
+        Ok(Default::default())
+    }));
+    let stop = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(!stop.is_cancelled());
+    app.sources[0].job = None;
+    assert!(stop.is_cancelled());
+    app.sources[0].login = |_| Err("New login".into());
+    app.sources[0].refresh();
+    settle(&mut app);
+    assert_eq!(app.sources[0].status, "New login");
+}
+
+#[test]
 fn separate_live_targets_and_failed_refresh() {
-    use crate::workspace::{Source, start};
+    use crate::workspace::{Source, start_schema};
     use radverk::{db::Object, storage::Profile};
     let mut a = App::new();
     for (env, db, col) in [
@@ -64,7 +103,7 @@ fn separate_live_targets_and_failed_refresh() {
     assert!(paint(&mut a, 80, 24).contains("PROD / Two"));
     a.act(Switch(0));
     assert_eq!(a.tab().grid.rows.len(), 1);
-    a.sources[1].job = Some(start(|| Err("Keychain access denied".into())));
+    a.sources[1].job = Some(start_schema(|_, _| Err("Keychain access denied".into())));
     settle(&mut a);
     assert!(
         a.tabs[1]
@@ -210,4 +249,151 @@ fn keychain_denied() {
     if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         crate::run_ui(App::launch(launch)).unwrap();
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn keychain_wait_is_visible_and_f6_finishes_before_the_prompt_returns() {
+    check_late_keychain_login(StopLogin::F6);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dropping_a_tab_discards_its_pending_keychain_login() {
+    check_late_keychain_login(StopLogin::DropTab);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "waits for the full 60-second Keychain deadline"]
+fn keychain_deadline_discards_a_successful_login_without_connecting() {
+    check_late_keychain_login(StopLogin::Deadline);
+}
+
+#[cfg(target_os = "macos")]
+enum StopLogin {
+    F6,
+    DropTab,
+    Deadline,
+}
+
+#[cfg(target_os = "macos")]
+fn check_late_keychain_login(stop: StopLogin) {
+    use radverk::db::execution::{Event as QueryEvent, Outcome, Session};
+    use std::{net::TcpListener, sync::mpsc};
+
+    let mut app = query_fixture("DEV");
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    app.sources[0].profile.port = Some(server.local_addr().unwrap().port());
+    let (release, blocked) = mpsc::channel();
+    let (done, returned) = mpsc::channel();
+    let profile = app.sources[0].profile.clone();
+    app.active().query.session = Some(Session::with_login(profile, move |_| {
+        blocked.recv_timeout(Duration::from_secs(70)).unwrap();
+        done.send(()).unwrap();
+        Ok(radverk::storage::Secret::new("synthetic".into()))
+    }));
+    app.active().editor.insert("SELECT 42;");
+    let started = Instant::now();
+    key(&mut app, F(5));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while app.tab().status != crate::query::WAITING_FOR_KEYCHAIN {
+        app.tick();
+        assert!(Instant::now() < deadline, "{}", app.tab().status);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for (width, height) in [(80, 24), (140, 40)] {
+        let screen = paint(&mut app, width, height);
+        assert!(
+            screen.contains("Waiting for Keychain") && screen.contains("No SQL sent"),
+            "{screen}"
+        );
+        assert!(!screen.contains("u Live stats"));
+    }
+    let outcome = match stop {
+        StopLogin::F6 => {
+            key(&mut app, F(6));
+            settle_with_timeout(&mut app, Duration::from_secs(1));
+            Some("Cancelled")
+        }
+        StopLogin::Deadline => {
+            settle_with_timeout(&mut app, Duration::from_secs(62));
+            assert!(started.elapsed() >= Duration::from_secs(60));
+            Some("Timed out")
+        }
+        StopLogin::DropTab => {
+            // Normal close asks for F6 first. Keep only the worker's reply
+            // channel to verify that tearing down the tab also stops the login.
+            let run = app.active().query.run.as_mut().unwrap();
+            let mut events = std::mem::replace(&mut run.events, tokio::sync::mpsc::channel(1).1);
+            app.close(false);
+            let deadline = Instant::now() + Duration::from_secs(1);
+            loop {
+                if let Ok(QueryEvent::Finished(report)) = events.try_recv() {
+                    assert_eq!(report.outcome, Outcome::Cancelled);
+                    assert!(report.login_failed && report.messages.contains("No SQL sent"));
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            None
+        }
+    };
+    release.send(()).unwrap();
+    returned.recv_timeout(Duration::from_secs(1)).unwrap();
+    app.tick();
+    assert_eq!(
+        server.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    if let Some(outcome) = outcome {
+        assert_eq!(app.tab().status, outcome);
+        assert!(app.tab().query.messages.contains("No SQL sent"));
+        assert_eq!(app.tab().editor.text(), "SELECT 42;");
+        assert!(app.tab().query.run.is_none() && app.tab().query.lost);
+    } else {
+        assert!(app.tab().editor.text().is_empty());
+        assert!(app.tab().query.session.is_none());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn schema_shows_keychain_wait_until_the_lookup_finishes() {
+    static PROMPT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let mut app = query_fixture("DEV");
+    let prompt = PROMPT.lock().unwrap();
+    app.sources[0].login = |_| {
+        let _approved = PROMPT.lock().unwrap();
+        Err("Keychain access denied".into())
+    };
+    app.sources[0].refresh();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !app.sources[0].status.starts_with("Waiting for Keychain") {
+        app.tick();
+        assert!(Instant::now() < deadline, "{}", app.sources[0].status);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(paint(&mut app, 140, 40).contains("Waiting for Keychain"));
+    drop(prompt);
+    settle(&mut app);
+    assert_eq!(app.sources[0].status, "Keychain access denied");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn keychain_timeout_leaves_the_sql_unsent_and_requires_a_new_session() {
+    let mut app = query_fixture("DEV");
+    app.sources[0].login = |_| Err(radverk::storage::Error::Timeout("Keychain timed out."));
+    app.active().editor.insert("SELECT 42;");
+    key(&mut app, F(5));
+    settle(&mut app);
+    assert_eq!(app.tab().status, "Timed out");
+    assert!(app.tab().query.messages.contains("Keychain timed out."));
+    assert!(app.tab().query.messages.contains("No SQL sent"));
+    key(&mut app, F(5));
+    assert!(app.tab().query.run.is_none());
+    assert_eq!(app.notice, "Session closed. Open a new tab.");
 }

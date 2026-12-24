@@ -570,10 +570,14 @@ impl Commands {
         self.add(General, "h", "Query history", History);
         self.add(
             General,
-            "",
+            "Ctrl+E",
             "Agents · Pair, share context, activity and SQL proposals",
             Agents,
         );
+        #[cfg(target_os = "macos")]
+        if app.sharing_label().is_some() {
+            self.add(General, "", "Manage agent access", ManageAgent);
+        }
         self.add(General, "?", "Keyboard shortcuts", Help);
         for (pane, (key, label)) in Pane::ALL.into_iter().zip([
             ("1", "Focus Connections"),

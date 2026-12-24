@@ -9,6 +9,8 @@ use radverk::{
     entra::{Entra, Method, SignIn},
     storage::{Environment, Profile, Profiles, Result, Secret},
 };
+#[cfg(target_os = "macos")]
+pub(crate) use skill::REX_GUIDE;
 use std::{
     io::{self, IsTerminal, Write},
     path::PathBuf,

@@ -89,6 +89,12 @@ Check write access to the settings directory and close other settings editors. O
 
 ## Troubleshoot a SQL password connection
 
+On macOS, if **Objects** or **Results** shows [Waiting for Keychain](editor.md#waiting-for-keychain-on-macos), check the system prompt. The 60-second limit for this wait is separate from network and query timeouts.
+
+- Press `F6` to stop a waiting query. A prompt may stay open after cancellation or timeout. Answering it later cannot start that query.
+- After unlocking Keychain, focus **Objects** and press `r` to reload a failed object list. If the query session closed, open a new tab, check the target and review the SQL before pressing `F5` again.
+- A Rex agent cannot open a Keychain prompt. If it reports that the saved password is unavailable while Radverk is using Keychain, finish or dismiss the system prompt and retry the agent request.
+
 After a failed test in setup or **Profiles**, press `F2` for the stage and up to four SQL Server error numbers when available. The details exclude the raw driver message and connection string. The form still shows your profile settings.
 
 | Stage | What to check |

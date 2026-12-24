@@ -378,15 +378,7 @@ impl Profile {
             return secret_service::get(&self.account());
         }
         #[cfg(target_os = "macos")]
-        {
-            use security_framework::os::macos::keychain::SecKeychain;
-            // The interaction flag is process-wide. Serialize lookups so one
-            // guard cannot re-enable prompts during another agent's lookup.
-            static LOOKUP: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let _lock = LOOKUP.lock().map_err(|_| UNAVAILABLE)?;
-            let _guard = SecKeychain::disable_user_interaction().map_err(|_| UNAVAILABLE)?;
-            vault::get(&self.account())
-        }
+        return vault::get_for_agent(self);
         #[cfg(not(target_os = "macos"))]
         Err(UNAVAILABLE.into())
     }
@@ -832,20 +824,51 @@ impl Profiles {
 #[cfg(target_os = "macos")]
 pub mod vault {
     use super::*;
-    use security_framework::passwords::*;
+    use security_framework::{os::macos::keychain::SecKeychain, passwords::*};
+    use std::sync::{Mutex, RwLock};
     const SERVICE: &str = "radverk.sql-login";
     const ERROR: &str = "Keychain access denied or password unavailable.";
+
+    // Keychain interaction is process-wide. Operator workers may overlap, but
+    // the agent must have exclusive access until the previous mode is restored.
+    static INTERACTION: RwLock<()> = RwLock::new(());
+
+    fn operator<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _shared = INTERACTION.read().map_err(|_| ERROR)?;
+        operation()
+    }
+
+    fn non_interactive<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
+        // Queue agents behind each other, never behind an open system prompt.
+        static AGENTS: Mutex<()> = Mutex::new(());
+        let _agent = AGENTS.lock().map_err(|_| ERROR)?;
+        let _exclusive = INTERACTION.try_write().map_err(|_| ERROR)?;
+        // Dropping Security.framework's guard always enables interaction.
+        let _restore = SecKeychain::user_interaction_allowed()
+            .map_err(|_| ERROR)?
+            .then(SecKeychain::disable_user_interaction)
+            .transpose()
+            .map_err(|_| ERROR)?;
+        operation()
+    }
+
+    pub(super) fn get_for_agent(profile: &Profile) -> Result<Secret> {
+        non_interactive(|| lookup(&profile.account())?.ok_or(ERROR.into()))
+    }
+
     pub fn set(account: &str, secret: &Secret) -> Result<()> {
-        set_generic_password(SERVICE, account, secret.as_bytes()).map_err(|_| ERROR.into())
+        operator(|| {
+            set_generic_password(SERVICE, account, secret.as_bytes()).map_err(|_| ERROR.into())
+        })
     }
     pub(super) fn get_for_operator(profile: &Profile) -> Result<Secret> {
-        match lookup(&profile.account())? {
+        operator(|| match lookup(&profile.account())? {
             Some(password) => Ok(password),
-            None => get(&profile.legacy_account()),
-        }
+            None => lookup(&profile.legacy_account())?.ok_or(ERROR.into()),
+        })
     }
     pub fn get(account: &str) -> Result<Secret> {
-        lookup(account)?.ok_or(ERROR.into())
+        operator(|| lookup(account)?.ok_or(ERROR.into()))
     }
     fn lookup(account: &str) -> Result<Option<Secret>> {
         let bytes = match get_generic_password(SERVICE, account) {
@@ -859,10 +882,87 @@ pub mod vault {
             .map_err(|_| ERROR.into())
     }
     pub fn remove(account: &str) -> Result<()> {
-        match delete_generic_password(SERVICE, account) {
+        operator(|| match delete_generic_password(SERVICE, account) {
             Ok(()) => Ok(()),
             Err(e) if e.code() == -25300 => Ok(()),
             Err(_) => Err(ERROR.into()),
+        })
+    }
+
+    #[test]
+    fn keychain_operator_and_agent_lookups_keep_separate_prompt_modes() {
+        use crate::db::{LoginWait, config};
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let (profile, password) = Profile::import(
+            "fixture".into(),
+            Environment::Dev,
+            String::new(),
+            "Server=fixture.invalid;Database=One;UID=test;Pwd=synthetic",
+        )
+        .unwrap();
+        let allowed = || SecKeychain::user_interaction_allowed().unwrap();
+        let initial = allowed();
+        let limit = Duration::from_secs(3);
+        let (ready, started) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let target = profile.clone();
+        let schema = thread::spawn(move || {
+            LoginWait::default().resolve(
+                &target,
+                move |p| {
+                    operator(|| {
+                        ready.send((p.account(), allowed())).unwrap();
+                        blocked.recv_timeout(limit).unwrap();
+                        assert_eq!(allowed(), initial);
+                        config(p, &password)
+                    })
+                },
+                &Default::default(),
+            )
+        });
+        assert_eq!(
+            started.recv_timeout(limit).unwrap(),
+            (profile.account(), initial)
+        );
+        let mut editor = profile.clone();
+        editor.environment = Environment::Prod;
+        let account = editor.account();
+        let denied = LoginWait::default().resolve(
+            &editor,
+            move |p| {
+                operator(|| {
+                    assert_eq!(allowed(), initial);
+                    assert_eq!(p.account(), account);
+                    Err("Access denied".into())
+                })
+            },
+            &Default::default(),
+        );
+        assert!(matches!(denied, Err(Error::Message("Access denied"))));
+        assert!(profile.saved_password().is_err());
+        assert!(non_interactive::<()>(|| panic!("agent entered during prompt")).is_err());
+        release.send(()).unwrap();
+        assert!(schema.join().unwrap().is_ok());
+
+        let editor = non_interactive(|| {
+            assert!(!allowed());
+            let (ready, started) = mpsc::channel();
+            let editor = thread::spawn(move || {
+                ready.send(()).unwrap();
+                operator(|| Ok(allowed()))
+            });
+            started.recv_timeout(limit).unwrap();
+            assert!(INTERACTION.try_read().is_err());
+            Ok(editor)
+        })
+        .unwrap();
+        assert_eq!(editor.join().unwrap().unwrap(), initial);
+        assert_eq!(allowed(), initial);
+        if initial {
+            let _silent = SecKeychain::disable_user_interaction().unwrap();
+            non_interactive(|| Ok(())).unwrap();
+            assert!(!allowed());
         }
     }
 }

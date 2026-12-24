@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LINUX = sys.platform.startswith("linux")
 
 LOGIN_TEST = "microsoft::validated_tls_and_login"
+READER_TEST = "agent::query::isolated::restricted_reader"
 CATALOG_TEST = "tests::connections::large_catalog"
 INTERACTIVE_TEST = "tests::connections::interactive_sql"
 ISOLATED_TESTS = (
@@ -31,6 +32,8 @@ ISOLATED_TESTS = (
     "tests::sqlcmd::isolated_sqlcmd",
     "tests::store::isolated_store",
 )
+if sys.platform == "darwin":
+    ISOLATED_TESTS += ("collab::rex::workspace::tests::isolated_result_origin",)
 
 
 def local_docker():
@@ -56,13 +59,9 @@ def output(*args):
     return run(*args, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
-def binary(interactive):
-    kind, name = ("bin", "radverk") if interactive else ("test", "mssql")
+def checked_binary(kind, name, *expected):
     exe = test_binary(kind, name)
     checks = output(exe, "--ignored", "--list").splitlines()
-    expected = ((CATALOG_TEST, INTERACTIVE_TEST, *ISOLATED_TESTS) if interactive else
-                (LOGIN_TEST, "microsoft::reject_unknown_issuer_and_wrong_pin",
-                 "microsoft::bounded_stream", "microsoft::cancel_mid_stream"))
     missing = [test for test in expected if f"{test}: test" not in checks]
     if missing:
         raise RuntimeError(f"SQL Server tests missing from {exe}: {', '.join(missing)}")
@@ -273,6 +272,23 @@ GO
     run(*command, input=sql.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def seed_reader(sqlcmd):
+    password = "Aa7!" + secrets.token_hex(20)
+    sql = f"""
+CREATE LOGIN radverk_reader WITH PASSWORD = N'{password}';
+GO
+USE radverk_test;
+CREATE USER radverk_reader FOR LOGIN radverk_reader;
+GRANT SHOWPLAN TO radverk_reader;
+GRANT SELECT ON dbo.LinkRoot TO radverk_reader;
+GRANT SELECT ON dbo.LinkChild TO radverk_reader;
+GRANT SELECT ON dbo.Probe TO radverk_reader;
+GO
+"""
+    run(*sqlcmd, input=sql.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    return password
+
+
 def seed_live(sqlcmd, password):
     # Keep the regular test login unprivileged to check the fallback path.
     sql = f"""
@@ -429,9 +445,11 @@ def main():
     elif packages:
         exe = test_binary("test", "packages")
     elif not (installed or databases or trusted):
-        ui = binary(True)
+        ui = checked_binary("bin", "radverk", CATALOG_TEST, INTERACTIVE_TEST, *ISOLATED_TESTS)
         if not (interactive or catalog or keychain):
-            exe = binary(False)
+            exe = checked_binary("test", "mssql", LOGIN_TEST, "microsoft::reject_unknown_issuer_and_wrong_pin",
+                                 "microsoft::bounded_stream", "microsoft::cancel_mid_stream")
+            library = checked_binary("lib", "radverk", READER_TEST)
     with tempfile.TemporaryDirectory(prefix="radverk-") as directory:
         path = Path(directory).resolve()
         if packages or mcp or large_bacpac:
@@ -554,6 +572,8 @@ def main():
                     check_certificate(path, ca)
                 run("/usr/bin/time", "-v" if LINUX else "-l", exe, "--ignored", "--nocapture",
                     "--test-threads=1", *skip, env=env, timeout=180)
+                run(library, "--ignored", "--exact", READER_TEST,
+                    env=dict(env, RADVERK_READER_PASSWORD=seed_reader(sqlcmd)), timeout=45)
                 seed_store(sqlcmd)
                 seed_live(sqlcmd, password)
                 run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", *ISOLATED_TESTS,

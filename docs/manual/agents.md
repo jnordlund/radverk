@@ -42,7 +42,7 @@ If the list is empty or the target differs, [check the setup](agent-troubleshoot
 
 > On profile `billing` in DEV, use metadata only. How are customers, invoices and delivery attempts related in Billing? Show the foreign keys and tell me if any relationship is missing or ambiguous.
 
-An agent with shell access can answer with [one CLI call](agent-cli.md). You can also try it yourself.
+The [Radverk skill](agent-skill.md#how-the-agent-chooses-a-connection) uses MCP or CLI in standard sessions. Inside Rex or a compatible session, it prefers the [Block API](agent-tui.md#approve-database-access-in-rex). For a [CLI investigation](agent-cli.md), try the following command.
 
 ```sh
 radverk context "customer invoice" --profile billing -d Billing --budget 2000 --json

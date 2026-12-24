@@ -35,6 +35,12 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 
 **Check the active tab before running SQL.** Your login determines what you can change. On a `PROD` profile, Radverk asks you to confirm every custom query, including `SELECT`. The built-in table preview runs immediately.
 
+### Waiting for Keychain on macOS
+
+When **Waiting for Keychain** appears in **Results**, Radverk is waiting for the saved SQL login. No SQL from this request has been sent. Unlock your Mac and check for a macOS prompt for Radverk and `radverk.sql-login`. Only approve the request if you recognize it. The **Objects** panel can also be waiting for its own login.
+
+Press `F6` to cancel the query while it waits. Radverk stops waiting after 60 seconds. A system prompt may remain open, but a late reply cannot start the cancelled or timed-out request. Your SQL stays in the editor. If **Messages** reports a closed session, open a new tab to reconnect and review the SQL before running it again.
+
 ## Open and save SQL files
 
 1. Press `Ctrl+O`, type `~/queries/report.sql` and press `Enter`. The path starts in your home folder. Spaces are part of the name, so leave out quotes.

@@ -346,6 +346,7 @@ fn lost_session_preserves_last_target_and_blocks_replay_before_prod_confirmation
     }
     app.active().query.scroll = 12;
     app.active().apply_event(Sql::Finished(Report {
+        origin: None,
         login_failed: false,
         errors: vec![],
         outcome: Outcome::Disconnected,

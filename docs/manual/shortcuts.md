@@ -147,7 +147,7 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>Esc</kbd> | Dismiss suggestions or navigate | All |
 | <kbd>F5</kbd> | Run selection or entire script | Live |
 | <kbd>F5</kbd> | Simulate execution | Demo |
-| <kbd>F6</kbd> | Cancel query | All |
+| <kbd>F6</kbd> | Cancel query, including a [Keychain wait](editor.md#waiting-for-keychain-on-macos) on macOS | All |
 | <kbd>F7</kbd> | Format selection or entire script | All |
 | <kbd>F8</kbd> | Run current statement | All |
 | <kbd>F9</kbd> | Show estimated execution plan | Live |
@@ -261,14 +261,27 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 
 ### Agents
 
+These keys apply in the focused Radverk terminal. The [optional Rex plugin](agent-tui.md#set-up-the-plugin) defines no default shortcuts. Check [client bindings](agent-troubleshooting.md#rex-intercepts-a-key) if a key opens a viewer instead.
+
 | Key | Action | Context |
 | --- | --- | --- |
+| <kbd>Ctrl+E</kbd> | Open Agents or the Rex picker | All |
+| <kbd>4</kbd> | Rex · Refresh local agents and check pane and PID. Enter reviews access. **n** opens a dedicated Codex pane with the same review | Agents on macOS |
+| <kbd>Enter</kbd> | Sessions · Review [Rex agent access](agent-tui.md#approve-database-access-in-rex) | Rex |
+| <kbd>A</kbd> / <kbd>M</kbd> / <kbd>N</kbd> | Allow all / Metadata only / None | Agent access |
+| <kbd>1–9</kbd> / <kbd>D</kbd> / <kbd>E</kbd> / <kbd>R</kbd> | Toggle reads / drafts / session editing / SQL masking | Agent access |
+| <kbd>N</kbd> then <kbd>L</kbd> | Clear choices and select [Read selection](agent-tui.md#live-sql-selection) with masking on | Rex agent access |
+| <kbd>Enter</kbd> / <kbd>Esc</kbd> | Connect or apply / Cancel | Agent access |
 | <kbd>Ctrl+P</kbd> then <kbd>Agents</kbd> | Open the [Agents panel](agent-tui.md) | All |
+| <kbd>Ctrl+P</kbd> then <kbd>Manage agent access</kbd> | Open the same review as the footer indicator | Active sharing on macOS |
 | <kbd>1</kbd> then <kbd>p</kbd> | Sessions · Create or cancel an invitation | Agents |
+| <kbd>l</kbd> then <kbd>y</kbd> | Sessions · Share unmasked selections across tabs | MCP |
+| <kbd>e</kbd> then <kbd>y</kbd> | Sessions · Allow one replacement of the current selection | Agents |
 | <kbd>s</kbd> | Sessions · Preview content for the selected client | Agents |
 | <kbd>Ctrl+S</kbd> | Preview · Share the displayed content | Agents |
-| <kbd>r</kbd> | Sessions · Revoke a share | Agents |
+| <kbd>r</kbd> | Sessions · Revoke all access and snapshots for this session | Agents |
 | <kbd>d</kbd> | Sessions · Disconnect the selected client | Agents |
+| <kbd>o</kbd> / <kbd>x</kbd> | Sessions · Open an unsaved [draft](agent-tui.md#receive-a-query-draft) / discard it. Rex requires the original target | Agents |
 | <kbd>2</kbd> then <kbd>c</kbd> | Activity · Request cancellation of the selected call | Agents |
 | <kbd>3</kbd> then <kbd>Enter</kbd> | Proposals · [Inspect selected SQL](agent-review.md) | Agents |
 | <kbd>x</kbd> | Review · Reject a pending proposal | Agents |

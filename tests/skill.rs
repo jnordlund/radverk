@@ -35,6 +35,30 @@ fn outdated(path: &Path) {
 }
 
 #[test]
+fn guide_is_versioned_offline_and_separate_from_the_installed_entry_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let guide = run(root, &["guide"], 0);
+    let rex = include_str!("../.agents/skills/radverk/references/rex.md");
+    let other = include_str!("../.agents/skills/radverk/references/mcp-cli.md");
+    assert_eq!(guide, other);
+    assert!(!guide.to_lowercase().contains("rex block"));
+    assert_eq!(run(root, &["guide", "--blocks"], 0), rex);
+    let blocks: Value =
+        serde_json::from_str(&run(root, &["guide", "--blocks", "--json"], 0)).unwrap();
+    assert_eq!(blocks["instructions"], rex);
+    let entry = run(root, &["print"], 0);
+    assert!(entry.contains("radverk skill guide"));
+    assert!(entry.contains("rex block call"));
+    for (command, text) in [("print", entry), ("guide", guide)] {
+        let json: Value = serde_json::from_str(&run(root, &[command, "--json"], 0)).unwrap();
+        assert_eq!(json["instructions"], text);
+        assert!(json["version"].as_str().is_some_and(|v| !v.is_empty()));
+    }
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}
+
+#[test]
 fn install_defaults_to_user_and_updates_the_same_copy() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -186,4 +210,118 @@ fn a_busy_installation_stays_intact() {
     drop(lock);
     run(root, &["upgrade"], 0);
     assert_eq!(fs::read(path.join("SKILL.md")).unwrap(), SKILL);
+}
+
+const GUIDES: [(&str, &[u8]); 2] = [
+    (
+        "references/mcp-cli.md",
+        include_bytes!("../.agents/skills/radverk/references/mcp-cli.md"),
+    ),
+    (
+        "references/rex.md",
+        include_bytes!("../.agents/skills/radverk/references/rex.md"),
+    ),
+];
+
+fn legacy(root: &Path) -> std::path::PathBuf {
+    run(root, &["install"], 0);
+    let path = root.join("home/.agents/skills/radverk");
+    outdated(&path);
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(path.join(MANIFEST)).unwrap()).unwrap();
+    for (name, _) in GUIDES {
+        manifest["files"].as_object_mut().unwrap().remove(name);
+        fs::remove_file(path.join(name)).unwrap();
+    }
+    fs::remove_dir(path.join("references")).unwrap();
+    fs::write(path.join(MANIFEST), manifest.to_string()).unwrap();
+    path
+}
+
+#[test]
+fn legacy_upgrade_adds_both_guides_without_claiming_unmanaged_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = legacy(root);
+    assert!(run(root, &["status", "--user"], 0).contains("outdated"));
+    fs::create_dir(path.join("references")).unwrap();
+    let own = path.join("references/rex.md");
+    fs::write(&own, "my guide").unwrap();
+    for args in [&["install"][..], &["upgrade", "--user", "--force"]] {
+        assert!(run(root, args, 1).contains("Unmanaged references/rex.md"));
+        assert_eq!(fs::read(&own).unwrap(), b"my guide");
+        assert_eq!(fs::read(path.join("SKILL.md")).unwrap(), b"older");
+        assert!(!path.join("references/mcp-cli.md").exists());
+    }
+    fs::rename(&own, path.join("references/notes")).unwrap();
+    run(root, &["upgrade"], 0);
+    for (name, bytes) in GUIDES {
+        assert_eq!(fs::read(path.join(name)).unwrap(), bytes);
+    }
+    run(root, &["remove"], 0);
+    assert_eq!(
+        fs::read(path.join("references/notes")).unwrap(),
+        b"my guide"
+    );
+    assert!(!own.exists());
+}
+
+#[test]
+fn legacy_removal_leaves_manually_added_guides_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = legacy(root);
+    fs::create_dir(path.join("references")).unwrap();
+    fs::write(path.join("references/rex.md"), "mine").unwrap();
+    run(root, &["remove"], 0);
+    assert_eq!(fs::read(path.join("references/rex.md")).unwrap(), b"mine");
+    assert!(!path.join(MANIFEST).exists());
+}
+
+#[test]
+fn both_harnesses_manage_and_verify_the_offline_guides() {
+    for harness in ["agents", "claude"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join(format!("home/.{harness}/skills/radverk"));
+        run(root, &["install", "--harness", harness], 0);
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(path.join(MANIFEST)).unwrap()).unwrap();
+        assert_eq!(manifest["files"].as_object().unwrap().len(), 4);
+        for (name, body) in GUIDES {
+            assert_eq!(fs::read(path.join(name)).unwrap(), body);
+            assert_eq!(
+                manifest["files"][name],
+                format!("{:x}", Sha256::digest(body))
+            );
+        }
+        fs::write(path.join(GUIDES[0].0), "mine").unwrap();
+        fs::remove_file(path.join(GUIDES[1].0)).unwrap();
+        for action in ["install", "upgrade", "remove"] {
+            let error = run(root, &[action, "--harness", harness], 1);
+            assert!(error.contains("references/mcp-cli.md, references/rex.md"));
+            assert_eq!(fs::read(path.join(GUIDES[0].0)).unwrap(), b"mine");
+        }
+        run(root, &["upgrade", "--harness", harness, "--force"], 0);
+        run(root, &["remove", "--harness", harness], 0);
+        assert!(!path.exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_references_are_never_replaced_or_removed() {
+    use std::os::unix::fs::symlink;
+    for name in ["references", "references/rex.md", "references/mcp-cli.md"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run(root, &["install"], 0);
+        let path = root.join("home/.agents/skills/radverk").join(name);
+        let outside = root.join("outside");
+        fs::rename(&path, &outside).unwrap();
+        symlink(&outside, &path).unwrap();
+        run(root, &["upgrade", "--user", "--force"], 1);
+        run(root, &["remove"], 1);
+        assert!(path.is_symlink() && outside.exists());
+    }
 }

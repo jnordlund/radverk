@@ -187,6 +187,7 @@ fn multiple_results_stream_independently_and_warn_on_transaction_close() {
     assert_eq!(app.tab().grid.rows[0][0].raw(), "29");
     app.active().apply_event(Sql::Partial);
     app.active().apply_event(Sql::Finished(Report {
+        origin: None,
         login_failed: false,
         errors: vec![],
         outcome: Outcome::Complete,

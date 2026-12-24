@@ -45,7 +45,7 @@ impl Lexer {
     }
 
     // Keep quotes and nested comments consistent for batch and read checks.
-    // Only keywords and statement separators need their original spelling.
+    // Keep separators and flag unquoted identifier fragments for context checks.
     pub(super) fn scan(&mut self, line: &str, mut token: impl FnMut(&str)) {
         let mut bytes = line.bytes().peekable();
         while let Some(c) = bytes.next() {
@@ -77,7 +77,12 @@ impl Lexer {
                 {}
                 token(&line[start..line.len() - bytes.len()]);
             } else if !c.is_ascii_whitespace() {
-                token(if c == b';' { ";" } else { "?" });
+                token(match c {
+                    b';' => ";",
+                    b'.' => ".",
+                    b'$' | b'#' | b'@' | 128..=255 => "@",
+                    _ => "?",
+                });
             }
         }
     }

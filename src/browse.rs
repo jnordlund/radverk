@@ -39,7 +39,9 @@ pub enum Purpose {
 }
 
 pub struct Pending {
-    job: Option<Job<Loaded>>,
+    job: Option<Job<(Loaded, Box<db::execution::Origin>)>>,
+    document: uuid::Uuid,
+    revision: u64,
     purpose: Purpose,
 }
 
@@ -204,11 +206,11 @@ impl Tab {
         self.status = "Reading…";
         self.cell.read_error = None;
         self.read = Some(Pending {
+            document: self.editor.document_id,
+            revision: self.editor.revision,
             purpose,
             job: Some(start(move || {
-                db::read_using(&profile, login, async |db| {
-                    db::edit::load_page(db, &object, page).await
-                })
+                db::edit::read_page(&profile, login, &object, page)
             })),
         });
     }
@@ -217,14 +219,18 @@ impl Tab {
         let pending = self.read.as_mut()?;
         let result = poll(&mut pending.job)?;
         let purpose = pending.purpose;
+        let (mut document, mut revision) = (pending.document, pending.revision);
         self.read = None;
         self.ms = self.start.elapsed().as_millis();
         self.status = "Table preview";
-        let Loaded {
-            preview: (mut grid, table),
-            page,
-            sql,
-        } = match result {
+        let (
+            Loaded {
+                preview: (mut grid, table),
+                page,
+                sql,
+            },
+            origin,
+        ) = match result {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.grid.messages = true;
@@ -270,7 +276,13 @@ impl Tab {
             let catalog = self.editor.catalog.clone();
             self.editor = Editor::new(&sql);
             self.editor.catalog = catalog;
+            document = self.editor.document_id;
+            revision = self.editor.revision;
         }
+        self.query.document = (self.editor.text() == sql).then_some(document);
+        self.query.revision = revision;
+        self.query.origin = Some(origin);
+        self.query.outcome = Some(db::execution::Outcome::Complete);
         self.last_sql = sql;
         self.cell.page = page;
         self.cell.end = grid.rows.len() < SIZE;

@@ -135,7 +135,7 @@ pub(crate) fn settle(a: &mut App) {
     settle_with_timeout(a, Duration::from_secs(3));
 }
 
-fn settle_with_timeout(a: &mut App, timeout: Duration) {
+pub(crate) fn settle_with_timeout(a: &mut App, timeout: Duration) {
     let start = Instant::now();
     while a.busy() || a.restoring() {
         a.tick();
@@ -189,7 +189,7 @@ impl crate::workspace::Source {
     }
 }
 
-fn isolated_sources() -> App {
+pub(crate) fn isolated_sources() -> App {
     use radverk::{db, storage::Secret};
     let mut app = query_fixture("DEV");
     app.sources.push(query_fixture("PROD").sources.remove(0));

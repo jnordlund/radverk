@@ -1,14 +1,21 @@
 //! Local, opt-in TUI collaboration. Only this process can open a review.
-//! Messages from MCP are untrusted data and never synthesize UI input.
+//! Messages from clients are untrusted data and never synthesize UI input.
+mod edit;
 mod panel;
 pub(crate) use panel::PanelScreen;
 mod proposal;
 pub(crate) use proposal::clean as valid_proposal_text;
+#[cfg(target_os = "macos")]
+mod rex;
 mod share;
 pub mod wire;
 
-use crate::{app::App, workspace::Source};
+use crate::{
+    app::{App, Tab},
+    workspace::Source,
+};
 use chrono::Local;
+use edit::Edit;
 use proposal::{Proposal, State};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -20,13 +27,37 @@ const MAX_CLIENTS: usize = 8;
 const INVALID: &str = "invalid_input";
 type Reply = Result<Value, &'static str>;
 
+fn selected_sql(editor: &crate::editor::Editor) -> Result<String, &'static str> {
+    if editor.range().len() > 65536 {
+        return Err("selection_too_large");
+    }
+    let text = editor.selected().unwrap_or_default();
+    if text.len() > 65536 {
+        return Err("selection_too_large");
+    }
+    Ok(text)
+}
+
+struct Draft {
+    sql: String,
+    // MCP drafts are intentionally untargeted. A Rex approval belongs to
+    // the profile and database in the active tab when the draft arrived.
+    #[cfg(target_os = "macos")]
+    scope: Option<rex::Scope>,
+}
+
 struct Client {
+    #[cfg(target_os = "macos")]
+    rex: Option<rex::Candidate>,
+    #[cfg(target_os = "macos")]
+    database: rex::Permissions,
     number: usize,
     origin: String,
     peer: Peer,
     since: Instant,
     started: String,
     shared: Option<(Instant, String)>,
+    draft: Option<Draft>,
 }
 
 impl Client {
@@ -62,8 +93,16 @@ fn clock() -> String {
 
 #[derive(Default)]
 pub struct Hub {
+    #[cfg(target_os = "macos")]
+    rex: rex::Picker,
+    #[cfg(target_os = "macos")]
+    access: Option<rex::Access>,
+    #[cfg(target_os = "macos")]
+    policy_refresh: rex::PolicyRefresh,
     invite: Option<(Instant, Listener)>,
     serial: usize,
+    live: Option<usize>,
+    edit: Option<Edit>,
     clients: Vec<Client>,
     activity: Vec<Operation>,
     pub(crate) proposals: Vec<Proposal>,
@@ -71,7 +110,27 @@ pub struct Hub {
 }
 
 impl Hub {
+    pub fn cancel_edit(&mut self) {
+        self.edit = None;
+        #[cfg(target_os = "macos")]
+        for client in &mut self.clients {
+            client.database.cancel_edit();
+        }
+    }
+
+    pub fn live_recipient(&self) -> Option<String> {
+        let number = self.live?;
+        self.clients
+            .iter()
+            .find(|c| c.number == number)
+            .map(Client::label)
+    }
+
     pub fn active(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.rex.busy() {
+            return true;
+        }
         self.invite.is_some()
             || !self.clients.is_empty()
             || self.proposals.iter().any(|p| p.state == State::Running)
@@ -95,6 +154,12 @@ impl Hub {
 
     fn disconnect(&mut self, i: usize) {
         let number = self.clients.remove(i).number;
+        if self.edit.as_ref().is_some_and(|edit| edit.client == number) {
+            self.cancel_edit();
+        }
+        if self.live == Some(number) {
+            self.live = None;
+        }
         for op in &mut self.activity {
             if op.client == number && op.duration.is_none() {
                 op.duration = Some(op.start.elapsed());
@@ -105,6 +170,14 @@ impl Hub {
             if proposal.client == number && proposal.state == State::Pending {
                 proposal.finish(State::Expired);
             }
+        }
+        #[cfg(target_os = "macos")]
+        if self.access.as_ref().is_some_and(|a| a.client == number) {
+            self.access = None;
+        }
+        #[cfg(target_os = "macos")]
+        if !self.clients.iter().any(|c| c.rex.is_some()) {
+            self.rex.release();
         }
         self.panel.disconnected(number);
     }
@@ -148,10 +221,18 @@ impl Hub {
             }
             return;
         }
-        let Some(tool) = msg["tool"]
-            .as_str()
-            .filter(|name| crate::mcp::known_tool(name))
-        else {
+        let Some(tool) = msg["tool"].as_str().filter(|name| {
+            #[cfg(target_os = "macos")]
+            if rex::tracked_method(name)
+                && self
+                    .clients
+                    .iter()
+                    .any(|c| c.number == client && c.rex.is_some())
+            {
+                return true;
+            }
+            crate::mcp::known_tool(name)
+        }) else {
             return;
         };
         if self
@@ -190,7 +271,7 @@ impl Hub {
         });
     }
 
-    fn request(&mut self, i: usize, msg: &Value, sources: &[Source]) -> Reply {
+    fn request(&mut self, i: usize, msg: &Value, sources: &[Source], tab: &mut Tab) -> Reply {
         let client = &mut self.clients[i];
         if client.origin.is_empty() {
             if msg["type"] != "pair" {
@@ -210,6 +291,63 @@ impl Hub {
         }
         match msg["type"].as_str() {
             Some("context") => client.context(),
+            Some("selection") => {
+                let editor = &tab.editor;
+                let edit = self
+                    .edit
+                    .as_mut()
+                    .filter(|e| e.client == client.number && e.current(sources, tab));
+                if self.live != Some(client.number) && edit.is_none() {
+                    return Err("not_shared");
+                }
+                let text = selected_sql(editor)?;
+                let mut data = json!({"text":text});
+                #[cfg(target_os = "macos")]
+                if client.rex.is_some() {
+                    data["masked"] = false.into();
+                }
+                if !text.is_empty()
+                    && let Some(edit) = edit
+                {
+                    data["edit_id"] = edit.issue_id().into();
+                }
+                Ok(data)
+            }
+            Some("replace") => {
+                Edit::replace(&mut self.edit, client.number, msg, sources, tab, || {
+                    #[cfg(target_os = "macos")]
+                    if client.rex.is_some() {
+                        return client.database.valid(msg);
+                    }
+                    !client.peer.closed()
+                })
+            }
+            Some("draft") => {
+                #[cfg(target_os = "macos")]
+                let scope = if client.rex.is_some() {
+                    Some(
+                        client
+                            .database
+                            .draft_scope(sources, tab)
+                            .ok_or("forbidden")?,
+                    )
+                } else {
+                    None
+                };
+                let sql = msg["sql"]
+                    .as_str()
+                    .filter(|s| valid_proposal_text(s, 65536))
+                    .ok_or(INVALID)?;
+                if client.draft.is_some() {
+                    return Err("busy");
+                }
+                client.draft = Some(Draft {
+                    sql: sql.to_owned(),
+                    #[cfg(target_os = "macos")]
+                    scope,
+                });
+                Ok(json!({"pending":true}))
+            }
             Some("propose") => proposal::receive(&mut self.proposals, client, msg, sources),
             Some("status") => self
                 .proposals
@@ -221,11 +359,18 @@ impl Hub {
         }
     }
 
-    fn read_client(&mut self, i: usize, sources: &[Source]) -> std::io::Result<()> {
+    fn read_client(&mut self, i: usize, app: &mut App) -> std::io::Result<()> {
+        #[cfg(target_os = "macos")]
+        self.finish_database(i, app)?;
+        let sources = &app.sources;
         for _ in 0..16 {
             let Some(msg) = self.clients[i].peer.receive()? else {
                 break;
             };
+            // A channel can still contain a queued edit after its peer left.
+            if self.clients[i].peer.closed() {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
             if matches!(msg["type"].as_str(), Some("start" | "finish"))
                 && !self.clients[i].origin.is_empty()
             {
@@ -235,8 +380,12 @@ impl Hub {
             let Some(request) = msg["request"].as_str().filter(|s| s.len() <= 64) else {
                 continue;
             };
+            #[cfg(target_os = "macos")]
+            if self.start_database(i, &msg, app)? {
+                continue;
+            }
             let mut reply = json!({"type":"reply","request":request});
-            match self.request(i, &msg, sources) {
+            match self.request(i, &msg, sources, &mut app.tabs[app.current]) {
                 Ok(data) => reply["data"] = data,
                 Err(code) => reply["error"] = code.into(),
             }
@@ -245,22 +394,37 @@ impl Hub {
         Ok(())
     }
 
-    fn poll(&mut self, sources: &[Source]) {
+    fn add_client(&mut self, peer: Peer, origin: String) {
+        self.serial += 1;
+        self.clients.push(Client {
+            #[cfg(target_os = "macos")]
+            rex: None,
+            #[cfg(target_os = "macos")]
+            database: rex::Permissions::default(),
+            number: self.serial,
+            origin,
+            peer,
+            since: Instant::now(),
+            started: clock(),
+            shared: None,
+            draft: None,
+        });
+    }
+
+    fn poll(&mut self, app: &mut App) {
+        #[cfg(target_os = "macos")]
+        {
+            self.poll_rex(app);
+            self.poll_access(app);
+            self.poll_policy();
+        }
         if let Some((created, listener)) = &mut self.invite {
             if created.elapsed() >= INVITE {
                 self.invite = None;
                 self.panel.message = "Invitation expired.".into();
             } else if let Some(peer) = listener.accept() {
                 self.invite = None;
-                self.serial += 1;
-                self.clients.push(Client {
-                    number: self.serial,
-                    origin: String::new(),
-                    peer,
-                    since: Instant::now(),
-                    started: clock(),
-                    shared: None,
-                });
+                self.add_client(peer, String::new());
             }
         }
         for p in &mut self.proposals {
@@ -275,7 +439,7 @@ impl Hub {
                 c.shared = None
             }
             if (c.origin.is_empty() && c.since.elapsed() > Duration::from_secs(10))
-                || self.read_client(i, sources).is_err()
+                || self.read_client(i, app).is_err()
             {
                 self.disconnect(i)
             }
@@ -306,14 +470,78 @@ impl Hub {
 }
 
 impl App {
+    pub(crate) fn sharing_label(&self) -> Option<String> {
+        let hub = &self.agents;
+        if let Some(edit) = &hub.edit {
+            let client = hub.clients.iter().find(|c| c.number == edit.client)?;
+            let mode = if hub.live.is_some() {
+                "LIVE + EDIT"
+            } else {
+                "EDIT once"
+            };
+            return Some(format!("{mode} → {}", client.label()));
+        }
+        if let Some(name) = hub.live_recipient() {
+            return Some(format!("LIVE selection → {name}"));
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(indicator) = hub.sharing_rex(&self.sources, self.tab()) {
+            return Some(indicator.label);
+        }
+        None
+    }
+
     pub fn poll_agents(&mut self) -> bool {
         let previous = self.agents.proposals.len();
-        self.agents.poll(&self.sources);
+        let live = self.agents.live;
+        let drafts = |hub: &Hub| hub.clients.iter().filter(|c| c.draft.is_some()).count();
+        let before = drafts(&self.agents);
+        let editing = self.agents.edit.is_some();
+        let tab = &mut self.tabs[self.current];
+        if self.dialog.is_some()
+            || self.too_small
+            || self
+                .agents
+                .edit
+                .as_ref()
+                .is_some_and(|e| !e.current(&self.sources, tab))
+        {
+            self.agents.cancel_edit();
+        }
+        let revision = tab.editor.revision;
+        let previous_label = self.sharing_label();
+        let was_open = matches!(self.dialog, Some(crate::app::Dialog::Agents(())));
+        let mut hub = std::mem::take(&mut self.agents);
+        hub.poll(self);
+        self.agents = hub;
+        let edited = revision != self.tab().editor.revision;
+        let draft = drafts(&self.agents) > before;
         let new = self.agents.proposals.len() > previous;
         if new {
             self.notice = "Agent proposal pending · Ctrl+P → Agents".into();
         }
-        new || matches!(self.dialog, Some(crate::app::Dialog::Agents(())))
+        if draft {
+            self.notice = "SQL draft pending · Ctrl+P → Agents".into();
+        }
+        if edited {
+            self.notice = if self.editing {
+                "Agent edit · Ctrl+Z undo"
+            } else {
+                "Agent edit · Undo in editor"
+            }
+            .into();
+            self.invalidate_controls();
+        } else if editing && self.agents.edit.is_none() {
+            self.notice = "Edit permission ended · SQL unchanged".into();
+        }
+        was_open
+            || edited
+            || previous_label != self.sharing_label()
+            || new
+            || draft
+            || editing != self.agents.edit.is_some()
+            || live != self.agents.live
+            || matches!(self.dialog, Some(crate::app::Dialog::Agents(())))
     }
 }
 

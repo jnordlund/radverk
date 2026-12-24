@@ -332,3 +332,351 @@ fn review_binds_target_and_draft_without_replaying() {
     assert!(!audit.contains("IX_") && !audit.contains("test reason"));
     assert!(matches!(app.dialog, None | Some(Dialog::Agents(()))));
 }
+
+#[test]
+fn live_selection_tracks_the_active_editor_and_only_the_confirmed_peer() {
+    let mut app = App::new();
+    let sql = "SELECT N'Malmö 🌿';\r\n".repeat(45);
+    app.active().editor = Editor::new(&format!("{sql}-- outside"));
+    assert!(
+        app.active()
+            .editor
+            .select_statement(0..sql.replace('\r', "").chars().count())
+    );
+    app.act(Action::Agents);
+    let first = pair(&mut app, "Codex");
+    let other = pair(&mut app, "Codex");
+    let get = |a: &mut App, peer: &Peer| request(a, peer, json!({"type":"selection"}));
+    assert_eq!(get(&mut app, &first)["error"], "not_shared");
+    key(&mut app, Char('l'));
+    assert!(paint(&mut app).contains("unmasked selections"));
+    key(&mut app, Esc);
+    assert_eq!(get(&mut app, &first)["error"], "not_shared");
+    key(&mut app, Char('l'));
+    paint(&mut app);
+    key(&mut app, Char('y'));
+    key(&mut app, Esc);
+    assert!(paint(&mut app).contains("LIVE selection → #1 Codex"));
+    app.input(Event::FocusLost);
+    assert_eq!(get(&mut app, &first)["data"], json!({"text":sql}));
+    assert_eq!(get(&mut app, &other)["error"], "not_shared");
+    assert_eq!(
+        request(&mut app, &first, json!({"type":"context"}))["error"],
+        "not_shared"
+    );
+    app.act(Action::Switch(1));
+    assert_eq!(get(&mut app, &first)["data"], json!({"text":""}));
+    app.active().editor = Editor::new("one two");
+    app.active().editor.click(7, 0, false);
+    app.active().editor.click(4, 0, true);
+    assert_eq!(get(&mut app, &first)["data"]["text"], "two");
+    app.active().editor.click(0, 0, false);
+    assert_eq!(get(&mut app, &first)["data"]["text"], "");
+    app.active().editor = Editor::new(&"å".repeat(32769));
+    assert!(app.active().editor.select_statement(0..32769));
+    assert_eq!(get(&mut app, &first)["error"], "selection_too_large");
+    app.act(Action::Agents);
+    key(&mut app, Char('r'));
+    assert_eq!(get(&mut app, &first)["error"], "not_shared");
+    key(&mut app, Char('l'));
+    paint(&mut app);
+    key(&mut app, Char('y'));
+    key(&mut app, Esc);
+    drop(first);
+    until(&mut app, |a| a.agents.live.is_none());
+    assert!(!paint(&mut app).contains("LIVE selection"));
+    assert_eq!(get(&mut app, &other)["error"], "not_shared");
+}
+
+#[test]
+fn draft_requires_local_open_and_leaves_existing_tabs_and_execution_alone() {
+    let mut app = App::new();
+    let peer = pair(&mut app, "one");
+    let original = app.tab().editor.text();
+    let target = app.tab().target;
+    let tabs = app.tabs.len();
+    app.select_target(0);
+    let draft = json!({"type":"draft","sql":"SELECT N'å';"});
+    let bad = json!({"type":"draft","sql":"SELECT 1\u{202e}"});
+    assert_eq!(request(&mut app, &peer, bad)["error"], "invalid_input");
+    assert_eq!(
+        request(&mut app, &peer, draft.clone())["data"],
+        json!({"pending":true})
+    );
+    assert_eq!(request(&mut app, &peer, draft.clone())["error"], "busy");
+    assert_eq!(app.tabs.len(), tabs);
+    app.act(Action::Agents);
+    assert!(paint(&mut app).contains("Open draft"));
+    key(&mut app, Char('x'));
+    key(&mut app, Char('o'));
+    assert_eq!(app.tabs.len(), tabs);
+    request(&mut app, &peer, draft);
+    key(&mut app, Char('o'));
+    assert_eq!(app.tabs.len(), tabs + 1);
+    assert_eq!(app.tabs[0].editor.text(), original);
+    assert_eq!(app.tab().target, target);
+    assert_eq!(app.tab().editor.text(), "SELECT N'å';");
+    assert!(app.tab().editor.dirty());
+    assert!(
+        app.tab().job.is_none() && app.tab().query.run.is_none() && app.tab().last_sql.is_empty()
+    );
+    assert!(!app.tab().sqlcmd);
+}
+
+fn allow_edit(app: &mut App, peer: &Peer) -> String {
+    app.act(Action::Agents);
+    key(app, Char('e'));
+    assert!(paint(app).contains("Allow one direct edit?"));
+    key(app, Char('y'));
+    assert!(app.dialog.is_none());
+    assert!(paint(app).contains("EDIT once"));
+    app.input(Event::FocusLost);
+    let response = request(app, peer, json!({"type":"selection"}));
+    assert_eq!(
+        response["data"]["text"],
+        app.tab().editor.selected().unwrap()
+    );
+    response["data"]["edit_id"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn one_edit_is_scoped_to_the_selection_and_undoes_in_one_step() {
+    let mut app = App::new();
+    let first = pair(&mut app, "one");
+    let other = pair(&mut app, "one");
+    let before = "SELECT old\r\nFROM dbo.Users;";
+    app.active().editor = Editor::new(before);
+    app.active().editor.click(7, 0, false);
+    app.active().editor.click(10, 0, true);
+    let last = app.tab().last_sql.clone();
+    let id = allow_edit(&mut app, &first);
+    let replacement = json!({"type":"replace","edit_id":id,"sql":"N'Å🌿',\n    City"});
+    assert_eq!(
+        request(&mut app, &other, json!({"type":"selection"}))["error"],
+        "not_shared"
+    );
+    assert_eq!(
+        request(&mut app, &other, replacement.clone())["error"],
+        "edit_unavailable"
+    );
+    assert_eq!(
+        request(
+            &mut app,
+            &first,
+            json!({"type":"replace","edit_id":id,"sql":"bad\u{202e}"})
+        )["error"],
+        INVALID
+    );
+    assert_eq!(
+        request(&mut app, &first, replacement.clone())["data"],
+        json!({"applied":true})
+    );
+    assert_eq!(
+        app.tab().editor.file_text(),
+        "SELECT N'Å🌿',\n    City\r\nFROM dbo.Users;"
+    );
+    assert!(app.tab().editor.dirty());
+    assert_eq!(app.tab().last_sql, last);
+    assert!(app.history.is_empty() && app.tab().saving.is_none() && app.tab().query.run.is_none());
+    assert_eq!(
+        request(&mut app, &first, replacement)["error"],
+        "edit_unavailable"
+    );
+    assert_eq!(
+        request(&mut app, &first, json!({"type":"selection"}))["error"],
+        "not_shared"
+    );
+    ctrl(&mut app, 'z');
+    assert_eq!(app.tab().editor.file_text(), before);
+}
+
+#[test]
+fn edit_rejects_stale_requests_after_local_input_tab_switch_or_disconnect() {
+    let mut app = App::new();
+    let peer = pair(&mut app, "one");
+    app.active().editor = Editor::new("SELECT 1");
+    app.act(Action::Agents);
+    key(&mut app, Char('e'));
+    assert!(paint(&mut app).contains("Select SQL"));
+    key(&mut app, Esc);
+    assert!(app.active().editor.select_statement(0..8));
+    let old = allow_edit(&mut app, &peer);
+    let change = json!({"type":"replace","sql":"SELECT 2","edit_id":old});
+    key(&mut app, Left);
+    assert_eq!(
+        request(&mut app, &peer, change.clone())["error"],
+        "edit_unavailable"
+    );
+    assert!(app.active().editor.select_statement(0..8));
+    let new = allow_edit(&mut app, &peer);
+    assert_ne!(old, new);
+    assert_eq!(
+        request(&mut app, &peer, change)["error"],
+        "edit_unavailable"
+    );
+    app.act(Action::Switch(1));
+    let change = json!({"type":"replace","sql":"SELECT 2","edit_id":new});
+    assert_eq!(
+        request(&mut app, &peer, change)["error"],
+        "edit_unavailable"
+    );
+    app.act(Action::Switch(0));
+    assert_eq!(app.tab().editor.text(), "SELECT 1");
+    allow_edit(&mut app, &peer);
+    drop(peer);
+    until(&mut app, |a| a.agents.clients.is_empty());
+    assert!(app.agents.edit.is_none());
+}
+
+#[test]
+fn only_the_latest_read_can_apply_an_approved_edit_and_reads_do_not_extend_it() {
+    let mut app = App::new();
+    let peer = pair(&mut app, "one");
+    app.active().editor = Editor::new("SELECT old");
+    app.active().editor.select_all();
+    app.act(Action::Agents);
+    key(&mut app, Char('e'));
+    key(&mut app, Char('y'));
+    let replace = |a: &mut App, id: Value| {
+        request(
+            a,
+            &peer,
+            json!({"type":"replace","edit_id":id,"sql":"SELECT new"}),
+        )
+    };
+    assert_eq!(replace(&mut app, Value::Null)["error"], "edit_unavailable");
+    let read = |a: &mut App| request(a, &peer, json!({"type":"selection"}));
+    let first = read(&mut app)["data"]["edit_id"].clone();
+    assert!(first.is_string());
+    let approved = app.agents.edit.as_ref().unwrap().created;
+    let latest = read(&mut app)["data"]["edit_id"].clone();
+    assert!(latest.is_string() && latest != first);
+    assert_eq!(app.agents.edit.as_ref().unwrap().created, approved);
+    assert_eq!(replace(&mut app, first)["error"], "edit_unavailable");
+    app.agents.edit.as_mut().unwrap().created = Instant::now() - SHARE;
+    assert_eq!(replace(&mut app, latest)["error"], "edit_unavailable");
+    assert_eq!(read(&mut app)["error"], "not_shared");
+    assert!(!app.tab().editor.dirty());
+}
+
+#[test]
+fn one_time_edit_rechecks_target_document_revision_and_range() {
+    for change in [
+        "profile", "retired", "database", "document", "revision", "range", "tab", "revoke",
+    ] {
+        let mut app = crate::tests::query_fixture("DEV");
+        let peer = pair(&mut app, "one");
+        app.active().editor = Editor::new("SELECT old");
+        app.active().editor.select_all();
+        let id = allow_edit(&mut app, &peer);
+        match change {
+            "profile" => app.sources[0].profile.id = uuid::Uuid::new_v4().to_string(),
+            "retired" => app.sources[0].retired = true,
+            "database" => app.active().query.database = Some("Other".into()),
+            "document" => {
+                app.active().editor = Editor::new("SELECT old");
+                app.active().editor.select_all();
+            }
+            "revision" => {
+                app.active().editor.insert("SELECT new");
+                app.active().editor.select_all();
+            }
+            "range" => app.active().editor.click(7, 0, true),
+            "tab" => {
+                let other = app.blank(0, "Other", "SELECT old");
+                app.tabs.push(other);
+                app.act(Action::Switch(1));
+                app.act(Action::Switch(0));
+            }
+            "revoke" => {
+                app.act(Action::Agents);
+                key(&mut app, Char('r'));
+                key(&mut app, Esc);
+            }
+            _ => unreachable!(),
+        }
+        let before = app.tab().editor.file_text();
+        let reply = request(
+            &mut app,
+            &peer,
+            json!({"type":"replace","edit_id":id,"sql":"unexpected"}),
+        );
+        assert_eq!(reply["error"], "edit_unavailable", "{change}");
+        assert_eq!(app.tab().editor.file_text(), before);
+        assert!(app.agents.edit.is_none());
+    }
+}
+
+#[test]
+fn a_disconnected_client_cannot_apply_a_queued_edit() {
+    let mut app = App::new();
+    app.active().editor = Editor::new("SELECT old");
+    app.active().editor.select_all();
+    let (peer, tx, mut rx) = wire::Peer::channels();
+    app.agents.add_client(peer, "one".into());
+    app.act(Action::Agents);
+    key(&mut app, Char('e'));
+    key(&mut app, Char('y'));
+    tx.try_send(json!({"request":"read","type":"selection"}))
+        .unwrap();
+    app.poll_agents();
+    let reply: Value = serde_json::from_slice(&rx.try_recv().unwrap()).unwrap();
+    let id = &reply["data"]["edit_id"];
+    assert!(id.is_string());
+    tx.try_send(json!({"request":"write","type":"replace","edit_id":id,"sql":"SELECT new"}))
+        .unwrap();
+    drop(rx);
+    drop(tx);
+    app.poll_agents();
+    assert!(app.agents.clients.is_empty() && app.agents.edit.is_none());
+    assert_eq!(app.tab().editor.file_text(), "SELECT old");
+}
+
+#[test]
+fn reversed_multiline_edit_preserves_file_history_and_execution() {
+    static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    let mut app = crate::tests::query_fixture("DEV");
+    app.sources[0].login = |_| {
+        ATTEMPTS.fetch_add(1, Ordering::SeqCst);
+        Err("Unexpected connection".into())
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("test.sql");
+    let before = "-- do not share\nSELECT Åre,\r\nCity\nFROM Places;\r\n";
+    fs::write(&path, before).unwrap();
+    app.active().file = Some(crate::files::load(path.clone()).unwrap());
+    app.active().editor = Editor::new(before);
+    app.active().last_sql = "SELECT previous".into();
+    app.remember();
+    let history = serde_json::to_vec(&app.history).unwrap();
+    let attempts = ATTEMPTS.load(Ordering::SeqCst);
+    let unchanged = |app: &App| {
+        assert_eq!(fs::read(&path).unwrap(), before.as_bytes());
+        assert_eq!(serde_json::to_vec(&app.history).unwrap(), history);
+        assert_eq!(ATTEMPTS.load(Ordering::SeqCst), attempts);
+        assert_eq!(app.tab().last_sql, "SELECT previous");
+        assert!(app.tab().saving.is_none() && app.tab().query.session.is_none());
+        assert!(app.tab().query.run.is_none() && app.tab().job.is_none());
+    };
+    app.active().editor.click(4, 2, false);
+    app.active().editor.click(7, 1, true);
+    assert_eq!(app.tab().editor.selected().unwrap(), "Åre,\r\nCity");
+    let peer = pair(&mut app, "one");
+    let id = allow_edit(&mut app, &peer);
+    unchanged(&app);
+    let result = request(
+        &mut app,
+        &peer,
+        json!({"type":"replace","edit_id":id,"sql":"Region,\nN'🌿'"}),
+    );
+    assert_eq!(result["data"]["applied"], true);
+    assert_eq!(
+        app.tab().editor.file_text(),
+        "-- do not share\nSELECT Region,\nN'🌿'\nFROM Places;\r\n"
+    );
+    unchanged(&app);
+    ctrl(&mut app, 'z');
+    assert_eq!(app.tab().editor.file_text(), before);
+    assert!(!app.tab().editor.dirty());
+    unchanged(&app);
+}

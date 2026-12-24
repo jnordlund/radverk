@@ -29,6 +29,8 @@ pub struct Approval {
 // Fit the smallest supported terminal. Resizing changes only the page height.
 pub const REVIEW_WIDTH: u16 = 68;
 
+pub(crate) const WAITING_FOR_KEYCHAIN: &str = "Waiting for Keychain";
+
 pub struct Review {
     pub snapshot: Approval,
     pub body: ReviewBody,
@@ -167,9 +169,14 @@ pub struct Query {
     control: Option<Transaction>,
     pub database: Option<String>,
     pub messages: String,
+    // Exclude the locally generated target header from shared diagnostics.
+    message_start: usize,
     pub errors: Vec<(usize, usize)>,
     pub sources: Option<Sources>,
     pub revision: u64,
+    pub document: Option<uuid::Uuid>,
+    pub origin: Option<Box<radverk::db::execution::Origin>>,
+    pub outcome: Option<Outcome>,
     // Plan tabs contain only the selected source.
     source_offset: usize,
     pub scroll: u16,
@@ -180,8 +187,16 @@ pub struct Query {
 }
 
 impl Query {
+    pub(crate) fn diagnostics(&self) -> &str {
+        self.messages.get(self.message_start..).unwrap_or_default()
+    }
+
     pub fn can_monitor(&self) -> bool {
-        self.run.is_some() && self.mode != Mode::Estimate && self.control.is_none()
+        self.run
+            .as_ref()
+            .is_some_and(|run| !run.waiting_for_keychain())
+            && self.mode != Mode::Estimate
+            && self.control.is_none()
     }
     pub fn has_output(&self) -> bool {
         self.session.is_some() || self.mode != Mode::Run
@@ -472,6 +487,9 @@ impl App {
                 tab.query.errors.clear();
                 tab.query.sources = sources;
                 tab.query.revision = tab.editor.revision;
+                tab.query.document = Some(tab.editor.document_id);
+                tab.query.origin = None;
+                tab.query.outcome = None;
                 tab.query.source_offset = if mode == Mode::Run { 0 } else { first_line - 1 };
                 tab.query.messages = format!(
                     "{} · {}\n",
@@ -484,6 +502,7 @@ impl App {
                         "Script"
                     }
                 );
+                tab.query.message_start = tab.query.messages.len();
                 match mode {
                     Mode::Estimate => tab
                         .query
@@ -532,6 +551,13 @@ impl TransactionState {
 }
 
 impl Tab {
+    pub fn editor_changed_since_run(&self) -> bool {
+        self.query
+            .document
+            .map_or(self.preview, |id| id != self.editor.document_id)
+            || self.query.revision != self.editor.revision
+    }
+
     pub fn transaction_state(&self) -> TransactionState {
         use TransactionState::*;
         if self.query.lost && self.status != "Disconnected" {
@@ -584,6 +610,8 @@ impl Tab {
     fn session_lost(&mut self, messages: &str) {
         self.query.run = None;
         self.query.control = None;
+        self.query.origin = None;
+        self.query.outcome = Some(Outcome::Disconnected);
         self.query.lost = true;
         self.query.transaction = false;
         self.query.scroll = 0;
@@ -623,6 +651,17 @@ impl Tab {
                     }
                 }
                 let complete = r.outcome == Outcome::Complete;
+
+                self.query.origin = r.origin.take();
+                if let Some(origin) = self.query.origin.as_mut() {
+                    origin.mixed |= origin.database != r.database
+                        || self
+                            .query
+                            .database
+                            .as_ref()
+                            .is_some_and(|db| *db != origin.database)
+                        || r.login_failed;
+                }
                 self.status = match r.outcome {
                     Outcome::Complete if let Some(action) = control => match action {
                         Transaction::Begin => "Transaction started",
@@ -641,6 +680,7 @@ impl Tab {
                     Outcome::Disconnected => return self.session_lost(&r.messages),
                 };
                 self.query.run = None;
+                self.query.outcome = Some(r.outcome);
                 self.query.lost = r.login_failed;
                 self.query.transaction = r.transaction;
                 self.query.database = Some(r.database);
@@ -682,6 +722,13 @@ impl Tab {
                 break;
             };
             self.ms = self.start.elapsed().as_millis();
+            if matches!(self.status, "Running" | WAITING_FOR_KEYCHAIN) {
+                self.status = if run.waiting_for_keychain() {
+                    WAITING_FOR_KEYCHAIN
+                } else {
+                    "Running"
+                };
+            }
             match run.events.try_recv() {
                 Ok(event) => {
                     if let Event::Finished(result) = &event {

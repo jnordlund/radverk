@@ -21,6 +21,7 @@ fn export_warning_tracks_the_exported_result_even_after_switching() {
         }
     }
     app.active().apply_event(Sql::Finished(Report {
+        origin: None,
         login_failed: false,
         errors: vec![],
         outcome: Outcome::Complete,

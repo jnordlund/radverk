@@ -14,6 +14,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/linux-package.yml
+      - .agents/skills/radverk/**
+      - src/cli/skill.rs
       - scripts/package-linux.py
       - scripts/draft_linux.py
       - scripts/linux_attestation.py
@@ -21,6 +23,7 @@ on:
       - scripts/linux_pages.py
       - scripts/install-latest.sh.in
       - scripts/test-linux-*.py
+      - scripts/test-agent-selection.py
       - scripts/install-linux.sh.in
       - scripts/PKGBUILD.in
       - scripts/homebrew.py
@@ -122,7 +125,7 @@ jobs:
       - name: Test channel installs, desktop integration and updates
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-pexpect xvfb xauth xclip dbus-daemon gnome-keyring libsecret-tools
+          sudo apt-get install -y python3-pexpect python3-pyte xvfb xauth xclip dbus-daemon gnome-keyring libsecret-tools
           /usr/bin/python3 scripts/test-linux-package.py dist
 
   attest:

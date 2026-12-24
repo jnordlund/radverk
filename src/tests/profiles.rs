@@ -552,7 +552,7 @@ fn password_change_masks_validates_and_cancels_without_running_sql() {
     for reason in [password::REQUIRED, password::EXPIRED] {
         let mut app = query_fixture("PROD");
         app.active().editor.insert("SELECT 710;");
-        app.sources[0].job = Some(crate::workspace::start(move || Err(reason)));
+        app.sources[0].job = Some(crate::workspace::start_schema(move |_, _| Err(reason)));
         settle(&mut app);
         let s = paint(&mut app, 80, 24);
         assert!(
@@ -589,7 +589,7 @@ fn password_change_does_not_replace_another_dialog_or_kerberos_login() {
         if !kerberos {
             manager(&mut app);
         }
-        app.sources[0].job = Some(crate::workspace::start(|| {
+        app.sources[0].job = Some(crate::workspace::start_schema(|_, _| {
             Err(radverk::db::password::REQUIRED)
         }));
         settle(&mut app);
@@ -606,7 +606,7 @@ fn password_change_rejection_keeps_the_session_and_allows_correction() {
     let p = app.sources[0].profile.clone();
     let old = Secret::new("unchanged".into());
     vault::set(&p.account(), &old).unwrap();
-    app.sources[0].job = Some(crate::workspace::start(|| {
+    app.sources[0].job = Some(crate::workspace::start_schema(|_, _| {
         Err(radverk::db::password::EXPIRED)
     }));
     settle(&mut app);

@@ -17,6 +17,10 @@ use mssql_rs::Client;
 use serde_json::{Value, json};
 
 pub enum Request<'a> {
+    Tables {
+        offset: usize,
+        limit: usize,
+    },
     Overview {
         budget: usize,
     },
@@ -137,6 +141,20 @@ pub(super) async fn answer(
     let Snapshot { catalog, details } = snapshot;
     let mut partial = details.partial;
     let data = match request {
+        Request::Tables { offset, limit } => {
+            let mut names: Vec<_> = catalog
+                .objects
+                .iter()
+                .filter(|o| o.kind == Kind::Table)
+                .map(qualified)
+                .collect();
+            names.sort_unstable();
+            let next = offset.saturating_add(limit);
+            let more = next < names.len();
+            partial |= more;
+            json!({"tables":names.into_iter().skip(offset).take(limit).collect::<Vec<_>>(),
+                   "next_offset":more.then_some(next)})
+        }
         Request::Overview { budget } => {
             reads.round_trips += 1;
             return overview::run(client, snapshot, budget).await;

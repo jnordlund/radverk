@@ -10,6 +10,7 @@ import tempfile
 import pexpect
 
 from draft_linux import package_hashes
+from install_archive import check_skills
 from linux_pages import INSTALLERS, render
 
 
@@ -65,14 +66,30 @@ def exercise(dist, home):
         if result.strip() != f"radverk {version}":
             raise RuntimeError(f"Unexpected installed version: {result}")
 
+    def check_agents(dest):
+        installed = dest / ".local/bin/radverk"
+        root = Path(__file__).resolve().parents[1]
+        check_skills(installed, dest, source=root)
+        # Exercise the installed TUI and two MCP clients without a Rex session.
+        (root / "target").mkdir(exist_ok=True)
+        subprocess.run([sys.executable, "-B", root / "scripts/test-agent-selection.py", installed],
+                       env=env, check=True, timeout=60)
+
     minimal = home / "minimal"
     install(minimal, "--minimal")
     if (minimal / ".local/libexec/radverk").exists():
         raise RuntimeError("Minimal installation installed tools")
+    check_agents(minimal)
     install(home)
+    check_agents(home)
     desktop(binary, env)
     settings = home / ".config/radverk/config.toml"
     before = settings.read_bytes()
+    offline = dict(env, DBUS_SESSION_BUS_ADDRESS=f"unix:path={home}/missing")
+    result = subprocess.run([binary, "profile", "test", "lab"], env=offline,
+                            capture_output=True, timeout=15)
+    if not result.returncode or b"Secret Service unavailable" not in result.stderr or settings.read_bytes() != before:
+        raise RuntimeError("Expected a credential error and an unchanged profile without D-Bus")
     old = binary.stat()
     install(home, "--minimal")
     if os.path.samestat(old, binary.stat()) or settings.read_bytes() != before:

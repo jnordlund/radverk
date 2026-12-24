@@ -184,6 +184,20 @@ pub struct Peer {
 }
 
 impl Peer {
+    pub(super) fn channels() -> (Self, mpsc::Sender<Value>, mpsc::Receiver<Vec<u8>>) {
+        let (outgoing, rx) = mpsc::channel::<Vec<u8>>(QUEUE);
+        let (tx, incoming) = mpsc::channel(QUEUE);
+        let peer = Peer {
+            outgoing,
+            incoming: Mutex::new(incoming),
+        };
+        (peer, tx, rx)
+    }
+
+    pub(super) fn closed(&self) -> bool {
+        self.outgoing.is_closed()
+    }
+
     pub fn send(&self, msg: Value) -> io::Result<()> {
         let slot = self.outgoing.try_reserve().map_err(|err| match err {
             mpsc::error::TrySendError::Full(_) => ErrorKind::WouldBlock,
@@ -229,12 +243,7 @@ fn start(
                 }
             };
 
-            let (outgoing, rx) = mpsc::channel::<Vec<u8>>(QUEUE);
-            let (tx, incoming) = mpsc::channel(QUEUE);
-            let peer = Peer {
-                outgoing,
-                incoming: Mutex::new(incoming),
-            };
+            let (peer, tx, rx) = Peer::channels();
             if ready.send(Ok(peer)).is_err() {
                 return;
             }

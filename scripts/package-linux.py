@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 
 from homebrew import build_helpers
-from install_archive import check_cli, output, package_binary, package_environment, remap_paths, sha256
+from install_archive import check_cli, check_skills, output, package_binary, package_environment, remap_paths, sha256
 from linux_targets import TARGETS
 from notices import ROOT, write_notices
 
@@ -131,6 +131,7 @@ def main():
         home = temp / "home"
         home.mkdir()
         check_cli(temp / "unpacked/radverk", version, home)
+        check_skills(temp / "unpacked/radverk", temp, source=ROOT)
         installer = write_installer(temp, package, version, host)
         env = dict(os.environ, HOME=str(home), RADVERK_INSTALL_TOOLS="0")
         subprocess.run(["sh"], input=installer.read_bytes(), env=env, check=True)

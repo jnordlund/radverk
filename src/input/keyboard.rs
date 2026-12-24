@@ -27,6 +27,7 @@ impl App {
         match k.code {
             F(1) => return self.act(Layout),
             F(3) => return self.act(Library),
+            Char('e') if ctrl => return self.act(Agents),
             Char('p') if ctrl => return self.act(Palette),
             Char('b') if ctrl => return self.act(Project),
             Char('o') if ctrl => return self.act(Open),

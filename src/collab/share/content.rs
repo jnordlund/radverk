@@ -44,7 +44,7 @@ pub(super) fn selection(editor: &Editor) -> Option<(String, String)> {
 
 // Scan from the beginning so a selection starting *inside* a literal or
 // comment is masked too. Only emit characters from within the selection.
-fn masked(text: &str, range: Range<usize>) -> String {
+pub(in crate::collab) fn masked(text: &str, range: Range<usize>) -> String {
     let mut out = String::new();
     let mut chars = text.chars().take(range.end).enumerate().peekable();
     while let Some((i, c)) = chars.next() {
@@ -132,7 +132,7 @@ pub(super) fn schema(app: &App) -> Option<String> {
     Some(visible(&out))
 }
 
-pub(super) fn plan(tab: &Tab) -> Option<String> {
+pub(in crate::collab) fn plan(tab: &Tab) -> Option<String> {
     if !tab.has_plan() {
         return None;
     }
@@ -216,4 +216,208 @@ pub(super) fn plan(tab: &Tab) -> Option<String> {
         }
     }
     (!out.is_empty()).then_some(out)
+}
+
+// Serialize by position so duplicate column names and SQL NULL survive.
+pub(super) fn cells(app: &App) -> Option<String> {
+    let tab = app.tab();
+    let grid = &tab.grid;
+    if grid.messages
+        || grid.visible.is_empty()
+        || tab.query.stats.is_some()
+        || tab.has_plan()
+        || tab.query.run.is_some()
+        || tab.job.is_some()
+        || tab.read.is_some()
+    {
+        return None;
+    }
+    let (rows, cols) = grid.selection();
+    if rows.clone().count().saturating_mul(cols.len()) > 100 {
+        return None;
+    }
+    let mut budget = LIMIT;
+    let headers: Vec<_> = cols.iter().map(|&i| &grid.cols[i].name).collect();
+    let mut data = Vec::new();
+    for index in rows {
+        let row = grid.rows.get(*grid.visible.get(index)?)?;
+        let mut values = Vec::new();
+        for &col in &cols {
+            let value = row.get(col)?;
+            if let Value::Text(s) = value {
+                budget = budget.checked_sub(s.len())?;
+            }
+            values.push((value != &Value::Null).then(|| value.raw()));
+        }
+        data.push(values);
+    }
+    let sample = serde_json::json!({"columns":headers, "rows":data, "simulated":!app.live(), "partial":grid.partial});
+    // Keep hidden characters visible in the preview using valid JSON escapes.
+    let mut out = String::from("Selected result cells (unmasked)\n");
+    for c in sample.to_string().chars() {
+        if c.is_control() || crate::collab::proposal::hidden(c) {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                write!(out, "\\u{unit:04x}").unwrap();
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
+pub(super) fn connection(app: &App) -> Option<String> {
+    let tab = app.tab();
+    if !app.live() {
+        return Some(format!(
+            "Simulated connection · {} / Demo",
+            app.environment(tab.target)
+        ));
+    }
+    let source = app.sources.get(tab.target).filter(|s| !s.retired)?;
+    let profile = &source.profile;
+    let database = tab.query.database.as_ref().unwrap_or(&profile.database);
+    Some(visible(&format!(
+        "Tab connection\nProfile: {}\nEnvironment: {}\nDatabase: {}\nTransaction open: {}",
+        profile.name, profile.environment, database, tab.query.transaction
+    )))
+}
+
+pub(super) fn profiles(app: &App) -> Option<String> {
+    let mut out = String::new();
+    for source in app.sources.iter().filter(|s| !s.retired) {
+        if out.is_empty() {
+            out.push_str("Loaded profile names");
+        }
+        write!(out, "\n{}", db::quote(&source.profile.name)).unwrap();
+        if out.len() > LIMIT {
+            return None;
+        }
+    }
+    (!out.is_empty()).then(|| visible(&out))
+}
+
+pub(super) fn databases(app: &App) -> Option<String> {
+    let dbs = app.databases.as_ref()?;
+    if app.target != app.tab().target
+        || app.sources.get(app.target)?.retired
+        || dbs.entries.is_empty()
+    {
+        return None;
+    }
+    let mut out = String::from("Loaded database names");
+    for db in &dbs.entries {
+        write!(out, "\n{}", db::quote(&db.name)).unwrap();
+        if out.len() > LIMIT {
+            return None;
+        }
+    }
+    Some(visible(&out))
+}
+
+pub(in crate::collab) fn messages(app: &App) -> Option<String> {
+    let tab = app.tab();
+    let mut out = String::new();
+    for error in &app.syntax.errors {
+        writeln!(
+            out,
+            "Syntax {}:{} · {}",
+            error.line, error.column, error.message
+        )
+        .unwrap();
+        if out.len() > LIMIT {
+            return Some(visible(&out));
+        }
+    }
+    if let Some(error) = tab.cell.read_error {
+        writeln!(out, "Preview · {error}").unwrap();
+    }
+    if let Some(Err(error)) = &tab.cell.last_update {
+        writeln!(out, "Update · {}", error.message()).unwrap();
+    }
+    append_run(&mut out, tab);
+    diagnostics(out)
+}
+
+// Automatic reads must not mix a completed run with unbound diagnostics
+// from the global syntax checker or a separate preview/update operation.
+#[cfg(target_os = "macos")]
+pub(in crate::collab) fn run_messages(tab: &Tab) -> Option<String> {
+    let mut out = String::new();
+    append_run(&mut out, tab);
+    diagnostics(out)
+}
+
+fn append_run(out: &mut String, tab: &Tab) {
+    // Never use the rendered Messages pane: it also contains the submitted SQL.
+    let messages = tab.query.diagnostics();
+    if tab.query.run.is_none() && !messages.trim().is_empty() {
+        let stale = if !tab.editor_changed_since_run() {
+            ""
+        } else {
+            " · editor changed since run"
+        };
+        writeln!(out, "Last run · {}{stale}", tab.status).unwrap();
+        out.push_str(messages);
+    }
+}
+
+fn diagnostics(out: String) -> Option<String> {
+    (!out.is_empty()).then(|| {
+        format!(
+            "Errors and messages (unmasked)\n{}",
+            visible(out.trim_end())
+        )
+    })
+}
+
+pub(in crate::collab) fn history(app: &App) -> Option<(String, String)> {
+    history_entries(app.history.iter().filter(|e| e.matches_tab(app)))
+}
+
+#[cfg(target_os = "macos")]
+pub(in crate::collab) fn session_history(app: &App) -> Option<(String, String)> {
+    let fingerprint = if app.live() {
+        Some(radverk::agent::policy::target(&app.sources.get(app.tab().target)?.profile).ok()?)
+    } else {
+        None
+    };
+    history_entries(
+        app.history
+            .iter()
+            .filter(|e| e.matches_tab(app) && e.fingerprint == fingerprint),
+    )
+}
+
+fn history_entries<'a>(
+    entries: impl Iterator<Item = &'a crate::history::Entry>,
+) -> Option<(String, String)> {
+    let mut entries = entries.take(5).peekable();
+    entries.peek()?;
+    let mut safe = String::from("Recent queries (masked) · newest first");
+    let mut raw = String::from("Recent queries (unmasked) · newest first");
+    let mut remaining = LIMIT;
+    for entry in entries {
+        let time = entry
+            .elapsed_ms
+            .map(|ms| format!(" · {ms} ms"))
+            .unwrap_or_default();
+        let heading = format!(
+            "\n\n{} · {}{time}\n",
+            entry.started(),
+            visible(&entry.outcome)
+        );
+        safe.push_str(&heading);
+        raw.push_str(&heading);
+        // Keep the preview bounded even with multi-megabyte history entries.
+        if entry.sql.len() > remaining {
+            safe.push_str("[SQL omitted: size limit]");
+            raw.push_str("[SQL omitted: size limit]");
+            continue;
+        }
+        remaining -= entry.sql.len();
+        safe.push_str(&visible(&masked(&entry.sql, 0..entry.sql.chars().count())));
+        raw.push_str(&visible(&entry.sql));
+    }
+    Some((safe, raw))
 }

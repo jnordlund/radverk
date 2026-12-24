@@ -52,6 +52,8 @@ Run `radverk` again. The picker lists saved profiles without connecting or askin
 2. Click **Open** or press `Enter`. Sign in as you would with `radverk lab` or `radverk --profile lab`. Radverk restores that profile’s saved workspace when available. Restored SQL files open without running.
 3. Check **LIVE SQL** and the active tab’s target. Objects load automatically for the opened profile. If the restored object tree pointed to another profile, Radverk loads the opened profile’s default database. Restored tabs retain their own targets.
 
+On macOS, **Objects** and a new query tab can each need the saved SQL password. Each waits up to 60 seconds for Keychain. While [Waiting for Keychain](editor.md#waiting-for-keychain-on-macos) is visible, you can still switch tabs or press `F6` to cancel the query. Cancelling the query leaves the object list free to finish loading.
+
 Two sessions using the same profile can save identical workspaces even when they exit together. A session waits briefly for an overlapping save to finish before checking for changes. If both save different changes, Radverk keeps the first save and reports a conflict in the second session.
 
 Use `radverk lab -d Sample --file report.sql` to open a file on a specific database. Without `-d`, the file uses the profile’s default database. While the file loads, Radverk selects an empty query on that database. If the file cannot be opened, the error appears in the footer and `F5` reports **No SQL to run**. You can open another file with `Ctrl+O` or switch back to a restored tab.

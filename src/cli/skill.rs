@@ -1,4 +1,4 @@
-//! Manage only the two bundled files. Never take paths from an installed manifest.
+//! Manage only bundled files. Never take paths from an installed manifest.
 use super::{args::VERSION, print_info};
 use clap::{Args, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
@@ -11,12 +11,18 @@ use std::{
 };
 
 const INSTRUCTIONS: &str = include_str!("../../.agents/skills/radverk/SKILL.md");
-const FILES: [(&str, &str); 2] = [
+pub(crate) const REX_GUIDE: &str = include_str!("../../.agents/skills/radverk/references/rex.md");
+const MCP_CLI_GUIDE: &str = include_str!("../../.agents/skills/radverk/references/mcp-cli.md");
+// Earlier installations managed just the entry point and Codex metadata.
+const LEGACY_COUNT: usize = 2;
+const FILES: [(&str, &str); 4] = [
     ("SKILL.md", INSTRUCTIONS),
     (
         "agents/openai.yaml",
         include_str!("../../.agents/skills/radverk/agents/openai.yaml"),
     ),
+    ("references/mcp-cli.md", MCP_CLI_GUIDE),
+    ("references/rex.md", REX_GUIDE),
 ];
 const MANIFEST: &str = ".radverk-skill.json";
 
@@ -38,6 +44,14 @@ pub(super) enum Command {
     Remove(Target),
     /// Write the bundled SKILL.md to stdout
     Print {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the MCP and CLI guide for this version without connecting
+    Guide {
+        /// Show the guide for an active Rex or compatible block session instead
+        #[arg(long)]
+        blocks: bool,
         #[arg(long)]
         json: bool,
     },
@@ -129,8 +143,8 @@ impl Manifest {
             .map_err(|_| io::Error::other("Invalid Radverk skill manifest."))?;
         if manifest.version.is_empty()
             || manifest.version.chars().any(char::is_control)
-            || manifest.files.len() != FILES.len()
-            || !FILES.iter().all(|(name, _)| {
+            || ![LEGACY_COUNT, FILES.len()].contains(&manifest.files.len())
+            || !FILES[..manifest.files.len()].iter().all(|(name, _)| {
                 manifest.files.get(*name).is_some_and(|hash| {
                     hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit())
                 })
@@ -152,18 +166,20 @@ struct Report {
     error: Option<String>,
 }
 
+fn print_document(text: &str, json: bool) -> io::Result<u8> {
+    if json {
+        print_info(&serde_json::json!({"version": VERSION, "instructions": text}).to_string())?;
+    } else {
+        print_info(text.strip_suffix('\n').unwrap_or(text))?;
+    }
+    Ok(0)
+}
+
 pub(super) fn run(command: Command) -> io::Result<u8> {
     let target = match &command {
-        Command::Print { json } => {
-            if *json {
-                print_info(
-                    &serde_json::json!({"version": VERSION, "instructions": INSTRUCTIONS})
-                        .to_string(),
-                )?;
-            } else {
-                print_info(INSTRUCTIONS.strip_suffix('\n').unwrap_or(INSTRUCTIONS))?;
-            }
-            return Ok(0);
+        Command::Print { json } => return print_document(INSTRUCTIONS, *json),
+        Command::Guide { blocks, json } => {
+            return print_document(if *blocks { REX_GUIDE } else { MCP_CLI_GUIDE }, *json);
         }
         Command::Install(t)
         | Command::Upgrade { target: t, .. }
@@ -290,7 +306,11 @@ fn manage(
     let installed = Manifest::read(&manifest)?;
     report.installed_version = Some(installed.version.clone());
     exists(&path.join("agents"), true)?;
-    for (name, _) in FILES {
+    let legacy = installed.files.len() == LEGACY_COUNT;
+    if !legacy || !matches!(command, Command::Remove(_)) {
+        exists(&path.join("references"), true)?;
+    }
+    for &(name, _) in &FILES[..installed.files.len()] {
         let file = path.join(name);
         let mut hash = Sha256::new();
         let present = exists(&file, false)?;
@@ -313,11 +333,16 @@ fn manage(
         }
     }
     if matches!(command, Command::Remove(_)) {
-        for (name, _) in FILES {
+        for &(name, _) in &FILES[..installed.files.len()] {
             fs::remove_file(path.join(name))?;
         }
         fs::remove_file(manifest)?;
-        for dir in [path.join("agents"), path.to_owned()] {
+        let mut dirs = vec![path.join("agents")];
+        if !legacy {
+            dirs.push(path.join("references"));
+        }
+        dirs.push(path.to_owned());
+        for dir in dirs {
             if let Err(e) = fs::remove_dir(dir)
                 && e.kind() != io::ErrorKind::DirectoryNotEmpty
             {
@@ -333,6 +358,16 @@ fn manage(
     if matches!(command, Command::Status(_)) {
         return Ok("outdated");
     }
+    if legacy {
+        // Even --force only replaces files owned by this installation.
+        for &(name, _) in &FILES[LEGACY_COUNT..] {
+            if exists(&path.join(name), false)? {
+                return Err(io::Error::other(format!(
+                    "Unmanaged {name}. Move it aside before upgrading."
+                )));
+            }
+        }
+    }
     write_bundle(path, bundle)?;
     report.installed_version = Some(VERSION.into());
     Ok("updated")
@@ -340,6 +375,7 @@ fn manage(
 
 fn write_bundle(path: &Path, bundle: &Manifest) -> io::Result<()> {
     fs::create_dir_all(path.join("agents"))?;
+    fs::create_dir_all(path.join("references"))?;
     let manifest = serde_json::to_string_pretty(bundle)?;
     // Prepare all files before replacing any. Publish the manifest last.
     let mut staged = Vec::new();

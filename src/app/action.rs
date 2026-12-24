@@ -11,6 +11,8 @@ pub enum Action {
     Resize(crate::layout::Split),
     Adjust(crate::layout::Split, i16),
     Agents,
+    #[cfg(target_os = "macos")]
+    ManageAgent,
     Palette,
     PickCommand(usize),
     Help,

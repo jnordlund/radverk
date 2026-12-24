@@ -43,7 +43,9 @@ impl App {
         match action {
             Focus(pane) => self.focus(pane),
             Layout | Maximize | ResetLayout => self.layout_action(action),
-            Agents => self.dialog = Some(Dialog::Agents(())),
+            Agents => self.open_agents(),
+            #[cfg(target_os = "macos")]
+            ManageAgent => self.manage_rex(),
             Palette => self.dialog = Some(Dialog::Palette(crate::palette::Panel::new(self))),
             Help => self.dialog = Some(Dialog::Help(crate::help::Panel::new(self))),
 
@@ -87,6 +89,9 @@ impl App {
 
             ScrollTabs(delta) => self.scroll_tabs(delta),
             Switch(i) => {
+                if i != self.current {
+                    self.agents.cancel_edit();
+                }
                 self.current = i;
                 self.focus(Pane::Queries);
             }

@@ -35,6 +35,12 @@ pub(super) const STATUSES: &[&str] = &[
     "unknown",
 ];
 
+fn valid_edit_id(s: &str) -> bool {
+    s.len() == 32
+        && s.bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
 // Nonempty strings and the required fields are checked in Tool::invoke.
 pub(super) fn validate(tool: &str, args: &Value) -> Result<()> {
     let text = |key: &str| args[key].as_str().unwrap_or_default();
@@ -61,10 +67,17 @@ pub(super) fn validate(tool: &str, args: &Value) -> Result<()> {
             return Err(INVALID);
         }
     }
-    if tool == "propose_change"
-        && (!valid_proposal_text(text("sql"), 65536)
-            || !valid_proposal_text(text("explanation"), 1024))
+    if tool == "replace_selection" && !valid_edit_id(text("edit_id")) {
+        return Err(INVALID);
+    }
+    if matches!(
+        tool,
+        "propose_change" | "send_query_draft" | "replace_selection"
+    ) && !valid_proposal_text(text("sql"), 65536)
     {
+        return Err(INVALID);
+    }
+    if tool == "propose_change" && !valid_proposal_text(text("explanation"), 1024) {
         return Err(INVALID);
     }
     Ok(())
@@ -139,6 +152,11 @@ impl Pairing {
                     "fingerprint":policy::target(profile)?,"explanation":args["explanation"],"sql":args["sql"]})
             }
             "proposal_status" => json!({"type":"status","id":args["id"]}),
+            "get_live_selection" => json!({"type":"selection"}),
+            "replace_selection" => {
+                json!({"type":"replace","edit_id":args["edit_id"],"sql":args["sql"]})
+            }
+            "send_query_draft" => json!({"type":"draft","sql":args["sql"]}),
             "get_shared_context" => json!({"type":"context"}),
             _ => return Err(INVALID),
         };
@@ -146,6 +164,21 @@ impl Pairing {
         // Project the exact reply schema. No peer diagnostics, SQL or other
         // fields are forwarded, even if a newer TUI starts returning them.
         match tool {
+            "get_live_selection" => {
+                let text = data["text"].as_str().ok_or(FAILED)?;
+                if text.len() > 65536 {
+                    return Err(SELECTION_TOO_LARGE);
+                }
+                let mut selection = json!({"text":text});
+                if !text.is_empty()
+                    && let Some(id) = data["edit_id"].as_str().filter(|s| valid_edit_id(s))
+                {
+                    selection["edit_id"] = json!(id);
+                }
+                Ok(selection)
+            }
+            "replace_selection" if data["applied"] == true => Ok(json!({"applied":true})),
+            "send_query_draft" if data["pending"] == true => Ok(json!({"pending":true})),
             "get_shared_context"
                 if data["text"].as_str().is_some_and(|s| s.len() <= 65536)
                     && data["expires_in_seconds"].is_u64() =>
@@ -244,7 +277,7 @@ impl Link {
                 Err(_) if Instant::now() >= deadline => {
                     break Err(Error::new(
                         "timeout",
-                        "TUI did not respond. Check proposal status before retrying.",
+                        "TUI did not respond. Check the outcome before taking further action.",
                     ));
                 }
                 Err(_) => continue,
@@ -277,6 +310,9 @@ impl Channel {
     }
 }
 
+const SELECTION_TOO_LARGE: Error =
+    Error::new("selection_too_large", "Select at most 64 KiB of SQL.");
+
 fn decode(mut msg: Value) -> Result<Value> {
     let Some(error) = msg.get("error") else {
         return Ok(msg["data"].take());
@@ -284,6 +320,11 @@ fn decode(mut msg: Value) -> Result<Value> {
     Err(match error.as_str() {
         Some("invalid_input") => INVALID,
         Some("forbidden") => policy::FORBIDDEN,
+        Some("edit_unavailable") => Error::new(
+            "edit_unavailable",
+            "No matching one-time edit permission. Check the selection in Radverk.",
+        ),
+        Some("selection_too_large") => SELECTION_TOO_LARGE,
         Some("not_shared") => {
             Error::new("not_shared", "No current context shared with this agent.")
         }

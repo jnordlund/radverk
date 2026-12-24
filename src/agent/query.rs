@@ -793,3 +793,6 @@ mod tests {
         assert_eq!(failure(TdsError::TimeoutError(timeout)).code, "timeout");
     }
 }
+
+#[cfg(test)]
+mod isolated;

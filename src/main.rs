@@ -113,6 +113,8 @@ fn run() -> io::Result<u8> {
         let root = radverk::storage::Profiles::path()?.with_file_name("history");
         history::Store::open(&root, &mut app, target)?;
     }
+    #[cfg(target_os = "macos")]
+    app.start_rex_demo();
     run_ui(app).map(|()| 0)
 }
 

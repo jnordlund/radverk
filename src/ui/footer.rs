@@ -123,6 +123,24 @@ impl Canvas<'_, '_> {
             );
             x += 8
         }
+        if let Some(sharing) = app.sharing_label() {
+            let width = (end - x).min(64);
+            let label = if sharing.width() > usize::from(width) {
+                clip(&sharing.replace("Full read access", "Full read"), width)
+            } else {
+                sharing
+            };
+            #[cfg(target_os = "macos")]
+            let action = ManageAgent;
+            #[cfg(not(target_os = "macos"))]
+            let action = Agents;
+            self.button(x, y, &label, ink(GOLD).bold(), action);
+            x += label.width() as u16;
+            if end <= x + 2 {
+                return;
+            }
+            x += 2;
+        }
         if !app.notice.is_empty() {
             self.put(x, y, end - x, &clip(&app.notice, end - x), ink(GOLD));
             return;

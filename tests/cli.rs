@@ -98,6 +98,7 @@ fn explicit_help_is_local_and_successful_for_every_command() {
         "skill status",
         "skill remove",
         "skill print",
+        "skill guide",
         "schema",
         "schema search",
         "modules",

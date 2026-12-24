@@ -4,7 +4,7 @@ Your client starts `radverk mcp` as a local process and talks to it over [standa
 
 ## Before you connect
 
-Follow the [quick start](agents.md) to enable metadata access on a test profile. Run these checks as the desktop user who will run the client.
+For the [offline TUI demo](agent-tui.md#try-the-two-pane-prototype-in-rex), skip database setup. For database discovery, follow the [quick start](agents.md) to enable metadata access on a test profile. Run these checks as the desktop user who will run the client.
 
 ```sh
 command -v radverk
@@ -62,7 +62,9 @@ Pass the exact `profile` to each database tool. The optional `database` argument
 | Trace code | `search_modules(term, snippets)`, `get_definition(name)`, `dependencies(name)` |
 | Compare environments | `compare_schema(profile, target)` |
 | Run a bounded read or estimate | `query(sql)`, `explain(sql)` with optional `limit`, `timeout` in seconds, `max_bytes` and `summary` |
-| [Pair and read shared context](agent-tui.md) | `pair_tui(code, origin)`, `get_shared_context()` |
+| [Pair and read shared context](agent-tui.md) | `pair_tui(code, origin)`, `get_shared_context()`, `get_live_selection()` |
+| [Edit selected SQL once](agent-tui.md#edit-the-current-selection-once) | `get_live_selection()`, then `replace_selection(edit_id, sql)` with explicit edit permission |
+| [Send a draft to the TUI](agent-tui.md#receive-a-query-draft) | `send_query_draft(sql)` |
 | [Propose SQL for review](agent-review.md) | `propose_change(profile, id, explanation, sql)`, `proposal_status(id)` |
 
 For MCP client developers, `tools/list` supplies JSON schemas and defaults. Read the version 1 response in `structuredContent`. The text block contains the same JSON. Check `isError`, `ok`, `target` and `partial`. Tool failures have a stable `error.code`. Invalid protocol requests use JSON-RPC errors. Radverk accepts up to four concurrent calls and 2 MiB per input line. Cancel a request with `notifications/cancelled`. Closing stdin ends the session.

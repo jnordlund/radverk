@@ -15,7 +15,7 @@ import tempfile
 from threading import Thread
 
 from homebrew import build_helpers, write_formula
-from install_archive import (Package, check_candidate, check_candidate_upgrade, check_cli,
+from install_archive import (REX_PLUGIN, Package, check_candidate, check_candidate_upgrade, check_cli, check_skills,
                              output, package_binary,
                              package_environment, read_candidate, remap_paths, sha256)
 from notices import write_notices
@@ -69,6 +69,11 @@ def prepare_homebrew(temp):
     shutil.copytree(source / ruby, prefix / ruby, symlinks=True)
     brew_home = temp / "brew-home"
     brew_home.mkdir()
+    rex = brew_home / ".config/rex"
+    rex.mkdir(parents=True)
+    originals = {"init.lua": b"-- user config\n", REX_PLUGIN: b"-- local edits\n"}
+    for name, body in originals.items():
+        (rex / name).write_bytes(body)
     env = dict(HOME=str(brew_home), PATH="/usr/bin:/bin:/usr/sbin:/sbin", GIT_ALLOW_PROTOCOL="file",
                HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1",
                HOMEBREW_NO_INSTALL_FROM_API="1", HOMEBREW_NO_INSTALL_CLEANUP="1",
@@ -78,8 +83,12 @@ def prepare_homebrew(temp):
         brew_env = env
         if args[0] == "tap":
             brew_env = dict(env, GIT_ALLOW_PROTOCOL="https", GIT_TERMINAL_PROMPT="0")
-        return subprocess.check_output([prefix / "bin/brew", *args], env=brew_env, cwd=temp,
-                                       text=True, timeout=600 if args[0] in ("test", "fetch", "install", "upgrade") else 180, **kwargs).strip()
+        result = subprocess.check_output([prefix / "bin/brew", *args], env=brew_env, cwd=temp,
+                                         text=True, timeout=600 if args[0] in ("test", "fetch", "install", "upgrade") else 180, **kwargs)
+        if any((rex / name).is_symlink() or (rex / name).read_bytes() != body
+               for name, body in originals.items()):
+            raise RuntimeError(f"Homebrew {args[0]} changed user Rex configuration")
+        return result.strip()
 
     if Path(brew("--prefix")) != prefix or Path(brew("--cellar")) != prefix / "Cellar":
         raise RuntimeError("Expected an isolated Homebrew prefix and Cellar")
@@ -132,7 +141,8 @@ def uninstall(brew, formula, prefix, config):
     binary = prefix / "bin/radverk"
     rack = prefix / "Cellar/radverk"
     print(brew("uninstall", formula))
-    for path in (binary, rack, prefix / "opt/radverk", prefix / "share/doc/radverk"):
+    for path in (binary, rack, prefix / "opt/radverk", prefix / "share/doc/radverk",
+                 prefix / "share/radverk/rex" / REX_PLUGIN):
         if os.path.lexists(path):
             raise RuntimeError(f"Homebrew left {path} after uninstall")
     if config.read_bytes() != SETTINGS:
@@ -143,7 +153,7 @@ def uninstall(brew, formula, prefix, config):
 def candidate_install(temp, home, record_path, tap, previous_path, previous_revision):
     records = [read_candidate(record_path, distribution=bool(tap))]
     if previous_path:
-        previous = read_candidate(previous_path, distribution=bool(tap))
+        previous = read_candidate(previous_path, distribution=bool(tap), previous=True)
         check_candidate_upgrade(previous, records[0])
         records.insert(0, previous)
     if platform.system() != "Darwin" or platform.machine() != "arm64":
@@ -256,6 +266,8 @@ def check_candidate_step(brew, formula, prefix, env, record, home, revision, act
     identity = record["certificate"] if record["signing"] == "developer-id" else None
     verify_signature(keg / "bin/radverk", identity)
     check_cli(binary, record["version"], home)
+    if REX_PLUGIN in package.files:
+        check_skills(binary, home)
     print(f"PASS  {binary} -> {keg}, all license files match, binary SHA-256 "
           f"{package.files['radverk']}", flush=True)
     print(brew("test", formula))
@@ -274,6 +286,8 @@ def check_homebrew(temp, previous, current, version, home):
             raise RuntimeError(f"Homebrew did not link {keg}")
         expected.check_keg(rack / keg)
         check_cli(binary, version, home)
+        if REX_PLUGIN in expected.files:
+            check_skills(binary, home)
         if config.read_bytes() != SETTINGS or "upgrade-test" not in output(
                 binary, "profile", "list", env=env, cwd=temp):
             raise RuntimeError("Expected the original synthetic profile")
@@ -387,6 +401,8 @@ def main():
         binary = prefix / "bin/radverk"
         check_cli(binary, version, home)
         documents = write_notices(metadata, messages, temp)
+        if host.endswith("-apple-darwin"):
+            documents.append(ROOT / "scripts/rex" / REX_PLUGIN)
         if args.archive or args.homebrew:
             documents.extend(build_helpers(temp / "helpers"))
         package = package_binary(temp, binary, version, host, documents, paths)
@@ -395,6 +411,7 @@ def main():
         unpacked = temp / "unpacked"
         package.unpack(unpacked)
         check_cli(unpacked / "radverk", version, home)
+        check_skills(unpacked / "radverk", temp, source=ROOT)
         if previous:
             package.check_upgrade_from(previous)
         if args.homebrew:

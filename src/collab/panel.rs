@@ -13,7 +13,9 @@ use ratatui::{
 };
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
-enum Page {
+pub(super) enum Page {
+    #[cfg(target_os = "macos")]
+    Rex,
     #[default]
     Sessions,
     Activity,
@@ -22,6 +24,10 @@ enum Page {
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct PanelScreen {
+    #[cfg(target_os = "macos")]
+    access: Option<usize>,
+    confirm_live: Option<usize>,
+    confirm_edit: Option<usize>,
     page: Page,
     detail: Option<usize>,
     editing: bool,
@@ -30,6 +36,8 @@ pub(crate) struct PanelScreen {
 
 #[derive(Default)]
 pub(super) struct Panel {
+    pub(super) confirm_edit: Option<Edit>,
+    confirm_live: Option<usize>,
     page: Page,
     cursor: usize,
     detail: Option<usize>,
@@ -41,12 +49,22 @@ pub(super) struct Panel {
 
 impl Panel {
     pub fn disconnected(&mut self, number: usize) {
+        if self
+            .confirm_edit
+            .as_ref()
+            .is_some_and(|edit| edit.client == number)
+        {
+            self.confirm_edit = None;
+        }
+        if self.confirm_live == Some(number) {
+            self.confirm_live = None;
+        }
         if self.sharing.as_ref().is_some_and(|(id, _)| *id == number) {
             self.sharing = None
         }
         self.message = format!("Session #{number} closed. Delivered content cannot be recalled.");
     }
-    fn page(&mut self, page: Page, len: usize) {
+    pub(super) fn page(&mut self, page: Page, len: usize) {
         self.page = page;
         self.cursor = len.saturating_sub(1);
         self.detail = None;
@@ -55,7 +73,57 @@ impl Panel {
 }
 
 impl App {
+    pub(crate) fn open_agents(&mut self) {
+        self.dialog = Some(crate::app::Dialog::Agents(()));
+        #[cfg(target_os = "macos")]
+        if rex::available()
+            && self.agents.clients.is_empty()
+            && self.agents.invite.is_none()
+            && self.agents.proposals.is_empty()
+        {
+            self.agents.panel.page(Page::Rex, 0);
+            self.agents.rex.refresh();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn start_rex_demo(&mut self) {
+        if std::env::var("RADVERK_REX_DEMO").as_deref() == Ok("1") && rex::available() {
+            self.dialog = Some(crate::app::Dialog::Agents(()));
+            self.agents.panel.page(Page::Rex, 0);
+            self.agents
+                .choose_rex(None, &self.sources, &self.tabs[self.current]);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn manage_rex(&mut self) {
+        self.open_agents();
+        let hub = &mut self.agents;
+        if let Some(number) = hub.live
+            && let Some(i) = hub.clients.iter().position(|c| c.number == number)
+        {
+            hub.panel.page(Page::Sessions, i + 1);
+        } else if let Some(indicator) = hub.sharing_rex(&self.sources, &self.tabs[self.current]) {
+            let i = indicator.index;
+            hub.panel.page(Page::Sessions, i + 1);
+            if indicator.current {
+                hub.begin_access(i, &self.sources, &self.tabs[self.current], false);
+            } else {
+                hub.panel.message =
+                    "Access on another target. Switch tabs or press r to revoke all.".into();
+            }
+        }
+    }
+
     pub fn agent_input(&mut self, event: Event) {
+        #[cfg(target_os = "macos")]
+        if let Some(a) = self.agents.access.as_mut() {
+            if a.input(event) {
+                self.agents.cancel_access();
+            }
+            return;
+        }
         let Event::Key(k) = event else {
             if let Event::Paste(text) = event
                 && let Some(e) = &mut self.agents.panel.editor
@@ -69,7 +137,51 @@ impl App {
             return;
         }
         let hub = &mut self.agents;
+        #[cfg(target_os = "macos")]
+        let rex_live = hub
+            .clients
+            .iter()
+            .find(|c| c.database.has_sql())
+            .map(|c| c.number);
+        #[cfg(not(target_os = "macos"))]
+        let rex_live: Option<usize> = None;
         let panel = &mut hub.panel;
+        if let Some(edit) = &panel.confirm_edit {
+            if k.kind == KeyEventKind::Press && k.modifiers.is_empty() {
+                match k.code {
+                    Char('y') if edit.current(&self.sources, &self.tabs[self.current]) => {
+                        let mut approved = panel.confirm_edit.take().unwrap();
+                        approved.created = Instant::now();
+                        hub.edit = Some(approved);
+                        hub.invite = None;
+                        self.dialog = None;
+                        self.focus(crate::app::Pane::Editor);
+                        self.editing = true;
+                        self.notice.clear();
+                    }
+                    Char('y') | Esc => {
+                        panel.confirm_edit = None;
+                        panel.message = "Edit cancelled.".into();
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
+        if let Some(number) = panel.confirm_live {
+            if k.kind == KeyEventKind::Press && k.modifiers.is_empty() {
+                match k.code {
+                    Char('y') => {
+                        hub.live = Some(number);
+                        panel.message = "Live selection on · r to revoke".into();
+                    }
+                    Esc => panel.message = "Live sharing cancelled.".into(),
+                    _ => return,
+                }
+                panel.confirm_live = None;
+            }
+            return;
+        }
         if let Some((number, preview)) = &mut panel.sharing {
             match preview.key(k) {
                 share::Decision::Stay => return,
@@ -161,7 +273,17 @@ impl App {
             }
             return;
         }
+        #[cfg(target_os = "macos")]
+        if hub.rex.busy() {
+            if k.code == Esc {
+                hub.rex.cancel();
+                panel.page(Page::Sessions, hub.clients.len());
+            }
+            return;
+        }
         let len = match panel.page {
+            #[cfg(target_os = "macos")]
+            Page::Rex => hub.rex.agents.len(),
             Page::Sessions => hub.clients.len(),
             Page::Activity => hub.activity.len(),
             Page::Proposals => hub.proposals.len(),
@@ -178,6 +300,20 @@ impl App {
                 hub.invite = None;
                 self.dialog = None;
             }
+            #[cfg(target_os = "macos")]
+            Char('4') if rex::available() => {
+                hub.invite = None;
+                panel.page(Page::Rex, 0);
+                hub.rex.refresh();
+            }
+            #[cfg(target_os = "macos")]
+            Enter if panel.page == Page::Rex => {
+                hub.choose_rex(Some(i), &self.sources, &self.tabs[self.current])
+            }
+            #[cfg(target_os = "macos")]
+            Char('n') if panel.page == Page::Rex => {
+                hub.choose_rex(None, &self.sources, &self.tabs[self.current])
+            }
             Char('1') => panel.page(Page::Sessions, hub.clients.len()),
             Char('2') => panel.page(Page::Activity, hub.activity.len()),
             Char('3') => panel.page(Page::Proposals, hub.proposals.len()),
@@ -190,15 +326,113 @@ impl App {
                 let id = hub.clients[i].number;
                 self.agents.panel.sharing = Some((id, share::Preview::new(self, &recipient)));
             }
+            Char('e')
+                if panel.page == Page::Sessions && i < len && !hub.clients[i].origin.is_empty() =>
+            {
+                let number = hub.clients[i].number;
+                if hub.live.or(rex_live).is_some_and(|id| id != number) {
+                    panel.message = "Revoke the other live session first.".into();
+                } else {
+                    panel.confirm_edit = Edit::new(number, &self.sources, &self.tabs[self.current]);
+                    if panel.confirm_edit.is_none() {
+                        panel.message = "Select SQL (up to 64 KiB) in an idle tab first.".into();
+                    }
+                }
+            }
+            Char('l')
+                if panel.page == Page::Sessions && i < len && !hub.clients[i].origin.is_empty() =>
+            {
+                #[cfg(target_os = "macos")]
+                if hub.clients[i].rex.is_some() {
+                    hub.begin_access(i, &self.sources, &self.tabs[self.current], false);
+                    return;
+                }
+                if hub.live.or(rex_live).is_some() {
+                    panel.message = "Revoke the current live session with r first.".into();
+                } else {
+                    panel.confirm_live = Some(hub.clients[i].number);
+                }
+            }
+            Char('x') if panel.page == Page::Sessions && i < len => {
+                hub.clients[i].draft = None;
+            }
+            Char('o')
+                if panel.page == Page::Sessions && i < len && hub.clients[i].draft.is_some() =>
+            {
+                let target = self.tabs[self.current].target;
+                if self.sources.get(target).is_some_and(|s| {
+                    s.retired
+                        || self.tabs[self.current]
+                            .query
+                            .database
+                            .as_ref()
+                            .is_some_and(|db| db != &s.profile.database)
+                }) {
+                    panel.message =
+                        "Choose a tab on its original profile and database first.".into();
+                    return;
+                }
+                #[cfg(target_os = "macos")]
+                if let Some(scope) = hub.clients[i].draft.as_ref().and_then(|d| d.scope.as_ref())
+                    && hub.clients[i]
+                        .database
+                        .draft_scope(&self.sources, &self.tabs[self.current])
+                        .as_ref()
+                        != Some(scope)
+                {
+                    panel.message = format!(
+                        "Draft belongs to {}. Switch tabs or discard with x.",
+                        scope.description()
+                    );
+                    return;
+                }
+                let sql = hub.clients[i].draft.take().unwrap().sql;
+                let name = format!("Agent #{} draft", hub.clients[i].number);
+                let mut tab = self.blank(target, &name, "");
+                tab.editor.insert(&sql);
+                self.tabs.push(tab);
+                self.current = self.tabs.len() - 1;
+                self.tab_cursor = self.current;
+                self.dialog = None;
+                self.focus(crate::app::Pane::Editor);
+                self.notice = "Untrusted draft · Check SQL and target before running".into();
+            }
+            #[cfg(target_os = "macos")]
+            Enter if panel.page == Page::Sessions && i < len && hub.clients[i].rex.is_some() => {
+                hub.begin_access(i, &self.sources, &self.tabs[self.current], false);
+            }
             Char('r') if panel.page == Page::Sessions && i < len => {
+                if hub
+                    .edit
+                    .as_ref()
+                    .is_some_and(|e| e.client == hub.clients[i].number)
+                {
+                    hub.edit = None;
+                }
+                if hub.live == Some(hub.clients[i].number) {
+                    hub.live = None;
+                }
                 hub.clients[i].shared = None;
+                #[cfg(target_os = "macos")]
+                if hub.clients[i].rex.is_some() {
+                    hub.clients[i].database.revoke();
+                    hub.clients[i].draft = None;
+                }
                 panel.message = "Future reads revoked. Delivered copies cannot be recalled.".into();
             }
             Char('c') if panel.page == Page::Activity && i < len => {
                 let op = &mut hub.activity[i];
-                if op.duration.is_none()
-                    && let Some(client) = hub.clients.iter().find(|c| c.number == op.client)
-                {
+                if let Some(client) = hub.clients.iter().find(|c| c.number == op.client) {
+                    #[cfg(target_os = "macos")]
+                    if client.rex.is_some() {
+                        if client.database.cancel(&op.id) {
+                            op.status = "cancel requested".into();
+                        }
+                        return;
+                    }
+                    if op.duration.is_some() {
+                        return;
+                    }
                     if client
                         .peer
                         .send(json!({"type":"cancel","operation":op.id}))
@@ -241,6 +475,10 @@ fn line(f: &mut Frame, y: u16, text: &str, color: Color) {
 impl Hub {
     pub(crate) fn screen(&self) -> PanelScreen {
         PanelScreen {
+            #[cfg(target_os = "macos")]
+            access: self.access.as_ref().map(|a| a.client),
+            confirm_live: self.panel.confirm_live,
+            confirm_edit: self.panel.confirm_edit.as_ref().map(|e| e.client),
             page: self.panel.page,
             detail: self.panel.detail,
             editing: self.panel.editor.is_some(),
@@ -249,9 +487,18 @@ impl Hub {
     }
 
     pub fn draw(&mut self, f: &mut Frame, area: Rect) {
+        #[cfg(target_os = "macos")]
+        if let Some(access) = self.access.as_mut() {
+            access.draw(f, area);
+            return;
+        }
+        let live = self.live_recipient();
         let panel = &mut self.panel;
         if let Some((_, preview)) = &mut panel.sharing {
             preview.draw(f, area);
+            if let Some(label) = live {
+                line(f, 0, &format!("LIVE selection → {label} · unmasked"), GOLD);
+            }
             return;
         }
         f.render_widget(Clear, area);
@@ -264,6 +511,70 @@ impl Hub {
         );
         let bottom = area.bottom();
         line(f, bottom - 2, &panel.message, GOLD);
+        if let Some(edit) = &panel.confirm_edit {
+            if let Some(client) = self.clients.iter().find(|c| c.number == edit.client) {
+                line(f, 2, "Allow one direct edit?", GOLD);
+                line(f, 4, &format!("To  {}", client.label()), CYAN);
+                line(
+                    f,
+                    6,
+                    "This client can read the unmasked selection and replace it once.",
+                    FG,
+                );
+                line(
+                    f,
+                    7,
+                    "The edit appears immediately. Nothing is saved or run.",
+                    FG,
+                );
+                line(
+                    f,
+                    9,
+                    "Permission expires in 5 minutes. Any local key cancels it.",
+                    FG,
+                );
+                line(
+                    f,
+                    10,
+                    "Use Ctrl+Z to undo. Existing live reads stay on.",
+                    FG,
+                );
+                line(f, bottom - 3, "y  Allow one edit     Esc  Cancel", GOLD);
+            }
+            return;
+        }
+        if let Some(number) = panel.confirm_live {
+            if let Some(client) = self.clients.iter().find(|c| c.number == number) {
+                line(f, 2, "Share live SQL selections?", GOLD);
+                line(f, 4, &format!("To  {}", client.label()), CYAN);
+                line(
+                    f,
+                    6,
+                    "This client can read unmasked selections across all SQL tabs.",
+                    FG,
+                );
+                line(
+                    f,
+                    7,
+                    "This includes literals and comments, even after you switch tabs.",
+                    FG,
+                );
+                line(f, 9, "Sharing continues until revoked or disconnected.", FG);
+                line(
+                    f,
+                    10,
+                    "Press r in Sessions to revoke. Delivered copies cannot be recalled.",
+                    FG,
+                );
+                line(
+                    f,
+                    bottom - 3,
+                    "y  Allow live selection     Esc  Cancel",
+                    GOLD,
+                );
+            }
+            return;
+        }
         if let Some(i) = panel.detail {
             let p = &self.proposals[i];
             line(
@@ -331,19 +642,41 @@ impl Hub {
             .iter()
             .filter(|p| p.state == State::Pending)
             .count();
+        let rex_tab = "";
+        #[cfg(target_os = "macos")]
+        let rex_tab = if rex::available() {
+            "   4 Rex"
+        } else {
+            rex_tab
+        };
         line(
             f,
             1,
             &format!(
-                "1  Sessions ({})     2  Activity     3  Proposals ({pending} pending)     Esc  Close",
+                "1 Sessions ({})   2 Activity   3 Proposals ({pending} pending){rex_tab}   Esc Close",
                 self.clients.len()
             ),
             CYAN,
         );
         let (heading, keys, empty, rows) = match panel.page {
+            #[cfg(target_os = "macos")]
+            Page::Rex => (
+                "Rex · Choose an agent to review access",
+                "↑ ↓ Select   Enter Agent access   n New Codex   4 Refresh   1 Sessions",
+                if self.rex.busy() {
+                    ""
+                } else {
+                    "No agents found. Press n or open Claude Code and press 4."
+                },
+                self.rex.rows(&self.clients),
+            ),
             Page::Sessions => (
-                "Sessions · Labels are supplied by the agent",
-                "p  Invite / cancel    s  Share    r  Revoke    d  Disconnect    ↑ ↓  Select",
+                if rex_tab.is_empty() {
+                    "Sessions · MCP labels are supplied by the agent"
+                } else {
+                    "Sessions · Enter Agent access · MCP labels are supplied by the agent"
+                },
+                "p Invite   s Share   l Live   e Edit once   r Revoke   d Disconnect   ↑ ↓",
                 "Press p to create a one-time invitation for a local MCP client.",
                 self.clients
                     .iter()
@@ -358,7 +691,30 @@ impl Hub {
                                 )
                             })
                             .unwrap_or_else(|| "no shared text".into());
-                        (format!("{}   {}", c.started, c.label()), shared)
+                        let live = if self.live == Some(c.number) {
+                            "LIVE SQL selection · "
+                        } else {
+                            ""
+                        };
+                        let draft = if c.draft.is_some() {
+                            " · o Open draft / x Discard"
+                        } else {
+                            ""
+                        };
+                        #[cfg(target_os = "macos")]
+                        let draft = match c.draft.as_ref().and_then(|d| d.scope.as_ref()) {
+                            Some(scope) => format!("{draft} · {}", scope.description()),
+                            None => draft.to_owned(),
+                        };
+                        (
+                            {
+                                let label = format!("{}   {}", c.started, c.label());
+                                #[cfg(target_os = "macos")]
+                                let label = label + &c.database.label();
+                                label
+                            },
+                            format!("{live}{shared}{draft}"),
+                        )
                     })
                     .collect::<Vec<_>>(),
             ),
@@ -421,6 +777,26 @@ impl Hub {
                 ),
                 GOLD,
             );
+        }
+        #[cfg(target_os = "macos")]
+        if panel.page == Page::Rex {
+            line(
+                f,
+                4,
+                if self.rex.busy() {
+                    "Checking Rex…"
+                } else {
+                    "Use codex --no-daemon or press n to open a dedicated Codex pane."
+                },
+                CYAN,
+            );
+        }
+        #[cfg(target_os = "macos")]
+        if panel.page == Page::Sessions
+            && let Some((label, block)) = self.rex.destination()
+            && self.invite.is_none()
+        {
+            line(f, 4, &format!("Rex · {label} · {block}"), CYAN);
         }
         if rows.is_empty() {
             line(f, 6, empty, FG)

@@ -220,6 +220,11 @@ impl Editor {
         let start = self.anchor.map_or(pos, |p| self.offset(p));
         start.min(pos)..start.max(pos)
     }
+    pub fn select_all(&mut self) {
+        self.anchor = Some(Index2::new(0, 0));
+        self.state.cursor = index(&self.text());
+    }
+
     pub fn select_statement(&mut self, span: std::ops::Range<usize>) -> bool {
         let text = self.text();
         if span.is_empty() || !(span.start..=span.end).contains(&self.range().start) {
@@ -287,20 +292,18 @@ impl Editor {
         Some((start.row + 1, start.col + 1))
     }
     pub fn selected(&self) -> Option<String> {
-        let first_row = self.anchor?.row.min(self.state.cursor.row);
-        let range = self.range();
-        if range.is_empty() {
+        let a = self.anchor?;
+        let b = self.state.cursor;
+        if a == b {
             return None;
         }
-        // Cursor and ScriptDom offsets count CRLF as one character. Slice
-        // before restoring the original separators for execution and copy.
-        let text = self
-            .text()
-            .chars()
-            .skip(range.start)
-            .take(range.len())
-            .collect();
-        Some(self.endings.render(text, first_row))
+        let (start, end) = if (a.row, a.col) < (b.row, b.col) {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        // Slice the selected rows before restoring their original separators.
+        Some(self.endings.render(self.between(start, end)?, start.row))
     }
     fn set_cursor(&mut self, cursor: Index2, extend: bool) {
         if extend {
@@ -569,10 +572,7 @@ impl Editor {
         }
         if key.modifiers.contains(Mods::CONTROL) {
             match key.code {
-                Char('a') => {
-                    self.anchor = Some(Index2::new(0, 0));
-                    self.state.cursor = index(&self.text())
-                }
+                Char('a') => self.select_all(),
                 Char('z') if let Some(step) = self.undo.pop_back() => match self.revert(step) {
                     Some(inverse) => self.redo.push(inverse),
                     None => self.redo.clear(),

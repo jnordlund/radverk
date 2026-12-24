@@ -34,6 +34,8 @@ class Radverk < Formula
 
   def install
     bin.install "radverk"
+    # Upgrade rehearsals can start with an older archive without the plugin.
+    (pkgshare/"rex").install "radverk.lua" if File.file?("radverk.lua")
     doc.install "LICENSE", "THIRD-PARTY-NOTICES.txt", "COPYRIGHT-library.html"
 
     # Keep the runtime private to this keg. Use the dependency graph from
@@ -69,10 +71,19 @@ class Radverk < Formula
   def caveats
     return if version <= Version.new("0.7.2")
 
-    <<~EOS
+    message = <<~EOS
       To install or update the optional agent skill for your user, run:
         radverk skill install --user
     EOS
+    plugin = pkgshare/"rex/radverk.lua"
+    if plugin.file?
+      message += <<~EOS
+        Optional Rex plugin (activate manually):
+          #{opt_pkgshare}/rex/radverk.lua
+        See https://radverk.dev/docs/agent-tui/#set-up-the-plugin
+      EOS
+    end
+    message
   end
 
   test do

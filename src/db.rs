@@ -7,6 +7,8 @@ pub mod edit;
 pub mod execution;
 mod kerberos;
 pub mod live;
+mod login_wait;
+pub use login_wait::LoginWait;
 pub mod metadata;
 pub mod password;
 pub mod plan;

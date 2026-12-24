@@ -12,9 +12,15 @@ def build_helpers(folder):
         tool = Path(filename).stem.removeprefix("radverk-")
         project = ROOT / "tools" / tool
         out = folder / tool
-        subprocess.run(["dotnet", "restore", project, "--locked-mode"], check=True)
+        # A previous publish can leave a DLL with a local PDB path in obj/.
+        # Isolate both restore and build, including the compiler intermediates.
+        intermediates = folder / "artifacts"
+        artifacts = ["--artifacts-path", intermediates]
+        subprocess.run(["dotnet", "restore", project, "--locked-mode", *artifacts], check=True)
         subprocess.run(["dotnet", "build", project, "--no-restore", "-c", "Release",
-                        "-p:UseAppHost=false", "-p:DebugType=None", "-o", out], check=True)
+                        *artifacts, "-p:UseAppHost=false", "-p:DebugType=None",
+                        # The regex generator hashes its source path into type names.
+                        f"-p:PathMap={intermediates}=/radverk-build/obj", "-o", out], check=True)
         # Only Radverk code goes into our release. Homebrew downloads Microsoft
         # dependencies from their original sources during installation.
         assemblies.append(out / filename)

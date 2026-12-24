@@ -37,6 +37,11 @@ pub const PAGE: usize = 6;
 pub struct Entry {
     pub sql: String,
     profile: Option<String>,
+    // The local history file stores only a profile ID. Do not silently
+    // attribute restored SQL to a replacement with a reused ID.
+    #[cfg(target_os = "macos")]
+    #[serde(skip)]
+    pub(crate) fingerprint: Option<String>,
     pub environment: Environment,
     database: Option<String>,
     started_ms: i64,
@@ -49,6 +54,27 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub(crate) fn matches_tab(&self, app: &App) -> bool {
+        let tab = app.tab();
+        if self.target != tab.target || self.environment != app.environment(tab.target) {
+            return false;
+        }
+        match app.sources.get(tab.target) {
+            Some(source) => {
+                !source.retired
+                    && self.profile.as_ref() == Some(&source.profile.id)
+                    && self.database.as_ref()
+                        == Some(
+                            tab.query
+                                .database
+                                .as_ref()
+                                .unwrap_or(&source.profile.database),
+                        )
+            }
+            None => self.profile.is_none() && self.database.is_none(),
+        }
+    }
+
     pub fn started(&self) -> String {
         DateTime::<Utc>::from_timestamp_millis(self.started_ms)
             .map(|at| {
@@ -94,6 +120,8 @@ impl App {
         let entry = Entry {
             sql: tab.last_sql.clone(),
             profile: p.map(|p| p.id.clone()),
+            #[cfg(target_os = "macos")]
+            fingerprint: p.and_then(|p| radverk::agent::policy::target(p).ok()),
             environment: self.environment(tab.target),
             target: tab.target,
             database: tab

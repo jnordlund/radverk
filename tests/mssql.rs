@@ -1015,6 +1015,26 @@ FROM (VALUES
 
     #[tokio::test]
     #[ignore = "requires scripts/test-mssql.py"]
+    async fn result_origins_survive_a_round_trip_in_one_batch() {
+        let db = session();
+        let sql =
+            "SELECT DB_NAME(); USE radverk_alt; SELECT other FROM dbo.Probe; USE radverk_test;";
+        let (sets, report) = collect(db.submit(sql.into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+        assert_eq!(sets, [vec!["radverk_test"], vec!["91"]]);
+        assert_eq!(report.database, "radverk_test");
+        let origin = report.origin.unwrap();
+        assert_eq!(origin.database, "radverk_test");
+        assert_eq!(origin.sets, ["radverk_test", "radverk_alt"]);
+        assert!(origin.mixed);
+        let (_, report) = collect(db.submit("SELECT 1".into(), 1, SECONDS).unwrap()).await;
+        let next = report.origin.unwrap();
+        assert_eq!(next.sets, ["radverk_test"]);
+        assert!(!next.mixed);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
     async fn batches_messages_and_persistent_session() {
         let db = session();
         let sql = "CREATE TABLE #t(id int); INSERT #t VALUES(42);\nGO\nPRINT N'hello'; SELECT N'a\nGO\nb'; /*\nGO\n*/ SELECT 1 WHERE 1=0; SELECT id FROM #t;";

@@ -1,5 +1,5 @@
 //! A tab owns one worker. Each submission has a separate bounded reply channel.
-use super::{batches, config, value};
+use super::{LoginWait, batches, config, value};
 use crate::{
     grid::{Column, Row, Value},
     storage::{Profile, Result, Secret},
@@ -42,6 +42,37 @@ pub(crate) fn scan_sql(sql: &str, mut token: impl FnMut(&str)) -> bool {
     lexer.outside_token()
 }
 
+// A three-part name can read another database without changing the session.
+// Be conservative for automatic sharing, including dynamic or remote SQL.
+// This is a context check, not a substitute for SQL Server permissions.
+pub fn local_context(sql: &str) -> bool {
+    let mut distance = 2;
+    let mut local = true;
+    let complete = scan_sql(sql, |token| {
+        if token == "." {
+            local &= distance >= 2;
+            distance = 0;
+        } else if token == "@" {
+            // The keyword scanner can split a single unquoted identifier
+            // into several tokens. Require brackets in ambiguous positions.
+            local &= distance >= 2;
+        } else {
+            distance = (distance + 1).min(2);
+            local &= ![
+                "USE",
+                "EXEC",
+                "EXECUTE",
+                "OPENQUERY",
+                "OPENROWSET",
+                "OPENDATASOURCE",
+            ]
+            .iter()
+            .any(|word| token.eq_ignore_ascii_case(word));
+        }
+    });
+    complete && local
+}
+
 pub enum Event {
     Columns(Vec<Column>),
     Rows(Vec<Row>),
@@ -56,8 +87,48 @@ pub enum Outcome {
     TimedOut,
     Disconnected,
 }
+/// A run has one message stream and an ordered sequence of row sets (plans
+/// included). A session's final database alone cannot identify any of them.
+pub struct Origin {
+    profile: Profile,
+    pub database: String,
+    pub sets: Vec<String>,
+    pub mixed: bool,
+}
+
+impl std::fmt::Debug for Origin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Origin")
+            .field("sets", &self.sets.len())
+            .field("mixed", &self.mixed)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Origin {
+    pub fn new(profile: &Profile, database: &str) -> Self {
+        Self {
+            profile: profile.clone(),
+            database: database.to_owned(),
+            sets: Vec::new(),
+            mixed: false,
+        }
+    }
+
+    pub fn matches(&self, profile: &Profile, sets: usize) -> bool {
+        !self.mixed
+            && !self.database.is_empty()
+            && self.profile == *profile
+            && self.database == profile.database
+            && self.sets.len() == sets
+            && self.sets.iter().all(|db| *db == self.database)
+    }
+}
+
 #[derive(Debug)]
 pub struct Report {
+    /// Absent when a connection was never established.
+    pub origin: Option<Box<Origin>>,
     pub outcome: Outcome,
     /// Login failed or was cancelled before this worker could send SQL.
     pub login_failed: bool,
@@ -71,6 +142,7 @@ pub struct Report {
 impl Report {
     fn new(database: String) -> Self {
         Self {
+            origin: None,
             outcome: Outcome::Complete,
             login_failed: false,
             database,
@@ -103,11 +175,16 @@ impl Report {
 }
 
 pub struct Run {
+    login: LoginWait,
     session: uuid::Uuid,
     pub events: mpsc::Receiver<Event>,
     stop: CancellationToken,
 }
 impl Run {
+    pub fn waiting_for_keychain(&self) -> bool {
+        self.login.waiting_for_keychain()
+    }
+
     pub fn monitor(&self, profile: Profile, login: super::Login) -> super::live::Monitor {
         super::live::start(profile, login, self.session, self.stop.child_token())
     }
@@ -160,6 +237,7 @@ ELSE
 }
 
 struct Request {
+    login: LoginWait,
     limit: RowLimit,
     mode: Mode,
     sql: String,
@@ -217,7 +295,8 @@ impl Session {
             for request in rx {
                 let mut report = Report::new(profile.database.clone());
                 if let Some(get) = login.take() {
-                    let connected = get(&profile).and_then(|mut cfg| {
+                    let config = request.login.resolve(&profile, get, &request.stop);
+                    let connected = config.and_then(|mut cfg| {
                         // The driver client ID differs from dm_exec_requests.connection_id.
                         // Mark the physical session without injecting SQL into user batches.
                         cfg.application_name(super::live::application(id));
@@ -250,6 +329,8 @@ impl Session {
                             report.login_failed = true;
                             report.outcome = if request.stop.is_cancelled() {
                                 Outcome::Cancelled
+                            } else if matches!(e, crate::storage::Error::Timeout(_)) {
+                                Outcome::TimedOut
                             } else {
                                 Outcome::Failed
                             };
@@ -261,7 +342,16 @@ impl Session {
                     }
                 }
                 let db = client.as_mut().unwrap();
+                let generation = db.database_change_count();
+                let mut origin = Box::new(Origin::new(&profile, db.database()));
+                // TDS tracks even a switch away and back within one batch.
+                origin.mixed = !local_context(&request.sql);
+                report.origin = Some(origin);
                 runtime.block_on(execute(db, &request, &mut report));
+                let origin = report.origin.as_mut().unwrap();
+                origin.mixed |= db.database_change_count() != generation
+                    || report.database != origin.database
+                    || report.outcome == Outcome::Disconnected;
                 // Stop observers before this connection can accept another submission.
                 request.stop.cancel();
                 let lost = report.outcome == Outcome::Disconnected;
@@ -318,8 +408,10 @@ impl Session {
     ) -> Result<Run> {
         let (tx, events) = mpsc::channel(8);
         let stop = CancellationToken::new();
+        let login = LoginWait::default();
         self.tx
             .send(Request {
+                login: login.clone(),
                 limit,
                 mode,
                 sql,
@@ -330,6 +422,7 @@ impl Session {
             })
             .map_err(|_| "Session closed. Open a new tab.")?;
         Ok(Run {
+            login,
             session: self.id,
             events,
             stop,
@@ -599,6 +692,12 @@ async fn rows(
     let schema = RowSchema::from_metadata(db.get_metadata());
     let mut keep = budget.results <= MAX_RESULTS;
     if keep {
+        report
+            .origin
+            .as_mut()
+            .unwrap()
+            .sets
+            .push(db.database().to_owned());
         let mut cols = columns(db);
         // Lead with SQL Server's indented operator tree and row estimates.
         // Keep the server's original values for inspection and export.

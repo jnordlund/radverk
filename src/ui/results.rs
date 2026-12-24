@@ -112,6 +112,15 @@ impl Canvas<'_, '_> {
         };
         let sx = r.right() - 4 - status.width() as u16;
         self.put(sx, r.y, r.width - 28, &format!(" {status} "), ink(GOLD));
+        if t.status == crate::query::WAITING_FOR_KEYCHAIN {
+            self.f.render_widget(
+                Paragraph::new("Waiting for Keychain · Check the macOS prompt.\nNo SQL sent. F6 cancels this request.")
+                    .style(ink(GOLD))
+                    .wrap(Wrap { trim: true }),
+                area,
+            );
+            return;
+        }
         if t.query.sets.len() > 1 {
             let x = r.right() - 29;
             let y = r.bottom() - 1;

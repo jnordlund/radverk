@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from homebrew import HELPERS, write_formula
-from install_archive import DOCUMENTS, Package, check_cli, output, package_binary, remap_paths
+from install_archive import DOCUMENTS, REX_PLUGIN, Package, check_cli, check_skills, output, package_binary, remap_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "aarch64-apple-darwin"
@@ -95,7 +95,7 @@ def build(revision, identity, xcode):
         archive, = target.glob(f"radverk-*-{TARGET}.tar.gz")
         version = archive.name[len("radverk-"):-len(f"-{TARGET}.tar.gz")]
         paths = remap_paths(source, target)
-        original = Package.read(archive, build_paths=paths)
+        original = Package.read(archive, build_paths=paths, plugin=True)
         staged = work / "staged"
         original.unpack(staged)
         sign(staged / "radverk", identity)
@@ -103,7 +103,7 @@ def build(revision, identity, xcode):
         out = work / "candidate"
         out.mkdir()
         package = package_binary(out, staged / "radverk", version, TARGET,
-                                 [staged / name for name in (*DOCUMENTS, *HELPERS)], paths)
+                                 [staged / name for name in (*DOCUMENTS, *HELPERS, REX_PLUGIN)], paths)
         checksum = package.name + ".sha256"
         (out / checksum).write_text(f"{package.digest}  {package.name}\n", encoding="ascii")
         subprocess.run(["/usr/bin/shasum", "-a", "256", "-c", checksum], cwd=out, check=True)
@@ -115,8 +115,9 @@ def build(revision, identity, xcode):
         home = work / "home"
         home.mkdir()
         check_cli(binary, version, home)
-        if any(package.files[name] != original.files[name] for name in (*DOCUMENTS, *HELPERS)):
-            raise ValueError("License files or helpers changed during signing")
+        check_skills(binary, home, source=source)
+        if any(package.files[name] != original.files[name] for name in (*DOCUMENTS, *HELPERS, REX_PLUGIN)):
+            raise ValueError("License files, helpers or Rex plugin changed during signing")
         url = f"https://github.com/jnordlund/radverk/releases/download/v{version}/{package.name}"
         write_formula(out / "radverk.rb", version, url, 0, package.digest)
         record["dotnet_sdk"] = output("dotnet", "--version")

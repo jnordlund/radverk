@@ -68,6 +68,7 @@ impl Shortcut {
 
 static SHORTCUTS: &[Shortcut] = &[
     entry(General, "1–5", "Focus a panel in navigation mode"),
+    entry(General, "Ctrl+E", "Agents and session access").button("Agents", Action::Agents),
     entry(General, "Ctrl+P", "Open command palette"),
     entry(General, "z", "Maximize panel or restore split view"),
     entry(General, "F1", "Adjust or reset panel layout"),
@@ -79,8 +80,8 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(General, "Enter", "Switch to selected query"),
     entry(General, "Ctrl+W", "Close current tab"),
     entry(General, "h", "Query history").button("History", Action::History),
-    entry(General, "?", "Keyboard shortcuts"),
     entry(General, "q", "Quit Radverk").button("Quit", Action::Quit),
+    entry(General, "?", "Keyboard shortcuts"),
     entry(General, "Tab / ← →", "Help · Categories or shortcut list"),
     entry(Connections, "1", "Focus Connections in navigation mode"),
     entry(Connections, "↑ ↓", "Select a profile or group"),

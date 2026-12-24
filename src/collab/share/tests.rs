@@ -216,3 +216,177 @@ fn live_schema_uses_only_the_focused_object_and_matching_database() {
     app.active().query.database = Some("different".into());
     assert!(content::schema(&app).is_none());
 }
+
+#[test]
+fn result_selection_is_frozen_in_display_order_without_hidden_cells() {
+    let mut app = App::new();
+    let mut grid = Grid::new(
+        vec![
+            Column::new("A", "int", 6),
+            Column::new("Hidden", "text", 8),
+            Column::new("B", "text", 8),
+        ],
+        vec![
+            vec![
+                Value::Number(1),
+                Value::Text("secret".into()),
+                Value::Text("NULL".into()),
+            ],
+            vec![Value::Number(2), Value::Text("other".into()), Value::Null],
+        ],
+    );
+    grid.toggle_column(1).unwrap();
+    grid.sort_by(0);
+    grid.sort_by(0);
+    grid.select(0, 0, false);
+    grid.select(1, 2, true);
+    app.active().job = None;
+    app.active().grid = grid;
+    let mut p = Preview::new(&app, "#1 test");
+    app.active().grid.select(0, 0, false);
+    press(&mut p, '4');
+    assert!(paint(&mut p).contains("unmasked"));
+    let Decision::Share(sent) = confirm(&mut p) else {
+        panic!()
+    };
+    let data: serde_json::Value = serde_json::from_str(sent.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(
+        data,
+        serde_json::json!({"columns":["A","B"],"rows":[["2",null],["1","NULL"]],"simulated":true,"partial":false})
+    );
+    app.active().grid = Grid::new(
+        vec![Column::new("A", "text", 6)],
+        vec![vec![Value::Text("before\u{202e}after".into())]],
+    );
+    let sample = content::cells(&app).unwrap();
+    assert!(sample.contains(r"before\u202eafter"));
+    let data: serde_json::Value = serde_json::from_str(sample.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(data["rows"][0][0], "before\u{202e}after");
+    app.active().grid = Grid::new(vec![Column::new("A", "int", 6)], vec![]);
+    assert!(content::cells(&app).is_none());
+    app.active()
+        .grid
+        .append((0..101).map(|i| vec![Value::Number(i)]).collect());
+    app.active().grid.select(100, 0, true);
+    assert!(content::cells(&app).is_none());
+}
+
+#[test]
+fn connection_and_database_snapshots_omit_server_login_owner_and_change_key() {
+    let mut app = crate::tests::query_fixture("DEV");
+    app.databases = Some(crate::workspace::Databases {
+        entries: vec![radverk::db::Database {
+            name: "Example".into(),
+            accessible: true,
+            change_key: Some("private".into()),
+            owner: "owner".into(),
+            status: "online".into(),
+        }],
+        job: None,
+        status: "ready",
+    });
+    let mut p = Preview::new(&app, "#1 test");
+    press(&mut p, '5');
+    press(&mut p, '6');
+    paint(&mut p);
+    let Decision::Share(sent) = confirm(&mut p) else {
+        panic!()
+    };
+    assert_eq!(
+        sent,
+        "Tab connection\nProfile: fixture\nEnvironment: DEV\nDatabase: radverk_test\nTransaction open: false\n\nLoaded database names\n[Example]"
+    );
+    app.sources[0].retired = true;
+    assert!(content::connection(&app).is_none() && content::databases(&app).is_none());
+}
+
+#[test]
+fn history_is_bounded_masked_frozen_and_scoped_to_the_tabs_target() {
+    let mut app = crate::tests::query_fixture("DEV");
+    assert!(content::history(&app).is_none());
+    for name in ["oldest", "alpha", "beta", "gamma", "delta", "omega"] {
+        app.active().last_sql = format!("SELECT '{name}-secret' FROM {name} -- hidden");
+        app.remember();
+    }
+    app.active().query.database = Some("elsewhere".into());
+    app.active().last_sql = "SELECT wrong_database".into();
+    app.remember();
+    app.active().query.database = None;
+    let mut preview = Preview::new(&app, "#1 test");
+    app.history.clear();
+    press(&mut preview, '8');
+    assert!(paint(&mut preview).contains("Recent queries (masked)"));
+    assert!(!preview.payload.contains("secret") && !preview.payload.contains("hidden"));
+    assert!(preview.payload.find("omega").unwrap() < preview.payload.find("alpha").unwrap());
+    press(&mut preview, 'r');
+    assert!(matches!(confirm(&mut preview), Decision::Stay));
+    paint(&mut preview);
+    let Decision::Share(sent) = confirm(&mut preview) else {
+        panic!()
+    };
+    assert_eq!(sent.matches("SELECT").count(), 5);
+    assert!(
+        sent.contains("omega-secret")
+            && !sent.contains("oldest")
+            && !sent.contains("wrong_database")
+    );
+    app.remember();
+    app.sources[0].profile.id = "changed".into();
+    assert!(content::history(&app).is_none());
+}
+
+#[test]
+fn diagnostics_are_a_separate_snapshot_without_editor_or_submitted_sql() {
+    use radverk::db::execution::{Event, Outcome, Report};
+    let mut app = crate::tests::query_fixture("DEV");
+    assert!(content::messages(&app).is_none());
+    app.active().last_sql = "submitted-secret".into();
+    app.active().apply_event(Event::Finished(Report {
+        origin: None,
+        outcome: Outcome::Failed,
+        login_failed: false,
+        database: "radverk_test".into(),
+        transaction: false,
+        messages: "Invalid column: Å\u{202e}".into(),
+        errors: vec![(0, 1)],
+        partial: false,
+    }));
+    app.active().editor.insert("editor-secret");
+    app.syntax.errors.push(crate::syntax::Diagnostic {
+        line: 2,
+        column: 5,
+        message: "Unexpected FROM".into(),
+    });
+    let mut preview = Preview::new(&app, "#1 test");
+    app.active().query.messages = "changed-secret".into();
+    assert!(preview.payload.is_empty());
+    press(&mut preview, '7');
+    paint(&mut preview);
+    let Decision::Share(sent) = confirm(&mut preview) else {
+        panic!()
+    };
+    assert!(sent.contains("Syntax 2:5 · Unexpected FROM"));
+    assert!(sent.contains("Failed · editor changed since run"));
+    assert!(sent.contains(r"Invalid column: Å\u{202e}"));
+    assert!(!sent.contains("secret"));
+}
+
+#[test]
+fn profile_names_require_separate_consent_and_exclude_retired_sources() {
+    let mut app = crate::tests::query_fixture("DEV");
+    let mut profile = app.sources[0].profile.clone();
+    profile.name = "internal".into();
+    let mut retired = crate::workspace::Source::new(profile);
+    retired.retired = true;
+    app.sources.push(retired);
+    let mut preview = Preview::new(&app, "#1 Rex");
+    assert!(preview.payload.is_empty());
+    press(&mut preview, '9');
+    assert!(paint(&mut preview).contains("Loaded profile names"));
+    let Decision::Share(sent) = confirm(&mut preview) else {
+        panic!()
+    };
+    assert_eq!(sent, "Loaded profile names\n[fixture]");
+    app.sources[0].retired = true;
+    assert!(content::profiles(&app).is_none());
+}

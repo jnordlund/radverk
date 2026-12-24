@@ -6,6 +6,12 @@ use crossterm::event::{Event, KeyCode::*, KeyEventKind};
 
 impl App {
     pub fn input(&mut self, event: Event) {
+        // Local input takes precedence over an outstanding one-shot edit.
+        if matches!(event, Event::Key(k) if k.kind != KeyEventKind::Release)
+            || matches!(event, Event::Paste(_) | Event::Mouse(_) | Event::Resize(..))
+        {
+            self.agents.cancel_edit();
+        }
         match event {
             Event::Resize(..) => {
                 self.column_offset = 0;

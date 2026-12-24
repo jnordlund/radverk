@@ -84,6 +84,26 @@ pub struct Loaded {
     pub sql: String,
 }
 
+/// Keep the same origin checks for generated previews and editor results.
+pub fn read_page(
+    profile: &Profile,
+    login: Login,
+    object: &Object,
+    page: Page,
+) -> Result<(Loaded, Box<super::execution::Origin>)> {
+    super::read_using(profile, login, async |db| {
+        let generation = db.inner_mut().database_change_count();
+        let mut origin = Box::new(super::execution::Origin::new(
+            profile,
+            db.inner_mut().database(),
+        ));
+        let loaded = load_page(db, object, page).await?;
+        origin.sets.push(db.inner_mut().database().to_owned());
+        origin.mixed = db.inner_mut().database_change_count() != generation;
+        Ok((loaded, origin))
+    })
+}
+
 pub async fn load_page(db: &mut Client, object: &Object, mut page: Page) -> Result<Loaded> {
     let table = inspect(db, object).await;
     let (grid, sql) = page.fetch(db, object).await?;

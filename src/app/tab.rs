@@ -94,15 +94,20 @@ impl Tab {
 
     pub(super) fn new(name: &str, target: usize, sql: &str, table: usize, count: usize) -> Self {
         let grid = Grid::new(demo::schema(table), demo::rows(table, 0..count));
+        let editor = Editor::new(sql);
+        let mut query = crate::query::Query::default();
+        if count > 0 {
+            query.document = Some(editor.document_id);
+        }
         Self {
             id: uuid::Uuid::new_v4(),
             origin: None,
-            query: Default::default(),
+            query,
             designed: false,
             sqlcmd: false,
             name: name.into(),
             target,
-            editor: Editor::new(sql),
+            editor,
             grid,
             status: if count == 0 { "Ready" } else { "Simulated" },
             last_sql: if count == 0 {
@@ -179,6 +184,8 @@ impl Tab {
         self.start = Instant::now();
         self.preview = false;
         self.last_sql = sql;
+        self.query.document = Some(self.editor.document_id);
+        self.query.revision = self.editor.revision;
         self.grid = Grid::new(demo::schema(table), vec![]);
         if self.last_sql.trim() == demo::SAMPLE {
             self.grid = demo::sample_grid();
