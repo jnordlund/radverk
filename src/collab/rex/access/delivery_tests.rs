@@ -220,9 +220,14 @@ async fn invalidate_before_and_after_queueing_and_before_applying() {
             "reconnect",
         ] {
             let mut f = Fixture::new();
-            let mut caller = (reason == "exit").then(child);
+            let mut caller = (reason == "exit").then(|| {
+                std::process::Command::new("/bin/sleep")
+                    .arg("60")
+                    .spawn()
+                    .unwrap()
+            });
             if let Some(proc) = &caller {
-                f.pid = proc.id().unwrap();
+                f.pid = proc.id();
             }
             let stream = if stage == "edit" {
                 f.replacement().await
@@ -246,7 +251,14 @@ async fn invalidate_before_and_after_queueing_and_before_applying() {
                     tokio::time::advance(Duration::from_secs(6)).await;
                     tokio::time::resume();
                 }
-                "exit" => caller.as_mut().unwrap().kill().await.unwrap(),
+                "exit" => {
+                    // Awaiting Tokio's kill would also poll the transport while
+                    // the caller can still be alive. Reap it before yielding.
+                    let mut caller = caller.take().unwrap();
+                    caller.kill().unwrap();
+                    caller.wait().unwrap();
+                    assert!(Process::lookup(f.pid).is_none());
+                }
                 _ => {
                     f.app.act(Action::Agents);
                     match reason {
@@ -272,7 +284,7 @@ async fn invalidate_before_and_after_queueing_and_before_applying() {
                 reply.is_null()
                     || reply == json!({"error":"cancelled"})
                     || reply == json!({"error":"timeout"}),
-                "{stage} {reason}: {reply}"
+                "{stage} {reason}: unexpected response"
             );
             assert_eq!(f.app.tab().editor.text(), "SELECT City", "{stage} {reason}");
             if reason == "cancel" || reason == "timeout" {
