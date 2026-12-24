@@ -729,3 +729,17 @@ fn click_session_row_then_revoke_and_disconnect_only_that_recipient() {
     assert_eq!(app.agents.clients.len(), 1);
     assert_eq!(app.agents.clients[0].number, 2);
 }
+
+#[test]
+fn target_width_includes_replacements_for_hidden_characters() {
+    let mut app = crate::tests::query_fixture("DEV");
+    let _peer = Agent::connect(&mut app);
+    app.sources[0].profile.database = format!("{}\u{200b}\u{200b}X", "a".repeat(67));
+    app.active().query.database = None;
+    app.act(Action::Agents);
+    key(&mut app, Enter);
+    assert!(crate::tests::paint(&mut app, 80, 24).contains("Widen the terminal"));
+    key(&mut app, Enter);
+    assert!(app.agents.access.is_some());
+    assert!(crate::tests::paint(&mut app, 100, 24).contains("��X"));
+}

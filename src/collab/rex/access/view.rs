@@ -32,6 +32,13 @@ const ROWS: [(u16, u16, char, &str); 12] = [
     (SELECTION, 19, 'l', "Read selection"),
 ];
 
+fn visible(text: &str) -> String {
+    text.replace(
+        |c: char| c.is_control() || crate::collab::proposal::hidden(c),
+        "�",
+    )
+}
+
 impl Access {
     pub(super) fn target_lines(&self) -> (String, String, usize) {
         let (target, database) = self.grant.scope.profile().map_or_else(
@@ -43,10 +50,10 @@ impl Access {
                 )
             },
         );
-        let needed = target
+        let needed = visible(&target)
             .width()
-            .max(database.width())
-            .max(9 + self.recipient.width())
+            .max(visible(&database).width())
+            .max(9 + visible(&self.recipient).width())
             + 3;
         (target, database, needed)
     }
@@ -141,10 +148,7 @@ impl Access {
         f.render_widget(Block::bordered().style(base).title(" Agent access "), area);
         let mut put =
             |x: u16, y: u16, text: &str, color: Color, key: Option<KeyCode>, focus: bool| {
-                let text = text.replace(
-                    |c: char| c.is_control() || crate::collab::proposal::hidden(c),
-                    "�",
-                );
+                let text = visible(text);
                 let width = (text.width().min(usize::from(w.saturating_sub(x + 1)))) as u16;
                 let rect = Rect::new(area.x + x, area.y + y, width, 1);
                 let style = if focus {

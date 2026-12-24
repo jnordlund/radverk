@@ -3,8 +3,10 @@
 //! kernel queue with zero timeout, never reading configuration on the UI thread.
 use super::{CONFIG, GRANTS, Profiles, Result};
 use std::{
-    fs::File,
+    fs::{self, File},
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    os::unix::fs::MetadataExt,
+    path::PathBuf,
 };
 
 pub struct EditWatch {
@@ -15,13 +17,22 @@ pub struct EditWatch {
 impl EditWatch {
     pub fn start() -> Result<Self> {
         let path = Profiles::path().map_err(|_| CONFIG)?;
+        let paths = [path.clone(), path.with_file_name(GRANTS)];
+        let files = Self::open(&paths)?;
+        Self::register(&paths, files)
+    }
+
+    fn open(paths: &[PathBuf; 2]) -> Result<[File; 2]> {
         let open = |p| {
             super::private_options()
                 .read(true)
                 .open(p)
                 .map_err(|_| CONFIG)
         };
-        let files = [open(path.clone())?, open(path.with_file_name(GRANTS))?];
+        Ok([open(&paths[0])?, open(&paths[1])?])
+    }
+
+    fn register(paths: &[PathBuf; 2], files: [File; 2]) -> Result<Self> {
         // SAFETY: kqueue takes no arguments and returns a fresh descriptor on success.
         let fd = unsafe { libc::kqueue() };
         if fd < 0 {
@@ -56,6 +67,17 @@ impl EditWatch {
         if result != 0 {
             return Err(CONFIG);
         }
+        // An atomic replacement before registration would leave us watching
+        // a stale descriptor while the policy check opens the new file.
+        for (path, file) in paths.iter().zip(&files) {
+            let current = fs::symlink_metadata(path).map_err(|_| CONFIG)?;
+            let watched = file.metadata().map_err(|_| CONFIG)?;
+            if !current.is_file()
+                || (current.dev(), current.ino()) != (watched.dev(), watched.ino())
+            {
+                return Err(CONFIG);
+            }
+        }
         Ok(Self {
             queue,
             _files: files,
@@ -70,5 +92,22 @@ impl EditWatch {
         };
         // SAFETY: one valid record. Fail closed on any pending change or error.
         unsafe { libc::poll(&mut event, 1, 0) == 0 }
+    }
+}
+
+#[test]
+fn replacing_a_file_before_registration_invalidates_the_watch() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = [dir.path().join("config.toml"), dir.path().join(GRANTS)];
+    for path in &paths {
+        fs::write(path, b"").unwrap();
+    }
+    for path in &paths {
+        let files = EditWatch::open(&paths).unwrap();
+        tempfile::NamedTempFile::new_in(dir.path())
+            .unwrap()
+            .persist(path)
+            .unwrap();
+        assert!(EditWatch::register(&paths, files).is_err());
     }
 }
