@@ -193,6 +193,16 @@ impl Table {
         path: PathBuf,
         mapping: Option<&CsvMapping>,
     ) -> std::result::Result<CsvPlan, String> {
+        self.check_csv(path, mapping, &mut String::new())
+    }
+
+    pub fn check_csv(
+        self: &Arc<Self>,
+        path: PathBuf,
+        mapping: Option<&CsvMapping>,
+        report: &mut String,
+    ) -> std::result::Result<CsvPlan, String> {
+        report.clear();
         self.insert?;
         let path = crate::expand_home(path)?;
         if !path
@@ -266,6 +276,9 @@ impl Table {
         let mut count = 0;
         let mut payload = String::from("[");
         let mut sample = String::new();
+        let mut first = None;
+        let mut errors = 0;
+        let mut diagnostics = String::new();
         loop {
             skip_blank_lines(&mut input);
             if input.is_empty() {
@@ -289,10 +302,17 @@ impl Table {
                 .enumerate()
                 .filter_map(|(i, v)| indices.binary_search(&i).is_ok().then_some(v))
                 .collect();
-            for (field, value) in fields.iter().zip(&mut row) {
-                field
-                    .bind(value.as_deref())
-                    .map_err(|e| format!("Data row {count}, {}: {e}", quote(&field.name)))?;
+            for ((field, value), index) in fields.iter().zip(&mut row).zip(&indices) {
+                if let Err(e) = field.bind(value.as_deref()) {
+                    if first.is_none() {
+                        first = Some(format!("Data row {count}, {}: {e}", quote(&field.name)));
+                        diagnostics.push_str("data_row,source_column,reason\n");
+                    }
+                    errors += 1;
+                    // Report coordinates refer to the original file, including skipped fields.
+                    writeln!(&mut diagnostics, "{count},{},{}", index + 1, e.message()).unwrap();
+                    continue;
+                }
                 if let Some(s) = value {
                     // Normalize every accepted spelling before SQL Server converts the text.
                     if field.kind == "uniqueidentifier" {
@@ -308,6 +328,9 @@ impl Table {
                         .into();
                     }
                 }
+            }
+            if errors != 0 {
+                continue;
             }
             if count <= 5 {
                 write!(sample, "\n{count}   ").unwrap();
@@ -329,6 +352,10 @@ impl Table {
         }
         if count == 0 {
             return Err("CSV has no data rows.".into());
+        }
+        if let Some(message) = first {
+            *report = diagnostics;
+            return Err(format!("{message} · {errors} errors · F8 Copy report"));
         }
         payload.push(']');
         let columns = names.join(", ");

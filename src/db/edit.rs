@@ -639,6 +639,33 @@ mod tests {
     }
 
     #[test]
+    fn csv_append_reports_every_invalid_cell_without_values_or_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.csv");
+        std::fs::write(
+            &path,
+            "id,ignored,count\n1,private,300\nprivate,private,400",
+        )
+        .unwrap();
+        let table = fixture();
+        let map = table.csv_mapping(path.clone()).unwrap();
+        let mut report = String::new();
+        assert!(
+            table
+                .check_csv(path, Some(&map), &mut report)
+                .err()
+                .unwrap()
+                .contains("3 errors")
+        );
+        assert_eq!(report.lines().count(), 4);
+        for pos in ["1,3,", "2,1,", "2,3,"] {
+            assert!(report.contains(pos))
+        }
+        assert!(
+            !report.contains("private") && !report.contains("ignored") && !report.contains("400")
+        );
+    }
+    #[test]
     fn csv_mapping_checks_original_positions_required_fields_and_source_changes() {
         let table = fixture();
         let d = tempfile::tempdir().unwrap();

@@ -20,11 +20,14 @@ fn isolated_csv() {
     fs::write(&path, "external,ignored,n]ote\n10,private,First").unwrap();
     app.act(ImportCsv);
     app.input(Event::Paste(path.to_string_lossy().into()));
-    key(&mut app, F(2));
+    use crate::csv_create::Command as C;
+    paint(&mut app, 80, 24);
+    click(&mut app, CsvCommand(C::Map));
     settle(&mut app);
     assert!(paint(&mut app, 80, 24).contains("external"));
-    key(&mut app, Right);
-    key(&mut app, F(3));
+    click(&mut app, CsvCommand(C::Destination(true)));
+    paint(&mut app, 80, 24);
+    click(&mut app, CsvCommand(C::Template(true)));
     settle(&mut app);
     assert!(
         !fs::read_to_string(path.with_extension("csv.append.json"))
@@ -32,7 +35,8 @@ fn isolated_csv() {
             .contains("private")
     );
     key(&mut app, Char('x'));
-    key(&mut app, F(4));
+    paint(&mut app, 80, 24);
+    click(&mut app, CsvCommand(C::Template(false)));
     settle(&mut app);
     key(&mut app, Enter);
     settle(&mut app);

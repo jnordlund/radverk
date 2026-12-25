@@ -52,6 +52,7 @@ impl Modal for kind::Csv {
     const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.job.is_some(), App::poll_row_review);
     const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
     const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::append_action);
     const SUBMIT: fn(&mut App, Self::State) = App::prepare_csv;
     const DRAW: Draw<Self> = |p, ui, app, r| {
         let message = Message::csv(p);
@@ -133,7 +134,7 @@ impl Message {
             Self::new(
                 " Map CSV ",
                 format!(
-                    "{}\n\nSource {} / {}   {:?}\nSample   {:?}\nTarget   {:?}\n\n↑↓ Source   ←→ Target   x Skip   F2 File\nF3 Save template   F4 Load template\n{}",
+                    "{}\n\nSource {} / {}   {:?}\nSample   {:?}\nTarget   {:?}\n\n↑↓ Source   ←→ Target   x Skip\n{}",
                     form.target.label(),
                     i + 1,
                     m.headers.len(),
@@ -162,7 +163,14 @@ impl Message {
                 if form.error.is_empty() { CYAN } else { GOLD },
             )
         };
-        prompt.with_buttons(Buttons::OffsetConfirm)
+        if form.job.is_some() {
+            prompt.with_buttons(Buttons::OffsetConfirm)
+        } else {
+            prompt.with_buttons(Buttons::Append {
+                mapped: form.mapping.is_some(),
+                errors: !form.errors.is_empty(),
+            })
+        }
     }
 
     pub(super) fn preparing_delete() -> Self {

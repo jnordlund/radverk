@@ -195,10 +195,24 @@ impl Canvas<'_, '_> {
                     y + 3,
                     width,
                     &format!(
-                        "Sample · {} rows   Empty → NULL   F3 Save template   F4 Load template",
+                        "Sample · {} rows   Empty → NULL",
                         snapshot.count().min(radverk::db::edit::create::SAMPLE)
                     ),
                     ink(CYAN).bold(),
+                );
+                self.button(
+                    x + 32,
+                    y + 3,
+                    " F3 Save template ",
+                    ink(CYAN),
+                    CsvCommand(C::Template(true)),
+                );
+                self.button(
+                    x + 51,
+                    y + 3,
+                    " F4 Load template ",
+                    ink(CYAN),
+                    CsvCommand(C::Template(false)),
                 );
                 for (i, c) in p.table.columns.iter().enumerate().skip(left).take(shown) {
                     let xx = x + 6 + (i - left) as u16 * col_width;

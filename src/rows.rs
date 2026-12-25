@@ -138,12 +138,14 @@ impl Form {
 pub(super) enum CsvStep {
     Review(Box<Review>),
     Map(CsvMapping),
+    Invalid(String, String),
 }
 pub struct CsvForm {
     pub target: Target,
     pub path: String,
     pub error: String,
     pub mapping: Option<CsvMapping>,
+    pub errors: String,
     pub index: usize,
     inspect: bool,
     template: Option<bool>,
@@ -156,6 +158,7 @@ impl CsvForm {
             return None;
         }
         self.error.clear();
+        self.errors.clear();
         Some(&mut self.path)
     }
 
@@ -164,36 +167,18 @@ impl CsvForm {
         if self.job.is_some() {
             return input::message_key(k, scroll);
         }
-        if k.code == F(2) {
-            if self.mapping.take().is_none() {
-                self.inspect = true;
-                return Some(Action::Confirm);
-            }
-            self.error.clear();
-            return None;
-        }
-        if let Some(m) = &mut self.mapping {
-            match k.code {
-                Up => self.index = self.index.saturating_sub(1),
-                Down => self.index = (self.index + 1).min(m.headers.len() - 1),
-                Left | Right => {
-                    let n = m.destinations.len() + 1;
-                    let old = m.choices[self.index].map_or(0, |i| i + 1);
-                    m.choices[self.index] =
-                        ((old + if k.code == Left { n - 1 } else { 1 }) % n).checked_sub(1);
-                }
-                F(3) | F(4) => {
-                    self.template = Some(k.code == F(3));
-                    return Some(Action::Confirm);
-                }
-                Char('x') => m.choices[self.index] = None,
-                _ => return input::message_key(k, scroll),
-            }
-            self.error.clear();
-            *scroll = 0;
-            return None;
-        }
-        input::text_key(k, scroll, || self.field())
+        use crate::csv_create::Command as C;
+        let mapped = self.mapping.is_some();
+        let c = match k.code {
+            F(2) => C::Map,
+            F(8) if !self.errors.is_empty() => C::CopyErrors,
+            Up | Down if mapped => C::Move(if k.code == Up { -1 } else { 1 }),
+            Left | Right if mapped => C::Destination(k.code == Right),
+            F(3) | F(4) if mapped => C::Template(k.code == F(3)),
+            Char('x') if mapped => C::Toggle,
+            _ => return input::text_key(k, scroll, || self.field()),
+        };
+        Some(Action::CsvCommand(c))
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -246,6 +231,7 @@ impl App {
                     target,
                     path: String::new(),
                     mapping: None,
+                    errors: String::new(),
                     index: 0,
                     inspect: false,
                     template: None,
@@ -256,6 +242,56 @@ impl App {
         }
     }
 
+    pub fn append_action(&mut self, a: Action) {
+        use crate::csv_create::Command as C;
+        let Action::CsvCommand(c) = a else {
+            return self.prompt_action(a);
+        };
+        let Some(Dialog::Csv(f)) = &mut self.dialog else {
+            return;
+        };
+        if f.job.is_some() {
+            return;
+        }
+        if c == C::CopyErrors {
+            if !f.errors.is_empty() {
+                let report = f.errors.clone();
+                self.copy_report(move || report)
+            }
+            return;
+        }
+        self.dialog_scroll = 0;
+        match c {
+            C::Map => {
+                f.mapping = if f.mapping.is_some() {
+                    None
+                } else {
+                    f.inspect = true;
+                    return self.prompt_action(Action::Confirm);
+                };
+            }
+            C::Template(save) if f.mapping.is_some() => {
+                f.template = Some(save);
+                return self.prompt_action(Action::Confirm);
+            }
+            C::Move(delta) if let Some(m) = &f.mapping => {
+                f.index = f
+                    .index
+                    .saturating_add_signed(delta)
+                    .min(m.headers.len() - 1);
+                return;
+            }
+            C::Destination(next) if let Some(m) = &mut f.mapping => {
+                let n = m.destinations.len() + 1;
+                let old = m.choices[f.index].map_or(0, |i| i + 1);
+                m.choices[f.index] = ((old + if next { 1 } else { n - 1 }) % n).checked_sub(1);
+            }
+            C::Toggle if let Some(m) = &mut f.mapping => m.choices[f.index] = None,
+            _ => return,
+        }
+        f.error.clear();
+        f.errors.clear();
+    }
     pub fn prepare_csv(&mut self, mut form: Box<CsvForm>) {
         if form.job.is_some() {
             return;
@@ -263,6 +299,7 @@ impl App {
         let path = form.path.clone();
         let target = form.target.clone();
         form.error.clear();
+        form.errors.clear();
         let mapping = form.mapping.clone();
         let inspect = std::mem::take(&mut form.inspect);
         let template = form.template.take();
@@ -301,11 +338,18 @@ impl App {
             if inspect {
                 return Ok(target.table.csv_mapping(path.into()).map(CsvStep::Map));
             }
-            let result = target
-                .table
-                .prepare_mapped_csv(path.into(), mapping.as_ref());
-            Ok(result
-                .map(|plan| CsvStep::Review(Box::new(Review::new(target, Change::Import(plan))))))
+            let mut report = String::new();
+            Ok(Ok(
+                match target
+                    .table
+                    .check_csv(path.into(), mapping.as_ref(), &mut report)
+                {
+                    Ok(plan) => {
+                        CsvStep::Review(Box::new(Review::new(target, Change::Import(plan))))
+                    }
+                    Err(message) => CsvStep::Invalid(message, report),
+                },
+            ))
         }));
         self.dialog = Some(Dialog::Csv(form));
     }
@@ -379,6 +423,10 @@ impl App {
         {
             self.dialog_scroll = 0;
             match result {
+                Ok(Ok(CsvStep::Invalid(message, report))) => {
+                    form.error = message;
+                    form.errors = report
+                }
                 Ok(Ok(CsvStep::Map(m))) => {
                     form.index = 0;
                     form.mapping = Some(m)

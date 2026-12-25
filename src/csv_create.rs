@@ -25,6 +25,8 @@ pub enum Command {
     Toggle,
     CopyErrors,
     Template(bool),
+    Map,
+    Destination(bool),
     Create,
 }
 

@@ -48,6 +48,7 @@ enum Buttons {
     Close,
     // Keep Review and the following confirmation at different click positions.
     OffsetConfirm,
+    Append { mapped: bool, errors: bool },
     Cell { null: bool },
     Transactions(&'static [Transaction]),
     Scripts(&'static [Script]),
@@ -100,7 +101,7 @@ impl Canvas<'_, '_> {
             Rect::new(b.x + 3, b.y + 2, w - 6, h - 6),
         );
         let y = b.bottom() - 3;
-        let x = if matches!(buttons, Buttons::OffsetConfirm) {
+        let x = if matches!(buttons, Buttons::OffsetConfirm | Buttons::Append { .. }) {
             b.x + 26
         } else {
             b.right() - 3 - action.width() as u16
@@ -134,6 +135,39 @@ impl Canvas<'_, '_> {
                     let color = if action == Script::Drop { RED } else { CYAN };
                     self.button(x, y, &label, ink(color).bold(), Generate(action));
                     x += label.len() as u16 + 2;
+                }
+            }
+            Buttons::Append { mapped, errors } => {
+                use crate::csv_create::Command as C;
+                self.button(x, y, " Esc Cancel ", selected(), Dismiss);
+                self.button(
+                    x + 13,
+                    y,
+                    if mapped { " F2 File " } else { " F2 Map " },
+                    ink(CYAN),
+                    CsvCommand(C::Map),
+                );
+                if mapped {
+                    for (offset, label, cmd) in [
+                        (0, " ↑ ", C::Move(-1)),
+                        (4, " ↓ ", C::Move(1)),
+                        (9, " ← ", C::Destination(false)),
+                        (13, " → ", C::Destination(true)),
+                        (18, " x Skip ", C::Toggle),
+                        (28, " F3 Save template ", C::Template(true)),
+                        (47, " F4 Load template ", C::Template(false)),
+                    ] {
+                        self.button(x + offset, y - 1, label, ink(CYAN), CsvCommand(cmd))
+                    }
+                }
+                if errors {
+                    self.button(
+                        x + 42,
+                        y,
+                        " F8 Copy report ",
+                        ink(GOLD),
+                        CsvCommand(C::CopyErrors),
+                    )
                 }
             }
             Buttons::Close => self.button(x, y, " Esc Close ", selected(), Dismiss),
