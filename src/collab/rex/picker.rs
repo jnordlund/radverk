@@ -1,4 +1,5 @@
 //! All Rex subprocesses run off the UI thread, with fixed commands and no shell.
+mod codex;
 use super::{Endpoint, Hub, Process, Route, start};
 use crate::collab::{Client, MAX_CLIENTS, panel::Page, wire::Peer};
 use serde::Deserialize;
@@ -157,8 +158,20 @@ impl Rex {
         Ok((unique_agents(scan.agents), scan.occupied))
     }
 
-    fn new_codex(&self, api: &Destination) -> Result<Candidate> {
+    fn new_codex(&self, api: &Destination, profiles: &codex::Profiles) -> Result<Candidate> {
         let codex = executable("codex").ok_or("Put Codex CLI on PATH first.")?;
+        let identity = self
+            .command()
+            .args(["whoami", "--json"])
+            .output()
+            .map_err(|_| FAILED)?;
+        if !identity.status.success() {
+            return Err(FAILED);
+        }
+        let info: Value = serde_json::from_slice(&identity.stdout).map_err(|_| FAILED)?;
+        let profile = codex::Profile::new(info["endpoint"].as_str().ok_or(FAILED)?)?;
+        let mut home = std::ffi::OsString::from("CODEX_HOME=");
+        home.push(&profile.home);
         let output = self
             .command()
             .args([
@@ -171,16 +184,20 @@ impl Rex {
                 "PATH",
                 "--env",
                 &format!("RADVERK_BLOCK={}", api.block),
-                "--label",
-                "Codex",
-                "--json",
-                "--",
+                "--env",
+                &format!("REX_SERVER={}", profile.server),
+                "--env",
             ])
+            .arg(home)
+            .args(["--label", "Codex", "--json", "--"])
             .arg(codex)
             .args([
                 "--no-daemon",
-                "-c",
-                r#"mcp_servers.radverk={command="radverk",enabled=false}"#,
+                "--profile",
+                &profile.name,
+                "--enable",
+                "network_proxy",
+                "--strict-config",
             ])
             .output()
             .map_err(|_| FAILED)?;
@@ -199,11 +216,12 @@ impl Rex {
                 .into_iter()
                 .find(|a| a.block == block && a.name == "Codex")
             {
+                profiles.retain(profile, agent.process);
                 return Ok(agent);
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        Err("Codex did not become ready. Press 4 to refresh.")
+        Err("Codex failed to start. Check its profile and version (0.180.0 tested).")
     }
 
     fn open(&self, occupied: bool) -> Result<Bridge> {
@@ -290,6 +308,7 @@ enum Update {
 pub(in crate::collab) struct Picker {
     pub(in crate::collab) agents: Vec<Candidate>,
     pub(super) bridge: Option<Bridge>,
+    profiles: codex::Profiles,
     job: Option<oneshot::Receiver<Result<Update>>>,
 }
 
@@ -446,6 +465,7 @@ impl Hub {
             .as_ref()
             .filter(|b| !b.sender.is_closed())
             .map(|b| b.destination.clone());
+        let profiles = self.rex.profiles.clone();
         self.rex.run(move |job| {
             let rex = Rex::local()?;
             let (agents, occupied) = rex.scan(current.as_ref())?;
@@ -472,7 +492,7 @@ impl Hub {
             }
             let agent = match selected {
                 Some(agent) => agent,
-                None => rex.new_codex(&destination)?,
+                None => rex.new_codex(&destination, &profiles)?,
             };
             Ok(Update::Connected(agent, created))
         });

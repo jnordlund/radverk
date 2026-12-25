@@ -23,8 +23,8 @@ In the intended Rex pane, use `rex version` to check the CLI and `rex whoami` to
 
 | Environment | Coverage |
 | --- | --- |
-| Preview 4 (revision 69) | The CLI accepts the plugin declaration. Testing this build with both agents and two real clients is pending. |
-| Preview 3 (revision 65) | The CLI accepts the declaration. Earlier prototypes ran on Preview 3. This build still needs a live check. Preview 4 block key settings do not apply. |
+| Preview 4 (revision 69) | The dedicated Codex launch was tested in isolated demo panes. Testing with two graphical clients is pending. |
+| Preview 3 (revision 65) | The CLI accepts the declaration. Preview 4 block key settings do not apply. |
 | Linux, remote panes or terminals without the local Rex integration | Use [MCP pairing](#pair-through-mcp) for sharing. The TUI, CLI and MCP work independently of Rex. |
 
 Keep the Radverk terminal focused for **Ctrl+E** (Agents), **Ctrl+P** (Commands), **F5** (run) and **F6** (cancel). The companion block has no default shortcuts. If a viewer opens or keys go missing, [check the client's keymap](agent-troubleshooting.md#rex-intercepts-a-key).
@@ -61,7 +61,7 @@ Run `rex config check`. Confirm that it lists `dev.radverk` as enabled with the 
 ### Connect an agent
 
 1. In a local Rex terminal, allow at least 80 × 24 cells for Radverk. Run `radverk` (or `./radverk` from the extracted archive) and press **d** for synthetic data. This demo needs no database grant. For an approved test profile, use `radverk --profile billing` with your own profile name. Source builders can use a [signed build](#use-a-signed-build-with-keychain).
-2. Press **Ctrl+E**. With no sessions connected, Radverk opens the Rex picker. Otherwise press **4**. Match the window, pane ID suffix and PID. Click a Rex row to review that agent, or click **New Codex** or **Refresh**. Select Codex or Claude Code with the arrow keys and **Enter**, or press **n** to start a dedicated Codex pane.
+2. Press **Ctrl+E**. With no sessions connected, Radverk opens the Rex picker. Otherwise press **4**. Match the window, pane ID suffix and PID. Click a Rex row to review that agent, or click **New Codex** or **Refresh**. Select Codex or Claude Code with the arrow keys and **Enter**, or press **n** to review [starting a dedicated Codex pane](#start-a-dedicated-codex-pane). Choose **y Start Codex** to proceed or **Esc** to return without launching it.
 3. **Agent access** opens with drafts preselected. Nothing is shared yet. Check the pane, PID, environment, profile and database. Widen the terminal if any of them are cut off. Confirmation stays disabled until the details fit. To share only the selection, press **N** to clear the choices, then **L** for **Read selection**. For broader access, **A** selects **Allow all**, including repeated edits when **E** is checked. Review the checked rows and press **Enter** or click **Connect**. **Esc** cancels a new connection.
 4. Select a few lines of SQL. Switch to the approved pane and ask “Use the Radverk Rex block to explain only my selection.” Change the selection and ask again. The agent can request fresh content without another snapshot. Clearing the selection returns empty text.
 5. Click the access indicator in the footer or choose **Ctrl+P → Manage agent access**. Both open the same review. To choose another agent, use **Ctrl+E → 1 Sessions**, select the session number and press **Enter**. Press **r** in Sessions to revoke all access or **d** to disconnect. With the mouse, select the session row first and click **Revoke** or **Disconnect**. Use **s** for a [one-time snapshot](#share-selected-context).
@@ -72,7 +72,17 @@ The footer shows the session number, agent and access for the active tab. For ex
 
 **What needs approval again?** A new chat in the same process keeps the existing connection. A restarted agent or a new process in the same pane needs a new connection and sharing permission. With **Edit SQL for this session**, subsequent edits need no new prompt on the approved target. Rex choices last for the connected session. They never change the saved profile policy.
 
-The optional Python 3 launcher `python3 scripts/rex-sharing-demo.py` starts the offline demo with an isolated configuration and uses the same dedicated Codex and **Agent access** workflow as **n**. Until you confirm, even drafts are denied. Cancelling leaves existing approvals and the new terminal pane alone.
+The optional Python 3 launcher `python3 scripts/rex-sharing-demo.py` starts the offline demo with an isolated configuration and opens the same Codex confirmation as **n**. Press **y** before reviewing **Agent access**. Until you confirm, even drafts are denied. Cancelling leaves existing approvals and the new terminal pane alone.
+
+### Start a dedicated Codex pane
+
+**Use a dedicated local Rex server.** Access to its Unix socket lets Codex control other panes on that server. Only continue if you trust Codex with the entire server. The first confirmation permits that connection. The separate **Agent access** review controls what Radverk shares through the block. You can cancel either step.
+
+With **y**, Radverk starts a dedicated process with a temporary [Codex permissions profile](https://learn.chatgpt.com/docs/permissions). This path was tested with Codex CLI 0.180.0 on macOS. The profile uses read-only filesystem access, a loopback proxy with no allowed domains and the exact local Rex socket. It disables Radverk MCP for this launch. Read-only files still allow the editor changes you explicitly approve through Radverk. The proxy applies to shell commands. Codex itself still needs its usual model connection.
+
+The profile is a separate, private `radverk-rex-*.config.toml` file under `CODEX_HOME` (normally `~/.codex`). Radverk leaves `config.toml` alone. Initialize Codex first and use a directory you own that other users cannot write to. Existing agent panes keep their own configuration.
+
+**Close the dedicated Codex pane when finished.** Cancelling SQL access or disconnecting from Radverk leaves the pane running with its Rex access. Radverk removes the temporary profile when it detects the end of that process or exits normally. Close Codex before quitting Radverk. An abrupt exit can leave a profile file behind. Remove only the unused file after closing its pane. For startup errors, see [Codex cannot reach the Rex server](agent-troubleshooting.md#codex-cannot-reach-the-rex-server).
 
 See [Privacy and limits](#privacy-and-limits) before granting access to a local process.
 
@@ -124,7 +134,9 @@ For example, after the operator runs an ordered top-five query, compare the five
 
 Radverk checks the profile and database at execution and each result set. A batch that switches from A to B and back to A cannot share its output automatically, even with access to both. Unknown origins and interrupted runs also return `unavailable`. Keep SQL in one database. Use `dbo.Delivery AS d` and `d.City` because the check can reject three-part column names as well as cross-database references. Use brackets around qualified names with special characters, such as `d.[År]`. Avoid `USE`, dynamic execution and remote row sources.
 
-**`history`** uses the database at submission time across tabs. It skips restored entries whose original profile cannot be verified. Editor SQL, selections and history start masked. Masking can miss identifiers and does not redact grid cells, messages, plans or database replies.
+**`history`** uses the database at submission time across tabs. It skips restored entries whose original profile cannot be verified.
+
+Editor SQL, selections and history start masked. Digits in unquoted names stay visible. For example, `WHERE AddressLine2 = 42` becomes `WHERE AddressLine2 = ?`. Masking does not redact grid cells, messages, plans or database replies.
 
 Use **`query`** only when you intend to run a new SELECT. It uses a separate connection and transaction, leaves the editor and grid alone and cannot use the editor's temporary tables. **`explain`** requests a new estimate and needs its own permission. Reading an existing plan uses `plan`.
 

@@ -19,6 +19,8 @@ use unicode_width::UnicodeWidthStr;
 pub(super) enum Page {
     #[cfg(target_os = "macos")]
     Rex,
+    #[cfg(target_os = "macos")]
+    Codex,
     #[default]
     Sessions,
     Activity,
@@ -122,9 +124,7 @@ impl App {
     pub(crate) fn start_rex_demo(&mut self) {
         if std::env::var("RADVERK_REX_DEMO").as_deref() == Ok("1") && rex::available() {
             self.dialog = Some(crate::app::Dialog::Agents(()));
-            self.agents.panel.page(Page::Rex, 0);
-            self.agents
-                .choose_rex(None, &self.sources, &self.tabs[self.current]);
+            self.agents.panel.page(Page::Codex, 0);
         }
     }
 
@@ -349,9 +349,26 @@ impl App {
             }
             return;
         }
+        #[cfg(target_os = "macos")]
+        if panel.page == Page::Codex {
+            if k.kind == KeyEventKind::Press && k.modifiers.is_empty() {
+                match k.code {
+                    Char('y') => {
+                        panel.page(Page::Rex, 0);
+                        hub.choose_rex(None, &self.sources, &self.tabs[self.current]);
+                    }
+                    Esc => {
+                        panel.page(Page::Rex, 0);
+                        hub.rex.refresh();
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
         let len = match panel.page {
             #[cfg(target_os = "macos")]
-            Page::Rex => hub.rex.agents.len(),
+            Page::Rex | Page::Codex => hub.rex.agents.len(),
             Page::Sessions => hub.clients.len(),
             Page::Activity => hub.activity.len(),
             Page::Proposals => hub.proposals.len(),
@@ -380,7 +397,8 @@ impl App {
             }
             #[cfg(target_os = "macos")]
             Char('n') if panel.page == Page::Rex => {
-                hub.choose_rex(None, &self.sources, &self.tabs[self.current])
+                panel.message.clear();
+                panel.page(Page::Codex, 0);
             }
             Char('1') => panel.page(Page::Sessions, hub.clients.len()),
             Char('2') => panel.page(Page::Activity, hub.activity.len()),
@@ -580,6 +598,45 @@ impl Hub {
         );
         let bottom = area.bottom();
         line(f, bottom - 2, &panel.message, GOLD);
+        #[cfg(target_os = "macos")]
+        if panel.page == Page::Codex {
+            line(f, 2, "Start Codex with access to this Rex server?", GOLD);
+            line(
+                f,
+                4,
+                "Codex can control other panes on this server. Use a dedicated",
+                FG,
+            );
+            line(
+                f,
+                5,
+                "server if it contains sessions you do not want to share.",
+                FG,
+            );
+            line(
+                f,
+                7,
+                "Temporary profile in CODEX_HOME: read-only files, local proxy,",
+                FG,
+            );
+            line(
+                f,
+                8,
+                "one Rex socket, no allowed domains. Radverk MCP stays off.",
+                FG,
+            );
+            line(
+                f,
+                10,
+                "SQL access is reviewed next. Revoking it leaves Rex access",
+                FG,
+            );
+            line(f, 11, "in place until you close the Codex pane.", FG);
+            let keys = "y Start Codex   Esc Cancel";
+            line(f, bottom - 3, keys, CYAN);
+            panel.shortcuts(bottom - 3, keys, area.width);
+            return;
+        }
         if let Some(edit) = &panel.confirm_edit {
             if let Some(client) = self.clients.iter().find(|c| c.number == edit.client) {
                 line(f, 2, "Allow one direct edit?", GOLD);
@@ -726,7 +783,7 @@ impl Hub {
         panel.shortcuts(1, &tabs, area.width);
         let (heading, keys, empty, rows) = match panel.page {
             #[cfg(target_os = "macos")]
-            Page::Rex => (
+            Page::Rex | Page::Codex => (
                 "Rex · Choose an agent to review access",
                 "↑ ↓ Select   Enter Agent access   n New Codex   4 Refresh   1 Sessions",
                 if self.rex.busy() {

@@ -61,6 +61,8 @@ class Host(socketserver.UnixStreamServer):
 
     def dispatch(self, args, data):
         self.calls += 1
+        if args == ["whoami", "--json"]:
+            return dict(endpoint="unix://" + self.server_address)
         if args[0] == "do":
             assert args[1:4] == ["-s", self.anchor, "-e"]
             params = dict(item.split("=", 1) for item in args[5:])
@@ -93,6 +95,15 @@ class Host(socketserver.UnixStreamServer):
         if args[0] == "split":
             assert args[1:3] == ["-b", self.anchor]
             assert f"RADVERK_BLOCK={api}" in args and "--no-daemon" in args
+            assert "-c" not in args and "--strict-config" in args
+            assert args[args.index("--enable") + 1] == "network_proxy"
+            assert f"REX_SERVER=unix://{self.server_address}" in args
+            name = args[args.index("--profile") + 1]
+            assert name.startswith("radverk-rex-")
+            home = Path(self.server_address).parent / "codex-home"
+            assert f"CODEX_HOME={home}" in args
+            self.profile = home / f"{name}.config.toml"
+            assert self.profile.is_file()
             self.split = True
             return dict(block_ids=[self.pane["block_id"]])
         if args[1] == "close":
@@ -312,7 +323,8 @@ def test(binary, root, stack):
     pid = server.pane["fg"]["pid"]
     second, third = pane("codex"), pane("claude")
     server.blocks = [anchor, other, block("remote", host="remote")]
-    os.environ.update(HOME=str(root), RADVERK_CONFIG_DIR=str(root / "config"),
+    (root / "codex-home").mkdir(mode=0o700)
+    os.environ.update(HOME=str(root), CODEX_HOME=str(root / "codex-home"), RADVERK_CONFIG_DIR=str(root / "config"),
                       REX_BIN_DIR=str(root), REX_BLOCK=server.anchor, FIXTURE=server.server_address,
                       PATH=os.pathsep.join([str(root), str(Path(sys.executable).parent), "/usr/bin", "/bin"]))
     for key in ("REX_SERVER", "RADVERK_REX_DEMO", "RADVERK_REX_LINK", "XDG_CONFIG_HOME"):
@@ -345,6 +357,13 @@ def test(binary, root, stack):
         screen("Malmö")
         tui.send("\r\x01\x05")
         screen("No agents found")
+        tui.send("n")
+        screen("Start Codex with access")
+        tui.send("\r")
+        screen("Esc Cancel")
+        tui.send("\x1b")
+        screen("No agents found")
+        assert not server.split and not any((root / "codex-home").iterdir())
         # A PID on two panes is ambiguous. A stale PID with the wrong
         # executable must not appear either.
         duplicate = dict(block("same"), fg=second["fg"].copy())
@@ -486,6 +505,9 @@ def test(binary, root, stack):
 
     with session(["--", sys.executable, ROOT / "scripts/rex-sharing-demo.py",
                   "--binary", binary], False) as (tui, _):
+        screen("Start Codex with access")
+        assert not server.split
+        tui.send("y")
         screen("Mask editor")
         assert server.split
         call = plugin(server.attached, pid)
@@ -497,6 +519,12 @@ def test(binary, root, stack):
         screen("Agent or block changed")
         wait(lambda: server.owned is None)
         assert other in server.blocks
+        # Closing the PTY forcibly would bypass Radverk's destructors.
+        # The profile follows the running agent, even after a failed review.
+        assert server.profile.exists()
+        processes[pid].terminate()
+        processes[pid].wait(timeout=3)
+        wait(lambda: not server.profile.exists())
     print("PASS  Offline Rex fixture, discovery, access review, selection, link loss and demo")
 
 

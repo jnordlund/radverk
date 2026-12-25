@@ -83,6 +83,16 @@ pub(in crate::collab) fn masked(text: &str, range: Range<usize>) -> String {
                 if i >= range.start {
                     out.push(c);
                 }
+                // Consume an unquoted identifier even when the selection starts at a digit in it.
+                if c.is_alphabetic() || c == '_' {
+                    while let Some((j, ch)) = chars.next_if(|&(_, ch)| {
+                        ch.is_alphanumeric() || matches!(ch, '_' | '$' | '#' | '@')
+                    }) {
+                        if j >= range.start {
+                            out.push(ch);
+                        }
+                    }
+                }
                 continue;
             }
         }

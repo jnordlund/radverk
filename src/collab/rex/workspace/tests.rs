@@ -12,6 +12,32 @@ fn grant(app: &App) -> Grant {
 }
 
 #[test]
+fn masked_sql_preserves_digits_in_column_names_but_hides_literal_values() {
+    let mut app = App::new();
+    let mut g = grant(&app);
+    g.bits = SQL | SELECTION;
+    let sql = "SELECT Demo123ABC456D, 91234, t.År2026, _2, [Col3], 42.5, 0xDEAD, 1e6";
+    app.active().editor = crate::editor::Editor::new(sql);
+    assert_eq!(
+        read(&app, &g, "current_sql").unwrap(),
+        json!({"text":"SELECT Demo123ABC456D, ?, t.År2026, _2, ?, ?, ?, ?", "masked":true})
+    );
+
+    // Both selections contain just "123". Only the preceding text distinguishes them.
+    for (start, expected) in [
+        (sql.find("123").unwrap(), "123"),
+        (sql.rfind("123").unwrap(), "?"),
+    ] {
+        app.active().editor.click(start, 0, false);
+        app.active().editor.click(start + 3, 0, true);
+        assert_eq!(
+            read(&app, &g, "selection").unwrap(),
+            json!({"text":expected, "masked":true})
+        );
+    }
+}
+
+#[test]
 fn session_edit_expires_even_if_the_document_is_unchanged() {
     let mut app = App::new();
     let before = app.tab().editor.text();
