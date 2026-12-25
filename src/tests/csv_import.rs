@@ -17,6 +17,21 @@ fn isolated_csv() {
     app.act(Target(0));
     settle(&mut app);
     app.focus(Pane::Results);
+    fs::write(&path, "external,ignored,n]ote\n10,private,First").unwrap();
+    app.act(ImportCsv);
+    app.input(Event::Paste(path.to_string_lossy().into()));
+    key(&mut app, F(2));
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("external"));
+    key(&mut app, Right);
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 100, 30);
+    assert!(
+        screen.contains("First") && !screen.contains("private"),
+        "{screen}"
+    );
+    key(&mut app, Esc);
     let review = |app: &mut App| {
         fs::write(&path, "id,n]ote\r\n10,First\r\n11,Second\r\n").unwrap();
         paint(app, 80, 24);

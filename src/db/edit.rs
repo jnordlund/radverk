@@ -1,7 +1,7 @@
 //! A grid write is derived only from metadata and rows read by a fixed preview.
 mod csv;
 mod rows;
-pub use csv::{CsvPlan, create};
+pub use csv::{CsvMapping, CsvPlan, create};
 pub use rows::{Input, InputColumn, RowPlan};
 
 use super::{Login, Object, browse::Page, quote, read_grid};
@@ -636,6 +636,25 @@ mod tests {
             insert: Ok(()),
             delete: Ok(()),
         })
+    }
+
+    #[test]
+    fn csv_mapping_checks_original_positions_required_fields_and_source_changes() {
+        let table = fixture();
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("input.csv");
+        std::fs::write(&path, "extra;key;desc\nprivate;7;ok").unwrap();
+        let mut map = table.csv_mapping(path.clone()).unwrap();
+        let prepare = |m: &CsvMapping| table.prepare_mapped_csv(path.clone(), Some(m));
+        map.choices = vec![None, Some(0), Some(1)];
+        let plan = prepare(&map).unwrap();
+        assert!(plan.review().contains("ok") && !plan.review().contains("private"));
+        map.choices[2] = Some(0);
+        assert!(prepare(&map).err().unwrap().contains("Duplicate"));
+        map.choices = vec![None, None, Some(1)];
+        assert!(prepare(&map).err().unwrap().contains("Missing required"));
+        std::fs::write(&path, "key;extra;desc\n7;private;ok").unwrap();
+        assert!(prepare(&map).err().unwrap().contains("header changed"));
     }
 
     #[test]

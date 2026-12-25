@@ -127,11 +127,29 @@ impl Message {
                 " Cancel ",
                 CYAN,
             )
+        } else if let Some(m) = &form.mapping {
+            let i = form.index;
+            let name = m.choices[i].map_or("Skip", |j| m.destinations[j].as_str());
+            Self::new(
+                " Map CSV ",
+                format!(
+                    "{}\n\nSource {} / {}   {:?}\nSample   {:?}\nTarget   {:?}\n\n↑↓ Source   ←→ Target   x Skip   F2 File\n{}",
+                    form.target.label(),
+                    i + 1,
+                    m.headers.len(),
+                    m.headers[i],
+                    input_tail(m.sample[i].as_deref().unwrap_or("NULL"), 40),
+                    name,
+                    form.error
+                ),
+                " Enter  Review ",
+                CYAN,
+            )
         } else {
             Self::new(
                 " Import CSV ",
                 format!(
-                    "{}\n\nPath   {}▏\n\nUTF-8 · comma or semicolon · exact column names in the header.\nUse NULL for SQL NULL. Empty fields are empty text.\nOmit generated columns. Missing optional fields use defaults.\n\n{}",
+                    "{}\n\nPath   {}▏\n\nUTF-8 · comma or semicolon · exact headers or F2 Map columns.\nUse NULL for SQL NULL. Empty fields are empty text.\nOmit generated columns. Missing optional fields use defaults.\n\n{}",
                     form.target.label(),
                     input_tail(&form.path, 58),
                     if form.error.is_empty() {

@@ -11,7 +11,7 @@ use crossterm::event::{
     KeyEvent, KeyModifiers as Mods,
 };
 use radverk::{
-    db::edit::{CsvPlan, Input, InputColumn, RowPlan, Table},
+    db::edit::{CsvMapping, CsvPlan, Input, InputColumn, RowPlan, Table},
     grid::Row,
     storage::{Environment, Profile, Result},
 };
@@ -135,16 +135,23 @@ impl Form {
     }
 }
 
+pub(super) enum CsvStep {
+    Review(Box<Review>),
+    Map(CsvMapping),
+}
 pub struct CsvForm {
     pub target: Target,
     pub path: String,
     pub error: String,
-    pub job: Option<Job<std::result::Result<Review, String>>>,
+    pub mapping: Option<CsvMapping>,
+    pub index: usize,
+    inspect: bool,
+    pub(super) job: Option<Job<std::result::Result<CsvStep, String>>>,
 }
 
 impl CsvForm {
     fn field(&mut self) -> Option<&mut String> {
-        if self.job.is_some() {
+        if self.job.is_some() || self.mapping.is_some() {
             return None;
         }
         self.error.clear();
@@ -152,6 +159,35 @@ impl CsvForm {
     }
 
     pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        use crossterm::event::KeyCode::{F, Left, Right};
+        if self.job.is_some() {
+            return input::message_key(k, scroll);
+        }
+        if k.code == F(2) {
+            if self.mapping.take().is_none() {
+                self.inspect = true;
+                return Some(Action::Confirm);
+            }
+            self.error.clear();
+            return None;
+        }
+        if let Some(m) = &mut self.mapping {
+            match k.code {
+                Up => self.index = self.index.saturating_sub(1),
+                Down => self.index = (self.index + 1).min(m.headers.len() - 1),
+                Left | Right => {
+                    let n = m.destinations.len() + 1;
+                    let old = m.choices[self.index].map_or(0, |i| i + 1);
+                    m.choices[self.index] =
+                        ((old + if k.code == Left { n - 1 } else { 1 }) % n).checked_sub(1);
+                }
+                Char('x') => m.choices[self.index] = None,
+                _ => return input::message_key(k, scroll),
+            }
+            self.error.clear();
+            *scroll = 0;
+            return None;
+        }
         input::text_key(k, scroll, || self.field())
     }
 
@@ -204,6 +240,9 @@ impl App {
                 self.dialog = Some(Dialog::Csv(Box::new(CsvForm {
                     target,
                     path: String::new(),
+                    mapping: None,
+                    index: 0,
+                    inspect: false,
                     error: String::new(),
                     job: None,
                 })));
@@ -218,9 +257,17 @@ impl App {
         let path = form.path.clone();
         let target = form.target.clone();
         form.error.clear();
+        let mapping = form.mapping.clone();
+        let inspect = std::mem::take(&mut form.inspect);
         form.job = Some(start(move || {
-            let result = target.table.prepare_csv(path.into());
-            Ok(result.map(|plan| Review::new(target, Change::Import(plan))))
+            if inspect {
+                return Ok(target.table.csv_mapping(path.into()).map(CsvStep::Map));
+            }
+            let result = target
+                .table
+                .prepare_mapped_csv(path.into(), mapping.as_ref());
+            Ok(result
+                .map(|plan| CsvStep::Review(Box::new(Review::new(target, Change::Import(plan))))))
         }));
         self.dialog = Some(Dialog::Csv(form));
     }
@@ -294,7 +341,11 @@ impl App {
         {
             self.dialog_scroll = 0;
             match result {
-                Ok(Ok(review)) => self.dialog = Some(Dialog::RowWrite(Box::new(review))),
+                Ok(Ok(CsvStep::Map(m))) => {
+                    form.index = 0;
+                    form.mapping = Some(m)
+                }
+                Ok(Ok(CsvStep::Review(review))) => self.dialog = Some(Dialog::RowWrite(review)),
                 Ok(Err(e)) => form.error = e,
                 Err(e) => form.error = e.into(),
             }

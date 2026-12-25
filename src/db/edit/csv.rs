@@ -129,8 +129,70 @@ impl CsvPlan {
     }
 }
 
+#[derive(Clone)]
+pub struct CsvMapping {
+    pub headers: Vec<String>,
+    pub destinations: Vec<String>,
+    pub choices: Vec<Option<usize>>,
+    pub sample: Vec<Option<String>>,
+}
+
 impl Table {
+    pub fn csv_mapping(&self, path: PathBuf) -> std::result::Result<CsvMapping, String> {
+        self.insert?;
+        let path = crate::expand_home(path)?;
+        if !path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("csv"))
+        {
+            return Err("Use a .csv file name.".into());
+        }
+        let source = read(&path)?;
+        let mut input = source.trim_start_matches('\u{feff}');
+        skip_blank_lines(&mut input);
+        let mut sep = None;
+        let headers: Vec<_> = record(&mut input, &mut sep, false)?
+            .into_iter()
+            .map(|h| h.unwrap_or_else(|| "NULL".into()))
+            .collect();
+        if headers
+            .iter()
+            .any(|h| h.is_empty() || h.len() > 1024 || h.contains(char::is_control))
+        {
+            return Err("Use short, non-empty single-line column names.".into());
+        }
+        skip_blank_lines(&mut input);
+        sep.get_or_insert(',');
+        let sample = record(&mut input, &mut sep, false)?;
+        if sample.len() != headers.len() {
+            return Err("First row does not match the header.".into());
+        }
+        let destinations: Vec<_> = self
+            .writable_inputs()
+            .filter(|f| f.supported())
+            .map(|f| f.name.clone())
+            .collect();
+        let choices = headers
+            .iter()
+            .map(|h| destinations.iter().position(|n| n == h))
+            .collect();
+        Ok(CsvMapping {
+            headers,
+            destinations,
+            choices,
+            sample,
+        })
+    }
+
     pub fn prepare_csv(self: &Arc<Self>, path: PathBuf) -> std::result::Result<CsvPlan, String> {
+        self.prepare_mapped_csv(path, None)
+    }
+
+    pub fn prepare_mapped_csv(
+        self: &Arc<Self>,
+        path: PathBuf,
+        mapping: Option<&CsvMapping>,
+    ) -> std::result::Result<CsvPlan, String> {
         self.insert?;
         let path = crate::expand_home(path)?;
         if !path
@@ -147,8 +209,31 @@ impl Table {
         let mut seen = std::collections::HashSet::new();
         let mut fields = vec![];
         let mut names = vec![];
-        for name in header {
-            let name = name.as_deref().unwrap_or("NULL");
+        let width = header.len();
+        let mut indices = vec![];
+        let mut detail = String::new();
+        if let Some(m) = mapping
+            && (m.choices.len() != width || m.headers.len() != width)
+        {
+            return Err("CSV header changed. Reload mapping.".into());
+        }
+        for (i, name) in header.iter().enumerate() {
+            let raw = name.as_deref().unwrap_or("NULL");
+            let name = if let Some(m) = mapping {
+                if raw != m.headers[i] {
+                    return Err("CSV header changed. Reload mapping.".into());
+                }
+                let Some(dest) = m.choices[i] else {
+                    writeln!(detail, "{} {} → Skip", i + 1, quote(raw)).unwrap();
+                    continue;
+                };
+                let dest = m.destinations.get(dest).ok_or("Unknown target column.")?;
+                writeln!(detail, "{} {} → {}", i + 1, quote(raw), quote(dest)).unwrap();
+                dest.as_str()
+            } else {
+                raw
+            };
+            indices.push(i);
             if name.is_empty() {
                 return Err("CSV header contains an empty column name.".into());
             }
@@ -167,6 +252,9 @@ impl Table {
             fields.push(field);
             names.push(quote(name));
         }
+        if fields.is_empty() {
+            return Err("Include at least one column.".into());
+        }
         let mut omitted = vec![];
         for f in self.writable_inputs().filter(|f| !seen.contains(&f.name)) {
             if !f.nullable && !f.has_default {
@@ -183,19 +271,24 @@ impl Table {
             if input.is_empty() {
                 break;
             }
-            if count >= MAX_ROWS || (count + 1) * fields.len() > MAX_CELLS {
+            if count >= MAX_ROWS || (count + 1) * width > MAX_CELLS {
                 return Err("CSV exceeds 10,000 rows or 250,000 cells.".into());
             }
             count += 1;
-            let mut row = record(&mut input, &mut delimiter, false)
+            let row = record(&mut input, &mut delimiter, false)
                 .map_err(|e| format!("Data row {count}: {e}"))?;
-            if row.len() != fields.len() {
+            if row.len() != width {
                 return Err(format!(
                     "Data row {count}: expected {} fields, found {}.",
-                    fields.len(),
+                    width,
                     row.len()
                 ));
             }
+            let mut row: Vec<_> = row
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, v)| indices.binary_search(&i).is_ok().then_some(v))
+                .collect();
             for (field, value) in fields.iter().zip(&mut row) {
                 field
                     .bind(value.as_deref())
@@ -246,7 +339,7 @@ impl Table {
             format!("\nDefault or NULL: {}", omitted.join(", "))
         };
         let review = format!(
-            "File  {path:?}\nColumns  {columns}{defaults}\n\nSample ({} of {count}){sample}\n\n{statement}",
+            "File  {path:?}\n{detail}Columns  {columns}{defaults}\n\nSample ({} of {count}){sample}\n\n{statement}",
             count.min(5)
         );
         Ok(CsvPlan {
