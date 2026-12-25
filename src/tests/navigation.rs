@@ -39,3 +39,30 @@ fn double_click_follows_a_table_when_another_branch_collapses() {
     assert_eq!(a.tab().name, "Wide");
     assert_eq!(a.tab().grid.cols.len(), 50);
 }
+
+#[test]
+#[ignore = "manual timing on a fixed demo without worker or network variability"]
+fn navigation_render_distribution() {
+    let mut measurements = Vec::new();
+    for run in 0..33 {
+        let mut app = App::new();
+        app.focus(Pane::Results);
+        app.active().ms = 12;
+        let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
+        terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+        for n in 0..200 {
+            let start = Instant::now();
+            key(&mut app, if n % 2 == 0 { Down } else { Up });
+            terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+            if run >= 3 {
+                measurements.push(start.elapsed());
+            }
+        }
+        assert_eq!(app.tab().grid.copy().unwrap(), "Sara");
+    }
+    measurements.sort_unstable();
+    println!(
+        "120x34 input to TestBackend, 30 x 200, median {:?}, p95 {:?}",
+        measurements[2999], measurements[5699]
+    );
+}
