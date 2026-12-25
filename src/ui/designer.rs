@@ -139,7 +139,7 @@ impl Canvas<'_, '_> {
                 } else {
                     format!("Primary key  {pk}")
                 };
-                self.put(x, y + 2, width, &clip(&key, width), ink(DIM));
+                self.put(x, y + 2, width - 14, &clip(&key, width - 14), ink(DIM));
                 self.put(
                     x,
                     y + 4,
@@ -210,6 +210,45 @@ impl Canvas<'_, '_> {
                         ),
                         ink(DIM),
                     );
+                }
+                if let Some(c) = cols.get(p.selected) {
+                    if !c.dropped {
+                        self.button(
+                            x + width - 14,
+                            y + 2,
+                            " d Duplicate ",
+                            ink(CYAN),
+                            DesignCommand(C::Duplicate),
+                        );
+                    }
+                    if let Some(old) = p.table.original_column(p.selected).filter(|old| *old != c) {
+                        let summary = |c: &radverk::db::designer::Column| {
+                            format!(
+                                "{} {} {}",
+                                c.name,
+                                c.datatype,
+                                if c.nullable { "NULL" } else { "NOT NULL" }
+                            )
+                        };
+                        self.put(
+                            x,
+                            end - 3,
+                            width,
+                            &clip(
+                                &format!(
+                                    "{} → {}",
+                                    summary(old),
+                                    if c.dropped {
+                                        "DROP".to_string()
+                                    } else {
+                                        summary(c)
+                                    }
+                                ),
+                                width,
+                            ),
+                            ink(GOLD),
+                        );
+                    }
                 }
                 let risky = (0..cols.len()).any(|i| p.table.risk(i));
                 let hint = if risky {

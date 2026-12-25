@@ -18,12 +18,14 @@ pub struct Snapshot {
 pub struct ValidationError {
     pub cell: Option<(usize, usize)>,
     pub message: String,
+    pub report: String,
 }
 impl From<&'static str> for ValidationError {
     fn from(message: &'static str) -> Self {
         Self {
             cell: None,
             message: message.into(),
+            report: String::new(),
         }
     }
 }
@@ -35,6 +37,7 @@ pub enum CreateOutcome {
 
 pub struct Import {
     names: Vec<String>,
+    indices: Vec<usize>,
     snapshot: Arc<Snapshot>,
     definition: String,
     insert: String,
@@ -278,10 +281,24 @@ impl Snapshot {
             || draft
                 .columns
                 .iter()
-                .any(|c| c.primary || c.identity || c.dropped || !c.default.is_empty())
+                .any(|c| c.primary || c.identity || !c.default.is_empty())
         {
             return Err("Unexpected CSV column definition.".into());
         }
+        let indices: Vec<_> = draft
+            .columns
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (!c.dropped).then_some(i))
+            .collect();
+        if indices.is_empty() {
+            return Err("Include at least one column.".into());
+        }
+        let mut mapped = Draft::default();
+        mapped.name = draft.name.clone();
+        mapped.schema = draft.schema.clone();
+        mapped.columns = indices.iter().map(|&i| draft.columns[i].clone()).collect();
+        let draft = &mapped;
         let definition = draft.script().map_err(crate::storage::Error::message)?.sql;
         let kinds = draft
             .columns
@@ -289,20 +306,36 @@ impl Snapshot {
             .map(|c| Kind::parse(&c.datatype))
             .collect::<Result<Vec<_>>>()
             .map_err(crate::storage::Error::message)?;
+        let mut first = None;
+        let mut count = 0;
+        let mut report = String::from("data_row,source_column,reason\n");
         for (r, row) in self.rows.iter().enumerate() {
-            for (i, (kind, c)) in kinds.iter().zip(&draft.columns).enumerate() {
-                kind.check(row[i].as_deref(), c.nullable)
-                    .map_err(|e| ValidationError {
-                        cell: Some((r, i)),
-                        message: format!(
-                            "Data row {}, column {} ({}, {}): {e}",
-                            r + 1,
-                            i + 1,
-                            quote(&c.name),
-                            c.datatype
-                        ),
-                    })?;
+            for (&i, (kind, c)) in indices.iter().zip(kinds.iter().zip(&draft.columns)) {
+                if let Err(e) = kind.check(row[i].as_deref(), c.nullable) {
+                    count += 1;
+                    first.get_or_insert_with(|| {
+                        (
+                            (r, i),
+                            format!(
+                                "Data row {}, column {} ({}, {}): {e}",
+                                r + 1,
+                                i + 1,
+                                quote(&c.name),
+                                c.datatype
+                            ),
+                        )
+                    });
+                    // Only numeric coordinates and fixed diagnostics. Never include cell or header text.
+                    writeln!(&mut report, "{},{},{}", r + 1, i + 1, e).unwrap();
+                }
             }
+        }
+        if let Some((cell, message)) = first {
+            return Err(ValidationError {
+                cell: Some(cell),
+                message: format!("{message} · {count} errors"),
+                report,
+            });
         }
         let columns = draft
             .columns
@@ -311,8 +344,14 @@ impl Snapshot {
             .collect::<Vec<_>>()
             .join(", ");
         let insert = insert_statement(&draft.qualified(), &columns, kinds.len(), "");
-        let payload = serde_json::to_string(&self.rows).map_err(|_| "Cannot encode CSV data.")?;
+        let rows: Vec<Vec<_>> = self
+            .rows
+            .iter()
+            .map(|row| indices.iter().map(|&i| &row[i]).collect())
+            .collect();
+        let payload = serde_json::to_string(&rows).map_err(|_| "Cannot encode CSV data.")?;
         Ok(Import {
+            indices,
             names: draft.columns.iter().map(|c| c.name.clone()).collect(),
             snapshot: self.clone(),
             definition,
@@ -401,7 +440,9 @@ END CATCH"#,
                 }))) => Err(match diagnostics.errors.first().map(|e| e.number) {
                     Some(2705) => {
                         return Ok(CreateOutcome::NameConflict(
-                            conflicting_columns(db, &self.names).await,
+                            conflicting_columns(db, &self.names)
+                                .await
+                                .map(|(i, j)| (self.indices[i], self.indices[j])),
                         ));
                     }
                     Some(2714) => "Name already in use. Choose a new table.",
@@ -542,6 +583,25 @@ mod tests {
         assert!(load("name\n\n\n", ',', true).is_err());
     }
 
+    #[test]
+    fn excluded_fields_never_reach_sql_and_every_bad_source_cell_is_reported() {
+        let (s, mut d) = load("a,ignored,c\n1,private,3\n2,private,4\n", ',', true).unwrap();
+        d.columns[1].dropped = true;
+        let plan = s.validate(&d).unwrap();
+        assert_eq!(plan.payload, r#"[["1","3"],["2","4"]]"#);
+        assert!(!plan.definition().contains("ignored"));
+        d.columns[2].datatype = "date".into();
+        let failure = s.validate(&d).err().unwrap();
+        assert_eq!(failure.cell, Some((0, 2)));
+        assert_eq!(
+            failure.report,
+            "data_row,source_column,reason\n1,3,Value does not fit.\n2,3,Value does not fit.\n"
+        );
+        for col in &mut d.columns {
+            col.dropped = true;
+        }
+        assert!(s.validate(&d).is_err());
+    }
     #[test]
     fn invalid_files_never_make_a_plan() {
         for data in ["", "a,b\n", "a,b\n1", "a\n1,2", "a\n\"broken", "a\nb\""] {

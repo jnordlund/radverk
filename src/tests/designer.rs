@@ -58,3 +58,17 @@ fn designer_rejects_replaced_profile_before_opening_sql() {
     assert_eq!(app.tabs.len(), 1);
     assert!(app.dialog.is_none() && app.notice.contains("Profile changed"));
 }
+
+#[test]
+fn duplicate_copies_type_but_never_keys_defaults_or_identity() {
+    let mut app = create();
+    paint(&mut app, 80, 24);
+    click(&mut app, DesignCommand(Command::Duplicate));
+    app.input(Event::Paste("Second".into()));
+    key(&mut app, Enter);
+    key(&mut app, Char('g'));
+    let text = app.tab().editor.text();
+    assert!(text.contains("[Second] int"));
+    assert!(!text.contains("[Row 1], [Second]"));
+    assert!(app.tab().designed);
+}

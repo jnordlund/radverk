@@ -22,6 +22,8 @@ pub enum Command {
     Field(usize),
     Select(usize),
     Review,
+    Toggle,
+    CopyErrors,
     Create,
 }
 
@@ -54,6 +56,7 @@ pub struct Panel {
     pub selected: usize,
     pub column: Column,
     pub error: String,
+    pub report: String,
     pub cell: Option<(usize, usize)>,
     pub scroll: u16,
     pub review: String,
@@ -92,6 +95,7 @@ impl App {
             selected: 0,
             column: Column::default(),
             error: String::new(),
+            report: String::new(),
             cell: None,
             scroll: 0,
             review: String::new(),
@@ -121,6 +125,11 @@ impl App {
         };
         if cmd == C::Back && (p.busy() || matches!(p.stage, Stage::File | Stage::Done)) {
             self.dialog = None;
+            return;
+        }
+        if cmd == C::CopyErrors && p.stage == Stage::Columns && !p.report.is_empty() {
+            let report = p.report.clone();
+            self.copy_report(move || report);
             return;
         }
         if cmd == C::Create
@@ -171,6 +180,7 @@ impl App {
             }
             Ok(Outcome::Rejected(e)) => {
                 p.cell = e.cell;
+                p.report = e.report;
                 if let Some((_, column)) = p.cell {
                     p.selected = column;
                 }
@@ -284,6 +294,8 @@ impl Panel {
             PageUp => C::Move(-8),
             Home => C::Move(isize::MIN),
             End => C::Move(isize::MAX),
+            Char('x') => C::Toggle,
+            Char('y') if self.stage == Stage::Columns => C::CopyErrors,
             Char('r') => C::Review,
             _ if crate::dialog::input::confirms(k) => C::Create,
             _ => return None,
@@ -299,7 +311,8 @@ impl Panel {
 
     fn command(&mut self, cmd: Command) {
         use Command as C;
-        if matches!(cmd, C::Accept | C::Back | C::Review) {
+        if matches!(cmd, C::Accept | C::Back | C::Review | C::Toggle) {
+            self.report.clear();
             self.cell = None;
         }
         match (self.stage, cmd) {
@@ -338,7 +351,16 @@ impl Panel {
                     .min(self.table.columns.len() - 1)
             }
             (Stage::Columns, C::Select(i)) if i < self.table.columns.len() => self.selected = i,
+            (Stage::Columns, C::Toggle) => {
+                let col = &mut self.table.columns[self.selected];
+                col.dropped = !col.dropped;
+                self.error.clear();
+            }
             (Stage::Columns, C::Accept) => {
+                if self.table.columns[self.selected].dropped {
+                    self.error = "Include this column before editing.".into();
+                    return;
+                }
                 self.column = self.table.columns[self.selected].clone();
                 self.field = 0;
                 self.error.clear();

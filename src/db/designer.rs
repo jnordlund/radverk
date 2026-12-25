@@ -158,6 +158,9 @@ impl Table {
     pub fn existing(&self) -> bool {
         self.version.is_some()
     }
+    pub fn original_column(&self, i: usize) -> Option<&Column> {
+        self.original.get(i)
+    }
     pub fn loaded(&self, i: usize) -> bool {
         i < self.original.len()
     }

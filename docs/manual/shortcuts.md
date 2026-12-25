@@ -162,6 +162,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>c</kbd> | Create a new table from CSV | Live |
 | <kbd>Space</kbd> / <kbd>← →</kbd> | Change delimiter | New table from CSV |
 | <kbd>↑ ↓</kbd> / <kbd>← →</kbd> | Select a column | CSV preview |
+| <kbd>x</kbd> / <kbd>y</kbd> | Skip or restore column / copy validation errors | New CSV table preview |
+| <kbd>d</kbd> | Duplicate column type and nullability | Table designer columns |
 | <kbd>g</kbd> | Table designer · New or edit | Live |
 | <kbd>s</kbd> | Script as… | Live |
 | <kbd>c / a / d / e</kbd> | Script as · Create, alter, drop, exec | Live |

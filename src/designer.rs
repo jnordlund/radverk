@@ -21,6 +21,7 @@ pub enum Command {
     Add,
     Edit,
     Remove,
+    Duplicate,
     Generate,
     Accept,
     Back,
@@ -246,6 +247,7 @@ impl Panel {
             Char('n') => C::New,
             Char('e') => C::Load,
             Char('a') => C::Add,
+            Char('d') => C::Duplicate,
             Char('t') => C::Name,
             Char('g') => C::Generate,
             Delete => C::Remove,
@@ -292,6 +294,19 @@ impl Panel {
                 } else {
                     Stage::List
                 }
+            }
+            (Stage::List, C::Duplicate) => {
+                let Some(col) = self.table.columns.get(self.selected).filter(|c| !c.dropped) else {
+                    return;
+                };
+                self.draft = Column {
+                    datatype: col.datatype.clone(),
+                    nullable: col.nullable,
+                    ..Default::default()
+                };
+                self.edit = self.table.columns.len();
+                self.field = 0;
+                self.stage = Stage::Column;
             }
             (Stage::List, C::Add | C::Edit) => {
                 if cmd == C::Add {
