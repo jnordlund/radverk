@@ -189,6 +189,7 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>s</kbd> | Export DACPAC | Live |
 | <kbd>m</kbd> | Compare schema from DACPAC | Live |
 | <kbd>l</kbd> | Compare two live database schemas | Live |
+| <kbd>p</kbd> / <kbd>F6</kbd> | Pause or resume display / stop selected capture | Live Profiler |
 | <kbd>p</kbd> | Live Profiler | Live |
 | <kbd>a</kbd> | Publish a trusted DACPAC | Live |
 | <kbd>u</kbd> | Query Store history | Live |

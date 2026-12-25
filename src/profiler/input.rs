@@ -43,6 +43,7 @@ impl Panel {
         let count = self.captures.len();
         let cmd = match k.code {
             Char('n') => C::New,
+            Char('p') => C::Pause,
             Char('f') => C::Filter,
             Char('x') => C::Export,
             Right | Tab => C::Select((self.selected + 1) % count),

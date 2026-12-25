@@ -260,6 +260,18 @@ pub fn describe(detail: Detail) -> Document {
         detail.capture
     )
     .unwrap();
+    let plans = |older| {
+        detail
+            .intervals
+            .iter()
+            .filter(|i| i.older == older)
+            .map(|i| i.plan)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let (a, b) = (plans(false), plans(true));
+    if !a.is_empty() && !b.is_empty() && a != b {
+        writeln!(text, "Different observed plans · A {a:?} · B {b:?}").unwrap();
+    }
     if detail.waits.is_empty() {
         text.push_str("No wait data available.\n");
     }

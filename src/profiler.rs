@@ -33,6 +33,7 @@ pub enum Command {
     Filter,
     Field(usize),
     Export,
+    Pause,
     Scroll(isize),
 }
 
@@ -130,6 +131,7 @@ pub struct Capture {
     pub status: &'static str,
     pub stop: CancellationToken,
     pub view: Option<View>,
+    frozen: Option<Arc<Snapshot>>,
     pub scroll: usize,
     pub page: usize,
     start: Instant,
@@ -149,6 +151,7 @@ impl Capture {
             status: "Starting…",
             stop: Default::default(),
             view: None,
+            frozen: None,
             scroll: 0,
             page: 1,
             start: Instant::now(),
@@ -166,8 +169,20 @@ impl Capture {
         self.elapsed
             .unwrap_or_else(|| self.start.elapsed().as_secs())
     }
+    pub fn paused(&self) -> bool {
+        self.frozen.is_some()
+    }
+    fn toggle_pause(&mut self) {
+        if self.frozen.take().is_some() {
+            self.scroll = 0;
+            self.render();
+        } else if let Some(view) = &self.view {
+            self.rendering = None;
+            self.frozen = Some(view.data.clone());
+        }
+    }
     fn render(&mut self) {
-        let data = self.data.clone();
+        let data = self.frozen.as_ref().unwrap_or(&self.data).clone();
         let filter = self.filter.clone();
         self.rendering = Some(start(move || Ok(view(data, filter))));
     }
@@ -177,7 +192,9 @@ impl Capture {
         {
             self.data = data;
             self.status = "Live · UTC";
-            self.render();
+            if !self.paused() {
+                self.render();
+            }
         }
         if let Some(result) = poll(&mut self.job) {
             self.elapsed = Some(self.seconds());
@@ -205,7 +222,7 @@ pub struct Panel {
     source: Option<(Profile, Database)>,
     trace: Option<Trace>,
     pub filter: Filter,
-    opening: Option<Job<Snapshot>>,
+    opening: Option<Job<files::Batch>>,
     saving: Option<Job<()>>,
     cancel: CancellationToken,
 }
@@ -265,14 +282,24 @@ impl Panel {
         }
         if let Some(result) = poll(&mut self.opening) {
             match result {
-                Ok(data) => {
+                Ok(files::Batch {
+                    data,
+                    completed,
+                    total,
+                }) => {
                     let mut capture = Capture::new(
-                        "Local XEL · first 1000 events".into(),
+                        format!(
+                            "Local XEL · {completed}/{total} files · up to 1000 events per file"
+                        ),
                         Settings::default(),
                         Filter::default(),
                     );
                     capture.data = Arc::new(data);
-                    capture.status = "Offline · UTC";
+                    capture.status = if completed == total {
+                        "Offline · UTC"
+                    } else {
+                        "Partial · UTC · only completed files shown"
+                    };
                     capture.render();
                     self.captures.push(capture);
                     self.form = None;
@@ -338,7 +365,7 @@ impl Panel {
                 let display = path.clone();
                 self.cancel = Default::default();
                 let stop = self.cancel.clone();
-                self.opening = Some(start(move || files::open(path.as_ref(), stop)));
+                self.opening = Some(start(move || files::batch(&path, stop)));
                 self.form = Some(Form::Open(display));
                 self.message = "Reading XEL…";
             }
@@ -521,6 +548,7 @@ impl App {
                 p.filter = Filter::default();
                 p.review();
             }
+            Cmd(C::Pause) if !p.offline && (c.running() || c.paused()) => c.toggle_pause(),
             Cmd(C::Filter) => p.form = Some(Form::Filter(c.filter.clone(), 0)),
             Cmd(C::Export) if let Some(view) = &c.view => {
                 p.form = Some(Form::Export(String::new(), view.data.clone()))
@@ -545,6 +573,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn frozen_view_filters_and_exports_old_snapshot_while_data_advances() {
+        let mut c = Capture::new("one".into(), Settings::default(), Filter::default());
+        let snapshot = Arc::new(Snapshot {
+            events: vec![event()],
+            ..Default::default()
+        });
+        c.view = Some(view(snapshot.clone(), Filter::default()));
+        c.toggle_pause();
+        assert!(c.paused());
+        c.data = Arc::new(Snapshot::default());
+        c.render();
+        assert!(Arc::ptr_eq(c.frozen.as_ref().unwrap(), &snapshot));
+        c.toggle_pause();
+        assert!(!c.paused());
+        assert!(c.data.events.is_empty());
+    }
     #[test]
     fn filters_combine_session_case_insensitive_text_and_minimum_milliseconds() {
         let mut f = Filter(["42", "house", "12", "MALMÖ"].map(String::from));

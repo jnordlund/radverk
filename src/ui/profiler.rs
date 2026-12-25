@@ -157,7 +157,7 @@ impl Canvas<'_, '_> {
                         y + 2,
                         WIDTH,
                         if open {
-                            "Open local .xel · up to 64 MiB · first 1000 events"
+                            "Open local .xel · 64 MiB each · multi:a.xel|b.xel"
                         } else {
                             "Export filtered events · new JSON file · no overwrite"
                         },
@@ -241,6 +241,19 @@ impl Canvas<'_, '_> {
             },
             ink(CYAN),
         );
+        if !p.offline && (c.paused() || c.running() && c.view.is_some()) {
+            self.button(
+                x + 51,
+                y + 3,
+                if c.paused() {
+                    "Paused · p Resume"
+                } else {
+                    "p Pause view"
+                },
+                ink(GOLD),
+                ProfilerCommand(C::Pause),
+            );
+        }
         if let Some(v) = &c.view {
             let data = &v.data;
             let label = if p.offline {
@@ -262,7 +275,7 @@ impl Canvas<'_, '_> {
             );
             let loss = if p.offline {
                 if data.truncated {
-                    "File truncated at 1000 events"
+                    "At least one file truncated or incomplete"
                 } else {
                     "File · server loss unknown"
                 }

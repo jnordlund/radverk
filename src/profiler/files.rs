@@ -85,3 +85,81 @@ pub fn open(path: &Path, stop: CancellationToken) -> Result<Snapshot> {
     let bytes = output.join().map_err(|_| FAILED)?.map_err(|_| FAILED)?;
     serde_json::from_slice(&bytes).map_err(|_| FAILED.into())
 }
+
+pub struct Batch {
+    pub data: Snapshot,
+    pub completed: usize,
+    pub total: usize,
+}
+
+pub fn batch(input: &str, stop: CancellationToken) -> Result<Batch> {
+    read_batch(input, |path| open(path, stop.clone()))
+}
+
+fn read_batch(input: &str, mut read: impl FnMut(&Path) -> Result<Snapshot>) -> Result<Batch> {
+    let paths = input
+        .strip_prefix("multi:")
+        .map_or_else(|| vec![input], |s| s.split('|').collect());
+    if paths.len() > 8 || paths.iter().any(|s| s.is_empty()) {
+        return Err("Choose one to eight local XEL files.".into());
+    }
+    let mut batch = Batch {
+        data: Snapshot::default(),
+        completed: 0,
+        total: paths.len(),
+    };
+    for path in paths {
+        match read(Path::new(path)) {
+            Ok(mut data) => {
+                batch.completed += 1;
+                batch.data.events.append(&mut data.events);
+                batch.data.truncated |= data.truncated;
+            }
+            Err(e) if batch.completed == 0 => return Err(e),
+            Err(_) => {
+                batch.data.truncated = true;
+                break;
+            }
+        }
+    }
+    // XELite emits fixed-width round-trip UTC timestamps. Preserve ties in input order.
+    batch.data.events.sort_by(|a, b| b.utc.cmp(&a.utc));
+    Ok(batch)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use radverk::db::profiler::Event;
+    #[test]
+    fn overlapping_files_keep_equal_events_and_report_interrupted_input() {
+        let batch = read_batch("multi:a|b|c", |p| {
+            let stamps = match p.to_str().unwrap() {
+                "a" => ["03", "01"],
+                "b" => ["04", "03"],
+                _ => return Err("Cancelled".into()),
+            };
+            Ok(Snapshot {
+                events: stamps
+                    .into_iter()
+                    .map(|utc| Event {
+                        utc: utc.into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        })
+        .unwrap();
+        assert_eq!((batch.completed, batch.total), (2, 3));
+        assert!(batch.data.truncated);
+        assert_eq!(
+            batch
+                .data
+                .events
+                .iter()
+                .map(|e| e.utc.as_str())
+                .collect::<Vec<_>>(),
+            ["04", "03", "03", "01"]
+        );
+    }
+}
