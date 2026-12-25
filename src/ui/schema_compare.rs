@@ -228,6 +228,32 @@ impl Canvas<'_, '_> {
                     );
                     return;
                 }
+                for (offset, label, on, cmd) in [
+                    (0, "/ Filter", p.filtering, C::Filter),
+                    (10, "F2 Risk", p.risk_only, C::Risk),
+                    (19, "F3 Included", p.included_only, C::Included),
+                    (32, "F4 Clear", false, C::Clear),
+                ] {
+                    self.button(
+                        x + offset,
+                        body + 1,
+                        label,
+                        if on { selected() } else { ink(CYAN) },
+                        SchemaCommand(cmd),
+                    );
+                }
+                self.put(
+                    x + 42,
+                    body + 1,
+                    width.saturating_sub(42),
+                    &format!(
+                        "{} · {}{}",
+                        p.visible.len(),
+                        display_text(&p.needle),
+                        if p.filtering { "▏" } else { "" }
+                    ),
+                    ink(FG),
+                );
                 let included = p.changes.iter().filter(|d| d.included).count();
                 self.put(
                     x,
@@ -248,10 +274,13 @@ impl Canvas<'_, '_> {
                 );
                 p.page = (end - body - 6) as usize;
                 let start = p
-                    .selected
+                    .visible
+                    .binary_search(&p.selected)
+                    .unwrap_or_default()
                     .saturating_sub(p.page / 2)
-                    .min(p.changes.len().saturating_sub(p.page));
-                for (i, c) in p.changes.iter().enumerate().skip(start).take(p.page) {
+                    .min(p.visible.len().saturating_sub(p.page));
+                for (row, &i) in p.visible.iter().skip(start).take(p.page).enumerate() {
+                    let c = &p.changes[i];
                     let risk = c.risk();
                     let line = format!(
                         "[{}]{}{} {:<9} {:<15} {}",
@@ -275,7 +304,7 @@ impl Canvas<'_, '_> {
                     };
                     self.item(
                         b,
-                        body + 3 + (i - start) as u16,
+                        body + 3 + row as u16,
                         &line,
                         style,
                         SchemaCommand(C::Select(i)),
@@ -285,7 +314,11 @@ impl Canvas<'_, '_> {
                     x,
                     end - 2,
                     width,
-                    &clip(&display_text(&p.changes[p.selected].name), width),
+                    &if p.visible.is_empty() {
+                        "No matches".into()
+                    } else {
+                        clip(&display_text(&p.changes[p.selected].name), width)
+                    },
                     ink(DIM),
                 );
                 self.button(

@@ -175,6 +175,7 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>d</kbd> | Return to objects | Live |
 | <kbd>c</kbd> | Create database | Live |
 | <kbd>F2</kbd> | Rename database | Live |
+| <kbd>/</kbd> · <kbd>F2</kbd> · <kbd>F3</kbd> · <kbd>F4</kbd> | Search · risk only · included only · clear filters | Live schema differences |
 | <kbd>F2</kbd> | [Toggle diagnostics for this operation](troubleshooting.md#diagnose-one-operation) | BACPAC, DACPAC or live schema comparison dialog |
 | <kbd>Del</kbd> | Drop database | Live |
 | <kbd>i</kbd> | Import BACPAC | Live |

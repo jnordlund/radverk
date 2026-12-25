@@ -173,3 +173,39 @@ fn diagnostics_toggle_is_local_to_each_package_or_live_comparison() {
     click(&mut app, SchemaCommand(Command::Diagnostics));
     assert!(paint(&mut app, 80, 24).contains("[ ] Diagnostics"));
 }
+
+#[test]
+fn filters_keep_worker_indices_and_cannot_hide_included_changes_from_review() {
+    let mut app = fixture();
+    key(&mut app, Char('l'));
+    let Some(Dialog::Schema(p)) = &mut app.dialog else {
+        panic!()
+    };
+    p.stage = Stage::Changes;
+    p.changes = ["Add", "Delete"]
+        .into_iter()
+        .map(|action| radverk::db::provision::compare::Change {
+            action: action.into(),
+            name: format!("dbo.{action}"),
+            kind: "Table".into(),
+            included: true,
+            selectable: true,
+        })
+        .collect();
+    p.command(Command::Risk);
+    assert_eq!(p.selected, 1);
+    assert_eq!(p.visible, [1]);
+    p.command(Command::Generate);
+    assert!(p.message.contains("F4 Clear"));
+    p.command(Command::Filter);
+    p.paste("missing");
+    p.command(Command::Accept);
+    assert!(paint(&mut app, 80, 24).contains("No matches"));
+    key(&mut app, Esc);
+    key(&mut app, End);
+    let Some(Dialog::Schema(p)) = &app.dialog else {
+        panic!()
+    };
+    assert_eq!(p.visible, [0, 1]);
+    assert_eq!(p.selected, 1);
+}

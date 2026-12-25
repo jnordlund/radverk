@@ -26,6 +26,10 @@ pub enum Command {
     Accept,
     Back,
     Toggle,
+    Filter,
+    Risk,
+    Included,
+    Clear,
     Generate,
     Save,
 }
@@ -57,6 +61,11 @@ pub struct Panel {
     pub choices: Vec<usize>,
     pub text: String,
     pub changes: Vec<Change>,
+    pub visible: Vec<usize>,
+    pub needle: String,
+    pub filtering: bool,
+    pub risk_only: bool,
+    pub included_only: bool,
     pub selected: usize,
     pub page: usize,
     pub scroll: usize,
@@ -114,6 +123,11 @@ impl Panel {
             choices: vec![],
             text: String::new(),
             changes: vec![],
+            visible: vec![],
+            needle: String::new(),
+            filtering: false,
+            risk_only: false,
+            included_only: false,
             selected: 0,
             page: 1,
             scroll: 0,
@@ -170,7 +184,39 @@ impl Panel {
         };
         self.selected = 0;
     }
+    fn refresh_changes(&mut self) {
+        let term = self.needle.to_lowercase();
+        self.visible = self
+            .changes
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                (!self.risk_only || c.risk())
+                    && (!self.included_only || c.included)
+                    && (term.is_empty()
+                        || [&c.name, &c.kind, &c.action]
+                            .iter()
+                            .any(|s| s.to_lowercase().contains(&term)))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if !self.visible.contains(&self.selected) {
+            self.selected = self.visible.first().copied().unwrap_or_default();
+        }
+    }
+    fn clear_filters(&mut self) {
+        self.needle.clear();
+        self.filtering = false;
+        self.risk_only = false;
+        self.included_only = false;
+        self.refresh_changes();
+    }
     pub fn paste(&mut self, s: &str) {
+        if self.filtering && !self.busy() && !s.chars().any(char::is_control) {
+            self.needle.push_str(s);
+            self.refresh_changes();
+            return;
+        }
         if self.busy() || !matches!(self.stage, Stage::Profiles | Stage::Databases | Stage::Save) {
             return;
         }
@@ -185,6 +231,22 @@ impl Panel {
     }
     pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
         use Command as C;
+        if self.filtering && !self.busy() {
+            match k.code {
+                Esc => self.clear_filters(),
+                Enter => self.filtering = false,
+                Backspace => {
+                    self.needle.pop();
+                }
+                Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => self.needle.clear(),
+                Char(c) if !c.is_control() && !k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.needle.push(c)
+                }
+                _ => return None,
+            }
+            self.refresh_changes();
+            return None;
+        }
         let editing = matches!(self.stage, Stage::Profiles | Stage::Databases | Stage::Save);
         Some(Action::SchemaCommand(match k.code {
             Esc | F(6) if self.busy() => C::Back,
@@ -194,6 +256,10 @@ impl Panel {
             {
                 C::Diagnostics
             }
+            Char('/') if self.stage == Stage::Changes => C::Filter,
+            F(2) => C::Risk,
+            F(3) => C::Included,
+            F(4) => C::Clear,
             Esc => C::Back,
             Enter => C::Accept,
             Up => C::Move(-1),
@@ -238,6 +304,7 @@ impl Panel {
         self.preview = Document::default();
         self.script = None;
         self.changes.clear();
+        self.clear_filters();
         self.selected = 0;
     }
 
@@ -274,18 +341,30 @@ impl Panel {
                     .saturating_add_signed(d)
                     .min(self.preview.lines.saturating_sub(self.page));
             }
-            C::Move(d) if matches!(self.stage, Profiles | Databases | Changes) => {
-                let n = if self.stage == Changes {
-                    self.changes.len()
-                } else {
-                    self.choices.len()
-                };
+            C::Filter | C::Risk | C::Included | C::Clear if self.stage == Changes => {
+                self.filtering = cmd == C::Filter;
+                match cmd {
+                    C::Risk => self.risk_only = !self.risk_only,
+                    C::Included => self.included_only = !self.included_only,
+                    C::Clear => self.clear_filters(),
+                    _ => {}
+                }
+                self.refresh_changes();
+            }
+            C::Move(d) if self.stage == Changes => {
+                if let Ok(at) = self.visible.binary_search(&self.selected) {
+                    self.selected =
+                        self.visible[at.saturating_add_signed(d).min(self.visible.len() - 1)];
+                }
+            }
+            C::Move(d) if matches!(self.stage, Profiles | Databases) => {
+                let n = self.choices.len();
                 self.selected = self
                     .selected
                     .saturating_add_signed(d)
                     .min(n.saturating_sub(1));
             }
-            C::Select(i) if self.stage == Changes && i < self.changes.len() => self.selected = i,
+            C::Select(i) if self.stage == Changes && self.visible.contains(&i) => self.selected = i,
             C::Select(i)
                 if matches!(self.stage, Profiles | Databases) && i < self.choices.len() =>
             {
@@ -340,10 +419,18 @@ impl Panel {
                     }
                 }
             }
-            C::Accept if self.stage == Changes && !self.changes.is_empty() => {
+            C::Accept
+                if self.stage == Changes
+                    && !self.filtering
+                    && self.visible.contains(&self.selected) =>
+            {
                 self.send(Request::Detail(self.selected), "Reading definitions…")
             }
-            C::Toggle if self.stage == Changes && !self.changes.is_empty() => {
+            C::Toggle
+                if self.stage == Changes
+                    && !self.filtering
+                    && self.visible.contains(&self.selected) =>
+            {
                 if self.changes[self.selected].selectable {
                     self.send(Request::Toggle(self.selected), "Resolving dependencies…");
                 } else {
@@ -351,7 +438,15 @@ impl Panel {
                 }
             }
             C::Generate if self.stage == Changes => {
-                if self.changes.iter().any(|c| c.included) {
+                if self.filtering
+                    || self
+                        .changes
+                        .iter()
+                        .enumerate()
+                        .any(|(i, c)| c.included && self.visible.binary_search(&i).is_err())
+                {
+                    self.message = "F4 Clear filters to review all included changes.";
+                } else if self.changes.iter().any(|c| c.included) {
                     self.send(Request::Script, "Generating target SQL…");
                 } else {
                     self.message = "No included changes.";
@@ -446,6 +541,7 @@ impl Panel {
             Ok(Event::Report { changes }) => {
                 self.changes = changes;
                 self.selected = 0;
+                self.clear_filters();
                 self.stage = Stage::Changes;
             }
             Ok(Event::Selection { states, ok }) if states.len() == self.changes.len() => {
@@ -454,6 +550,7 @@ impl Panel {
                     count += usize::from(c.included != state);
                     c.included = state;
                 }
+                self.refresh_changes();
                 self.message = if !ok {
                     "DacFx cannot change this selection."
                 } else if count > 1 {
