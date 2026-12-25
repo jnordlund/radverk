@@ -21,6 +21,7 @@ INTERACTIVE_TEST = "tests::connections::interactive_sql"
 ISOLATED_TESTS = (
     "tests::cell::isolated_cell_reload",
     "tests::cell::isolated_cell_workflow",
+    "tests::cell::isolated_multiple_columns",
     "tests::completion::isolated_completion_metadata",
     "tests::csv_import::isolated_csv",
     "tests::diagnostics::isolated_diagnostics",

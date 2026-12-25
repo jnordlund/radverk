@@ -149,7 +149,7 @@ impl Table {
             params,
             conditions,
             guard,
-        } = self.predicate(row, None)?;
+        } = self.predicate(row, vec![])?;
         let statement = format!(
             "DELETE FROM {}\nOUTPUT 1 AS changed\nWHERE {};",
             self.name,

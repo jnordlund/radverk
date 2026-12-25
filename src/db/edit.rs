@@ -337,7 +337,7 @@ impl Table {
         Ok(format!("{} · {} ({})", self.name, quote(&f.name), f.kind))
     }
 
-    fn predicate(&self, row: &Row, replacement: Option<Param>) -> Result<Predicate> {
+    fn predicate(&self, row: &Row, replacements: Vec<Param>) -> Result<Predicate> {
         if row.len() != self.fields.len() {
             return Err(STALE.into());
         }
@@ -350,9 +350,7 @@ impl Table {
         }
         let key = conditions.join(" AND ");
         let key_count = params.len();
-        if let Some(new) = replacement {
-            params.push(new);
-        }
+        params.extend(replacements);
         for (i, field) in self.fields.iter().enumerate() {
             let compare = self
                 .version
@@ -375,16 +373,42 @@ impl Table {
     }
 
     pub fn plan(self: &Arc<Self>, row: &Row, index: usize, new: Option<&str>) -> Result<Plan> {
-        let label = self.column(index)?;
+        self.plan_changes(row, &[(index, new)])
+    }
+
+    pub fn plan_changes(
+        self: &Arc<Self>,
+        row: &Row,
+        changes: &[(usize, Option<&str>)],
+    ) -> Result<Plan> {
         if row.len() != self.fields.len() {
             return Err(STALE.into());
         }
-        let f = &self.fields[index];
-        let old = &row[index];
-        if (*old == Value::Null && new.is_none())
-            || (*old != Value::Null && new == Some(&old.raw()))
-        {
+        if changes.is_empty() {
             return Err("Value unchanged.".into());
+        }
+        let mut values = vec![];
+        let mut details = vec![];
+        let mut seen = std::collections::BTreeSet::new();
+        for &(index, new) in changes {
+            let label = self.column(index)?;
+            if !seen.insert(index) {
+                return Err("Column repeated.".into());
+            }
+            let old = &row[index];
+            if (*old == Value::Null && new.is_none())
+                || (*old != Value::Null && new == Some(&old.raw()))
+            {
+                return Err("Value unchanged.".into());
+            }
+            values.push(self.fields[index].bind(new)?);
+            let before = if *old == Value::Null {
+                "NULL".into()
+            } else {
+                format!("{:?}", old.raw())
+            };
+            let after = new.map_or("NULL".into(), |s| format!("{s:?}"));
+            details.push(format!("{label}\nOld   {before}\nNew   {after}"));
         }
         let Predicate {
             key,
@@ -393,23 +417,28 @@ impl Table {
             params,
             conditions,
             guard,
-        } = self.predicate(row, Some(f.bind(new)?))?;
-        let value_param = key_count + 1;
+        } = self.predicate(row, values)?;
+        let assignments = changes
+            .iter()
+            .enumerate()
+            .map(|(i, (column, _))| {
+                format!(
+                    "{}=@P{}",
+                    quote(&self.fields[*column].name),
+                    key_count + i + 1
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         let update = format!(
-            "UPDATE {} SET {}=@P{value_param}\nOUTPUT 1 AS changed\nWHERE {};",
+            "UPDATE {} SET {assignments}\nOUTPUT 1 AS changed\nWHERE {};",
             self.name,
-            quote(&f.name),
             conditions.join(" AND ")
         );
-        let before = if *old == Value::Null {
-            "NULL".into()
-        } else {
-            format!("{:?}", old.raw())
-        };
-        let after = new.map_or("NULL".into(), |s| format!("{s:?}"));
         let review = format!(
-            "{label}\nKey   {}\nOld   {before}\nNew   {after}\nCheck {guard}\n\n{update}",
-            keys.join(", ")
+            "Key   {}\n{}\nCheck {guard}\n\n{update}",
+            keys.join(", "),
+            details.join("\n")
         );
         Ok(Plan {
             review,

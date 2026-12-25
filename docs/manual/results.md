@@ -112,3 +112,11 @@ For an eligible live table preview, `i` opens a new row and `Delete` proposes de
 Select a rectangle in Results, press `x`, then `F2` for **Selection only**. Check the dimensions, filter and **Partial** warning. The file contains just those visible cells in their current order, plus headers. CSV keeps spreadsheet formula protection. Press `F2` again to export the whole visible view.
 
 In **Compare Data** (`d`), press `a` or `b` to return to the corresponding original row. A duplicate key stops comparison. Jump to the indicated side to inspect the first duplicate, or add another key column and retry.
+
+### Review several fields on one row
+
+In a complete table preview press `e` on an editable value. Use `Ctrl+U` to clear it or `Ctrl+N` to toggle NULL. Press `Tab` or `Shift+Tab` to validate and move between visible editable fields. Use `Ctrl+Z` to restore the current field. The other changes stay in the draft.
+
+To fill a foreign key, first select a row in one open preview of the referenced table on the same connection. Return to the child table, edit a foreign key field and press `F4` (**FK**). This replaces the draft values for the whole key. All parts must be visible and the child fields must be editable. Protected or ambiguous relationships are unavailable.
+
+Press `Enter` to review the destination, key, old and new values and parameterized SQL. Scroll to check every field. `Esc` discards the whole draft. Only `y` in the review submits the update. A changed row blocks the write. Reload before trying again. After submission, wait for the outcome. If it is unknown, check the server before making another change.

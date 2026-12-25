@@ -160,7 +160,7 @@ impl Message {
         Self::new(
             " Edit cell ",
             format!(
-                "{}\n{}\n\nOld   {}\nNew   {}\n\n{}",
+                "{}\n{}\n\nOld   {}\nNew   {}\n\n{}\n{}",
                 d.destination(),
                 d.label,
                 d.old(),
@@ -169,6 +169,7 @@ impl Message {
                 } else {
                     format!("{}▏", d.text)
                 },
+                d.summary(),
                 if d.error.is_empty() {
                     "Ctrl+U clears the value. Ctrl+N toggles SQL NULL."
                 } else {

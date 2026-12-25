@@ -140,9 +140,30 @@ impl Canvas<'_, '_> {
             Buttons::Cancel | Buttons::OffsetConfirm | Buttons::Cell { .. } => {
                 self.button(x, y, " Esc  Cancel ", selected(), Dismiss);
                 if let Buttons::Cell { null } = buttons {
-                    self.button(x + 17, y, " Clear ", ink(CYAN), ClearValue);
+                    self.button(x + 13, y, " Clear ", ink(CYAN), ClearValue);
                     self.button(
-                        x + 26,
+                        x + 32,
+                        y,
+                        " Next ",
+                        ink(CYAN),
+                        crate::rows::Command::RowField(1),
+                    );
+                    self.button(
+                        x + 38,
+                        y,
+                        " Reset ",
+                        ink(CYAN),
+                        crate::rows::Command::DefaultValue,
+                    );
+                    self.button(
+                        x + 45,
+                        y,
+                        " FK ",
+                        ink(CYAN),
+                        crate::rows::Command::UseRelated,
+                    );
+                    self.button(
+                        x + 20,
                         y,
                         if null { " Use value " } else { " Set NULL " },
                         ink(CYAN),

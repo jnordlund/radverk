@@ -284,6 +284,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>r</kbd> | Columns · Reset widths, order, visibility | All |
 | <kbd>=</kbd> | Sum selected numeric values | All |
 | <kbd>d</kbd> | Compare data across results | All |
+| <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> | Validate and move between editable columns | Edit cell |
+| <kbd>Ctrl+Z</kbd> / <kbd>F4</kbd> | Restore field / take related key from a selected preview row | Edit cell |
 | <kbd>a</kbd> / <kbd>b</kbd> | Go to the original row on either side | Compare Data |
 | <kbd>F2</kbd> | Switch between the visible view and the selection | Export |
 | <kbd>s</kbd> / <kbd>S</kbd> | Sort loaded rows / append or reverse a sort key | All |

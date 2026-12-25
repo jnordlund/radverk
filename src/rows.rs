@@ -20,6 +20,7 @@ use std::{sync::Arc, time::Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     RowField(isize),
+    UseRelated,
     DefaultValue,
     ToggleNull,
     ClearValue,
@@ -73,6 +74,7 @@ impl Form {
     pub fn command(&mut self, command: Command) {
         match command {
             Command::RowField(delta) => self.select(delta),
+            Command::UseRelated => {}
             Command::ToggleNull => self.set(Input::Null),
             Command::ClearValue => self.set(Input::Text(String::new())),
             Command::DefaultValue => self.set(Input::Default),

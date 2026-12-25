@@ -249,6 +249,54 @@ impl App {
         }
     }
 
+    pub fn related_choices(&self, editable: &[usize]) -> Vec<Vec<(usize, String)>> {
+        let current = self.tab();
+        let catalog = &self.sources[current.target].catalog;
+        let Ok(source) = source_index(current, catalog) else {
+            return vec![];
+        };
+        let mut choices = vec![];
+        for other in self
+            .tabs
+            .iter()
+            .filter(|t| t.target == current.target && !std::ptr::eq(*t, current))
+        {
+            let Ok(parent) = source_index(other, catalog) else {
+                continue;
+            };
+            for relation in catalog.relations.iter().filter(|r| {
+                !r.protected
+                    && r.parent == source
+                    && r.referenced == parent
+                    && !r.columns.is_empty()
+            }) {
+                let fields: Option<Vec<_>> = relation
+                    .columns
+                    .iter()
+                    .map(|(child, key)| {
+                        let i = current.grid.cols.iter().position(|c| c.name == *child)?;
+                        let j = other
+                            .grid
+                            .columns()
+                            .into_iter()
+                            .find(|&j| other.grid.cols[j].name == *key)?;
+                        let v = &other.grid.rows[other.grid.visible[other.grid.row]][j];
+                        let text = v.raw();
+                        (editable.contains(&i)
+                            && *v != crate::grid::Value::Null
+                            && text.len() <= 8192
+                            && !text.chars().any(char::is_control))
+                        .then_some((i, text))
+                    })
+                    .collect();
+                if let Some(fields) = fields {
+                    choices.push(fields);
+                }
+            }
+        }
+        choices
+    }
+
     pub fn relations(&mut self) {
         let tab = self.tab();
         let Some(source) = self.sources.get(tab.target) else {

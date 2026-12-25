@@ -88,7 +88,11 @@ pub struct Draft {
     table: Arc<Table>,
     row: Arc<Row>,
     id: usize,
+    origin: usize,
     col: usize,
+    columns: Vec<usize>,
+    changes: std::collections::BTreeMap<usize, Option<String>>,
+    related: Vec<Vec<(usize, String)>>,
     pub label: String,
     pub text: String,
     pub null: bool,
@@ -96,6 +100,50 @@ pub struct Draft {
 }
 
 impl Draft {
+    fn load(&mut self, col: usize) {
+        self.col = col;
+        self.label = self.table.column(col).expect("editable column");
+        let value = self
+            .changes
+            .get(&col)
+            .cloned()
+            .unwrap_or_else(|| (self.row[col] != Value::Null).then(|| self.row[col].raw()));
+        self.null = value.is_none();
+        self.text = value.unwrap_or_default();
+        self.error = "";
+    }
+
+    fn stage(&mut self) -> Result<()> {
+        let new = (!self.null).then_some(self.text.as_str());
+        let old = &self.row[self.col];
+        if (*old == Value::Null && new.is_none())
+            || (*old != Value::Null && new == Some(&old.raw()))
+        {
+            self.changes.remove(&self.col);
+            return Ok(());
+        }
+        if new.is_some_and(|s| s.len() > 8192) {
+            return Err("Value exceeds 8192 bytes.".into());
+        }
+        self.table.plan(&self.row, self.col, new)?;
+        self.changes.insert(self.col, new.map(str::to_owned));
+        Ok(())
+    }
+
+    pub fn summary(&self) -> String {
+        let n = self.changes.keys().filter(|&&c| c != self.col).count();
+        let related = if self
+            .related
+            .iter()
+            .any(|r| r.iter().any(|(i, _)| *i == self.col))
+        {
+            " · F4 Related"
+        } else {
+            ""
+        };
+        format!("Tab Next · Ctrl+Z Reset{related} · {n} other changes")
+    }
+
     pub fn command(&mut self, command: Command) {
         match command {
             Command::ToggleNull => self.null = !self.null,
@@ -103,7 +151,41 @@ impl Draft {
                 self.null = false;
                 self.text.clear();
             }
-            Command::RowField(_) | Command::DefaultValue => return,
+            Command::DefaultValue => {
+                self.changes.remove(&self.col);
+                self.load(self.col);
+            }
+            Command::UseRelated => {
+                let mut options = self
+                    .related
+                    .iter()
+                    .filter(|r| r.iter().any(|(c, _)| *c == self.col));
+                let Some(values) = options.next() else {
+                    self.error = "Select a row in an open related table preview first.";
+                    return;
+                };
+                if options.next().is_some() {
+                    self.error = "Multiple related rows selected. Keep one related preview open.";
+                    return;
+                }
+                for (col, value) in values {
+                    if self.row[*col] != Value::Null && self.row[*col].raw() == *value {
+                        self.changes.remove(col);
+                    } else {
+                        self.changes.insert(*col, Some(value.clone()));
+                    }
+                }
+                self.load(self.col);
+            }
+            Command::RowField(delta) => {
+                if let Err(e) = self.stage() {
+                    self.error = e.message();
+                    return;
+                }
+                let i = self.columns.iter().position(|c| *c == self.col).unwrap();
+                let next = (i as isize + delta).rem_euclid(self.columns.len() as isize) as usize;
+                self.load(self.columns[next]);
+            }
         }
         self.error = "";
     }
@@ -115,6 +197,26 @@ impl Draft {
     }
 
     pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        match k.code {
+            KeyCode::Tab | KeyCode::BackTab => {
+                *scroll = 0;
+                return Some(
+                    Command::RowField(
+                        if k.code == KeyCode::BackTab || k.modifiers.contains(Mods::SHIFT) {
+                            -1
+                        } else {
+                            1
+                        },
+                    )
+                    .into(),
+                );
+            }
+            KeyCode::Char('z') if k.modifiers.contains(Mods::CONTROL) => {
+                return Some(Command::DefaultValue.into());
+            }
+            KeyCode::F(4) => return Some(Command::UseRelated.into()),
+            _ => {}
+        }
         if k.code == KeyCode::Char('n') && k.modifiers.contains(Mods::CONTROL) {
             return Some(Command::ToggleNull.into());
         }
@@ -205,7 +307,25 @@ impl App {
         if text.len() > 8192 || text.chars().any(char::is_control) {
             return Err("Only short, single-line values can be edited.".into());
         }
+        let columns: Vec<_> = g
+            .columns()
+            .into_iter()
+            .filter(|&i| {
+                table.column(i).is_ok() && {
+                    let s = row[i].raw();
+                    s.len() <= 8192 && !s.chars().any(char::is_control)
+                }
+            })
+            .collect();
+        if !columns.contains(&col) {
+            return Err("Select a visible column.".into());
+        }
+        let related = self.related_choices(&columns);
         Ok(Draft {
+            origin: col,
+            columns,
+            changes: Default::default(),
+            related,
             profile: self.sources[tab.target].profile.clone(),
             label: table.column(col)?,
             table,
@@ -230,12 +350,14 @@ impl App {
 
     pub fn review_cell(&mut self, mut draft: Box<Draft>) {
         self.dialog_scroll = 0;
-        let text = (!draft.null).then_some(draft.text.as_str());
-        let plan = if text.is_some_and(|s| s.len() > 8192) {
-            Err("Value exceeds 8192 bytes.".into())
-        } else {
-            draft.table.plan(&draft.row, draft.col, text)
-        };
+        let plan = draft.stage().and_then(|_| {
+            let values = draft
+                .changes
+                .iter()
+                .map(|(&i, v)| (i, v.as_deref()))
+                .collect::<Vec<_>>();
+            draft.table.plan_changes(&draft.row, &values)
+        });
         self.dialog = Some(match plan {
             Err(e) => {
                 draft.error = e.message();
@@ -252,7 +374,7 @@ impl App {
         if !tab
             .editable()
             .is_ok_and(|table| Arc::ptr_eq(table, &draft.table))
-            || grid.col != draft.col
+            || grid.col != draft.origin
             || grid.visible.get(grid.row) != Some(&draft.id)
             || !Arc::ptr_eq(&grid.rows[draft.id], &draft.row)
             || self.sources[tab.target].profile != draft.profile

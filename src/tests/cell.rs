@@ -192,3 +192,69 @@ fn isolated_cell_reload() {
     app.act(Messages);
     assert!(!paint(&mut app, 80, 24).contains(warning));
 }
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_multiple_columns() {
+    let mut app = isolated_app();
+    app.act(Target(1));
+    settle(&mut app);
+    let preview = |a: &mut App, name: &str| {
+        let i = a.sources[1].fixture_row(name);
+        a.act(Preview(i));
+        settle(a);
+        a.focus(Pane::Results);
+    };
+    preview(&mut app, "linkroot");
+    key(&mut app, End);
+    app.active().grid.select(2, 0, false);
+    preview(&mut app, "linkchild");
+    app.active().grid.select(0, 1, false);
+    key(&mut app, Char('e'));
+    key(&mut app, F(4));
+    key(&mut app, Enter);
+    let screen = paint(&mut app, 120, 34);
+    assert!(
+        screen.contains("Unused") && screen.contains("[owner]") && screen.contains("[ref]"),
+        "{screen}"
+    );
+    key(&mut app, Esc);
+    assert!(!app.busy());
+    preview(&mut app, "plain");
+    let other = app.current;
+    preview(&mut app, "plain");
+    let stage = |a: &mut App, value: &str| {
+        a.active().grid.select(0, 1, false);
+        key(a, Char('e'));
+        ctrl(a, 'u');
+        a.input(Event::Paste(value.into()));
+        paint(a, 80, 24);
+        click(a, crate::rows::Command::RowField(1));
+        a.input(Event::Paste("bad".into()));
+        key(a, Enter);
+        assert!(paint(a, 80, 24).contains("Invalid value"));
+        ctrl(a, 'z');
+        ctrl(a, 'u');
+        a.input(Event::Paste("42".into()));
+        key(a, Enter);
+        let review = paint(a, 120, 34);
+        assert!(
+            review.contains("[note]=@P2, [qty]=@P3") && review.contains(value),
+            "{review}"
+        );
+    };
+    stage(&mut app, "first");
+    key(&mut app, Char('y'));
+    settle(&mut app);
+    assert_eq!(app.tab().grid.rows[0][1].raw(), "first");
+    assert_eq!(app.tab().grid.rows[0][2].raw(), "42");
+    app.act(Switch(other));
+    app.focus(Pane::Results);
+    stage(&mut app, "second");
+    key(&mut app, Char('y'));
+    settle(&mut app);
+    assert!(app.tab().cell.message().contains("changed"));
+    app.act(Reload);
+    settle(&mut app);
+    assert_eq!(app.tab().grid.rows[0][1].raw(), "first");
+}
