@@ -146,6 +146,7 @@ pub struct CsvForm {
     pub mapping: Option<CsvMapping>,
     pub index: usize,
     inspect: bool,
+    template: Option<bool>,
     pub(super) job: Option<Job<std::result::Result<CsvStep, String>>>,
 }
 
@@ -180,6 +181,10 @@ impl CsvForm {
                     let old = m.choices[self.index].map_or(0, |i| i + 1);
                     m.choices[self.index] =
                         ((old + if k.code == Left { n - 1 } else { 1 }) % n).checked_sub(1);
+                }
+                F(3) | F(4) => {
+                    self.template = Some(k.code == F(3));
+                    return Some(Action::Confirm);
                 }
                 Char('x') => m.choices[self.index] = None,
                 _ => return input::message_key(k, scroll),
@@ -243,6 +248,7 @@ impl App {
                     mapping: None,
                     index: 0,
                     inspect: false,
+                    template: None,
                     error: String::new(),
                     job: None,
                 })));
@@ -259,7 +265,39 @@ impl App {
         form.error.clear();
         let mapping = form.mapping.clone();
         let inspect = std::mem::take(&mut form.inspect);
+        let template = form.template.take();
         form.job = Some(start(move || {
+            if let (Some(save), Some(mut m)) = (template, mapping.clone()) {
+                let path = radverk::expand_home(path.into())?.with_extension("csv.append.json");
+                if save {
+                    let names: Vec<_> = m
+                        .choices
+                        .iter()
+                        .map(|idx| idx.map(|j| m.destinations[j].clone()))
+                        .collect();
+                    crate::settings::write(&path, (&m.headers, names), false)?;
+                    return Ok(Err("Saved .csv.append.json beside the file.".into()));
+                }
+                let (headers, names): (Vec<String>, Vec<Option<String>>) =
+                    crate::settings::read(&path)?;
+                if headers != m.headers || names.len() != headers.len() {
+                    return Ok(Err("Template headers do not match.".into()));
+                }
+                m.choices = names
+                    .iter()
+                    .map(|name| {
+                        name.as_ref()
+                            .map(|n| {
+                                m.destinations
+                                    .iter()
+                                    .position(|d| d == n)
+                                    .ok_or("Missing writable destination.")
+                            })
+                            .transpose()
+                    })
+                    .collect::<std::result::Result<_, _>>()?;
+                return Ok(Ok(CsvStep::Map(m)));
+            }
             if inspect {
                 return Ok(target.table.csv_mapping(path.into()).map(CsvStep::Map));
             }

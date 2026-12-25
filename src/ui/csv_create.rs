@@ -195,7 +195,7 @@ impl Canvas<'_, '_> {
                     y + 3,
                     width,
                     &format!(
-                        "Sample    Types inferred from {} rows    Empty → NULL    ↑↓ / ←→ Column",
+                        "Sample · {} rows   Empty → NULL   F3 Save template   F4 Load template",
                         snapshot.count().min(radverk::db::edit::create::SAMPLE)
                     ),
                     ink(CYAN).bold(),

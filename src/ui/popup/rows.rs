@@ -133,7 +133,7 @@ impl Message {
             Self::new(
                 " Map CSV ",
                 format!(
-                    "{}\n\nSource {} / {}   {:?}\nSample   {:?}\nTarget   {:?}\n\n↑↓ Source   ←→ Target   x Skip   F2 File\n{}",
+                    "{}\n\nSource {} / {}   {:?}\nSample   {:?}\nTarget   {:?}\n\n↑↓ Source   ←→ Target   x Skip   F2 File\nF3 Save template   F4 Load template\n{}",
                     form.target.label(),
                     i + 1,
                     m.headers.len(),

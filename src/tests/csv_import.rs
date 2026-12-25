@@ -24,6 +24,16 @@ fn isolated_csv() {
     settle(&mut app);
     assert!(paint(&mut app, 80, 24).contains("external"));
     key(&mut app, Right);
+    key(&mut app, F(3));
+    settle(&mut app);
+    assert!(
+        !fs::read_to_string(path.with_extension("csv.append.json"))
+            .unwrap()
+            .contains("private")
+    );
+    key(&mut app, Char('x'));
+    key(&mut app, F(4));
+    settle(&mut app);
     key(&mut app, Enter);
     settle(&mut app);
     let screen = paint(&mut app, 100, 30);

@@ -121,7 +121,7 @@ impl Item {
         }
     }
 }
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let meta = fs::symlink_metadata(path).io_context(IO)?;
     if !meta.is_file() || meta.len() > MAX {
         return Err(INVALID.into());
@@ -145,7 +145,7 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(file.settings)
 }
 use std::os::unix::fs::OpenOptionsExt;
-fn write<T: Serialize>(path: &Path, values: T, replace: bool) -> Result<()> {
+pub(crate) fn write<T: Serialize>(path: &Path, values: T, replace: bool) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(&File {
         version: 1,
         settings: values,

@@ -24,6 +24,7 @@ pub enum Command {
     Review,
     Toggle,
     CopyErrors,
+    Template(bool),
     Create,
 }
 
@@ -38,6 +39,7 @@ pub enum Stage {
 
 enum Outcome {
     Loaded(Arc<Snapshot>, Table),
+    Template(Vec<Column>),
     Validated(Import),
     Imported(create::CreateOutcome),
     Invalid(String),
@@ -158,6 +160,12 @@ impl App {
             return;
         };
         match result {
+            Ok(Outcome::Template(columns)) => {
+                p.table.columns = columns;
+                p.report.clear();
+                p.cell = None;
+                p.error = "Loaded template. Check all columns before review.".into();
+            }
             Ok(Outcome::Loaded(snapshot, table)) => {
                 p.snapshot = Some(snapshot);
                 p.table = table;
@@ -262,6 +270,7 @@ impl Panel {
         let cmd = match k.code {
             Esc => C::Back,
             _ if self.busy() => return None,
+            F(3) | F(4) if self.stage == Stage::Columns => C::Template(k.code == F(3)),
             F(6) if self.stage == Stage::File => C::Field(5),
             Tab | Down => C::Move(1),
             BackTab | Up => C::Move(-1),
@@ -363,6 +372,52 @@ impl Panel {
                     .min(self.table.columns.len() - 1)
             }
             (Stage::Columns, C::Select(i)) if i < self.table.columns.len() => self.selected = i,
+            (Stage::Columns, C::Template(save)) => {
+                let Some(snapshot) = self.snapshot.clone() else {
+                    return;
+                };
+                let format = (DELIMITERS[self.delimiter].0, self.header, self.swedish);
+                let path = self.fields[0].clone();
+                let columns = self.table.columns.clone();
+                self.job = Some(start(move || {
+                    type Template = (
+                        (char, bool, bool),
+                        Vec<String>,
+                        Vec<(String, String, bool, bool)>,
+                    );
+                    let path = radverk::expand_home(path.into())?.with_extension("csv.create.json");
+                    if save {
+                        let fields: Vec<_> = columns
+                            .iter()
+                            .map(|c| (&c.name, &c.datatype, c.nullable, c.dropped))
+                            .collect();
+                        crate::settings::write(&path, (format, &snapshot.headers, fields), false)?;
+                        return Ok(Outcome::Invalid(
+                            "Saved .csv.create.json beside the file.".into(),
+                        ));
+                    }
+                    let (fmt, headers, fields): Template = crate::settings::read(&path)?;
+                    if fmt != format || snapshot.headers != headers || fields.len() != columns.len()
+                    {
+                        return Err("Template format or headers do not match.".into());
+                    }
+                    let mut table = Table::default();
+                    for (i, (name, datatype, nullable, skip)) in fields.into_iter().enumerate() {
+                        create::store(
+                            &mut table,
+                            i,
+                            Column {
+                                name,
+                                datatype,
+                                nullable,
+                                ..Default::default()
+                            },
+                        )?;
+                        table.columns[i].dropped = skip;
+                    }
+                    Ok(Outcome::Template(table.columns))
+                }));
+            }
             (Stage::Columns, C::Toggle) => {
                 let col = &mut self.table.columns[self.selected];
                 col.dropped = !col.dropped;

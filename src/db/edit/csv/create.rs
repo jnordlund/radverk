@@ -12,6 +12,7 @@ pub struct Snapshot {
     path: PathBuf,
     source: String,
     rows: Vec<RowData>,
+    pub headers: Vec<String>,
     swedish: bool,
 }
 
@@ -262,6 +263,7 @@ impl Snapshot {
         draft.name = name;
         draft.validate_name()?;
         let mut seen = HashSet::new();
+        let headers = names.clone();
         for (i, raw) in names.into_iter().enumerate() {
             let mut name = raw.trim().to_owned();
             if name.is_empty()
@@ -283,6 +285,7 @@ impl Snapshot {
         }
         Ok((
             Arc::new(Self {
+                headers,
                 path,
                 source,
                 rows,
