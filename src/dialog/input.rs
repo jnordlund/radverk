@@ -89,13 +89,6 @@ impl PathInput {
             self.value.push_str(&text);
         }
     }
-
-    pub fn action(&mut self, action: Action) -> super::ModalOutcome {
-        if self.rejected && action == Confirm {
-            return super::ModalOutcome::Keep;
-        }
-        super::ModalOutcome::prompt(action)
-    }
 }
 
 // Looking up a field can clear errors, reset a filter or turn NULL into text.

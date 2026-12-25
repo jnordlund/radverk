@@ -172,3 +172,39 @@ fn overwrite_needs_explicit_consent_and_unchanged_destination() {
     assert_eq!(data.as_array().unwrap().len(), app.tab().grid.visible.len());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn export_selection_keeps_partial_warning_and_spreadsheet_protection() {
+    use radverk::grid::Value::*;
+    let mut app = App::new();
+    let mut g = super::compare::grid(
+        &["ID", "Note"],
+        vec![
+            vec![Number(1), Text("other".into())],
+            vec![Number(2), Text("=SUM(1)".into())],
+            vec![Number(3), Text("=SUM(2)".into())],
+        ],
+    );
+    g.partial = true;
+    g.filter = "sum".into();
+    g.sort_by(0);
+    g.select(0, 1, false);
+    app.active().grid = g;
+    app.focus(Pane::Results);
+    app.act(Export);
+    key(&mut app, F(2));
+    let page = paint(&mut app, 120, 34);
+    assert!(
+        page.contains("Selection only") && page.contains("Partial"),
+        "{page}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("one.csv");
+    app.input(Event::Paste(path.display().to_string()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "\"Note\"\r\n\"'=SUM(1)\"\r\n"
+    );
+}

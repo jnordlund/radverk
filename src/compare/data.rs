@@ -76,7 +76,10 @@ impl Pair {
         })
     }
 
-    pub fn compare(mut self) -> Result<Report, &'static str> {
+    pub fn compare(
+        mut self,
+        duplicate: &mut Option<(bool, Arc<Row>)>,
+    ) -> Result<Report, &'static str> {
         let keys: Vec<_> = self.fields.iter().filter(|f| f.key).collect();
         for f in &keys {
             let mut kind = None;
@@ -98,23 +101,26 @@ impl Pair {
         // Merge by the original typed values, independently of display order.
         let a_key: Vec<_> = keys.iter().map(|f| f.a).collect();
         let b_key: Vec<_> = keys.iter().map(|f| f.b).collect();
-        for (rows, key, error) in [
+        for (rows, key, right, error) in [
             (
                 &mut self.a,
                 &a_key,
+                false,
                 "Duplicate key in A. Add another key column.",
             ),
             (
                 &mut self.b,
                 &b_key,
+                true,
                 "Duplicate key in B. Add another key column.",
             ),
         ] {
-            rows.sort_unstable_by(|a, b| compare_keys(a, key, b, key));
-            if rows
+            rows.sort_by(|a, b| compare_keys(a, key, b, key));
+            if let Some(pair) = rows
                 .windows(2)
-                .any(|w| compare_keys(&w[0], key, &w[1], key).is_eq())
+                .find(|w| compare_keys(&w[0], key, &w[1], key).is_eq())
             {
+                *duplicate = Some((right, pair[0].clone()));
                 return Err(error);
             }
         }
@@ -242,6 +248,14 @@ impl Report {
         }
     }
 
+    pub(crate) fn source(&self, i: usize, right: bool) -> Option<Arc<Row>> {
+        let p = &self.pair;
+        match (*self.changes.get(i)?, right) {
+            (Change::OnlyA(a) | Change::Changed(a, _, _), false) => Some(p.a[a].clone()),
+            (Change::OnlyB(b) | Change::Changed(_, b, _), true) => Some(p.b[b].clone()),
+            _ => None,
+        }
+    }
     pub fn summary(&self, i: usize) -> String {
         let (a, b) = self.rows(i);
         let label = self.label(i);

@@ -172,6 +172,7 @@ pub enum Action {
     ScrollDetail(isize),
     Copy,
     Export,
+    ToggleExportScope,
 
     Edit,
     InsertRow,

@@ -464,3 +464,19 @@ fn regex_scan_discards_prior_requests_and_ignores_literals() {
     assert!(paint(&mut a, 80, 24).contains("2 matches"));
     assert_eq!(a.tab().editor.revision, 0);
 }
+
+#[test]
+fn messages_reject_another_document_even_at_the_same_revision() {
+    let mut app = with_text("first\nsecond");
+    let t = app.active();
+    t.query.mode = radverk::db::execution::Mode::Profile;
+    t.grid.messages = true;
+    t.query.document = Some(uuid::Uuid::new_v4());
+    t.query.revision = t.editor.revision;
+    t.query.errors.push((0, 2));
+    t.query.messages = "error".into();
+    let before = t.editor.range();
+    key(&mut app, F(4));
+    assert_eq!(app.tab().editor.range(), before);
+    assert!(app.notice.contains("changed"));
+}

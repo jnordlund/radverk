@@ -18,6 +18,7 @@ pub const PAGE: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    Original(bool),
     Select(usize),
     Step(isize),
     Toggle,
@@ -109,10 +110,12 @@ impl Source {
 
 enum Output {
     Compared(Arc<Report>),
+    Ambiguous(bool, Arc<crate::grid::Row>, &'static str),
     Detail(Document),
 }
 
 pub struct Panel {
+    pub duplicate: Option<(bool, Arc<crate::grid::Row>)>,
     pub a: Source,
     pub targets: Vec<Source>,
     pub target: usize,
@@ -166,6 +169,7 @@ impl Panel {
             .collect();
         Ok(Self {
             a,
+            duplicate: None,
             targets,
             target: 0,
             columns,
@@ -186,6 +190,10 @@ impl Panel {
     }
     pub fn tick(&mut self) {
         match poll(&mut self.job) {
+            Some(Ok(Output::Ambiguous(right, row, msg))) => {
+                self.duplicate = Some((right, row));
+                self.message = msg;
+            }
             Some(Ok(Output::Compared(report))) => {
                 self.report = Some(report);
                 self.row = 0;
@@ -210,6 +218,8 @@ impl Panel {
             PageDown => Step(PAGE as isize),
             Home => Step(isize::MIN),
             End => Step(isize::MAX),
+            Char('a') if k.modifiers.is_empty() => Original(false),
+            Char('b') if k.modifiers.is_empty() => Original(true),
             Char(' ') if k.modifiers.is_empty() => Toggle,
             Char('q') if k.modifiers.is_empty() => return Some(Dismiss),
             _ => return None,
@@ -243,9 +253,15 @@ impl Panel {
             ) {
                 Ok(pair) => {
                     self.job = Some(start(move || {
-                        pair.compare()
-                            .map(|r| Output::Compared(Arc::new(r)))
-                            .map_err(Into::into)
+                        let mut duplicate = None;
+                        match pair.compare(&mut duplicate) {
+                            Ok(r) => Ok(Output::Compared(Arc::new(r))),
+                            Err(e) if duplicate.is_some() => {
+                                let (right, row) = duplicate.unwrap();
+                                Ok(Output::Ambiguous(right, row, e))
+                            }
+                            Err(e) => Err(e.into()),
+                        }
                     }))
                 }
                 Err(e) => self.message = e,
@@ -262,6 +278,7 @@ impl Panel {
             return action == CompareCommand(Back);
         }
         self.message = "";
+        self.duplicate = None;
         match action {
             CompareCommand(Back) => {
                 if self.detail.take().is_none() && self.report.take().is_none() {
@@ -317,6 +334,43 @@ impl App {
         }
     }
     pub fn compare_action(&mut self, action: Action) {
+        if let Some(Dialog::Compare(p)) = &mut self.dialog
+            && let CompareCommand(Command::Original(right)) = action
+        {
+            if p.busy() {
+                return;
+            }
+            let row = p
+                .report
+                .as_ref()
+                .and_then(|r| r.source(p.row, right))
+                .or_else(|| {
+                    p.duplicate
+                        .as_ref()
+                        .filter(|(side, _)| *side == right)
+                        .map(|(_, r)| r.clone())
+                });
+            let Some(row) = row else { return };
+            let source = if right { &p.targets[p.target] } else { &p.a };
+            let g = source.grid(&self.tabs);
+            let Some(pos) = g
+                .visible
+                .iter()
+                .position(|&id| Arc::ptr_eq(&g.rows[id], &row))
+            else {
+                p.message = "Source row no longer available.";
+                return;
+            };
+            let (index, set, col) = (source.tab, source.set, g.col);
+            let tab = &mut self.tabs[index];
+            tab.change_result(set as isize - tab.query.current as isize);
+            tab.grid.select(pos, col, false);
+            self.current = index;
+            self.tab_cursor = index;
+            self.dialog = None;
+            self.focus(Pane::Results);
+            return;
+        }
         if let Some(Dialog::Compare(p)) = &mut self.dialog
             && p.action(action, &self.tabs)
         {

@@ -243,3 +243,11 @@ Masking covers text substitutions and sensitive names such as `Token` or `Passwo
 - **Validation** stops before sending any batch on missing variables, unreadable files, cycles or unsupported commands such as `GO 2`, `:connect` and `:!!`. Shell commands never run. Limits are 8 MiB each for total input and expansion, 200,000 output lines, 256 includes and 32 nesting levels.
 - **Errors** in Messages link to the source line when SQL Server reports a direct batch location. Click the error or press `F4` to open the reviewed version of an included file. It may differ from the current file on disk.
 - `F9`, `F10` and `F11` also review expanded SQL. Estimated plans require one batch. Formatting and running the current statement (`F7` and `F8`) are unavailable in this mode. SQLCMD runs are omitted from query history to keep included contents and variable values out of local history.
+
+## Compare previous runs
+
+Press `h` in navigation mode. A count such as **×2** groups consecutive identical statements on the same target and database. The newest run represents the group. Press `F2` to show each run. Searching always shows individual matches.
+
+Select a run and press `F3` to mark A. Find another run and press `F3` again to compare times and SQL by line number. Use the arrow keys to scroll through changes. Press `Esc` to return to history. Comparing runs leaves the editor and server untouched.
+
+A direct error link in Messages requires the original document and revision. After changing or replacing the SQL, review the message before locating the error yourself.

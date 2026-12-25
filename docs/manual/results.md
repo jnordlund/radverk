@@ -106,3 +106,9 @@ SQL Server 2025 `vector` values appear as text such as `[0.5,-1.0,2.25]` in quer
 Check for **Partial** before relying on an export. A query normally loads up to 10,000 rows per result. `F11` **runs the SQL again** after review and raises the limit to 100,000 rows for that run. Both modes have a 64 MiB limit per run.
 
 For an eligible live table preview, `i` opens a new row and `Delete` proposes deleting the current row. Review the target and values with `Enter`. Confirm a reviewed change with `y` or cancel with `Esc`. For CSV files, distinguish appending rows in Results from [creating a table in Objects](database-tools.md#create-a-table-from-csv).
+
+### Export a selection or trace a difference
+
+Select a rectangle in Results, press `x`, then `F2` for **Selection only**. Check the dimensions, filter and **Partial** warning. The file contains just those visible cells in their current order, plus headers. CSV keeps spreadsheet formula protection. Press `F2` again to export the whole visible view.
+
+In **Compare Data** (`d`), press `a` or `b` to return to the corresponding original row. A duplicate key stops comparison. Jump to the indicated side to inspect the first duplicate, or add another key column and retry.

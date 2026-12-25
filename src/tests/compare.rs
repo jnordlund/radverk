@@ -261,3 +261,27 @@ fn grid_rules_match_equal_instants_and_scales_and_explain_numeric_type_changes()
     assert!(screen.contains("A   1 (integer)") && screen.contains("B   1 (decimal)"));
     assert!(!screen.contains("\"Amount\""));
 }
+
+#[test]
+fn ambiguous_composite_key_links_to_its_original_result() {
+    let result = |seq| {
+        grid(
+            &["Group", "Seq", "Cost"],
+            vec![
+                vec![Number(4), Number(1), Number(10)],
+                vec![Number(5), Number(1), Number(30)],
+                vec![Number(5), Number(seq), Number(40)],
+            ],
+        )
+    };
+    let mut app = pair(result(2), result(1));
+    assert!(compare(&mut app).contains("Duplicate key in A"));
+    click(&mut app, CompareCommand(C::Select(1)));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 120, 34).contains("Duplicate key in B"));
+    key(&mut app, Char('b'));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.tab().query.current, 1);
+    assert_eq!(app.tab().grid.row, 1);
+}

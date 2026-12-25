@@ -210,7 +210,7 @@ impl crate::app::App {
             }
             Error(line) => {
                 let tab = self.tab();
-                if tab.query.revision != tab.editor.revision {
+                if tab.editor_changed_since_run() {
                     self.notice = "SQL changed or error line unavailable.".into();
                     return;
                 }

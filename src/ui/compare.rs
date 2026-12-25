@@ -166,6 +166,23 @@ impl Canvas<'_, '_> {
             ink(CYAN),
             Dismiss,
         );
+        if !p.busy() {
+            for (right, label, offset) in [(false, " a Row A ", 25), (true, " b Row B ", 35)] {
+                if p.duplicate.as_ref().is_some_and(|(side, _)| *side == right)
+                    || p.report
+                        .as_ref()
+                        .is_some_and(|r| r.source(p.row, right).is_some())
+                {
+                    self.button(
+                        x + offset,
+                        bottom,
+                        label,
+                        ink(MINT),
+                        CompareCommand(C::Original(right)),
+                    );
+                }
+            }
+        }
         if !p.busy() && count > 0 {
             self.button(b.right() - 19, bottom, next, selected(), Confirm);
         }

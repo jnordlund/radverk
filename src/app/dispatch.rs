@@ -247,6 +247,7 @@ impl App {
             Move(x, y) => self.active().grid.step(x, y, false),
             Copy => self.copy(),
             Export => self.begin_export(),
+            ToggleExportScope => {}
             Edit => self.edit_cell(),
             InsertRow => self.insert_row(),
             ImportCsv => self.import_csv(),

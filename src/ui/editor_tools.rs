@@ -325,7 +325,7 @@ impl Canvas<'_, '_> {
 
     pub(super) fn error_links(&mut self, t: &crate::app::Tab, r: Rect, area: Rect) {
         let y = r.bottom() - 1;
-        if t.editor.revision != t.query.revision {
+        if t.editor_changed_since_run() {
             self.put(
                 r.x + 2,
                 y,

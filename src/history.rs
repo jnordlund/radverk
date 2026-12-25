@@ -20,6 +20,8 @@ use uuid::Uuid;
 pub enum Command {
     PickHistory(usize),
     ClearHistory,
+    ToggleGrouping,
+    CompareRuns,
 }
 
 impl From<Command> for Action {
@@ -167,6 +169,11 @@ impl App {
             return;
         };
         match action {
+            Dismiss if panel.comparison.is_some() => {
+                panel.comparison = None;
+                panel.base = None;
+            }
+            _ if panel.comparison.is_some() => {}
             Dismiss if panel.clearing => panel.clearing = false,
             Dismiss => self.dialog = None,
             Confirm if panel.clearing => {
@@ -181,6 +188,19 @@ impl App {
             Clear => {
                 panel.query.clear();
                 panel.filter();
+            }
+            HistoryCommand(Command::CompareRuns) => {
+                if let Some(hit) = panel.matches.get(panel.selected) {
+                    if panel.base.is_some() {
+                        panel.comparison = Some((hit.index, 0));
+                    } else {
+                        panel.base = Some(hit.index);
+                    }
+                }
+            }
+            HistoryCommand(Command::ToggleGrouping) => {
+                panel.grouped ^= true;
+                panel.filter()
             }
             HistoryCommand(Command::ClearHistory) if !self.history.is_empty() => {
                 panel.clearing = true
@@ -253,6 +273,10 @@ impl SearchText {
 }
 
 pub struct Panel {
+    pub grouped: bool,
+    pub base: Option<usize>,
+    pub comparison: Option<(usize, u16)>,
+    pub counts: Vec<usize>,
     pub query: String,
     pub selected: usize,
     pub matches: Vec<Hit>,
@@ -273,7 +297,26 @@ impl Panel {
                 sql: e.sql.clone(),
             })
             .collect();
-        Self {
+        // Preserve the actual records, timestamps and target IDs for recall and persistence.
+        let mut counts = vec![0; app.history.len()];
+        let mut first = 0;
+        for (i, e) in app.history.iter().enumerate() {
+            let prev = &app.history[first];
+            if prev.target != e.target
+                || prev.environment != e.environment
+                || prev.profile != e.profile
+                || prev.database != e.database
+                || prev.sql != e.sql
+            {
+                first = i;
+            }
+            counts[first] += 1;
+        }
+        let mut panel = Self {
+            counts,
+            grouped: true,
+            base: None,
+            comparison: None,
             query: String::new(),
             selected: 0,
             matches: (0..corpus.len()).map(Hit::first).collect(),
@@ -282,6 +325,14 @@ impl Panel {
             corpus: Arc::new(corpus),
             search: None,
             error: None,
+        };
+        panel.collapse();
+        panel
+    }
+
+    fn collapse(&mut self) {
+        if self.grouped && self.query.trim().is_empty() {
+            self.matches.retain(|h| self.counts[h.index] != 0)
         }
     }
 
@@ -296,6 +347,7 @@ impl Panel {
         self.error = None;
         if self.query.trim().is_empty() {
             self.matches.extend((0..self.corpus.len()).map(Hit::first));
+            self.collapse();
             return;
         }
         if self.busy() {
@@ -317,12 +369,16 @@ impl Panel {
             self.search = Some(start(move || Ok(search())));
         } else {
             self.matches = search().1;
+            self.collapse();
         }
     }
 
     pub fn tick(&mut self) {
         match poll(&mut self.search) {
-            Some(Ok((query, hits))) if query == self.query => self.matches = hits,
+            Some(Ok((query, hits))) if query == self.query => {
+                self.matches = hits;
+                self.collapse()
+            }
             Some(_) if self.query.trim().is_empty() => {}
             Some(Ok(_)) => self.filter(),
             Some(Err(reason)) => self.error = Some(reason.message()),
@@ -331,7 +387,7 @@ impl Panel {
     }
 
     pub fn paste(&mut self, text: &str) {
-        if self.clearing {
+        if self.clearing || self.comparison.is_some() {
             return;
         }
         let remaining = 128usize.saturating_sub(self.query.chars().count());
@@ -344,7 +400,9 @@ impl Panel {
     }
 
     pub fn step(&mut self, delta: isize) {
-        if !self.clearing {
+        if let Some((_, scroll)) = &mut self.comparison {
+            *scroll = scroll.saturating_add_signed(delta.clamp(-32767, 32767) as i16);
+        } else if !self.clearing {
             self.selected = self
                 .selected
                 .saturating_add_signed(delta)
@@ -353,6 +411,17 @@ impl Panel {
     }
 
     pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
+        if self.comparison.is_some() {
+            match k.code {
+                Esc => return Some(Dismiss),
+                Up => self.step(-1),
+                Down => self.step(1),
+                PageUp => self.step(-10),
+                PageDown => self.step(10),
+                _ => {}
+            }
+            return None;
+        }
         if self.clearing {
             return crate::dialog::input::approval(k);
         }
@@ -364,6 +433,8 @@ impl Panel {
                     .get(self.selected)
                     .map(|hit| Command::PickHistory(hit.index).into());
             }
+            F(2) => return Some(Command::ToggleGrouping.into()),
+            F(3) if k.kind == KeyEventKind::Press => return Some(Command::CompareRuns.into()),
             Char('u') if k.modifiers == Mods::CONTROL => return Some(Clear),
             Char('x') if k.modifiers == Mods::CONTROL => return Some(Command::ClearHistory.into()),
             Up => self.step(-1),

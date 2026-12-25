@@ -62,6 +62,7 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>n</kbd> / <kbd>d</kbd> | New query or duplicate on the highlighted tab's connection | Queries |
 | <kbd>Ctrl+W</kbd> | Close current tab | All |
 | <kbd>h</kbd> | Query history | All |
+| <kbd>F2</kbd> / <kbd>F3</kbd> | Expand repeated queries / mark A then compare with B | Query history |
 | <kbd>?</kbd> | Keyboard shortcuts | All |
 | <kbd>Tab</kbd> / <kbd>← →</kbd> | Switch between categories and the shortcut list | Help |
 | <kbd>q</kbd> | Quit Radverk | All |
@@ -283,6 +284,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>r</kbd> | Columns · Reset widths, order, visibility | All |
 | <kbd>=</kbd> | Sum selected numeric values | All |
 | <kbd>d</kbd> | Compare data across results | All |
+| <kbd>a</kbd> / <kbd>b</kbd> | Go to the original row on either side | Compare Data |
+| <kbd>F2</kbd> | Switch between the visible view and the selection | Export |
 | <kbd>s</kbd> / <kbd>S</kbd> | Sort loaded rows / append or reverse a sort key | All |
 | <kbd>R</kbd> / <kbd>H</kbd> | Row detail · Raw value / hide empty fields | All |
 | <kbd>/</kbd> / <kbd>F2</kbd> | Columns or related rows · Search / switch view | All |

@@ -285,7 +285,7 @@ impl Modal for kind::Conflict {
 }
 
 impl Canvas<'_, '_> {
-    fn file_diff(&mut self, b: Rect, old: &str, new: &str, scroll: u16) {
+    pub(super) fn file_diff(&mut self, b: Rect, old: &str, new: &str, scroll: u16) {
         let mut y = b.y + 3;
         let mut left = old.split('\n');
         let mut right = new.split('\n');

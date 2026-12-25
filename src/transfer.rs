@@ -47,6 +47,16 @@ impl App {
         } else {
             "filtered rows"
         };
+        if self.export_selection && !g.visible.is_empty() {
+            let (rows, cols) = g.selection();
+            return format!(
+                "{source}{status}\nSelection only · {} rows × {} columns · {filter}\nVisible rows {}–{} in current order",
+                rows.clone().count(),
+                cols.len(),
+                rows.start() + 1,
+                rows.end() + 1
+            );
+        }
         let columns = g.order().len();
         let hidden = g.cols.len() - columns;
         let excluded = if hidden == 0 {
@@ -82,6 +92,7 @@ impl App {
     }
 
     pub fn begin_export(&mut self) {
+        self.export_selection = false;
         if let Some(error) = self.export_error() {
             self.notice = error.into();
         } else {
@@ -97,7 +108,15 @@ impl App {
 
     pub fn save_export(&mut self, dest: Destination) {
         let grid = &self.tab().grid;
-        let view = View::all(grid);
+        let view = if self.export_selection {
+            let Some(view) = View::selection(grid) else {
+                self.notice = "Selection unavailable.".into();
+                return;
+            };
+            view
+        } else {
+            View::all(grid)
+        };
         // The user may switch results while the file is being written.
         let warning = if grid.partial { " · Partial" } else { "" };
         self.exporting = Some(start(move || {

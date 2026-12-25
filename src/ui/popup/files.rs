@@ -6,13 +6,40 @@ impl Modal for kind::Export {
     const SCREEN: ScreenKey<Self> = |p, _| p.rejected;
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Idle;
-    const KEY: Key<Self> = input::PathInput::key;
+    const KEY: Key<Self> = |p, k, s| {
+        if k.code == crossterm::event::KeyCode::F(2) {
+            Some(ToggleExportScope)
+        } else {
+            p.key(k, s)
+        }
+    };
     const PASTE: Paste<Self> = input::PathInput::paste;
-    const ACTION: Actions<Self::State> = Actions::Local(input::PathInput::action);
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, a| {
+        if a == ToggleExportScope {
+            if !app.tab().grid.visible.is_empty() {
+                app.export_selection ^= true;
+            }
+        } else if !(a == Confirm && matches!(&app.dialog,Some(Dialog::Export(p)) if p.rejected)) {
+            app.prompt_action(a);
+        }
+    });
     const SUBMIT: fn(&mut App, Self::State) = |app, p| app.check_export(p.value);
     const DRAW: Draw<Self> = |p, ui, app, r| {
         let message = Message::export(app, p);
         ui.message(r, &mut app.dialog_scroll, message);
+        if !app.tab().grid.visible.is_empty() {
+            ui.button(
+                (r.width - 72) / 2,
+                r.bottom() - 1,
+                if app.export_selection {
+                    " F2 All visible "
+                } else {
+                    " F2 Selection only "
+                },
+                ink(CYAN),
+                ToggleExportScope,
+            );
+        }
     };
 }
 

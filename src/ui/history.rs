@@ -4,8 +4,8 @@ use crate::history::{PAGE, Panel};
 
 impl Modal for kind::History {
     type State = crate::history::Panel;
-    type Screen = bool;
-    const SCREEN: ScreenKey<Self> = |p, _| p.clearing;
+    type Screen = (bool, bool);
+    const SCREEN: ScreenKey<Self> = |p, _| (p.clearing, p.comparison.is_some());
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
     const KEY: Key<Self> = |p, k, _| p.key(k);
@@ -43,6 +43,38 @@ impl Canvas<'_, '_> {
                 .title(format!(" Query history · {} ", clip(&scope, width - 18))),
             b,
         );
+        if let (Some(a), Some((c, scroll))) = (panel.base, panel.comparison) {
+            let left = &app.history[a];
+            let right = &app.history[c];
+            self.put(
+                x,
+                y,
+                width,
+                &format!(
+                    "− {} · {} ms   + {} · {} ms",
+                    left.started(),
+                    left.elapsed_ms.map_or("…".into(), |ms| ms.to_string()),
+                    right.started(),
+                    right.elapsed_ms.map_or("…".into(), |ms| ms.to_string())
+                ),
+                ink(FG),
+            );
+            self.file_diff(
+                Rect::new(x, b.y, width, b.height),
+                &left.sql,
+                &right.sql,
+                scroll,
+            );
+            self.button(x, bottom, " Esc Back ", ink(CYAN), Dismiss);
+            self.put(
+                x + 14,
+                bottom,
+                width - 14,
+                "↑ ↓ Scroll · SQL by line",
+                ink(DIM),
+            );
+            return;
+        }
         if panel.clearing {
             self.put(
                 x,
@@ -134,7 +166,12 @@ impl Canvas<'_, '_> {
             if hit.start > 0 {
                 summary.insert(0, '…');
             }
-            let outcome = clip(&entry.outcome, 19);
+            let repeats = panel.counts[hit.index];
+            let outcome = if panel.grouped && panel.query.trim().is_empty() && repeats > 1 {
+                format!("×{repeats} {}", clip(&entry.outcome, 13))
+            } else {
+                clip(&entry.outcome, 19)
+            };
             let offset = width - outcome.width() as u16;
             self.put(
                 x + 2,
@@ -166,9 +203,22 @@ impl Canvas<'_, '_> {
             x,
             bottom - 2,
             width,
-            &format!("{position} / {count}    ↑ ↓ Select    Open in a new tab without running"),
+            &format!("{position} / {count}    ↑ ↓ Select    Open without running"),
             ink(DIM),
         );
+        if count > 0 {
+            self.button(
+                b.right() - 20,
+                bottom - 2,
+                if panel.base.is_some() {
+                    " F3 Compare B "
+                } else {
+                    " F3 Mark A "
+                },
+                ink(CYAN),
+                CompareRuns,
+            );
+        }
         self.button(x, bottom, " Esc  Close ", ink(CYAN), Dismiss);
         if !app.history.is_empty() {
             self.button(
@@ -179,6 +229,17 @@ impl Canvas<'_, '_> {
                 ClearHistory,
             );
         }
+        self.button(
+            x + 36,
+            bottom,
+            if panel.grouped {
+                " F2 Expand "
+            } else {
+                " F2 Group "
+            },
+            ink(CYAN),
+            ToggleGrouping,
+        );
         if let Some(hit) = panel.matches.get(panel.selected) {
             self.button(
                 b.right() - 17,

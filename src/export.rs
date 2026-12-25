@@ -415,6 +415,8 @@ mod tests {
             writer.lock().unwrap();
             let error = check().save(View::all(&grid)).unwrap_err();
             assert_eq!(error.message(), "File changed. Export again.");
+            // Release explicitly. A concurrent fork may briefly retain the descriptor.
+            writer.unlock().unwrap();
             drop(writer);
             assert_eq!(fs::read(&path).unwrap(), b"original");
             check().save(View::all(&grid)).unwrap();

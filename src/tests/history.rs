@@ -289,3 +289,40 @@ fn history_keeps_live_database_and_prod_guard_without_reconnecting() {
     assert_eq!(app.history.len(), 1);
     assert!(app.tab().query.session.is_none());
 }
+
+#[test]
+fn history_groups_only_adjacent_runs_on_the_same_database() {
+    let mut app = query_fixture("DEV");
+    submit(&mut app, "SELECT 1;");
+    submit(&mut app, "SELECT 1;");
+    app.active().query.database = Some("other_db".into());
+    submit(&mut app, "SELECT 1;");
+    app.act(History);
+    let page = paint(&mut app, 120, 34);
+    assert!(page.contains("×2") && page.contains("1 / 2"), "{page}");
+    key(&mut app, F(2));
+    assert!(paint(&mut app, 120, 34).contains("1 / 3"));
+    key(&mut app, F(2));
+    app.input(Event::Paste("select".into()));
+    assert!(paint(&mut app, 120, 34).contains("1 / 3"));
+}
+
+#[test]
+fn comparing_history_keeps_the_editor_and_never_submits() {
+    let mut app = query_fixture("DEV");
+    submit(&mut app, "SELECT 1;");
+    submit(&mut app, "SELECT 2;");
+    app.act(History);
+    for k in [F(3), Down, F(3)] {
+        key(&mut app, k);
+    }
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("SELECT 1;") && page.contains("SELECT 2;") && page.contains("SQL by line")
+    );
+    key(&mut app, Enter);
+    key(&mut app, Esc);
+    assert!(paint(&mut app, 80, 24).contains("Mark A"));
+    assert_eq!(app.tabs.len(), 1);
+    assert!(!app.busy());
+}
