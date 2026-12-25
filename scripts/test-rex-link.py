@@ -370,6 +370,11 @@ def test(binary, root, stack):
         tui.send("\x1b")
         screen("No agents found")
         assert not server.split and not any((root / "codex-home").iterdir())
+        server.blocks.append(server.pane)
+        tui.send("4")
+        screen(f"Codex · PID {pid}")
+        assert "[ A Allow all ]" not in tui.capture() and server.owned is None
+        server.blocks.remove(server.pane)
         # A PID on two panes is ambiguous. A stale PID with the wrong
         # executable must not appear either.
         duplicate = dict(block("same"), fg=second["fg"].copy())

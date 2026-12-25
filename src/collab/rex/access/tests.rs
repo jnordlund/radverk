@@ -92,7 +92,7 @@ fn allow_all_enables_masked_session_edits_only_after_confirmation() {
     key(&mut app, Char('e'));
     assert!(app.agents.access.as_ref().unwrap().grant.allows(EDIT | SQL));
     key(&mut app, Char('r'));
-    click(&mut app, 7, 4);
+    click(&mut app, 58, 4);
     assert_eq!(agent.call(&mut app, "current_sql")["error"], "not_shared");
     click(&mut app, 50, 22);
     assert!(app.dialog.is_none() && app.agents.edit.is_none());
@@ -116,7 +116,7 @@ fn allow_all_enables_masked_session_edits_only_after_confirmation() {
     settle(&mut app);
     click(&mut app, 26, 4);
     assert_eq!(app.agents.access.as_ref().unwrap().grant.bits, DRAFT);
-    click(&mut app, 48, 4);
+    click(&mut app, 73, 4);
     assert_eq!(app.agents.access.as_ref().unwrap().grant.bits, 0);
     click(&mut app, 33, 22);
     assert_eq!(agent.call(&mut app, "current_sql")["data"]["masked"], true);
@@ -742,4 +742,34 @@ fn target_width_includes_replacements_for_hidden_characters() {
     key(&mut app, Enter);
     assert!(app.agents.access.is_some());
     assert!(crate::tests::paint(&mut app, 100, 24).contains("��X"));
+}
+
+#[test]
+fn presets_never_grant_before_enter_and_cancel_preserves_original_scope() {
+    let mut app = App::new();
+    let tab_count = app.tabs.len();
+    let mut agent = Agent::connect(&mut app);
+    app.act(Action::Agents);
+    key(&mut app, Enter);
+    for (column, rights) in [
+        (7, DRAFT),
+        (25, DRAFT),
+        (43, RESULTS | MESSAGES | PLAN),
+        (58, ALL & !(META | QUERY | EXPLAIN)),
+    ] {
+        click(&mut app, column, 4);
+        let access = app.agents.access.as_ref().unwrap();
+        assert_eq!(access.grant.bits, rights);
+        assert!(access.grant.mask);
+    }
+    key(&mut app, Char('v'));
+    assert!(!app.agents.access.as_ref().unwrap().details);
+    key(&mut app, Esc);
+    assert_eq!(agent.call(&mut app, "current_sql")["error"], "not_shared");
+    assert_eq!(
+        agent.request(&mut app, json!({"type":"draft","sql":"SELECT 1"}))["error"],
+        "forbidden"
+    );
+    assert!(app.agents.clients[0].draft.is_none());
+    assert_eq!(app.tabs.len(), tab_count);
 }

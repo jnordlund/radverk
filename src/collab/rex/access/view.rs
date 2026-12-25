@@ -59,6 +59,7 @@ impl Access {
     }
 
     fn toggle(&mut self, i: usize) {
+        self.details = true;
         self.cursor = i;
         let bit = ROWS[i].0;
         if self.available & bit == 0 {
@@ -108,20 +109,28 @@ impl Access {
         if self.checking.is_some() {
             return false;
         }
+        self.hits.clear();
         self.message.clear();
+        if matches!(key, Up | Down | Tab | BackTab) {
+            self.details = true;
+        }
         match key {
             Up | BackTab => self.cursor = (self.cursor + ROWS.len() - 1) % ROWS.len(),
             Down | Tab => self.cursor = (self.cursor + 1) % ROWS.len(),
             Char(' ') => self.toggle(self.cursor),
             Char(key) => match key.to_ascii_lowercase() {
-                preset @ ('a' | 'm' | 'n') => {
+                'v' => self.details = !self.details,
+                preset @ ('a' | 'm' | 'n' | 't' | 'o') => {
                     self.grant.bits = self.available
                         & match preset {
                             'a' => ALL,
                             'm' => META | DRAFT,
+                            't' => DRAFT,
+                            'o' => META | READ,
                             _ => 0,
                         };
                     self.grant.mask = true;
+                    self.details = true;
                 }
                 'r' => self.grant.mask = !self.grant.mask,
                 c => {
@@ -173,76 +182,112 @@ impl Access {
         put(2, 2, &target, FG, None, false);
         put(2, 3, &database, FG, None, false);
         for (x, text, key) in [
-            (2, "[ A  Allow all ]", 'a'),
-            (21, "[ M  Metadata only ]", 'm'),
-            (44, "[ N  None ]", 'n'),
+            (2, "[ T Drafts ]", 't'),
+            (15, "[ M Schema + drafts ]", 'm'),
+            (37, "[ O Read only ]", 'o'),
+            (53, "[ A Allow all ]", 'a'),
+            (69, "[ N None ]", 'n'),
         ] {
             put(x, 4, text, CYAN, Some(Char(key)), false);
         }
-        for (y, title) in [
-            (5, "DATABASE ACCESS"),
-            (9, "WORKSPACE ACCESS"),
-            (16, "EDITOR"),
-        ] {
-            put(2, y, title, GOLD, None, false);
-        }
-        for (i, &(bit, y, key, label)) in ROWS.iter().enumerate() {
-            let on = self.grant.allows(bit);
-            let enabled = self.available & bit != 0;
-            let state = if !enabled {
-                "-"
-            } else if on {
-                "x"
+        put(
+            2,
+            h - 3,
+            if self.details {
+                " V  Collapse permissions "
             } else {
-                " "
-            };
-            let label = if bit == SELECTION && enabled && !self.grant.mask {
-                "Read selection · unmasked"
-            } else {
-                label
-            };
-            let text = format!(" {}  [{state}] {label}", key.to_ascii_uppercase());
-            if bit == SELECTION {
+                " V  Review permissions "
+            },
+            CYAN,
+            Some(Char('v')),
+            false,
+        );
+        if !self.details {
+            put(
+                2,
+                6,
+                "Selected access · nothing changes until Enter",
+                GOLD,
+                None,
+                false,
+            );
+            let mut line = 7;
+            for &(bit, _, _, label) in &ROWS {
+                if self.grant.allows(bit) {
+                    put(3, line, label, FG, None, false);
+                    line += 1;
+                }
+            }
+            if line == 7 {
+                put(3, 7, "None · revoke this target", GOLD, None, false);
+            }
+        } else {
+            for (y, title) in [
+                (5, "DATABASE ACCESS"),
+                (9, "WORKSPACE ACCESS"),
+                (16, "EDITOR"),
+            ] {
+                put(2, y, title, GOLD, None, false);
+            }
+            for (i, &(bit, y, key, label)) in ROWS.iter().enumerate() {
+                let on = self.grant.allows(bit);
+                let enabled = self.available & bit != 0;
+                let state = if !enabled {
+                    "-"
+                } else if on {
+                    "x"
+                } else {
+                    " "
+                };
+                let label = if bit == SELECTION && enabled && !self.grant.mask {
+                    "Read selection · unmasked"
+                } else {
+                    label
+                };
+                let text = format!(" {}  [{state}] {label}", key.to_ascii_uppercase());
+                if bit == SELECTION {
+                    put(
+                        42,
+                        y,
+                        &text,
+                        if enabled { FG } else { DIM },
+                        Some(Char(key)),
+                        self.cursor == i && enabled,
+                    );
+                    continue;
+                }
+                let hint = if !enabled {
+                    if self.checking.is_some() {
+                        ""
+                    } else if self.blocked_sql && bit & (SQL | EDIT) != 0 {
+                        "Other live session"
+                    } else if self.grant.scope.profile().is_none() {
+                        "Demo"
+                    } else if bit & READ != 0 {
+                        "Read grant required"
+                    } else {
+                        "Metadata grant required"
+                    }
+                } else if bit == EDIT {
+                    "Includes SQL access"
+                } else if bit & (META | QUERY | RESULTS | MESSAGES | CONNECTION | PLAN | EXPLAIN)
+                    != 0
+                    || !self.grant.mask && bit & (SQL | HISTORY) != 0
+                {
+                    "Unmasked"
+                } else {
+                    ""
+                };
                 put(
-                    42,
+                    2,
                     y,
                     &text,
                     if enabled { FG } else { DIM },
                     Some(Char(key)),
                     self.cursor == i && enabled,
                 );
-                continue;
+                put(49, y, hint, if enabled { GOLD } else { DIM }, None, false);
             }
-            let hint = if !enabled {
-                if self.checking.is_some() {
-                    ""
-                } else if self.blocked_sql && bit & (SQL | EDIT) != 0 {
-                    "Other live session"
-                } else if self.grant.scope.profile().is_none() {
-                    "Demo"
-                } else if bit & READ != 0 {
-                    "Read grant required"
-                } else {
-                    "Metadata grant required"
-                }
-            } else if bit == EDIT {
-                "Includes SQL access"
-            } else if bit & (META | QUERY | RESULTS | MESSAGES | CONNECTION | PLAN | EXPLAIN) != 0
-                || !self.grant.mask && bit & (SQL | HISTORY) != 0
-            {
-                "Unmasked"
-            } else {
-                ""
-            };
-            put(
-                2,
-                y,
-                &text,
-                if enabled { FG } else { DIM },
-                Some(Char(key)),
-                self.cursor == i && enabled,
-            );
-            put(49, y, hint, if enabled { GOLD } else { DIM }, None, false);
         }
         let mask = if self.grant.mask { "ON" } else { "OFF" };
         put(
@@ -255,7 +300,7 @@ impl Access {
         );
         let selected = self.grant.bits.count_ones();
         let summary = format!("{selected} selected");
-        put(62, 4, &summary, FG, None, false);
+        put(31, h - 3, &summary, FG, None, false);
         let message = if self.clipped {
             "Widen the terminal to see the full agent and target before confirming."
         } else if self.checking.is_some() {
