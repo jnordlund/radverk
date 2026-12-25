@@ -470,6 +470,19 @@ def test(binary, root, stack):
         wait(lambda: "Checking saved permissions" not in tui.capture())
         tui.send("a\r")
         screen("EDIT SQL")
+        tui.send("\x051P")
+        screen("PAUSED")
+        assert again("current_sql")["error"] == "forbidden"
+        server.blocks.remove(server.pane)
+        tui.send("P")
+        screen("Still paused")
+        assert again("draft", sql="SELECT 0")["error"] == "forbidden"
+        server.blocks.append(server.pane)
+        tui.send("P")
+        screen("same process")
+        tui.send("\x1b")
+        screen("Malmö")
+        print("PASS  Pause, missing pane denied, original recipient resumed")
         check_demo(again, binary, pid)
         read = again("current_sql")
         assert read["masked"] and read["text"] == "SELECT N?;"

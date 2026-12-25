@@ -200,6 +200,30 @@ fn review_binds_target_and_draft_without_replaying() {
         request(&mut app, &peer, submit("reject"))["data"]["status"],
         "pending"
     );
+    key(&mut app, Esc);
+    app.act(Action::Editor);
+    let original = app.tab().editor.text();
+    request(&mut app, &peer, json!({"type":"draft","sql":"SELECT 48"}));
+    assert!(app.editing && app.dialog.is_none() && app.tab().editor.text() == original);
+    assert_eq!(app.agents.pending_count(), 2);
+    app.act(Action::AgentInbox);
+    let screen = paint(&mut app);
+    assert!(
+        screen.contains("Inbox (2 pending)") && screen.contains("Draft ·"),
+        "{screen}"
+    );
+    key(&mut app, Enter);
+    assert!(
+        app.tab().editor.dirty()
+            && app.tab().last_sql.is_empty()
+            && app.tab().editor.text() == "SELECT 48"
+    );
+    assert_eq!(app.agents.pending_count(), 1);
+    app.act(Action::Close);
+    if app.dialog.is_some() {
+        key(&mut app, Char('y'));
+    }
+    app.act(Action::Agents);
     key(&mut app, Char('3'));
     key(&mut app, Enter);
     let screen = paint(&mut app);

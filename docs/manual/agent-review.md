@@ -51,3 +51,10 @@ This walkthrough uses the proposal above. Press **x** in the review to reject it
 Call `proposal_status` with the same `id`. The client receives the ID and status only. Status can be `pending`, `rejected`, `expired`, `running`, `completed`, `failed` or `unknown`. Changes, results and error text stay local unless separately shared. A failed or interrupted script may have committed earlier statements. Verify the database before considering another attempt.
 
 The TUI reserves an ID before dispatch by creating a private `agent-run-*` receipt beside the configuration, containing a digest of the submission. Keep these receipts to prevent duplicate execution across restarts. Repeating the identical proposal with the same origin returns its status. A conflicting submission is refused. After a restart a matching receipt yields `unknown`. Never resubmit under a fresh ID to resolve uncertainty.
+
+## Inbox
+
+Press **Ctrl+E** then **3**, or click **Inbox** in the footer. New items leave the editor focus unchanged. The pending count combines drafts and proposals.
+
+- **Draft** — Check the sender and target. Press **Enter** or **o** to open an unsaved tab. Nothing runs. Press **x** on a draft to discard it.
+- **Proposal** — Press **Enter** to inspect the SQL and target. Editing the proposed text keeps it in review. Estimation and execution require separate decisions. Pending proposals expire after 15 minutes.

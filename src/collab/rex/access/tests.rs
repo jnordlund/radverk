@@ -773,3 +773,36 @@ fn presets_never_grant_before_enter_and_cancel_preserves_original_scope() {
     assert!(app.agents.clients[0].draft.is_none());
     assert_eq!(app.tabs.len(), tab_count);
 }
+
+#[test]
+fn pause_only_blocks_one_recipient_and_cancels_pending_edits() {
+    let mut app = App::new();
+    let mut first = allow_all(&mut app);
+    let mut second = Agent::connect(&mut app);
+    app.act(Action::Agents);
+    key(&mut app, End);
+    key(&mut app, Enter);
+    key(&mut app, Char('t'));
+    key(&mut app, Enter);
+    let id = first.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    app.act(Action::Agents);
+    key(&mut app, Home);
+    app.input(Event::Key(KeyEvent::new(Char('P'), KeyModifiers::SHIFT)));
+    assert!(app.agents.clients[0].paused);
+    assert_eq!(first.call(&mut app, "current_sql")["error"], "forbidden");
+    assert_eq!(
+        first.replace(&mut app, &id, "SELECT 0")["error"],
+        "forbidden"
+    );
+    assert_eq!(
+        second.request(&mut app, json!({"type":"draft","sql":"SELECT 1"}))["data"]["pending"],
+        true
+    );
+    key(&mut app, Char('r'));
+    key(&mut app, Char('d'));
+    let mut replacement = Agent::connect(&mut app);
+    assert_eq!(
+        replacement.call(&mut app, "current_sql")["error"],
+        "not_shared"
+    );
+}

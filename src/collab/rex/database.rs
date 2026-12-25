@@ -342,6 +342,12 @@ impl Hub {
             // The caller left while the request was waiting for the UI.
             return Ok(true);
         };
+        if client.paused {
+            client
+                .peer
+                .send(json!({"type":"reply","request":id,"error":"forbidden"}))?;
+            return Ok(true);
+        }
         let Some(name) = msg["type"].as_str() else {
             return Ok(false);
         };

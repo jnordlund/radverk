@@ -147,6 +147,12 @@ impl Canvas<'_, '_> {
             self.put(x, y, end - x, &clip(&app.notice, end - x), ink(CAUTION));
             return;
         }
+        let pending = app.agents.pending_count();
+        if pending > 0 && end >= x + 14 {
+            let label = format!(" Inbox {pending} ");
+            self.button(x, y, &label, ink(GOLD), AgentInbox);
+            x += label.len() as u16;
+        }
         // Keep credential recovery accessible even with the sidebar hidden.
         if let Some(source) = app.sources.get(app.target)
             && app.databases.is_none()

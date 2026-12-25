@@ -45,6 +45,7 @@ pub(super) struct Panel {
     confirm_live: Option<usize>,
     page: Page,
     cursor: usize,
+    inbox_drafts: Vec<usize>,
     detail: Option<usize>,
     scroll: usize,
     editor: Option<Editor>,
@@ -107,6 +108,22 @@ impl Panel {
 }
 
 impl App {
+    pub(crate) fn open_inbox(&mut self) {
+        self.dialog = Some(crate::app::Dialog::Agents(()));
+        let hub = &mut self.agents;
+        let panel = &mut hub.panel;
+        panel.inbox_drafts = hub
+            .clients
+            .iter()
+            .filter(|c| c.draft.is_some())
+            .map(|c| c.number)
+            .collect();
+        panel.page(
+            Page::Proposals,
+            hub.proposals.len() + panel.inbox_drafts.len(),
+        );
+    }
+
     pub(crate) fn open_agents(&mut self) {
         self.dialog = Some(crate::app::Dialog::Agents(()));
         #[cfg(target_os = "macos")]
@@ -371,10 +388,60 @@ impl App {
             Page::Rex | Page::Codex => hub.rex.agents.len(),
             Page::Sessions => hub.clients.len(),
             Page::Activity => hub.activity.len(),
-            Page::Proposals => hub.proposals.len(),
+            Page::Proposals => {
+                hub.proposals.len() + hub.clients.iter().filter(|c| c.draft.is_some()).count()
+            }
         };
         let last = len.saturating_sub(1);
         let i = panel.cursor;
+        let inbox = panel.page == Page::Proposals;
+        let selected_draft = if inbox {
+            i.checked_sub(hub.proposals.len())
+                .and_then(|offset| panel.inbox_drafts.get(offset))
+                .and_then(|n| {
+                    hub.clients
+                        .iter()
+                        .position(|c| c.number == *n && c.draft.is_some())
+                })
+        } else if panel.page == Page::Sessions && i < len && hub.clients[i].draft.is_some() {
+            Some(i)
+        } else {
+            None
+        };
+        if panel.page == Page::Sessions
+            && i < len
+            && !hub.clients[i].origin.is_empty()
+            && k.kind == KeyEventKind::Press
+        {
+            if k.code == Char('P') && (k.modifiers - KeyModifiers::SHIFT).is_empty() {
+                let c = &mut hub.clients[i];
+                if c.paused {
+                    #[cfg(target_os = "macos")]
+                    if c.rex.is_some() {
+                        hub.resume_rex(i);
+                        return;
+                    }
+                    if !c.peer.closed() {
+                        c.paused = false;
+                        panel.message = "Workspace access resumed.".into();
+                    }
+                } else {
+                    c.paused = true;
+                    c.shared = None;
+                    if hub.edit.as_ref().is_some_and(|e| e.client == c.number) {
+                        hub.edit = None;
+                    }
+                    #[cfg(target_os = "macos")]
+                    c.database.invalidate();
+                    panel.message = "Workspace paused · Existing copies cannot be recalled.".into();
+                }
+                return;
+            }
+            if hub.clients[i].paused && matches!(k.code, Enter | Char('e' | 's' | 'l')) {
+                panel.message = "Session paused · Shift+P to resume.".into();
+                return;
+            }
+        }
         match k.code {
             Up => panel.cursor = i.saturating_sub(1),
             Down => panel.cursor = (i + 1).min(last),
@@ -402,7 +469,7 @@ impl App {
             }
             Char('1') => panel.page(Page::Sessions, hub.clients.len()),
             Char('2') => panel.page(Page::Activity, hub.activity.len()),
-            Char('3') => panel.page(Page::Proposals, hub.proposals.len()),
+            Char('3') => self.open_inbox(),
             Char('p') if panel.page == Page::Sessions => hub.panel.message = hub.invite().into(),
             Char('d') if panel.page == Page::Sessions && i < len => hub.disconnect(i),
             Char('s')
@@ -439,11 +506,12 @@ impl App {
                     panel.confirm_live = Some(hub.clients[i].number);
                 }
             }
-            Char('x') if panel.page == Page::Sessions && i < len => {
-                hub.clients[i].draft = None;
+            Char('x') if let Some(client) = selected_draft => {
+                hub.clients[client].draft = None;
             }
-            Char('o')
-                if panel.page == Page::Sessions && i < len && hub.clients[i].draft.is_some() =>
+            Char('o') | Enter
+                if (k.code == Char('o') || inbox)
+                    && let Some(i) = selected_draft =>
             {
                 let target = self.tabs[self.current].target;
                 if self.sources.get(target).is_some_and(|s| {
@@ -502,6 +570,7 @@ impl App {
                 hub.clients[i].shared = None;
                 #[cfg(target_os = "macos")]
                 if hub.clients[i].rex.is_some() {
+                    hub.clients[i].resuming = None;
                     hub.clients[i].database.revoke();
                     hub.clients[i].draft = None;
                 }
@@ -533,7 +602,7 @@ impl App {
             }
             Enter
                 if panel.page == Page::Proposals
-                    && i < len
+                    && i < hub.proposals.len()
                     && hub.proposals[i].state == State::Pending =>
             {
                 panel.detail = Some(i);
@@ -780,14 +849,23 @@ impl Hub {
             .proposals
             .iter()
             .filter(|p| p.state == State::Pending)
-            .count();
+            .count()
+            + self.clients.iter().filter(|c| c.draft.is_some()).count();
         let (rex_tab, sessions_heading) = session_labels();
         let tabs = format!(
-            "1 Sessions ({})   2 Activity   3 Proposals ({pending} pending){rex_tab}   Esc Close",
+            "1 Sessions ({})   2 Activity   3 Inbox ({pending} pending){rex_tab}   Esc Close",
             self.clients.len()
         );
         line(f, 1, &tabs, CYAN);
         panel.shortcuts(1, &tabs, area.width);
+        if panel.page == Page::Proposals {
+            panel.inbox_drafts = self
+                .clients
+                .iter()
+                .filter(|c| c.draft.is_some())
+                .map(|c| c.number)
+                .collect();
+        }
         let (heading, keys, empty, rows) = match panel.page {
             #[cfg(target_os = "macos")]
             Page::Rex | Page::Codex => (
@@ -802,7 +880,7 @@ impl Hub {
             ),
             Page::Sessions => (
                 sessions_heading,
-                "p Invite   s Share   l Live   e Edit once   r Revoke   d Disconnect   ↑ ↓",
+                "p Invite   s Share   l Live   e Edit once   r Revoke   d Disconnect   P Pause",
                 "Press p to create a one-time invitation for a local MCP client.",
                 self.clients
                     .iter()
@@ -817,7 +895,7 @@ impl Hub {
                                 )
                             })
                             .unwrap_or_else(|| "no shared text".into());
-                        let live = if self.live == Some(c.number) {
+                        let live = if self.live == Some(c.number) && !c.paused {
                             "LIVE SQL selection · "
                         } else {
                             ""
@@ -834,7 +912,12 @@ impl Hub {
                         };
                         (
                             {
-                                let label = format!("{}   {}", c.started, c.label());
+                                let status = if c.paused {
+                                    "PAUSED · P Resume · "
+                                } else {
+                                    ""
+                                };
+                                let label = format!("{status}{}   {}", c.started, c.label());
                                 #[cfg(target_os = "macos")]
                                 let label = label + &c.database.label();
                                 label
@@ -868,9 +951,9 @@ impl Hub {
                     .collect(),
             ),
             Page::Proposals => (
-                "Proposals · Pending for up to 15 minutes",
-                "Enter  Inspect proposal    ↑ ↓  Select    End  Latest",
-                "No proposals received.",
+                "Inbox · Proposals expire after 15 min · Drafts open as unsaved tabs",
+                "Enter Inspect proposal or open draft   x Discard draft   ↑ ↓ Select",
+                "No proposals or drafts.",
                 self.proposals
                     .iter()
                     .map(|p| {
@@ -885,6 +968,19 @@ impl Hub {
                             p.target(),
                         )
                     })
+                    .chain(self.clients.iter().filter(|c| c.draft.is_some()).map(|c| {
+                        let target = "Choose the destination tab before opening".to_string();
+                        #[cfg(target_os = "macos")]
+                        let target = c
+                            .draft
+                            .as_ref()
+                            .and_then(|d| d.scope.as_ref())
+                            .map_or(target, |s| s.description());
+                        (
+                            format!("Draft · {} · Open without running", c.label()),
+                            target,
+                        )
+                    }))
                     .collect(),
             ),
         };

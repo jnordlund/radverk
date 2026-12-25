@@ -314,3 +314,11 @@ The example has one query in a maximized editor and one paired client. Start in 
 Press **2** to view the 128 most recent tool calls with the session number, target when authorized, local start time, duration and outcome. Press **End** to select the latest call. Press **c** to request cancellation, or select a row and click **Request cancellation**. Wait for the final outcome. A cancellation request can race with completion. A lost session can leave the outcome unknown. The activity list omits SQL, credentials and result values.
 
 Use **3** to [review proposals](agent-review.md) from paired clients. If an invitation fails or a share is unavailable, see [Agent troubleshooting](agent-troubleshooting.md).
+
+## Pause one session
+
+Press **Ctrl+E**, then **1**. Select the recipient and press **Shift+P** or click **P Pause**. Lowercase **p** still creates an MCP invitation. A paused session retains its permissions. Radverk blocks new workspace requests, cancels pending Rex calls and clears snapshots and outstanding edit approvals. Other sessions continue. Copies already delivered cannot be recalled.
+
+Use **Shift+P** again to resume. Rex must still identify the same process in the original pane. If it changed, disconnect and review the new recipient separately. For MCP, the pause covers the paired workspace connection. Independent MCP database permissions remain separate.
+
+Use **r** to revoke access while keeping the connection, or **d** to disconnect. Press **3** for the [Inbox](agent-review.md#inbox).

@@ -498,6 +498,39 @@ impl Hub {
         });
     }
 
+    pub(in crate::collab) fn resume_rex(&mut self, i: usize) {
+        let client = &mut self.clients[i];
+        let Some(agent) = client.rex.clone() else {
+            return;
+        };
+        if client.resuming.is_some() {
+            return;
+        }
+        let destination = self.rex.bridge.as_ref().map(|b| b.destination.clone());
+        self.panel.message = "Checking the original process and pane…".into();
+        client.resuming = Some(crate::workspace::start(move || {
+            Ok(agent.alive() && destination.as_ref().is_some_and(|d| agent.verify(d)))
+        }));
+    }
+    pub(in crate::collab) fn poll_resumes(&mut self) {
+        for client in &mut self.clients {
+            let Some(result) = crate::workspace::poll(&mut client.resuming) else {
+                continue;
+            };
+            if matches!(result, Ok(true))
+                && client.rex.as_ref().is_some_and(|a| a.alive())
+                && !client.peer.closed()
+            {
+                client.database.invalidate();
+                client.paused = false;
+                self.panel.message = format!("Resumed #{} · same process", client.number);
+            } else {
+                self.panel.message =
+                    "Process or pane changed. Still paused. Disconnect and pair again.".into();
+            }
+        }
+    }
+
     pub(in crate::collab) fn poll_rex(&mut self, app: &crate::app::App) {
         if self
             .rex

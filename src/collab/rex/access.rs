@@ -249,6 +249,7 @@ impl Hub {
             .clients
             .iter()
             .enumerate()
+            .filter(|(_, c)| !c.paused)
             .flat_map(|(i, c)| c.database.grants().map(move |g| (i, c, g)))
             .map(|(i, c, g)| {
                 let current = scope.as_ref() == Some(&g.scope);
@@ -307,6 +308,10 @@ impl Hub {
         let Some(c) = self.clients.get(i).filter(|c| c.rex.is_some()) else {
             return;
         };
+        if c.paused {
+            self.panel.message = "Session paused · Shift+P to resume.".into();
+            return;
+        }
         let Some(scope) = Scope::current(sources, tab) else {
             if new {
                 self.disconnect(i)

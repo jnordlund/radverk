@@ -64,6 +64,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>h</kbd> | Query history | All |
 | <kbd>T</kbd> / <kbd>M</kbd> / <kbd>O</kbd> / <kbd>A</kbd> | Drafts / schema and drafts / read only / allow all | Agent access |
 | <kbd>V</kbd> / <kbd>N</kbd> | Review permissions / select none | Agent access |
+| <kbd>Shift+P</kbd> / <kbd>p</kbd> | Pause or resume the selected session / invite an MCP client | Sessions |
+| <kbd>3</kbd> / <kbd>Enter</kbd> | Open Inbox / open a draft or inspect a proposal | Agents |
 | <kbd>F2</kbd> / <kbd>F3</kbd> | Expand repeated queries / mark A then compare with B | Query history |
 | <kbd>?</kbd> | Keyboard shortcuts | All |
 | <kbd>Tab</kbd> / <kbd>← →</kbd> | Switch between categories and the shortcut list | Help |

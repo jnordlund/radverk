@@ -51,6 +51,9 @@ struct Draft {
 }
 
 struct Client {
+    paused: bool,
+    #[cfg(target_os = "macos")]
+    resuming: Option<crate::workspace::Job<bool>>,
     #[cfg(target_os = "macos")]
     rex: Option<rex::Candidate>,
     #[cfg(target_os = "macos")]
@@ -114,6 +117,13 @@ pub struct Hub {
 }
 
 impl Hub {
+    pub fn pending_count(&self) -> usize {
+        self.proposals
+            .iter()
+            .filter(|p| p.state == State::Pending)
+            .count()
+            + self.clients.iter().filter(|c| c.draft.is_some()).count()
+    }
     pub fn pause_for_close(&mut self) {
         self.cancel_edit();
         #[cfg(target_os = "macos")]
@@ -147,7 +157,7 @@ impl Hub {
         let number = self.live?;
         self.clients
             .iter()
-            .find(|c| c.number == number)
+            .find(|c| c.number == number && !c.paused)
             .map(Client::label)
     }
 
@@ -299,6 +309,9 @@ impl Hub {
 
     fn request(&mut self, i: usize, msg: &Value, sources: &[Source], tab: &mut Tab) -> Reply {
         let client = &mut self.clients[i];
+        if client.paused {
+            return Err("forbidden");
+        }
         if client.origin.is_empty() {
             if msg["type"] != "pair" {
                 return Err("forbidden");
@@ -434,6 +447,9 @@ impl Hub {
     fn add_client(&mut self, peer: Peer, origin: String) {
         self.serial += 1;
         self.clients.push(Client {
+            paused: false,
+            #[cfg(target_os = "macos")]
+            resuming: None,
             #[cfg(target_os = "macos")]
             rex: None,
             #[cfg(target_os = "macos")]
@@ -455,6 +471,7 @@ impl Hub {
                 self.pause_for_close();
             }
             self.poll_rex(app);
+            self.poll_resumes();
             self.poll_access(app);
             self.poll_policy();
         }
@@ -557,11 +574,11 @@ impl App {
         let edited = revision != self.tab().editor.revision;
         let draft = drafts(&self.agents) > before;
         let new = self.agents.proposals.len() > previous;
-        if new {
-            self.notice = "Agent proposal pending · Ctrl+P → Agents".into();
-        }
-        if draft {
-            self.notice = "SQL draft pending · Ctrl+P → Agents".into();
+        if new || draft {
+            self.notice = format!(
+                "Inbox · {} pending · Ctrl+E then 3",
+                self.agents.pending_count()
+            );
         }
         if edited {
             self.notice = if self.editing {

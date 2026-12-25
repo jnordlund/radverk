@@ -48,6 +48,7 @@ impl App {
                 self.layout_action(action)
             }
             Agents => self.open_agents(),
+            AgentInbox => self.open_inbox(),
             #[cfg(target_os = "macos")]
             ManageAgent => self.manage_rex(),
             TargetDetails => self.dialog = Some(Dialog::TargetDetails(())),
