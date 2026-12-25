@@ -431,3 +431,7 @@ Open **Settings** from `Ctrl+P`. Use `Tab` to switch layers, `/` to search, arro
 ### Jobs and notifications
 
 Find **Jobs** with `Ctrl+P`. Press `Enter` to open a source, `m` to mark notifications read, `d` to preview a local diagnostic report and `y` to copy that report.
+
+### About and updates
+
+Find **About** with `Ctrl+P`. Use `↑`, `↓`, `Page Up` and `Page Down` for offline history. Only `c` or **Check stable version** requests a version check from GitHub.

@@ -6,6 +6,9 @@ use radverk::db;
 pub enum Action {
     Focus(super::Pane),
     Settings,
+    About,
+    CheckVersion,
+    ReleaseScroll(isize),
     JobsPanel,
     JobCommand(crate::jobs::Command),
     Preference(crate::settings::Command),

@@ -1,3 +1,4 @@
+mod about;
 mod agent_cli;
 mod app;
 mod browse;
@@ -136,6 +137,7 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
 }
 
 fn run_workspace(app: &mut app::App) -> io::Result<()> {
+    about::remember_binary();
     app.load_settings();
     app.load_profile_stars();
     app.init_recovery();

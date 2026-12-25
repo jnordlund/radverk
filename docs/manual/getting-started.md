@@ -221,3 +221,9 @@ Select the transaction warning or query notification delay. Press `Enter` to cyc
 Use `x` to export the selected draft layer to a new JSON file. Use `i` to replace the selected layer in the draft and review before applying. Exports contain only interface preferences. They omit profile IDs, credentials, permissions, SQL and history. Unknown fields and future versions are rejected.
 
 Select **Appearance · theme** and press `Enter` to preview Light or Dark across the workspace, including dialogs. Check the effective layer if another choice takes precedence. Press `Esc` to discard the preview. Select **Keys · Layout / Project** to swap `F1` and `Ctrl+B` as a pair. This keeps both actions reachable. Use `t` to inspect a key before applying the draft.
+
+## About and updates
+
+Search for **About and updates** with `Ctrl+P`. Read the running version, platform, installation hint and bundled release notes offline. Use the arrow keys, page keys or mouse wheel to browse history. Local development builds can share a version number with a release.
+
+Press `c` or click **Check stable version** to contact the public GitHub Releases API. For a detected Homebrew installation this also reads the public tap formula. No profile, query or report is sent. The check never installs anything. A newer stable version can precede the formula. Check `brew info jnordlund/radverk/radverk` before upgrading. If the running file was replaced, restart and verify `radverk --version`. On Linux keep your choice of minimal installation or `--with-tools`.

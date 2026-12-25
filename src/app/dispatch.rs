@@ -44,6 +44,8 @@ impl App {
     fn workspace_action(&mut self, action: Action) {
         match action {
             Focus(pane) => self.focus(pane),
+            About => self.dialog = Some(Dialog::About(Default::default())),
+            CheckVersion | ReleaseScroll(_) => {}
             JobsPanel => self.dialog = Some(Dialog::Jobs(Default::default())),
             JobCommand(_) => {}
             Settings => self.open_settings(),

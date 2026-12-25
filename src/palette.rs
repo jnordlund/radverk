@@ -935,6 +935,7 @@ impl Commands {
             "Jobs and notifications · Doctor diagnostics",
             JobsPanel,
         );
+        self.add(General, "", "About and updates · version history", About);
         self.add(General, "", "Adjust panel layout", Layout);
         self.add(
             General,
