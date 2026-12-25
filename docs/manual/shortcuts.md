@@ -62,10 +62,6 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>n</kbd> / <kbd>d</kbd> | New query or duplicate on the highlighted tab's connection | Queries |
 | <kbd>Ctrl+W</kbd> | Close current tab | All |
 | <kbd>h</kbd> | Query history | All |
-| <kbd>T</kbd> / <kbd>M</kbd> / <kbd>O</kbd> / <kbd>A</kbd> | Drafts / schema and drafts / read only / allow all | Agent access |
-| <kbd>V</kbd> / <kbd>N</kbd> | Review permissions / select none | Agent access |
-| <kbd>Shift+P</kbd> / <kbd>p</kbd> | Pause or resume the selected session / invite an MCP client | Sessions |
-| <kbd>3</kbd> / <kbd>Enter</kbd> | Open Inbox / open a draft or inspect a proposal | Agents |
 | <kbd>F2</kbd> / <kbd>F3</kbd> | Expand repeated queries / mark A then compare with B | Query history |
 | <kbd>?</kbd> | Keyboard shortcuts | All |
 | <kbd>Tab</kbd> / <kbd>← →</kbd> | Switch between categories and the shortcut list | Help |
@@ -384,7 +380,10 @@ These keys apply in the focused Radverk terminal. The [optional Rex plugin](agen
 | <kbd>Ctrl+E</kbd> | Open Agents or the Rex picker | All |
 | <kbd>4</kbd> | Rex · Refresh local agents and check pane and PID. Enter reviews access. **n** reviews Rex server access for [New Codex](agent-tui.md#start-a-dedicated-codex-pane). **y** starts the pane. **Esc** cancels. Review SQL access separately | Agents on macOS |
 | <kbd>Enter</kbd> | Sessions · Review [Rex agent access](agent-tui.md#approve-database-access-in-rex) | Rex |
-| <kbd>A</kbd> / <kbd>M</kbd> / <kbd>N</kbd> | Allow all / Metadata only / None | Agent access |
+| <kbd>T</kbd> / <kbd>M</kbd> / <kbd>O</kbd> / <kbd>A</kbd> | Drafts / schema and drafts / read only / allow all | Agent access |
+| <kbd>V</kbd> / <kbd>N</kbd> | Review permissions / select none | Agent access |
+| <kbd>Shift+P</kbd> / <kbd>p</kbd> | Pause or resume the selected session / invite an MCP client | Sessions |
+| <kbd>3</kbd> / <kbd>Enter</kbd> | Open Inbox / open a draft or inspect a proposal | Agents |
 | <kbd>1–9</kbd> / <kbd>D</kbd> / <kbd>E</kbd> / <kbd>R</kbd> | Toggle reads / drafts / session editing / SQL masking | Agent access |
 | <kbd>N</kbd> then <kbd>L</kbd> | Clear choices and select [Read selection](agent-tui.md#live-sql-selection) with masking on | Rex agent access |
 | <kbd>Enter</kbd> / <kbd>Esc</kbd> | Connect or apply / Cancel | Agent access |
@@ -399,7 +398,9 @@ These keys apply in the focused Radverk terminal. The [optional Rex plugin](agen
 | <kbd>d</kbd> | Sessions · Disconnect the selected client | Agents |
 | <kbd>o</kbd> / <kbd>x</kbd> | Sessions · Open an unsaved [draft](agent-tui.md#receive-a-query-draft) / discard it. Rex requires the original target | Agents |
 | <kbd>2</kbd> then <kbd>c</kbd> | Activity · Request cancellation of the selected call | Agents |
-| <kbd>3</kbd> then <kbd>Enter</kbd> | Proposals · [Inspect selected SQL](agent-review.md) | Agents |
+| <kbd>a</kbd> / <kbd>2</kbd> | Activity for the selected session / all sessions | Sessions |
+| <kbd>Enter</kbd> / <kbd>Esc</kbd> | Inspect a call / return to the list | Activity |
+| <kbd>o</kbd> / <kbd>y</kbd> / <kbd>u</kbd> | Open an unsaved copy / copy SQL / undo an unchanged edit | Activity details |
 | <kbd>x</kbd> | Review · Reject a pending proposal | Agents |
 
 ### Activity

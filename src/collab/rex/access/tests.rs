@@ -806,3 +806,23 @@ fn pause_only_blocks_one_recipient_and_cancels_pending_edits() {
         "not_shared"
     );
 }
+
+#[test]
+fn activity_retains_only_the_applied_editor_change() {
+    let mut app = App::new();
+    let mut agent = allow_all(&mut app);
+    app.active().editor = Editor::new("SELECT City");
+    let id = agent.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    assert_eq!(
+        agent.replace(&mut app, &id, "SELECT Region")["data"]["applied"],
+        true
+    );
+    let op = app.agents.activity.last().unwrap();
+    assert!(op.body().contains("− SELECT City") && op.body().contains("+ SELECT Region"));
+
+    app.act(Action::Agents);
+    key(&mut app, Char('2'));
+    key(&mut app, Enter);
+    key(&mut app, Char('u'));
+    assert_eq!(app.tab().editor.text(), "SELECT City");
+}

@@ -36,6 +36,7 @@ pub(crate) struct PanelScreen {
     page: Page,
     detail: Option<usize>,
     editing: bool,
+    activity: bool,
     sharing: Option<usize>,
 }
 
@@ -46,6 +47,8 @@ pub(super) struct Panel {
     page: Page,
     cursor: usize,
     inbox_drafts: Vec<usize>,
+    operation: Option<(usize, String)>,
+    filter_client: Option<usize>,
     detail: Option<usize>,
     scroll: usize,
     editor: Option<Editor>,
@@ -101,6 +104,8 @@ impl Panel {
     pub(super) fn page(&mut self, page: Page, len: usize) {
         self.hits.clear();
         self.page = page;
+        self.operation = None;
+        self.filter_client = None;
         self.cursor = len.saturating_sub(1);
         self.detail = None;
         self.scroll = 0;
@@ -219,6 +224,10 @@ impl App {
             return;
         };
         if k.kind == KeyEventKind::Release {
+            return;
+        }
+        if self.agents.panel.operation.is_some() {
+            self.operation_key(k);
             return;
         }
         let hub = &mut self.agents;
@@ -383,11 +392,18 @@ impl App {
             }
             return;
         }
+        let activity: Vec<_> = hub
+            .activity
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| panel.filter_client.is_none_or(|id| id == o.client))
+            .map(|(i, _)| i)
+            .collect();
         let len = match panel.page {
             #[cfg(target_os = "macos")]
             Page::Rex | Page::Codex => hub.rex.agents.len(),
             Page::Sessions => hub.clients.len(),
-            Page::Activity => hub.activity.len(),
+            Page::Activity => activity.len(),
             Page::Proposals => {
                 hub.proposals.len() + hub.clients.iter().filter(|c| c.draft.is_some()).count()
             }
@@ -576,8 +592,22 @@ impl App {
                 }
                 panel.message = "Future reads revoked. Delivered copies cannot be recalled.".into();
             }
+            Char('a') if panel.page == Page::Sessions && i < len => {
+                let number = hub.clients[i].number;
+                panel.page(
+                    Page::Activity,
+                    hub.activity.iter().filter(|o| o.client == number).count(),
+                );
+                panel.filter_client = Some(number);
+            }
+            Enter if panel.page == Page::Activity && i < len => {
+                let op = &hub.activity[activity[i]];
+                panel.operation = Some((op.client, op.id.clone()));
+                panel.scroll = 0;
+                panel.message.clear();
+            }
             Char('c') if panel.page == Page::Activity && i < len => {
-                let op = &mut hub.activity[i];
+                let op = &mut hub.activity[activity[i]];
                 if let Some(client) = hub.clients.iter().find(|c| c.number == op.client) {
                     #[cfg(target_os = "macos")]
                     if client.rex.is_some() {
@@ -649,6 +679,7 @@ impl Hub {
             page: self.panel.page,
             detail: self.panel.detail,
             editing: self.panel.editor.is_some(),
+            activity: self.panel.operation.is_some(),
             sharing: self.panel.sharing.as_ref().map(|(id, _)| *id),
         }
     }
@@ -679,6 +710,53 @@ impl Hub {
         );
         let bottom = area.bottom();
         line(f, bottom - 2, &panel.message, GOLD);
+        if let Some((number, id)) = &panel.operation {
+            if let Some(op) = self
+                .activity
+                .iter()
+                .find(|o| o.client == *number && o.id == *id)
+            {
+                line(
+                    f,
+                    1,
+                    &format!(
+                        "Activity · #{} · {} · {} · {:.2}s",
+                        number,
+                        op.tool,
+                        op.status,
+                        op.duration
+                            .unwrap_or_else(|| op.start.elapsed())
+                            .as_secs_f32()
+                    ),
+                    CYAN,
+                );
+                line(f, 2, &op.target, GOLD);
+                let text = op.body();
+                let doc = Document::plain(&text, area.width - 4, Format::Sql);
+                let h = usize::from(area.height - 8);
+                panel.scroll = panel.scroll.min(doc.lines.saturating_sub(h));
+                for (j, (_, s)) in doc.page(panel.scroll, h).enumerate() {
+                    let color = if s.starts_with("− ") {
+                        GOLD
+                    } else if s.starts_with("+ ") {
+                        CYAN
+                    } else {
+                        FG
+                    };
+                    line(f, 4 + j as u16, s, color);
+                }
+                let keys = if op.detail.is_some() {
+                    "Esc Back   o Open copy   y Copy   u Undo edit   ↑ ↓ Scroll"
+                } else {
+                    "Esc Back"
+                };
+                line(f, bottom - 3, keys, CYAN);
+                panel.shortcuts(bottom - 3, keys, area.width);
+            } else {
+                line(f, 2, "Activity expired · Esc Back", GOLD);
+            }
+            return;
+        }
         #[cfg(target_os = "macos")]
         if panel.page == Page::Codex {
             line(f, 2, "Start Codex with access to this Rex server?", GOLD);
@@ -929,10 +1007,11 @@ impl Hub {
             ),
             Page::Activity => (
                 "Recent calls · Local start time, duration and outcome",
-                "c  Request cancellation    ↑ ↓  Select    End  Latest",
+                "Enter Details   c  Request cancellation   2 All agents   ↑ ↓ Select",
                 "Paired tool calls will appear here.",
                 self.activity
                     .iter()
+                    .filter(|o| panel.filter_client.is_none_or(|id| id == o.client))
                     .map(|o| {
                         (
                             format!(
@@ -985,6 +1064,13 @@ impl Hub {
             ),
         };
         line(f, 3, heading, GOLD);
+        if panel.page == Page::Sessions {
+            line(f, 2, "a Activity for selected agent", CYAN);
+            panel.shortcuts(2, "a Activity for selected agent", area.width);
+        }
+        if let Some(n) = panel.filter_client {
+            line(f, 2, &format!("Session #{n} only"), GOLD);
+        }
         line(f, bottom - 3, keys, CYAN);
         panel.shortcuts(bottom - 3, keys, area.width);
         #[cfg(target_os = "macos")]
@@ -1045,6 +1131,62 @@ impl Hub {
             };
             line(f, y, &format!("{prefix}{a}"), color);
             line(f, y + 1, &format!("    {b}"), color);
+        }
+    }
+}
+
+impl App {
+    fn operation_key(&mut self, k: KeyEvent) {
+        let panel = &mut self.agents.panel;
+        match k.code {
+            Esc => {
+                panel.operation = None;
+                panel.scroll = 0;
+                panel.message.clear();
+            }
+            Up => panel.scroll = panel.scroll.saturating_sub(1),
+            Down => panel.scroll = panel.scroll.saturating_add(1),
+            PageUp => panel.scroll = panel.scroll.saturating_sub(10),
+            PageDown => panel.scroll = panel.scroll.saturating_add(10),
+            _ if k.kind != KeyEventKind::Press || !k.modifiers.is_empty() => {}
+            Char(c @ ('u' | 'o' | 'y')) => {
+                let Some((number, id)) = &panel.operation else {
+                    return;
+                };
+                let Some(detail) = self
+                    .agents
+                    .activity
+                    .iter()
+                    .find(|o| o.client == *number && o.id == *id && o.duration.is_some())
+                    .and_then(|o| o.detail.as_ref())
+                else {
+                    return;
+                };
+                if c == 'u' {
+                    panel.message = if detail.undo(&mut self.tabs[self.current]) {
+                        "Undone · SQL not saved or executed"
+                    } else {
+                        "Undo unavailable · Check active tab, revision and pending work"
+                    }
+                    .into();
+                    return;
+                }
+                let sql = detail.sql().to_owned();
+                if c == 'y' {
+                    self.copy_name(sql);
+                    return;
+                }
+                let mut tab = self.blank(self.tab().target, "Agent SQL copy", "");
+                tab.editor.insert(&sql);
+                tab.agent_revision = Some(tab.editor.revision);
+                self.tabs.push(tab);
+                self.current = self.tabs.len() - 1;
+                self.tab_cursor = self.current;
+                self.dialog = None;
+                self.focus(crate::app::Pane::Editor);
+                self.notice = "Unsaved copy · Verify SQL and target before running".into();
+            }
+            _ => {}
         }
     }
 }

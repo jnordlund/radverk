@@ -313,6 +313,10 @@ The example has one query in a maximized editor and one paired client. Start in 
 
 Press **2** to view the 128 most recent tool calls with the session number, target when authorized, local start time, duration and outcome. Press **End** to select the latest call. Press **c** to request cancellation, or select a row and click **Request cancellation**. Wait for the final outcome. A cancellation request can race with completion. A lost session can leave the outcome unknown. The activity list omits SQL, credentials and result values.
 
+Select a session and press **a** to show just that recipient's calls. Press **Enter** on a call to inspect it. Successful in-process Rex queries and estimates can show the submitted SQL and returned row count. Applied edits show the changed text before and after the edit. Details can contain unmasked values. Radverk retains up to 64 KiB per fragment in session memory only. External MCP telemetry supplies no SQL.
+
+Press **y** to copy SQL or the replacement text, or **o** to put it in a new unsaved tab on the active target. Verify the destination yourself. Press **u** to undo an applied edit in its original tab while that document and revision are still current and idle. After any intervening edit, use the displayed difference to review your own work. Undo never runs SQL or saves a file.
+
 Use **3** to [review proposals](agent-review.md) from paired clients. If an invitation fails or a share is unavailable, see [Agent troubleshooting](agent-troubleshooting.md).
 
 ## Pause one session

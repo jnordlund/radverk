@@ -737,3 +737,59 @@ fn exit_review_pauses_requests_and_escape_resumes_the_same_peer() {
     );
     assert!(!app.quit && app.history.is_empty());
 }
+
+#[test]
+fn local_activity_undo_preserves_newer_edits_and_never_executes() {
+    for changed in [false, true] {
+        let mut app = App::new();
+        let agent = pair(&mut app, "helper");
+        app.active().editor = Editor::new("SELECT old");
+        app.active().editor.click(7, 0, false);
+        app.active().editor.click(10, 0, true);
+        let id = allow_edit(&mut app, &agent);
+        assert_eq!(
+            request(
+                &mut app,
+                &agent,
+                json!({"type":"replace","edit_id":id,"sql":"new"})
+            )["data"]["applied"],
+            true
+        );
+        if changed {
+            app.input(Event::Paste("er".into()));
+        }
+        let before = app.tab().editor.text();
+        app.act(Action::Agents);
+        key(&mut app, Char('1'));
+        key(&mut app, Char('a'));
+        let list = paint(&mut app);
+        assert!(
+            list.contains("Session #1 only") && !list.contains("SELECT old"),
+            "{list}"
+        );
+        key(&mut app, Enter);
+        let detail = paint(&mut app);
+        assert!(
+            detail.contains("− old") && detail.contains("+ new"),
+            "{detail}"
+        );
+        key(&mut app, Char('u'));
+        if changed {
+            assert_eq!(app.tab().editor.text(), before);
+            assert!(paint(&mut app).contains("Undo unavailable"));
+        } else {
+            assert_eq!(app.tab().editor.text(), "SELECT old");
+            assert!(paint(&mut app).contains("Undone"));
+        }
+        key(&mut app, Char('u'));
+        assert!(paint(&mut app).contains("Undo unavailable"));
+        key(&mut app, Char('o'));
+        assert_eq!(app.tab().editor.text(), "new");
+        assert!(
+            app.tab().editor.dirty()
+                && app.tab().query.run.is_none()
+                && app.tab().saving.is_none()
+                && app.history.is_empty()
+        );
+    }
+}

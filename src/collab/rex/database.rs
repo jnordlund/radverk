@@ -55,7 +55,7 @@ pub(in crate::collab) struct Permissions {
 }
 
 enum Task {
-    Database,
+    Database(Option<String>),
     Read,
     Replace(Value),
 }
@@ -420,7 +420,12 @@ impl Hub {
             } else if work.is_some() {
                 Task::Read
             } else {
-                Task::Database
+                Task::Database(
+                    args["sql"]
+                        .as_str()
+                        .filter(|s| matches!(name, "query" | "explain") && s.len() <= 65536)
+                        .map(str::to_owned),
+                )
             },
         });
         let number = client.number;
@@ -511,6 +516,7 @@ impl Hub {
             }
         };
         let job = db.job.take().unwrap();
+        let revision = app.tab().editor.revision;
         let result = result.and_then(|(data, watch)| {
             let Task::Replace(msg) = &job.task else {
                 return Ok(data);
@@ -559,8 +565,25 @@ impl Hub {
             Err(e) => e.code,
         };
         let number = client.number;
+        if let Some(op) = self
+            .activity
+            .iter_mut()
+            .find(|o| o.client == number && o.id == job.id && o.duration.is_none())
+        {
+            if app.tab().editor.revision != revision {
+                op.detail = super::super::activity::Detail::edit(app.tab());
+            } else if let (Task::Database(Some(sql)), Ok(value)) = (&job.task, &result) {
+                let rows = value["data"]["result_sets"]
+                    .as_array()
+                    .map(|sets| sets.iter().filter_map(|s| s["row_count"].as_u64()).sum());
+                op.detail = Some(super::super::activity::Detail::Query {
+                    sql: sql.clone(),
+                    rows,
+                });
+            }
+        }
         let reply = match result {
-            Err(e) if !matches!(job.task, Task::Database) => {
+            Err(e) if !matches!(job.task, Task::Database(_)) => {
                 json!({"type":"reply","request":job.id,"error":e.code})
             }
             other => {

@@ -1,0 +1,123 @@
+//! Local evidence comes only from the editor and the in-process query worker.
+//! Keep it out of telemetry, persistent audit records and agent replies.
+use super::{Hub, Operation, Source, Tab, clock};
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+pub(super) enum Detail {
+    #[cfg(target_os = "macos")]
+    Query { sql: String, rows: Option<u64> },
+    Edit {
+        tab: Uuid,
+        document: Uuid,
+        revision: u64,
+        target: usize,
+        database: Option<String>,
+        before: String,
+        after: String,
+    },
+}
+
+impl Detail {
+    pub(super) fn edit(t: &Tab) -> Option<Self> {
+        let (before, after) = t.editor.latest_change()?;
+        Some(Self::Edit {
+            tab: t.id,
+            document: t.editor.document_id,
+            revision: t.editor.revision,
+            target: t.target,
+            database: t.query.database.clone(),
+            before,
+            after,
+        })
+    }
+    pub(super) fn undo(&self, t: &mut Tab) -> bool {
+        match self {
+            Self::Edit {
+                tab,
+                document,
+                revision,
+                target,
+                database,
+                ..
+            } if *tab == t.id
+                && *document == t.editor.document_id
+                && *revision == t.editor.revision
+                && *target == t.target
+                && *database == t.query.database
+                && t.saving.is_none()
+                && t.restoring.is_none()
+                && t.job.is_none()
+                && t.read.is_none()
+                && t.query.run.is_none()
+                && t.cell.pending.is_none() =>
+            {
+                t.editor.undo_change()
+            }
+            _ => false,
+        }
+    }
+    pub(super) fn sql(&self) -> &str {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::Query { sql, .. } => sql,
+            Self::Edit { after, .. } => after,
+        }
+    }
+}
+
+impl Operation {
+    pub(super) fn body(&self) -> String {
+        match &self.detail {
+            #[cfg(target_os = "macos")]
+            Some(Detail::Query { sql, rows }) if self.duration.is_some() => format!(
+                "SQL · {} rows · local session only\n\n{sql}",
+                rows.map_or("—".into(), |n| n.to_string())
+            ),
+            Some(Detail::Edit { before, after, .. }) => format!(
+                "Before / after · local session only\n\n− {}\n+ {}",
+                before.replace('\n', "\n− "),
+                after.replace('\n', "\n+ ")
+            ),
+            _ => "No local SQL for this operation.".into(),
+        }
+    }
+}
+
+impl Hub {
+    pub(super) fn make_room(&mut self) -> bool {
+        if self.activity.len() >= 128 {
+            let Some(i) = self.activity.iter().position(|o| o.duration.is_some()) else {
+                return false;
+            };
+            self.panel.hits.clear();
+            self.activity.remove(i);
+        }
+        true
+    }
+    pub(super) fn record_replacement(&mut self, client: usize, t: &Tab, sources: &[Source]) {
+        if !self.make_room() {
+            return;
+        }
+        let target = sources.get(t.target).map_or_else(
+            || "Demo".into(),
+            |s| {
+                format!(
+                    "{} · {} / {}",
+                    s.profile.environment, s.profile.name, s.profile.database
+                )
+            },
+        );
+        self.activity.push(Operation {
+            client,
+            id: Uuid::new_v4().to_string(),
+            tool: "replace".into(),
+            target,
+            start: Instant::now(),
+            started: clock(),
+            duration: Some(Duration::ZERO),
+            status: "applied".into(),
+            detail: Detail::edit(t),
+        });
+    }
+}

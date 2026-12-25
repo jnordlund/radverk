@@ -143,7 +143,7 @@ fn revocation_suppresses_even_a_completed_but_undelivered_read() {
         stop: token.clone(),
         until: Instant::now() + super::super::delivery::LIMIT,
         reply: rx,
-        task: Task::Database,
+        task: Task::Database(None),
     });
     assert!(tx.send(Ok((json!({"rows":["secret"]}), None))).is_ok());
     db.revoke();

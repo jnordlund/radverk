@@ -200,6 +200,27 @@ impl Editor {
     pub fn sql_input(&self) -> String {
         self.selected().unwrap_or_else(|| self.file_text())
     }
+    pub fn latest_change(&self) -> Option<(String, String)> {
+        let step = self.undo.back()?;
+        if step.old.len() > 65536 {
+            return None;
+        }
+        Some((step.old.clone(), self.between(step.start, step.end)?))
+    }
+
+    pub fn undo_change(&mut self) -> bool {
+        let Some(step) = self.undo.pop_back() else {
+            return false;
+        };
+        if let Some(inverse) = self.revert(step) {
+            self.redo.push(inverse);
+            true
+        } else {
+            self.redo.clear();
+            false
+        }
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -678,10 +699,9 @@ impl Editor {
         if key.modifiers.contains(Mods::CONTROL) {
             match key.code {
                 Char('a') => self.select_all(),
-                Char('z') if let Some(step) = self.undo.pop_back() => match self.revert(step) {
-                    Some(inverse) => self.redo.push(inverse),
-                    None => self.redo.clear(),
-                },
+                Char('z') => {
+                    self.undo_change();
+                }
                 Char('y') if let Some(step) = self.redo.pop() => match self.revert(step) {
                     Some(inverse) => self.undo.push_back(inverse),
                     None => self.undo.clear(),

@@ -1,5 +1,6 @@
 //! Local, opt-in TUI collaboration. Only this process can open a review.
 //! Messages from clients are untrusted data and never synthesize UI input.
+mod activity;
 mod edit;
 mod panel;
 pub(crate) use panel::PanelScreen;
@@ -84,6 +85,7 @@ impl Client {
 }
 
 struct Operation {
+    detail: Option<activity::Detail>,
     client: usize,
     id: String,
     tool: String,
@@ -277,14 +279,10 @@ impl Hub {
         {
             return;
         }
-        if self.activity.len() >= 128 {
-            let Some(i) = self.activity.iter().position(|o| o.duration.is_some()) else {
-                return;
-            };
-            self.panel.hits.clear();
-            self.activity.remove(i);
+        if !self.make_room() {
+            return;
         }
-        // Never render agent-supplied arguments, SQL, errors or row data in this log.
+        // Telemetry is untrusted. Only the local executor may attach a detail.
         let target = sources
             .iter()
             .find(|s| !s.retired && Some(s.profile.name.as_str()) == msg["profile"].as_str())
@@ -296,6 +294,7 @@ impl Hub {
             })
             .unwrap_or_else(|| "—".into());
         self.activity.push(Operation {
+            detail: None,
             client,
             id: id.into(),
             tool: tool.into(),
@@ -435,9 +434,13 @@ impl Hub {
                 continue;
             }
             let mut reply = json!({"type":"reply","request":request});
+            let revision = app.tab().editor.revision;
             match self.request(i, &msg, sources, &mut app.tabs[app.current]) {
                 Ok(data) => reply["data"] = data,
                 Err(code) => reply["error"] = code.into(),
+            }
+            if msg["type"] == "replace" && app.tab().editor.revision != revision {
+                self.record_replacement(self.clients[i].number, app.tab(), sources);
             }
             self.clients[i].peer.send(reply)?;
         }
