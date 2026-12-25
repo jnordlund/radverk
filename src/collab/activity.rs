@@ -85,6 +85,12 @@ impl Operation {
 }
 
 impl Hub {
+    pub(super) fn transport(&self, number: usize) -> &'static str {
+        self.clients
+            .iter()
+            .find(|c| c.number == number)
+            .map_or("Disconnected", |c| c.transport())
+    }
     pub(super) fn make_room(&mut self) -> bool {
         if self.activity.len() >= 128 {
             let Some(i) = self.activity.iter().position(|o| o.duration.is_some()) else {
@@ -118,6 +124,7 @@ impl Hub {
             duration: Some(Duration::ZERO),
             status: "applied".into(),
             detail: Detail::edit(t),
+            transport: self.transport(client),
         });
     }
 }

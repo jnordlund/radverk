@@ -730,7 +730,7 @@ impl Hub {
                     ),
                     CYAN,
                 );
-                line(f, 2, &op.target, GOLD);
+                line(f, 2, &format!("{} · {}", op.transport, op.target), GOLD);
                 let text = op.body();
                 let doc = Document::plain(&text, area.width - 4, Format::Sql);
                 let h = usize::from(area.height - 8);
@@ -1024,7 +1024,7 @@ impl Hub {
                                     .as_secs_f32(),
                                 o.status
                             ),
-                            o.target.clone(),
+                            format!("{} · {}", o.transport, o.target),
                         )
                     })
                     .collect(),

@@ -2,6 +2,8 @@
 
 For two local Rex panes, [start the block prototype](#try-the-two-pane-prototype-in-rex). For other terminals, follow the MCP setup below.
 
+Check **Sessions** before granting access. **MCP** precedes the name supplied by a paired client, even when the client calls itself Rex or Codex. A local **Rex** session identifies the process and pane. **Activity** retains the actual transport for each call after disconnect. A process visible in the picker has no access until you confirm.
+
 ## Pair through MCP
 
 First [connect an MCP client](agent-mcp.md). Pairing is optional. It lets you review proposed SQL, share selected text and monitor the paired MCP process. It grants no database permissions. Each MCP process can pair with one TUI. A TUI can host up to eight local sessions.

@@ -69,8 +69,19 @@ struct Client {
 }
 
 impl Client {
+    fn transport(&self) -> &'static str {
+        #[cfg(target_os = "macos")]
+        if self.rex.is_some() {
+            return "Rex Block API";
+        }
+        "MCP"
+    }
     fn label(&self) -> String {
-        format!("#{} {}", self.number, self.origin)
+        #[cfg(target_os = "macos")]
+        if self.rex.is_some() {
+            return format!("#{} {}", self.number, self.origin);
+        }
+        format!("#{} MCP · {}", self.number, self.origin)
     }
     fn context(&mut self) -> Reply {
         if let Some((at, text)) = &self.shared
@@ -86,6 +97,7 @@ impl Client {
 
 struct Operation {
     detail: Option<activity::Detail>,
+    transport: &'static str,
     client: usize,
     id: String,
     tool: String,
@@ -295,6 +307,7 @@ impl Hub {
             .unwrap_or_else(|| "—".into());
         self.activity.push(Operation {
             detail: None,
+            transport: self.transport(client),
             client,
             id: id.into(),
             tool: tool.into(),

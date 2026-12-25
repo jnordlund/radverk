@@ -275,7 +275,7 @@ impl Hub {
         } else {
             "Other target"
         };
-        let mut label = format!("● #{} {name} · {access}", client.number);
+        let mut label = format!("● Rex #{} {name} · {access}", client.number);
         if here > 1 {
             label.push_str(&format!(" +{} here", here - 1));
         }

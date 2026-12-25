@@ -83,7 +83,7 @@ fn sharing_is_scoped_revocable_and_visible_at_80x24() {
     let first = pair(&mut app, "first");
     let other = pair(&mut app, "other");
     let screen = paint(&mut app);
-    assert!(screen.contains("#1 first") && screen.contains("#2 other"));
+    assert!(screen.contains("#1 MCP · first") && screen.contains("#2 MCP · other"));
     key(&mut app, Char('s'));
     key(&mut app, Char('1'));
     let preview = paint(&mut app);
@@ -383,7 +383,7 @@ fn live_selection_tracks_the_active_editor_and_only_the_confirmed_peer() {
     paint(&mut app);
     key(&mut app, Char('y'));
     key(&mut app, Esc);
-    assert!(paint(&mut app).contains("LIVE selection → #1 Codex"));
+    assert!(paint(&mut app).contains("LIVE selection → #1 MCP · Codex"));
     app.input(Event::FocusLost);
     assert_eq!(get(&mut app, &first)["data"], json!({"text":sql}));
     assert_eq!(get(&mut app, &other)["error"], "not_shared");
@@ -792,4 +792,14 @@ fn local_activity_undo_preserves_newer_edits_and_never_executes() {
                 && app.history.is_empty()
         );
     }
+}
+
+#[test]
+fn an_mcp_label_cannot_claim_rex_transport() {
+    let mut app = App::new();
+    let _peer = pair(&mut app, "Rex Codex");
+    app.act(Action::Agents);
+    key(&mut app, Char('1'));
+    assert!(paint(&mut app).contains("#1 MCP · Rex Codex"));
+    assert_eq!(app.agents.transport(1), "MCP");
 }
