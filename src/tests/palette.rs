@@ -484,8 +484,18 @@ fn jobs_keep_attention_rows_and_only_copy_the_local_report() {
     let text = panel.preview.as_ref().unwrap();
     assert!(!text.contains("private") && !text.contains("sensitive") && !text.contains('/'));
     for line in text.lines() {
-        assert!(screen.contains(line))
+        assert!(screen.contains(line), "{line} in {screen}")
     }
+    assert!(text.contains("Code signature"));
+    key(&mut app, Char('s'));
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(!screen.contains("Code signature") && screen.contains("SQL helper"));
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    assert!(
+        matches!(&app.dialog,Some(Dialog::Jobs(p)) if p.preview.as_deref()==Some(&format!("- Radverk  {}",crate::cli::VERSION)))
+    );
     key(&mut app, Esc);
     key(&mut app, Esc);
     assert!(app.focus == focus);

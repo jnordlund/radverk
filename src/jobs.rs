@@ -80,7 +80,42 @@ impl Inbox {
         self.unread = (self.unread + 1).min(self.notices.len());
     }
 }
+#[cfg(target_os = "macos")]
+fn signature() -> &'static str {
+    use security_framework::os::macos::code_signing::{
+        Flags, SecCode, SecRequirement, SecStaticCode,
+    };
+    if crate::about::replaced() {
+        return "Replaced · restart";
+    }
+    let Ok(req) = "anchor apple generic".parse::<SecRequirement>() else {
+        return "Unavailable";
+    };
+    let Ok(code) = SecCode::for_self(Flags::NONE)
+        .and_then(|c| c.path(Flags::NONE))
+        .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE))
+    else {
+        return "Unavailable";
+    };
+    if code
+        .check_validity(Flags::STRICT_VALIDATE | Flags::NO_NETWORK_ACCESS, &req)
+        .is_ok()
+        && !crate::about::replaced()
+    {
+        "Apple chain verified offline"
+    } else {
+        "Apple chain not verified"
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn signature() -> &'static str {
+    "Not applicable"
+}
+
 pub fn report(json: bool) -> String {
+    selected_report(json, true, true)
+}
+fn selected_report(json: bool, system: bool, tools: bool) -> String {
     let in_path = |name: &str| {
         std::env::var_os("PATH").is_some_and(|p| {
             std::env::split_paths(&p).any(|dir| dir.is_absolute() && dir.join(name).is_file())
@@ -92,25 +127,46 @@ pub fn report(json: bool) -> String {
     let clipboard = ["pbcopy", "wl-copy", "xclip", "xsel"]
         .iter()
         .any(|name| in_path(name));
-    let fields = [
-        ("Radverk", crate::cli::VERSION.to_string()),
-        (
-            "Platform",
-            format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-        ),
-        ("Config directory", config.to_string()),
-        ("SQL helper", Helper::Sql.executable().is_some().to_string()),
-        (
-            "DacFx helper",
-            Helper::Bacpac.executable().is_some().to_string(),
-        ),
-        (".NET on PATH", in_path("dotnet").to_string()),
-        ("Clipboard tool", clipboard.to_string()),
-        (
-            "Rex block detected",
-            std::env::var_os("REX_BLOCK").is_some().to_string(),
-        ),
-    ];
+    let mut fields = vec![("Radverk", crate::cli::VERSION.to_string())];
+    if system {
+        let binaries = std::env::var_os("PATH")
+            .map(|p| {
+                std::env::split_paths(&p)
+                    .filter(|d| d.is_absolute())
+                    .filter_map(|dir| {
+                        let path = dir.join("radverk");
+                        path.is_file().then(|| path.canonicalize().ok()).flatten()
+                    })
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+            })
+            .unwrap_or_default();
+        fields.extend([
+            ("Installation", crate::about::installation().into()),
+            ("Code signature", signature().into()),
+            ("Distinct Radverk files on PATH", binaries.to_string()),
+            (
+                "Platform",
+                format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+            ),
+            ("Config directory", config.to_string()),
+        ]);
+    }
+    if tools {
+        fields.extend([
+            ("SQL helper", Helper::Sql.executable().is_some().to_string()),
+            (
+                "DacFx helper",
+                Helper::Bacpac.executable().is_some().to_string(),
+            ),
+            (".NET on PATH", in_path("dotnet").to_string()),
+            ("Clipboard tool", clipboard.to_string()),
+            (
+                "Rex block detected",
+                std::env::var_os("REX_BLOCK").is_some().to_string(),
+            ),
+        ]);
+    }
     if json {
         serde_json::to_string(
             &fields
@@ -140,6 +196,8 @@ pub enum Command {
     Open(Source),
     Read,
     Doctor,
+    System,
+    Tools,
     Copy,
 }
 #[derive(Default)]
@@ -148,13 +206,22 @@ pub struct Panel {
     pub page: usize,
     pub rows: Vec<(String, Source)>,
     pub preview: Option<String>,
+    pub hide_system: bool,
+    pub hide_tools: bool,
     pub job: Option<Job<String>>,
 }
 impl Panel {
+    fn refresh(&mut self) {
+        self.preview = None;
+        let (system, tools) = (!self.hide_system, !self.hide_tools);
+        self.job = Some(start(move || Ok(selected_report(false, system, tools))));
+    }
     pub fn key(&self, k: KeyEvent) -> Option<Action> {
         use Command as C;
         Some(Action::JobCommand(match k.code {
             Esc => C::Back,
+            Char('s') if self.preview.is_some() => C::System,
+            Char('t') if self.preview.is_some() => C::Tools,
             Char('y') if self.preview.is_some() => C::Copy,
             _ if self.preview.is_some() => return None,
             Char('d') => C::Doctor,
@@ -234,9 +301,17 @@ impl App {
         match cmd {
             C::Back if p.preview.is_some() => p.preview = None,
             C::Back => self.dialog = None,
+            C::System | C::Tools if p.preview.is_some() => {
+                if cmd == C::System {
+                    p.hide_system = !p.hide_system
+                } else {
+                    p.hide_tools = !p.hide_tools
+                }
+                p.refresh();
+            }
             C::Copy if let Some(text) = p.preview.clone() => self.copy_report(move || text),
             _ if p.preview.is_some() || p.job.is_some() => {}
-            C::Doctor => p.job = Some(start(|| Ok(report(false)))),
+            C::Doctor => p.refresh(),
             C::Read => self.inbox.unread = 0,
             C::Move(d) => {
                 p.selected = p

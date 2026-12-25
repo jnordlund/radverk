@@ -20,7 +20,20 @@ pub fn remember_binary() {
         Some((path, meta.dev(), meta.ino()))
     });
 }
-fn replaced() -> bool {
+pub fn installation() -> &'static str {
+    remember_binary();
+    if replaced() {
+        return "Replaced · restart";
+    }
+    START
+        .get()
+        .and_then(Option::as_ref)
+        .map_or("Unknown", |(path, _, _)| match Install::detect(path) {
+            Install::Manual => "Manual or development",
+            other => other.label(),
+        })
+}
+pub fn replaced() -> bool {
     START
         .get()
         .and_then(Option::as_ref)

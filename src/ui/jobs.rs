@@ -52,6 +52,28 @@ impl Canvas<'_, '_> {
                 selected(),
                 JobCommand(C::Copy),
             );
+            self.button(
+                x + 34,
+                end,
+                if p.hide_system {
+                    " s +System "
+                } else {
+                    " s −System "
+                },
+                ink(CYAN),
+                JobCommand(C::System),
+            );
+            self.button(
+                x + 48,
+                end,
+                if p.hide_tools {
+                    " t +Tools "
+                } else {
+                    " t −Tools "
+                },
+                ink(CYAN),
+                JobCommand(C::Tools),
+            );
             return;
         }
         if p.job.is_some() {

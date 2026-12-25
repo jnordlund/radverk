@@ -146,11 +146,13 @@ Open **Jobs and notifications** in `Ctrl+P`. Choose a running tab, minimized tra
 
 For optional desktop alerts, set **Queries · notify after** to a positive threshold and enable **Queries · system alerts** in the Session layer of Settings. Apply with `Ctrl+S`. Alerts are off on each launch and excluded from settings files. The terminal must report loss of focus. Radverk requests at most one generic completion alert per ten seconds via macOS notifications or `/usr/bin/notify-send` on Linux. No query or connection details are included. If desktop delivery is unavailable, check Jobs.
 
-Press `d` for **Doctor**. Review the exact report before pressing `y` to copy. The report uses fixed labels, version and platform information and local presence checks. It excludes paths, SQL, query results, profiles, credentials and error text. Nothing is submitted. The same checks work outside the interface.
+Press `d` for **Doctor**. Use `s` to include or remove system details and `t` for tool checks. Review the exact report before pressing `y` to copy. The report uses fixed labels, version and platform information and local presence checks. It excludes paths, SQL, query results, profiles, credentials and error text. Nothing is submitted. The same checks work outside the interface.
 
 ```sh
 radverk doctor
 radverk doctor --json
 ```
+
+The system section shows the installation method and counts distinct Radverk files in absolute PATH directories. Multiple copies may explain an unexpected version. On macOS, Doctor uses Security.framework to check the current executable against an Apple signing anchor offline. A local or ad hoc build may be unverified. This check does not establish notarization, revocation status or the identity of a particular publisher. After replacing the executable, restart before checking.
 
 A detected helper or clipboard tool may still need configuration. These checks do not run the tools, open a keyring, log in or test a server. Use `radverk --profile doctor` for a profile named `doctor`.
