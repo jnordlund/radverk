@@ -288,6 +288,9 @@ CREATE TABLE dbo.Extra (id int PRIMARY KEY);""")
         t.expect("SQL saved. No changes applied.")
         selected = (settings / "selected.sql").read_text()
         assert "AddedColumn" in selected and "[Extra]" not in selected
+        for label in ("Schema differences", "Enter Compare", "m Compare"):
+            t.send("\x1b")
+            t.expect(label)
         print("PASS  Interactive DACPAC selection omitted the excluded table", flush=True)
         sql("""USE rv_schema;
 IF OBJECT_ID('dbo.Extra') IS NULL OR COL_LENGTH('dbo.Sample','AddedColumn') IS NULL
