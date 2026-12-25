@@ -78,6 +78,23 @@ pub fn local_context(sql: &str) -> bool {
     complete && local
 }
 
+/// Conservative review hint only. The server still determines the affected rows.
+pub fn broad_write(sql: &str) -> bool {
+    let (mut pending, mut warning) = (false, false);
+    scan_sql(sql, |word| {
+        if word.eq_ignore_ascii_case("UPDATE") || word.eq_ignore_ascii_case("DELETE") {
+            warning |= pending;
+            pending = true;
+        } else if word.eq_ignore_ascii_case("WHERE") {
+            pending = false
+        } else if word == ";" || word.eq_ignore_ascii_case("GO") {
+            warning |= pending;
+            pending = false;
+        }
+    });
+    warning || pending
+}
+
 pub enum Event {
     Columns(Vec<Column>),
     Rows(Vec<Row>),
@@ -184,8 +201,15 @@ impl Report {
     }
 }
 
+#[derive(Default)]
+struct Progress {
+    batch: AtomicUsize,
+    total: AtomicUsize,
+    connecting: std::sync::atomic::AtomicBool,
+}
+
 pub struct Run {
-    batch: Arc<AtomicUsize>,
+    progress: Arc<Progress>,
     login: LoginWait,
     session: uuid::Uuid,
     pub events: mpsc::Receiver<Event>,
@@ -193,7 +217,13 @@ pub struct Run {
 }
 impl Run {
     pub fn batch(&self) -> usize {
-        self.batch.load(Ordering::Relaxed)
+        self.progress.batch.load(Ordering::Relaxed)
+    }
+    pub fn total_batches(&self) -> usize {
+        self.progress.total.load(Ordering::Relaxed)
+    }
+    pub fn connecting(&self) -> bool {
+        self.progress.connecting.load(Ordering::Relaxed)
     }
     pub fn waiting_for_keychain(&self) -> bool {
         self.login.waiting_for_keychain()
@@ -258,7 +288,7 @@ ELSE
 }
 
 struct Request {
-    batch: Arc<AtomicUsize>,
+    progress: Arc<Progress>,
     params: Vec<Parameter>,
     login: LoginWait,
     limit: RowLimit,
@@ -340,6 +370,7 @@ impl Session {
                 if let Some(get) = login.take() {
                     let identity = profile.kerberos.then(super::kerberos::ticket).flatten();
                     let config = request.login.resolve(&profile, get, &request.stop);
+                    request.progress.connecting.store(true, Ordering::Relaxed);
                     let connected = config.and_then(|mut cfg| {
                         // The driver client ID differs from dm_exec_requests.connection_id.
                         // Mark the physical session without injecting SQL into user batches.
@@ -466,14 +497,14 @@ impl Session {
         limit: RowLimit,
         params: Vec<Parameter>,
     ) -> Result<Run> {
-        let batch = Arc::new(AtomicUsize::new(0));
+        let progress = Arc::new(Progress::default());
         let (tx, events) = mpsc::channel(8);
         let stop = CancellationToken::new();
         let login = LoginWait::default();
         self.tx
             .send(Request {
                 params,
-                batch: batch.clone(),
+                progress: progress.clone(),
                 login: login.clone(),
                 limit,
                 mode,
@@ -485,7 +516,7 @@ impl Session {
             })
             .map_err(|_| "Session closed. Open a new tab.")?;
         Ok(Run {
-            batch,
+            progress,
             login,
             session: self.id,
             events,
@@ -603,7 +634,9 @@ async fn script(
         remaining: BYTE_LIMIT,
         results: 0,
     };
+    req.progress.connecting.store(false, Ordering::Relaxed);
     let parts = batches::split(&req.sql, req.first_line);
+    req.progress.total.store(parts.len(), Ordering::Relaxed);
     if req.mode == Mode::Estimate && parts.len() != 1 {
         report.outcome = Outcome::Failed;
         report.log("Select one batch for an estimated plan. No SQL sent.");
@@ -625,9 +658,18 @@ async fn script(
             return Ok(false);
         }
         let started = std::time::Instant::now();
-        req.batch.store(n + 1, Ordering::Relaxed);
+        req.progress.batch.store(n + 1, Ordering::Relaxed);
         let first = budget.results;
+        let before = budget.remaining;
         let result = batch(db, req, sql, handle, report, &mut budget).await;
+        report.log(format!(
+            "Batch {}/{} · {} ms · {} result sets · {} bytes retained",
+            n + 1,
+            req.progress.total.load(Ordering::Relaxed),
+            started.elapsed().as_millis(),
+            budget.results - first,
+            before - budget.remaining
+        ));
         if req.mode == Mode::Profile {
             let duration = started.elapsed();
             let time = if duration.as_secs() == 0 {

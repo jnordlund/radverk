@@ -115,6 +115,12 @@ impl Canvas<'_, '_> {
                 " y  Run SQL ",
             )
         };
+        let warning = format!("PROD · {scope}");
+        let scope = if review.snapshot.target.starts_with("PROD") {
+            &warning
+        } else {
+            scope
+        };
         self.review_sql(&mut review.body, r, title, scope, submit);
     }
 
@@ -155,7 +161,15 @@ impl Canvas<'_, '_> {
                 format!("{scope} · 100,000 rows/set · 64 MiB total"),
                 " y  Run SQL ",
             ),
-            Mode::Run => (" Confirm SQL · PROD ", scope, " y  Run SQL "),
+            Mode::Run => (
+                if review.snapshot.target.starts_with("PROD") {
+                    " Confirm SQL · PROD "
+                } else {
+                    " Confirm SQL "
+                },
+                scope,
+                " y  Run SQL ",
+            ),
             Mode::Estimate => (
                 " Estimated plan · PROD ",
                 format!("{scope} · Separate session · No execution"),
@@ -197,6 +211,12 @@ impl Canvas<'_, '_> {
             title,
             if review.inspector.masked {
                 "Masked · F7 reveals values for review before approval"
+            } else if review.broad && review.snapshot.mode != Mode::Estimate {
+                if review.mismatch {
+                    "Target differs · Possible UPDATE or DELETE without WHERE"
+                } else {
+                    "Check for UPDATE or DELETE without WHERE · may affect all rows"
+                }
             } else {
                 &description
             },

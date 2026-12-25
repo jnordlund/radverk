@@ -200,28 +200,49 @@ impl Canvas<'_, '_> {
             } else {
                 ""
             };
-            let status = if let Some(time) =
-                t.query.run.as_ref().and_then(|run| run.credential_wait())
-            {
-                format!(
-                    "{} · {} / 60 s{changed}",
-                    crate::query::WAITING_FOR_KEYCHAIN,
-                    time.as_secs()
-                )
-            } else if let Some(run) = t.query.run.as_ref().filter(|_| t.query.sources.is_some()) {
-                format!(
-                    "SQLCMD · Batch {} · {}{changed}",
-                    run.batch(),
-                    query_time(t.ms)
-                )
-            } else {
-                format!(
-                    "{} · {} · {}{changed}",
-                    t.status,
-                    t.query.submitted_scope,
-                    query_time(t.ms)
-                )
-            };
+            let status =
+                if let Some(time) = t.query.run.as_ref().and_then(|run| run.credential_wait()) {
+                    format!(
+                        "{} · {} / 60 s{changed}",
+                        crate::query::WAITING_FOR_KEYCHAIN,
+                        time.as_secs()
+                    )
+                } else if let Some(run) = t.query.run.as_ref() {
+                    let phase = if run.connecting() {
+                        "Connecting / login".to_string()
+                    } else if run.batch() == 0 {
+                        "Preparing".to_string()
+                    } else {
+                        format!(
+                            "Batch {}/{} · {}",
+                            run.batch(),
+                            run.total_batches(),
+                            if t.query.sets.is_empty() {
+                                "Waiting".into()
+                            } else {
+                                format!(
+                                    "Set {} · {} rows",
+                                    t.query.sets.len(),
+                                    t.grid.rows.len()
+                                        + t.query.sets.iter().map(|g| g.rows.len()).sum::<usize>()
+                                )
+                            }
+                        )
+                    };
+                    format!(
+                        "{} · {}{changed} · {} · {phase}",
+                        t.status,
+                        query_time(t.ms),
+                        t.query.submitted_scope
+                    )
+                } else {
+                    format!(
+                        "{} · {} · {}{changed}",
+                        t.status,
+                        t.query.submitted_scope,
+                        query_time(t.ms)
+                    )
+                };
             (status, ink(CAUTION).bold())
         } else if let Some((a, b)) = e.selection_bounds() {
             (

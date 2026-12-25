@@ -32,6 +32,7 @@ ISOLATED_TESTS = (
     "tests::relations::isolated_relations",
     "tests::rows::isolated_rows",
     "tests::sqlcmd::isolated_sqlcmd",
+    "tests::transactions::isolated_lost_commit",
     "tests::store::isolated_store",
 )
 if sys.platform == "darwin":

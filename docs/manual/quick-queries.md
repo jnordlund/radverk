@@ -32,7 +32,7 @@ This example moves `Active sessions.sql` from slot 1 to slot 4 in a sample libra
 
 1. Open `F3` and select **Queries**. Choose a saved file you trust.
 2. Highlight the saved file and press `Ctrl+K` or click **Quick Queries**. Pick a free slot with `1`–`9`, the arrow keys or a click. Use `F2` to switch between **Global** and **This profile**, and `F4` to choose **Always review** or **Standard review**. Press `Enter` to save. The nine slots are shared across profiles. Profile-specific shortcuts appear only for their profile. Choosing another free slot moves the binding. `Ctrl+R` removes the highlighted binding and keeps the file.
-3. In navigation mode, press `Space` to open **Quick Queries**. Check **Run on** for the profile and database selected in Objects, then press the assigned number. For slot 4, press `Space`, release it, then press `4`. Review is mandatory on PROD, for parameters, for **Always review**, and when Objects and your active tab have different targets. Confirm with `y` only after checking the SQL and destination. Other shortcuts run immediately.
+3. In navigation mode, press `Space` to open **Quick Queries**. Check **Run on** for the profile and database selected in Objects, then press the assigned number. For slot 4, press `Space`, release it, then press `4`. Review is mandatory on PROD, for parameters, for **Always review**, and when Objects and your active tab have different targets. Confirm with `y` only after checking the SQL and destination. A possible UPDATE or DELETE without WHERE also triggers review. Other shortcuts run immediately.
 
 ## Review a Quick Query on PROD
 

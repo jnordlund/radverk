@@ -217,7 +217,9 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>F9</kbd> | Show estimated execution plan | Live |
 | <kbd>F10</kbd> | Run with actual plan and statistics | Live |
 | <kbd>F11</kbd> | Run large result for export | Live |
-| <kbd>F12</kbd> | Transactions · Begin, Commit, Rollback | Live |
+| <kbd>F12</kbd> | [Transactions](editor.md#manage-a-transaction) · Begin, Commit, Rollback | Live |
+| <kbd>←</kbd> / <kbd>→</kbd> | Transactions · Newer or older submission | Live |
+| <kbd>o</kbd> / <kbd>x</kbd> | Transactions · Open an unsaved copy or copy SQL | Live |
 | <kbd>Ctrl+Space</kbd> | Suggest SQL, columns and snippets | All |
 | <kbd>Tab</kbd> | Accept suggestion or indent | All |
 | <kbd>Shift+Arrows</kbd> | Select text | All |

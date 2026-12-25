@@ -39,6 +39,7 @@ pub(crate) const WAITING_FOR_KEYCHAIN: &str = if cfg!(target_os = "macos") {
 pub struct Review {
     pub quick: Option<crate::library::quick::Proof>,
     pub mismatch: bool,
+    pub broad: bool,
     verified: bool,
     pub inspector: crate::script_review::Inspector,
     pub snapshot: Approval,
@@ -61,12 +62,14 @@ pub struct ReviewBody {
 impl Review {
     fn new(snapshot: Approval) -> Self {
         let body = ReviewBody::new(&snapshot.target, &snapshot.sql);
+        let broad = radverk::db::execution::broad_write(&snapshot.sql);
         Self {
             snapshot,
             body,
             script: None,
             quick: None,
             mismatch: false,
+            broad,
             verified: false,
             inspector: Default::default(),
         }
@@ -90,6 +93,7 @@ impl Review {
         Ok(Self {
             snapshot,
             body,
+            broad: radverk::db::execution::broad_write(&script.sql),
             script: Some(script),
             inspector,
             quick: None,
@@ -137,8 +141,15 @@ impl ReviewBody {
     }
 }
 
+pub struct Submission {
+    pub summary: String,
+    pub sql: Option<String>,
+}
 #[derive(Default)]
 pub struct Query {
+    pub tx_since: Option<Instant>,
+    pub tx_cursor: usize,
+    private_sql: bool,
     pub mode: Mode,
     pub session: Option<Session>,
     pub lost: bool,
@@ -268,6 +279,7 @@ impl App {
             }))));
         } else if limit == RowLimit::Large
             || mode == Mode::Profile
+            || (mode == Mode::Run && radverk::db::execution::broad_write(&snapshot.sql))
             || self.environment(self.tab().target) == Environment::Prod
         {
             self.dialog = Some(Dialog::Approve(Box::new(Review::new(snapshot))));
@@ -283,7 +295,7 @@ impl App {
         different: bool,
     ) {
         let snapshot = self.snapshot(Mode::Run, RowLimit::Standard, None);
-        if !review {
+        if !review && !radverk::db::execution::broad_write(&snapshot.sql) {
             self.submit(snapshot, None, Some(proof));
             return;
         }
@@ -540,6 +552,7 @@ impl App {
                 self.drag = None;
                 self.last_click = None;
                 tab.query.quick = quick_file;
+                tab.query.private_sql = bound || sources.is_some() || approval.proposal.is_some();
                 tab.last_sql = approval.sql;
                 tab.start = Instant::now();
                 tab.ms = 0;
@@ -601,7 +614,7 @@ impl App {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TransactionState {
     Ready,
     Open,
@@ -678,14 +691,69 @@ impl Tab {
             self.query.sets.last_mut().expect("metadata before rows")
         }
     }
+    pub fn tx_overdue(&self) -> bool {
+        self.query.transaction
+            && self.query.tx_since.is_some_and(|start| {
+                let threshold = std::env::var("RADVERK_TX_WARN_SECONDS")
+                    .ok()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(300);
+                threshold > 0 && start.elapsed().as_secs() >= threshold
+            })
+    }
+
+    fn record_submission(&mut self, status: &str, messages: &str, control: Option<Transaction>) {
+        let now = chrono::Local::now().format("%H:%M:%S").to_string();
+        let mut summary = format!("{now} · {status} · {} ms", self.ms);
+        for rows in messages
+            .lines()
+            .filter(|l| l.ends_with(" affected"))
+            .take(4)
+        {
+            summary.push_str(" · ");
+            summary.extend(rows.chars().take(64));
+        }
+        let mut sql = None;
+        summary.push_str(" · ");
+        if let Some(action) = control {
+            summary.push_str(match action {
+                Transaction::Begin => "Begin",
+                Transaction::Commit => "Commit",
+                Transaction::Rollback => "Rollback",
+            });
+        } else if self.query.private_sql {
+            summary.push_str("Protected SQL omitted");
+        } else {
+            summary.extend(
+                self.last_sql
+                    .chars()
+                    .take(160)
+                    .map(|c| if c.is_control() { ' ' } else { c }),
+            );
+            if self.last_sql.chars().nth(160).is_some() {
+                summary.push('…')
+            }
+            if self.last_sql.len() <= 65536 && !self.last_sql.is_empty() {
+                sql = Some(self.last_sql.clone())
+            }
+        }
+        self.tx_log.push_back(Submission { summary, sql });
+        if self.tx_log.len() > 50 {
+            self.tx_log.pop_front();
+        }
+        self.query.tx_cursor = 0;
+    }
     fn session_lost(&mut self, messages: &str) {
+        if self.query.transaction || self.query.control.is_some() {
+            self.record_submission("Outcome unknown", messages, self.query.control);
+        }
         self.query.run = None;
         self.query.control = None;
         self.query.origin = None;
         self.query.outcome = Some(Outcome::Disconnected);
         self.query.lost = true;
         self.query.transaction = false;
-        self.tx_log.clear();
+        self.query.tx_since = None;
         self.query.scroll = 0;
         self.query.messages.push_str(messages);
         self.status = "Disconnected";
@@ -708,6 +776,9 @@ impl Tab {
             Event::Rows(rows) => self.receiving_grid().append(rows),
             Event::Partial => self.receiving_grid().partial = true,
             Event::Finished(mut r) => {
+                if r.outcome == Outcome::Disconnected {
+                    return self.session_lost(&r.messages);
+                }
                 let control = self.query.control.take();
                 if let Some(action) = control {
                     // Transaction SQL has no corresponding editor lines.
@@ -749,7 +820,7 @@ impl Tab {
                     Outcome::Failed => "Failed",
                     Outcome::Cancelled => "Cancelled",
                     Outcome::TimedOut => "Timed out",
-                    Outcome::Disconnected => return self.session_lost(&r.messages),
+                    Outcome::Disconnected => unreachable!(),
                 };
                 self.query.credential_failed =
                     r.login_failed && self.query.run.as_ref().is_some_and(Run::credential_failed);
@@ -757,30 +828,14 @@ impl Tab {
                 self.query.outcome = Some(r.outcome);
                 self.query.lost = r.login_failed;
                 if !r.transaction || !self.query.transaction {
-                    self.tx_log.clear()
+                    self.tx_log.clear();
+                    self.query.tx_since = r.transaction.then(Instant::now);
                 }
                 if r.transaction {
-                    let mut line = self.status.to_owned();
-                    for rows in r
-                        .messages
-                        .lines()
-                        .filter(|l| l.ends_with(" affected"))
-                        .take(4)
-                    {
-                        line.push_str(" · ");
-                        line.extend(rows.chars().take(64));
-                    }
-                    line.push_str(" · ");
-                    line.extend(
-                        self.last_sql
-                            .chars()
-                            .take(1024)
-                            .map(|c| if c.is_control() { ' ' } else { c }),
-                    );
-                    self.tx_log.push_back(line);
-                    if self.tx_log.len() > 50 {
-                        self.tx_log.pop_front();
-                    }
+                    self.record_submission(self.status, &r.messages, control);
+                }
+                if !complete && !r.login_failed && self.query.mode != Mode::Estimate {
+                    r.messages.push_str("\nResults may be incomplete. Earlier writes may have taken effect. Check F12 before retrying.\n");
                 }
                 self.query.transaction = r.transaction;
                 self.query.database = Some(r.database);

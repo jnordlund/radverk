@@ -35,7 +35,7 @@ pub struct Tab {
     pub file: Option<Document>,
     pub missing_file: Option<PathBuf>,
     pub restoring: Option<Job<Document>>,
-    pub tx_log: std::collections::VecDeque<String>,
+    pub tx_log: std::collections::VecDeque<crate::query::Submission>,
     pub restore_position: [usize; 4],
     pub saving_path: Option<PathBuf>,
     pub save_error: Option<radverk::storage::Error>,

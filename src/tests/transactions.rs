@@ -159,3 +159,93 @@ fn transaction_actions_never_connect_to_resolve_missing_or_separate_sessions() {
     key(&mut demo, F(12));
     assert!(demo.dialog.is_none());
 }
+
+#[test]
+fn writes_without_a_predicate_get_review_even_on_dev() {
+    use radverk::db::execution::broad_write;
+    assert!(!broad_write(
+        "SELECT 'DELETE'; -- UPDATE\nDELETE FROM t WHERE id=2;"
+    ));
+    for sql in [
+        "UPDATE t SET v='WHERE';",
+        "DELETE FROM t /* WHERE */\nGO\nSELECT 2 WHERE 1=1",
+    ] {
+        let mut a = query_fixture("DEV");
+        a.active().editor.insert(sql);
+        key(&mut a, F(5));
+        assert!(paint(&mut a, 80, 24).contains("without WHERE"));
+        key(&mut a, Esc);
+        assert!(a.tab().query.session.is_none());
+    }
+}
+
+#[test]
+#[ignore = "uses only the disposable server from scripts/test-mssql.py"]
+fn isolated_lost_commit() {
+    use std::{
+        io::{Read, Write},
+        net::{Shutdown, TcpListener, TcpStream},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let mut a = isolated_sources();
+    let upstream = a.sources[0].profile.port.unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    a.sources[0].profile.port = Some(listener.local_addr().unwrap().port());
+    let drop_reply = Arc::new(AtomicBool::new(false));
+    let armed = drop_reply.clone();
+    let relay = std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        drop(listener);
+        let mut db = TcpStream::connect(("127.0.0.1", upstream)).unwrap();
+        db.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut request = client.try_clone().unwrap();
+        let mut server = db.try_clone().unwrap();
+        let forward = std::thread::spawn(move || {
+            let _ = std::io::copy(&mut request, &mut server);
+        });
+        let mut bytes = [0; 8192];
+        loop {
+            let n = db.read(&mut bytes).unwrap();
+            assert!(n > 0);
+            if armed.load(Ordering::SeqCst) {
+                break;
+            }
+            client.write_all(&bytes[..n]).unwrap();
+        }
+        client.shutdown(Shutdown::Both).unwrap();
+        forward.join().unwrap();
+    });
+    a.act(ReviewTransaction(Begin));
+    paint(&mut a, 80, 24);
+    key(&mut a, Char('y'));
+    settle_with_timeout(&mut a, Duration::from_secs(30));
+    assert!(a.tab().query.transaction, "{}", a.tab().query.messages);
+    a.active().editor.insert("SELECT 123;");
+    key(&mut a, F(5));
+    settle_with_timeout(&mut a, Duration::from_secs(10));
+    assert_eq!(a.tab().status, "Done");
+    a.act(ReviewTransaction(Commit));
+    assert!(paint(&mut a, 80, 24).contains("y  Commit"));
+    drop_reply.store(true, Ordering::SeqCst);
+    key(&mut a, Char('y'));
+    settle_with_timeout(&mut a, Duration::from_secs(30));
+    relay.join().unwrap();
+    assert_eq!(
+        a.tab().transaction_state(),
+        crate::query::TransactionState::Unknown
+    );
+    key(&mut a, F(12));
+    let page = paint(&mut a, 80, 24);
+    assert!(
+        page.contains("Outcome unknown") && page.contains("Commit") && !page.contains("c Commit"),
+        "{page}"
+    );
+    key(&mut a, Right);
+    assert!(paint(&mut a, 80, 24).contains("SELECT 123;"));
+    key(&mut a, Char('c'));
+    key(&mut a, Char('y'));
+    assert!(a.tab().query.run.is_none() && a.tab().query.lost);
+}

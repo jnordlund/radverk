@@ -644,7 +644,7 @@ impl Canvas<'_, '_> {
                 .tx_log
                 .iter()
                 .rev()
-                .map(|l| display_text(l))
+                .map(|l| display_text(&l.summary))
                 .collect::<Vec<_>>()
                 .join("\n");
             self.f.render_widget(

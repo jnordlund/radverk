@@ -86,6 +86,10 @@ impl Modal for kind::Transactions {
         use crossterm::event::{KeyCode::Char, KeyEventKind};
         if k.kind == KeyEventKind::Press && k.modifiers.is_empty() {
             match k.code {
+                crossterm::event::KeyCode::Left => return Some(TxStep(-1)),
+                crossterm::event::KeyCode::Right => return Some(TxStep(1)),
+                Char('o') => return Some(TxOpen),
+                Char('x') => return Some(TxCopy),
                 Char('b') => return Some(ReviewTransaction(Transaction::Begin)),
                 Char('c') => return Some(ReviewTransaction(Transaction::Commit)),
                 Char('r') => return Some(ReviewTransaction(Transaction::Rollback)),
@@ -96,7 +100,32 @@ impl Modal for kind::Transactions {
     };
     const PASTE: Paste<Self> = |_, _| {};
     const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
-        if let ReviewTransaction(cmd) = action {
+        if let TxStep(d) = action {
+            let tab = app.active();
+            tab.query.tx_cursor = tab
+                .query
+                .tx_cursor
+                .saturating_add_signed(d)
+                .min(tab.tx_log.len().saturating_sub(1));
+            app.dialog_scroll = 0;
+        } else if matches!(action, TxOpen | TxCopy) {
+            let t = app.tab();
+            if let Some(sql) = t
+                .tx_log
+                .iter()
+                .rev()
+                .nth(t.query.tx_cursor)
+                .and_then(|e| e.sql.clone())
+            {
+                let target = t.target;
+                app.dialog = None;
+                if action == TxCopy {
+                    app.copy_name(sql)
+                } else {
+                    app.sidebar_draft(target, "Transaction SQL", &sql)
+                }
+            }
+        } else if let ReviewTransaction(cmd) = action {
             app.review_transaction(cmd);
         } else {
             app.prompt_action(action);
@@ -105,6 +134,17 @@ impl Modal for kind::Transactions {
     const DRAW: Draw<Self> = |_, ui, app, r| {
         let message = Message::transactions(app);
         ui.message(r, &mut app.dialog_scroll, message);
+        let t = app.tab();
+        if let Some(entry) = t.tx_log.iter().rev().nth(t.query.tx_cursor) {
+            let x = (r.width - 72) / 2;
+            let y = r.bottom() - 1;
+            ui.button(x, y, " ← Newer ", ink(CYAN), TxStep(-1));
+            ui.button(x + 10, y, " → Older ", ink(CYAN), TxStep(1));
+            if entry.sql.is_some() {
+                ui.button(x + 21, y, " o Open copy ", ink(CYAN), TxOpen);
+                ui.button(x + 36, y, " x Copy SQL ", ink(CYAN), TxCopy);
+            }
+        }
     };
 }
 
@@ -281,8 +321,42 @@ impl Message {
             app.current + 1,
             app.tab_label(app.current)
         );
-        Self::new(" Transaction status ", body, " Esc Close ", color)
-            .with_buttons(Buttons::Transactions(state.actions()))
+        use std::fmt::Write;
+        let mut body = body;
+        if let Some(start) = t.query.tx_since {
+            let _ = write!(
+                body,
+                "\n{}Open for {} s · depth and XACT_STATE checked on Commit",
+                if t.tx_overdue() { "LONG · " } else { "" },
+                start.elapsed().as_secs()
+            );
+        }
+        let open = app
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.query.transaction)
+            .map(|(i, _)| (i + 1).to_string())
+            .collect::<Vec<_>>();
+        if !open.is_empty() {
+            let _ = write!(body, "\nOpen in tabs  {}", open.join(", "));
+        }
+        if let Some(entry) = t.tx_log.iter().rev().nth(t.query.tx_cursor) {
+            let _ = write!(
+                body,
+                "\n\nRecent submissions · {} of {} · newest first\n{}",
+                t.query.tx_cursor + 1,
+                t.tx_log.len(),
+                display_text(&entry.summary)
+            );
+        }
+        Self::new(
+            " Transaction status ",
+            body,
+            " Esc Close ",
+            if t.tx_overdue() { RED } else { color },
+        )
+        .with_buttons(Buttons::Transactions(state.actions()))
     }
 
     pub(super) fn scripts(menu: &scripting::Menu, p: &Profile) -> Self {

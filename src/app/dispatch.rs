@@ -175,7 +175,8 @@ impl App {
             ProfileQuery if self.live() => self.run_editor(Mode::Profile),
             ToggleSqlcmd if self.live() => self.toggle_sqlcmd(),
             Transactions if self.live() => self.dialog = Some(Dialog::Transactions(())),
-            RunLarge | Estimate | ProfileQuery | ToggleSqlcmd | Transactions => {}
+            RunLarge | Estimate | ProfileQuery | ToggleSqlcmd | Transactions | TxStep(_)
+            | TxCopy | TxOpen => {}
             ReviewTransaction(tx) => self.review_transaction(tx),
             PlanTree if self.tab().has_plan() => self.open_plan(),
             PlanTree => {}
