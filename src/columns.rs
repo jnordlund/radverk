@@ -15,15 +15,67 @@ pub enum Command {
     Move(bool),
     Pin,
     Reset,
+    Undo,
+    Mark,
+    Only,
+    Fit,
+    FitAll,
+    Header,
+    Field(Input),
+    View,
+    Apply,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    Search,
+    Width,
+    Save,
+    Load,
+}
+#[derive(Default)]
 pub struct Panel {
+    undo: Option<crate::grid::Layout>,
+    pub marked: Vec<usize>,
+    pub field: Option<Input>,
+    pub value: String,
+    pub search: String,
+    pub view: usize,
     pub column: usize,
     pub message: &'static str,
 }
 
 impl Panel {
-    pub fn key(&self, key: KeyEvent) -> Option<Action> {
+    pub fn new(column: usize) -> Self {
+        Self {
+            column,
+            ..Default::default()
+        }
+    }
+    pub fn visible(&self, g: &crate::grid::Grid) -> Vec<usize> {
+        let q = self.search.to_lowercase();
+        g.columns()
+            .into_iter()
+            .filter(|&i| {
+                let c = &g.cols[i];
+                (self.view == 0 || self.view == 1 && c.hidden || self.view == 2 && c.pinned)
+                    && (q.is_empty()
+                        || c.name.to_lowercase().contains(&q)
+                        || c.kind.to_lowercase().contains(&q))
+            })
+            .collect()
+    }
+    pub fn key(&mut self, key: KeyEvent) -> Option<Action> {
+        if self.field.is_some() {
+            return match key.code {
+                Esc => {
+                    self.field = None;
+                    None
+                }
+                Enter => Some(ColumnCommand(Command::Apply)),
+                _ => crate::dialog::input::text_key(key, &mut 0, || Some(&mut self.value)),
+            };
+        }
         let cmd = match key.code {
             Esc => return Some(Dismiss),
             Enter => return Some(Confirm),
@@ -37,6 +89,17 @@ impl Panel {
             _ if key.modifiers != Mods::NONE => return None,
             Char(' ') => Command::Toggle(self.column),
             Char('p') => Command::Pin,
+            Char('/') => Command::Field(Input::Search),
+            Char('w') => Command::Field(Input::Width),
+            Char('s') => Command::Field(Input::Save),
+            Char('l') => Command::Field(Input::Load),
+            Char('u') => Command::Undo,
+            Char('m') => Command::Mark,
+            Char('a') => Command::Fit,
+            Char('t') => Command::Header,
+            Char('o') => Command::Only,
+            F(2) => Command::View,
+            F(3) => Command::FitAll,
             Char('r') => Command::Reset,
             _ => return None,
         };
@@ -51,7 +114,32 @@ impl App {
         };
         let g = &mut self.tabs[self.current].grid;
         panel.message = "";
+        use Command::*;
+        let chosen = if panel.marked.is_empty() {
+            vec![panel.column]
+        } else {
+            panel.marked.clone()
+        };
+        let snapshot = || g.layout_snapshot();
+        if panel.field.is_some() && action != ColumnCommand(Apply) && action != Dismiss {
+            return;
+        }
+        if matches!(
+            action,
+            ColumnCommand(Move(_) | Pin | Reset | Toggle(_) | Only | Fit | FitAll | Header)
+        ) {
+            panel.undo = Some(snapshot());
+        }
+        if panel.visible(g).is_empty()
+            && !matches!(
+                action,
+                Dismiss | ColumnCommand(View | Reset | Field(Input::Search) | Apply | Undo)
+            )
+        {
+            return;
+        }
         match action {
+            Dismiss if panel.field.is_some() => panel.field = None,
             Dismiss => self.dialog = None,
             Confirm => {
                 if !g.cols[panel.column].hidden && panel.column != g.col {
@@ -61,14 +149,122 @@ impl App {
             }
             ColumnCommand(command) => match command {
                 Command::Select(i) if i < g.cols.len() => panel.column = i,
-                Command::Toggle(i) if i < g.cols.len() => {
+                Field(field) => {
+                    panel.value = if field == Input::Search {
+                        panel.search.clone()
+                    } else {
+                        String::new()
+                    };
+                    panel.field = Some(field);
+                }
+                Apply => match panel.field.take() {
+                    Some(Input::Width) => match panel.value.parse::<u16>() {
+                        Ok(n @ 5..=60) => {
+                            panel.undo = Some(snapshot());
+                            for i in chosen {
+                                g.cols[i].set_width(n)
+                            }
+                        }
+                        _ => {
+                            panel.field = Some(Input::Width);
+                            panel.message = "Enter a width from 5 to 60."
+                        }
+                    },
+                    Some(Input::Search) => {
+                        panel.search = panel.value.clone();
+                        panel.view = 0;
+                    }
+                    Some(Input::Save) => {
+                        if panel.value.trim().is_empty()
+                            || g.layouts.len() >= 32
+                            || g.layouts.contains_key(&panel.value)
+                        {
+                            panel.message = "Choose a new layout name (32 per result)."
+                        } else {
+                            g.layouts.insert(panel.value.clone(), snapshot());
+                            panel.message = "Layout saved in this result.";
+                        }
+                    }
+                    Some(Input::Load) => {
+                        if let Some(layout) = g.layouts.get(&panel.value).cloned() {
+                            panel.undo = Some(snapshot());
+                            g.restore_layout(layout);
+                            panel.column = g.col;
+                        } else {
+                            panel.message = "Unknown layout."
+                        }
+                    }
+                    None => {}
+                },
+                View => {
+                    panel.view = (panel.view + 1) % 3;
+                    panel.search.clear();
+                }
+                Mark => {
+                    if let Some(i) = panel.marked.iter().position(|&i| i == panel.column) {
+                        panel.marked.remove(i);
+                    } else {
+                        panel.marked.push(panel.column)
+                    }
+                }
+                Undo => {
+                    if let Some(layout) = panel.undo.take() {
+                        g.restore_layout(layout);
+                        panel.column = g.col;
+                        panel.view = 0;
+                        panel.search.clear()
+                    }
+                }
+                FitAll => {
+                    for i in 0..g.cols.len() {
+                        g.fit(i)
+                    }
+                }
+                Header => {
+                    use unicode_width::UnicodeWidthStr;
+                    for i in chosen {
+                        let w = (g.cols[i].name.width() + 4).min(60) as u16;
+                        g.cols[i].set_width(w)
+                    }
+                }
+                Fit => {
+                    for i in chosen {
+                        g.fit(i)
+                    }
+                }
+                Toggle(i) if i < g.cols.len() => {
                     panel.column = i;
-                    if let Err(e) = g.toggle_column(i) {
-                        panel.message = e.message();
+                    let ids = if panel.marked.contains(&i) {
+                        chosen
+                    } else {
+                        vec![i]
+                    };
+                    let hide = !g.cols[i].hidden;
+                    if hide && g.order().iter().all(|i| ids.contains(i)) {
+                        panel.message = "Keep at least one column visible."
+                    } else {
+                        for i in ids {
+                            if g.cols[i].hidden != hide {
+                                g.toggle_column(i).unwrap()
+                            }
+                        }
+                    }
+                }
+                Only => {
+                    for &i in &chosen {
+                        g.cols[i].hidden = false;
+                    }
+                    for i in g.order() {
+                        if !chosen.contains(&i) {
+                            g.toggle_column(i).unwrap()
+                        }
                     }
                 }
                 Command::Step(d) => {
-                    let order = g.columns();
+                    let order = panel.visible(g);
+                    if order.is_empty() {
+                        return;
+                    }
                     let pos = order.iter().position(|&c| c == panel.column).unwrap();
                     panel.column = order[pos.saturating_add_signed(d).min(order.len() - 1)];
                 }
@@ -77,11 +273,31 @@ impl App {
                         panel.message = e.message();
                     }
                 }
-                Command::Pin => g.toggle_pin(panel.column),
-                Command::Reset => g.reset_columns(),
+                Command::Pin => {
+                    let pin = !g.cols[panel.column].pinned;
+                    for i in chosen {
+                        if g.cols[i].pinned != pin {
+                            g.toggle_pin(i)
+                        }
+                    }
+                }
+                Command::Reset => {
+                    g.reset_columns();
+                    panel.marked.clear();
+                    panel.view = 0;
+                    panel.search.clear();
+                }
                 _ => {}
             },
             _ => {}
+        }
+        if let Some(Dialog::Columns(p)) = &mut self.dialog {
+            let order = p.visible(g);
+            if !order.contains(&p.column)
+                && let Some(i) = order.first()
+            {
+                p.column = *i;
+            }
         }
     }
 }

@@ -10,6 +10,7 @@ use std::sync::{Arc, Weak};
 pub struct Inspector {
     row: Weak<Row>,
     width: u16,
+    raw: bool,
     order: Vec<usize>,
     document: Option<Document>,
     pending: Option<Job<Document>>,
@@ -32,8 +33,10 @@ impl Inspector {
             return None;
         }
         let row = &grid.rows[grid.visible[grid.row]];
-        let order = grid.order();
-        if self.order != order
+        let order = grid.detail_order();
+        let raw = grid.raw_detail;
+        if self.raw != raw
+            || self.order != order
             || self.width != width
             || !self.row.ptr_eq(&Arc::downgrade(row))
             || self.document.is_none()
@@ -41,6 +44,7 @@ impl Inspector {
             self.row = Arc::downgrade(row);
             self.width = width;
             self.order = order;
+            self.raw = raw;
             self.document = None;
             let headings: Vec<_> = self
                 .order
@@ -60,9 +64,11 @@ impl Inspector {
                 + headings.iter().map(|(_, s)| s.len()).sum::<usize>();
             if bytes > 8192 || row.len() > 128 {
                 let row = Arc::clone(row);
-                self.pending = Some(start(move || Ok(Document::new(&row, headings, width))));
+                self.pending = Some(start(move || {
+                    Ok(Document::inspect(&row, headings, width, raw))
+                }));
             } else {
-                self.document = Some(Document::new(row, headings, width));
+                self.document = Some(Document::inspect(row, headings, width, raw));
             }
         }
         self.document.as_ref()

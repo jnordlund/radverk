@@ -98,6 +98,12 @@ impl Modal for kind::Filter {
     const PASTE: Paste<Self> = |p, text| input::paste_text(p, &text);
     const SUBMIT: fn(&mut App, Self::State) = |app, text| {
         let grid = &mut app.active().grid;
+        if !grid.valid_filter(&text) {
+            app.notice =
+                "Invalid local filter. Use :1 contains text or :: for a literal colon.".into();
+            app.dialog = Some(Dialog::Filter(text));
+            return;
+        }
         grid.filter = text;
         grid.refresh();
     };
@@ -192,7 +198,9 @@ impl Message {
     pub(super) fn filter(s: &str) -> Self {
         Self::new(
             " Filter loaded rows ",
-            format!("Contains    {s}▏\n\nCtrl+U clears the filter."),
+            format!(
+                "Contains    {s}▏\n\nCtrl+U clears the filter.  :2 starts A && 3 null\nUse source column numbers · || for OR · :! for case-sensitive."
+            ),
             " Enter  Apply ",
             CYAN,
         )

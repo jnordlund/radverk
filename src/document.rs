@@ -29,6 +29,9 @@ impl Document {
     }
 
     pub fn new(row: &Row, headings: Vec<(usize, String)>, width: u16) -> Self {
+        Self::inspect(row, headings, width, false)
+    }
+    pub fn inspect(row: &Row, headings: Vec<(usize, String)>, width: u16, raw: bool) -> Self {
         let mut doc = Self::default();
         for (i, heading) in headings {
             if doc.lines > 0 {
@@ -36,7 +39,12 @@ impl Document {
             }
             doc.headings.push(doc.lines);
             doc.wrap(&heading, width, Format::Heading);
-            doc.wrap(&row[i].detail(), width, Format::Value);
+            let text = if raw && matches!(&row[i],crate::grid::Value::Text(v) if !v.is_empty()) {
+                row[i].label()
+            } else {
+                row[i].detail()
+            };
+            doc.wrap(&text, width, Format::Value);
         }
         doc
     }

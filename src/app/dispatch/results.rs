@@ -12,10 +12,9 @@ impl App {
 
     pub(super) fn open_columns(&mut self) {
         self.focus(Pane::Results);
-        self.dialog = Some(Dialog::Columns(crate::columns::Panel {
-            column: self.tab().grid.col,
-            message: "",
-        }));
+        self.dialog = Some(Dialog::Columns(crate::columns::Panel::new(
+            self.tab().grid.col,
+        )));
     }
 
     pub(super) fn sum_selection(&mut self) {

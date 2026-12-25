@@ -75,16 +75,21 @@ impl Canvas<'_, '_> {
         let mut x = r.x + 6;
         for (c, w) in cols {
             let col = &g.cols[c];
-            let dir = match g.sort {
-                Some((i, down)) if i == c => {
-                    if down {
-                        " ↓"
+            let dir = g
+                .sort
+                .into_iter()
+                .chain(g.secondary.iter().copied())
+                .enumerate()
+                .find(|(_, (i, _))| *i == c)
+                .map(|(index, (_, down))| {
+                    let arrow = if down { "↓" } else { "↑" };
+                    if g.secondary.is_empty() {
+                        format!(" {arrow}")
                     } else {
-                        " ↑"
+                        format!("{arrow}{}", index + 1)
                     }
-                }
-                _ => "",
-            };
+                })
+                .unwrap_or_default();
             let prefix = if col.pinned { "◆" } else { " " };
             let label = format!(
                 "{prefix}{}{dir}",
@@ -192,13 +197,37 @@ impl Canvas<'_, '_> {
             &"─".repeat(r.width as usize),
             ink(LINE),
         );
+        if r.width >= 32 {
+            self.button(
+                r.x + 1,
+                r.y + 1,
+                if g.raw_detail {
+                    " R Pretty "
+                } else {
+                    " R Raw "
+                },
+                ink(CYAN),
+                RawDetail,
+            );
+            self.button(
+                r.x + 12,
+                r.y + 1,
+                if g.hide_empty {
+                    " H Show empty "
+                } else {
+                    " H Hide empty "
+                },
+                ink(CYAN),
+                HideEmpty,
+            );
+        }
         let body = Rect::new(r.x + 2, r.y + 2, r.width - 3, r.height - 2);
         let height = body.height as usize;
         let Some(doc) = inspector.prepare(g, body.width) else {
             self.put(body.x, body.y, body.width, "Preparing row…", ink(DIM));
             return;
         };
-        let order = g.order();
+        let order = g.detail_order();
         let active = order.iter().position(|&c| c == g.col).unwrap();
         let last = doc.lines.saturating_sub(height);
         let top = g

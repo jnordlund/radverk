@@ -26,12 +26,34 @@ impl Modal for kind::Relations {
     const SCREEN: ScreenKey<Self> = |_, _| ();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Idle;
-    const KEY: Key<Self> = |_, k, scroll| {
+    const KEY: Key<Self> = |p, k, scroll| {
+        use crossterm::event::KeyCode::*;
+        match k.code {
+            F(2) => return Some(Direction.into()),
+            Esc if p.searching => {
+                p.searching = false;
+                p.search.clear();
+                p.filter();
+                return None;
+            }
+            Char('/') if !p.searching => return Some(SearchLinks.into()),
+            Backspace | Char(_) if p.searching => {
+                let action = input::text_key(k, scroll, || Some(&mut p.search));
+                p.filter();
+                return action;
+            }
+            _ => {}
+        }
         input::scroll_delta(k.code, 6)
             .map(|d| SelectRelation(d).into())
             .or_else(|| input::message_key(k, scroll))
     };
-    const PASTE: Paste<Self> = |_, _| {};
+    const PASTE: Paste<Self> = |p, s| {
+        if p.searching {
+            input::paste_text(&mut p.search, &s);
+            p.filter()
+        }
+    };
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(SelectRelation(d).into());
     const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
         if let RelationCommand(cmd) = action {
@@ -226,7 +248,22 @@ impl Canvas<'_, '_> {
             "Direction   Table  ·  Current column → Related column",
             ink(DIM),
         );
-        let first = panel.selected.saturating_sub(n - 1);
+        self.button(
+            x,
+            y + 1,
+            [" F2 All ", " F2 Parents ", " F2 Children "][panel.direction],
+            ink(CYAN),
+            Direction,
+        );
+        self.button(x + 15, y + 1, " / Search ", ink(CYAN), SearchLinks);
+        self.put(
+            x + 26,
+            y + 1,
+            w - 30,
+            &input_tail(&panel.search, (w - 32) as usize),
+            ink(MINT),
+        );
+        let first = panel.selected.saturating_sub(n.saturating_sub(1));
         for (line, i) in (first..first + n).enumerate() {
             self.item(
                 b,
@@ -241,6 +278,17 @@ impl Canvas<'_, '_> {
             );
         }
         let bottom = b.bottom();
+        if panel.len() == 0 {
+            self.put(
+                x,
+                bottom - 5,
+                w - 6,
+                "No matching relationships.",
+                ink(GOLD),
+            );
+            self.button(x, bottom - 3, " Esc  Cancel ", ink(CYAN), Dismiss);
+            return;
+        }
         if panel.error.is_empty() {
             let hint = format!(
                 "{} / {count}   ↑ ↓ Select · Click or press Enter to open in a new tab.",

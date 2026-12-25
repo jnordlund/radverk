@@ -288,3 +288,84 @@ fn earlier_sql_and_messages_keep_grid_range_and_partial_warning() {
         assert_eq!(a.tab().grid.anchor, Some((1, 1)));
     }
 }
+
+#[test]
+fn multi_sort_and_predicates_keep_source_ids_across_layout_and_append() {
+    use radverk::grid::{Column, Grid, Value::*};
+    let mut g = Grid::new(
+        vec![
+            Column::new("id", "int", 8),
+            Column::new("name", "text", 10),
+            Column::new("note", "text", 8),
+        ],
+        vec![
+            vec![Number(9), Text("Ada".into()), Null],
+            vec![Number(1), Text("Ada".into()), Text("".into())],
+            vec![Number(2), Text("Bo".into()), Null],
+        ],
+    );
+    g.sort_by(1);
+    g.extend_sort(0);
+    assert_eq!(g.visible, [1, 0, 2]);
+    assert_eq!(g.visible[g.row], 0);
+    g.filter = ":2 starts ad && 3 null || 1 between 2,3".into();
+    g.refresh();
+    g.move_column(0, true).unwrap();
+    g.toggle_column(2).unwrap();
+    g.append(vec![vec![Number(3), Text("Bo".into()), Null]]);
+    assert_eq!(g.visible, [0, 2, 3]);
+    g.extend_sort(0);
+    assert_eq!(g.visible, [0, 3, 2]);
+    g.filter = ":!2 starts AD".into();
+    g.refresh();
+    assert!(g.visible.is_empty());
+    assert!(!g.valid_filter(":4 null"));
+    g.filter = ":1 > 9007199254740992".into();
+    g.refresh();
+    g.append(vec![vec![
+        Number(9007199254740993),
+        Text("big".into()),
+        Null,
+    ]]);
+    assert_eq!(g.visible, [4]);
+}
+#[test]
+fn mark_size_save_and_restore_columns_at_minimum_width() {
+    let mut a = App::new();
+    a.focus(Pane::Results);
+    a.act(Columns);
+    for code in [
+        Home,
+        Char('m'),
+        Down,
+        Char('m'),
+        Char('w'),
+        Char('1'),
+        Char('3'),
+        Enter,
+        Char('o'),
+    ] {
+        key(&mut a, code)
+    }
+    assert_eq!(a.tab().grid.order(), [0, 1]);
+    assert!(a.tab().grid.cols[..2].iter().all(|c| c.width == 13));
+    for code in [
+        Char('s'),
+        Char('a'),
+        Enter,
+        Char('r'),
+        Char('l'),
+        Char('a'),
+        Enter,
+    ] {
+        key(&mut a, code)
+    }
+    assert_eq!(a.tab().grid.order(), [0, 1]);
+    key(&mut a, Char('u'));
+    assert_eq!(a.tab().grid.order(), [0, 1, 2, 3]);
+    key(&mut a, Char('/'));
+    a.input(Event::Paste("firstname".into()));
+    key(&mut a, Enter);
+    let s = paint(&mut a, 80, 24);
+    assert!(s.contains("FirstName") && !s.contains("LastName"), "{s}");
+}

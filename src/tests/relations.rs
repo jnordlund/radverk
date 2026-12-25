@@ -48,6 +48,16 @@ fn self_reference_prioritizes_the_selected_column_and_retries_only_the_related_r
     let screen = paint(&mut app, 80, 24);
     assert!(screen.find("Children").unwrap() < screen.find("Parent").unwrap());
     assert!(screen.contains("id → manager") && screen.contains("manager → id"));
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("nonexistent".into()));
+    assert!(paint(&mut app, 80, 24).contains("No matching relationships"));
+    key(&mut app, Enter);
+    assert_eq!(app.tabs.len(), 1);
+    key(&mut app, Esc);
+    key(&mut app, F(2));
+    assert!(!paint(&mut app, 80, 24).contains("id → manager"));
+    key(&mut app, F(2));
+    key(&mut app, F(2));
     key(&mut app, Down);
     app.sources[0].install(catalog.clone());
     key(&mut app, Enter);

@@ -1,3 +1,5 @@
+mod local;
+pub use local::Layout;
 use std::{cmp::Ordering, sync::Arc};
 use unicode_width::UnicodeWidthStr;
 
@@ -143,6 +145,7 @@ impl Value {
         match self {
             Self::Null => "SQL NULL".into(),
             Self::Text(t) if t.is_empty() => "\"\" (empty string)".into(),
+            Self::Text(t) if t.trim().is_empty() => format!("{t:?} (whitespace)"),
             Self::Text(t) if t != "NULL" => pretty_json(t).unwrap_or_else(|| t.clone()),
             _ => self.label(),
         }
@@ -270,6 +273,10 @@ pub struct Grid {
     pub left: usize,
     pub anchor: Option<(usize, usize)>,
     pub sort: Option<(usize, bool)>,
+    pub secondary: Vec<(usize, bool)>,
+    pub raw_detail: bool,
+    pub hide_empty: bool,
+    pub layouts: std::collections::BTreeMap<String, Layout>,
     pub filter: String,
     pub hidden_match: bool,
     pub detail: bool,
@@ -298,8 +305,22 @@ impl Grid {
         order.retain(|&i| !self.cols[i].hidden);
         order
     }
+    pub fn detail_order(&self) -> Vec<usize> {
+        let mut order = self.order();
+        if self.hide_empty
+            && let Some(&id) = self.visible.get(self.row)
+        {
+            order.retain(|&i| {
+                i == self.col
+                    || !matches!(&self.rows[id][i], Value::Null)
+                        && !matches!(&self.rows[id][i],Value::Text(s) if s.is_empty())
+            });
+        }
+        order
+    }
     pub fn inherit_columns(&mut self, old: &Self) {
         self.order.clone_from(&old.order);
+        self.layouts.clone_from(&old.layouts);
         for (prev, new) in old.cols.iter().zip(&mut self.cols) {
             new.width = prev.width;
             new.manual = prev.manual;
@@ -399,6 +420,7 @@ impl Grid {
         String::from_utf8(bytes).ok()
     }
     pub fn sort_by(&mut self, col: usize) {
+        self.secondary.clear();
         self.sort = Some((col, self.sort == Some((col, false))));
         self.refresh();
     }
@@ -411,8 +433,17 @@ impl Grid {
         self.scroll = None;
     }
     fn extend_visible(&mut self, start: usize, selected: Option<usize>) {
-        let needle = self.filter.to_lowercase();
+        let predicate = local::Predicate::parse(&self.filter, self.cols.len());
+        let needle = if self.filter.starts_with("::") {
+            &self.filter[1..]
+        } else {
+            &self.filter
+        }
+        .to_lowercase();
         self.visible.extend((start..self.rows.len()).filter(|&id| {
+            if let Some(p) = &predicate {
+                return p.matches(&self.rows[id]);
+            }
             if needle.is_empty() {
                 return true;
             }
@@ -430,8 +461,15 @@ impl Grid {
         }));
         if let Some((col, desc)) = self.sort {
             self.visible.sort_by(|&a, &b| {
-                let cmp = self.rows[a][col].sort_cmp(&self.rows[b][col]);
-                if desc { cmp.reverse() } else { cmp }
+                for (i, reverse) in
+                    std::iter::once((col, desc)).chain(self.secondary.iter().copied())
+                {
+                    let cmp = self.rows[a][i].sort_cmp(&self.rows[b][i]);
+                    if !cmp.is_eq() {
+                        return if reverse { cmp.reverse() } else { cmp };
+                    }
+                }
+                Ordering::Equal
             });
         }
         self.row = selected

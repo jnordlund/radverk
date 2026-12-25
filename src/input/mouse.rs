@@ -80,6 +80,7 @@ impl App {
                     self.active().editor.cancel_choices()
                 }
                 match a {
+                    Sort(i) if m.modifiers.contains(Mods::SHIFT) => self.act(AddSort(i)),
                     SelectTarget(i) if double => self.act(Target(i)),
                     SelectTarget(_) => {
                         self.act(a);

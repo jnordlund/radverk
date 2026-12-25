@@ -30,13 +30,25 @@ Local sorting compares numeric values across types in a `sql_variant` column. Lo
 
 Press `Esc` to clear the filter. With **Results** focused, `s` sorts loaded rows. In a live table preview, `f` filters and `o` sorts on the server. Click ◀ or ▶ to change the comparison or sort direction. You can also use `←` and `→` or `Shift+Tab` and `Tab`. Use `↑` and `↓` to select an existing rule. Review the rules before applying them. Use `[` and `]` to change pages, or to switch result sets after running a script.
 
+### Combine local conditions and sort keys
+
+Use the original column number in **v Columns**. Moving or hiding a column preserves its number. In the local `/` filter, enter `:2 starts Sa && 1 between 1,10 || 3 null`. This matches rows where column 2 starts with Sa and column 1 is in the inclusive range, plus rows with SQL NULL in column 3.
+
+- Operators are `contains`, `starts`, `=`, `!=`, `>`, `<`, `between`, `in` and `null`. Use commas for lists and ranges. Empty text and SQL NULL are different.
+- Use spaces around `&&` and `||`. AND groups are evaluated before OR. Use `:!` for case-sensitive terms and `::` to search for text starting with a colon. Local conditions never become server SQL.
+- Click a column header or press `s` for one sort key. Shift-click another header or press `S` to add a key. Repeat to reverse that key. The arrows show direction and priority. A plain click starts a new sort.
+
 ## Adjust column widths
 
 Columns start compact. As you widen the terminal, columns with clipped values share the extra space until they fit or reach 60 character cells. Long text shows both ends around an ellipsis. Press `Enter` for the whole value. Copying and exporting use the full value.
 
 Drag a column divider or press `-` or `+` to set a width. Double-click the divider or press `a` to fit the loaded values. Both methods set a manual width that survives sorting, filtering, resizing and paging through the same preview. To restore automatic sizing, press `v` then `r`. This also restores the original column order and shows hidden columns. Pinned columns stay pinned.
 
+In `v`, use `/` to search by name or type and `F2` to cycle through all, hidden and pinned columns. Mark several columns with `m`. Use `p` to pin them, `Space` on a marked column to change visibility, or `o` to show only marked columns. Press `w` for a width of 5–60 cells, `t` for header width, `a` for loaded content, or `F3` to fit all. Use `u` to undo the last layout change. Save a named layout with `s` and load it with `l`. Layouts stay in memory for this result and its matching preview pages.
+
 ## Inspect and copy
+
+In row detail, use `R` to switch between raw and formatted text. Use `H` to hide empty strings and SQL NULL. The selected field stays visible as you move between rows. Formatted view labels whitespace explicitly. Copying continues to use the underlying value.
 
 Move with the arrow keys or click a cell. Press `Enter` to see the row with types and full values. Scroll details with `Alt+↓` and `Alt+↑`. Press `Enter` again to go back.
 
@@ -74,6 +86,8 @@ In the demo, close **Row detail** with `Esc`. With **Results** focused, `v` open
 To restore just that column, open **Columns** again and toggle its checkbox. Press `r` in that dialog to reset visibility, order and widths together.
 
 ## Follow a relationship
+
+In **Related rows**, press `/` to search by table or mapped column and `F2` to switch between all, parents and children. Press `Esc` to clear the search. Following a link opens a separate read-only preview. Press `b` to return to the source selection and filters.
 
 In a live table preview, press `l` and choose a relationship to open matching rows in another tab. Press `b` to return to the source. Related rows preserve tabs and line breaks in text keys. The SQL shown in the editor represents them with `NCHAR` expressions. Manual filters still accept a single line. Legacy `datetime` keys and exports use SQL Server millisecond precision. To compare loaded results, press `d`, select the second result and choose key columns. The comparison uses visible columns and filtered rows on the current pages.
 

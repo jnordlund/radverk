@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    SearchLinks,
+    Direction,
     SelectRelation(isize),
     FollowRelation(usize),
 }
@@ -29,6 +31,10 @@ impl From<Command> for Action {
 pub struct Panel {
     catalog: Catalog,
     links: Vec<Link>,
+    visible: Vec<usize>,
+    pub search: String,
+    pub searching: bool,
+    pub direction: usize,
     pub selected: usize,
     pub error: &'static str,
 }
@@ -128,6 +134,10 @@ impl Panel {
         });
         Ok(Self {
             catalog,
+            visible: (0..links.len()).collect(),
+            search: String::new(),
+            searching: false,
+            direction: 0,
             links,
             selected: 0,
             error: "",
@@ -135,10 +145,28 @@ impl Panel {
     }
 
     pub fn len(&self) -> usize {
-        self.links.len()
+        self.visible.len()
     }
 
     pub fn label(&self, i: usize) -> String {
+        self.describe(self.visible[i])
+    }
+    pub fn filter(&mut self) {
+        let q = self.search.to_lowercase();
+        self.visible = (0..self.links.len())
+            .filter(|&i| {
+                (self.direction == 0 || (self.direction == 2) == self.links[i].incoming)
+                    && self.describe(i).to_lowercase().contains(&q)
+            })
+            .collect();
+        self.selected = 0;
+        self.error = if self.visible.is_empty() {
+            "No matching relationships."
+        } else {
+            ""
+        };
+    }
+    fn describe(&self, i: usize) -> String {
         let link = &self.links[i];
         let rel = &self.catalog.relations[link.relation];
         let target = &self.catalog.objects[link.target(rel)];
@@ -157,7 +185,10 @@ impl Panel {
         if !Arc::ptr_eq(&self.catalog, &source.catalog) {
             return Err(REFRESH.into());
         }
-        let link = &self.links[self.selected];
+        let link = &self.links[*self
+            .visible
+            .get(self.selected)
+            .ok_or("No matching relationships.")?];
         let rel = &self.catalog.relations[link.relation];
         if rel.protected {
             return Err("Cannot follow a masked or encrypted key.".into());
@@ -195,7 +226,15 @@ impl App {
             return;
         };
         match command {
+            Command::SearchLinks => panel.searching = true,
+            Command::Direction => {
+                panel.direction = (panel.direction + 1) % 3;
+                panel.filter()
+            }
             Command::SelectRelation(delta) => {
+                if panel.len() == 0 {
+                    return;
+                }
                 panel.selected = panel
                     .selected
                     .saturating_add_signed(delta)

@@ -283,7 +283,12 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>r</kbd> | Columns · Reset widths, order, visibility | All |
 | <kbd>=</kbd> | Sum selected numeric values | All |
 | <kbd>d</kbd> | Compare data across results | All |
-| <kbd>s</kbd> | Sort loaded rows | All |
+| <kbd>s</kbd> / <kbd>S</kbd> | Sort loaded rows / append or reverse a sort key | All |
+| <kbd>R</kbd> / <kbd>H</kbd> | Row detail · Raw value / hide empty fields | All |
+| <kbd>/</kbd> / <kbd>F2</kbd> | Columns or related rows · Search / switch view | All |
+| <kbd>m</kbd> / <kbd>o</kbd> | Columns · Mark or show only marked columns | All |
+| <kbd>w</kbd> / <kbd>t</kbd> / <kbd>a</kbd> / <kbd>F3</kbd> | Columns · Width, header, fit or fit all | All |
+| <kbd>s</kbd> / <kbd>l</kbd> / <kbd>u</kbd> | Columns · Save layout, load or undo | All |
 | <kbd>p</kbd> | Pin or unpin column | All |
 | <kbd>/</kbd> | Filter loaded rows | All |
 | <kbd>- / +</kbd> | Change column width | All |

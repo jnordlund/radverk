@@ -8,7 +8,11 @@ impl Modal for kind::Columns {
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Idle;
     const KEY: Key<Self> = |p, k, _| p.key(k);
-    const PASTE: Paste<Self> = |_, _| {};
+    const PASTE: Paste<Self> = |p, s| {
+        if p.field.is_some() {
+            input::paste_text(&mut p.value, &s)
+        }
+    };
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(ColumnCommand(C::Step(d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(App::column_action);
     const DRAW: Draw<Self> = |p, ui, app, r| ui.columns(&app.tab().grid, p, r);
@@ -30,8 +34,8 @@ impl Canvas<'_, '_> {
         let x = b.x + 3;
         let y = b.y + 1;
         let width = w - 6;
-        let order = grid.columns();
-        let index = order.iter().position(|&c| c == panel.column).unwrap();
+        let order = panel.visible(grid);
+        let index = order.iter().position(|&c| c == panel.column).unwrap_or(0);
         let visible = order.iter().filter(|&&c| !grid.cols[c].hidden).count();
         self.put(
             x,
@@ -39,12 +43,45 @@ impl Canvas<'_, '_> {
             width,
             &format!(
                 "{} / {}    {visible} visible    Hidden columns are excluded from export",
-                index + 1,
+                if order.is_empty() { 0 } else { index + 1 },
                 order.len()
             ),
             ink(DIM),
         );
-        self.put(x, y + 2, width, "      Show   Column", ink(CYAN));
+        self.button(
+            x,
+            y + 1,
+            [" F2 All ", " F2 Hidden ", " F2 Pinned "][panel.view],
+            ink(CYAN),
+            ColumnCommand(C::View),
+        );
+        self.button(
+            x + 12,
+            y + 1,
+            " / Search ",
+            ink(CYAN),
+            ColumnCommand(C::Field(crate::columns::Input::Search)),
+        );
+        self.put(
+            x + 23,
+            y + 1,
+            width - 23,
+            &clip(
+                &format!("{} marked · {}", panel.marked.len(), panel.search),
+                width - 23,
+            ),
+            ink(DIM),
+        );
+        if order.is_empty() {
+            self.put(
+                x,
+                y + 4,
+                width,
+                "No matches. Use F2 to change the view.",
+                ink(GOLD),
+            )
+        }
+        self.put(x, y + 2, width, "      Show   Column · source #", ink(CYAN));
         self.put(b.right() - 25, y + 2, 22, "Type", ink(CYAN));
         let first = (index + 1).saturating_sub(PAGE);
         for (i, &id) in order.iter().enumerate().skip(first).take(PAGE) {
@@ -66,7 +103,17 @@ impl Canvas<'_, '_> {
             self.item(
                 b,
                 row,
-                &format!("{} {:>4}", if active { "›" } else { " " }, i + 1),
+                &format!(
+                    "{} {:>4}",
+                    if panel.marked.contains(&id) {
+                        "+"
+                    } else if active {
+                        "›"
+                    } else {
+                        " "
+                    },
+                    id + 1
+                ),
                 style,
                 ColumnCommand(C::Select(id)),
             );
@@ -97,7 +144,17 @@ impl Canvas<'_, '_> {
         }
         let bottom = b.bottom() - 2;
         let col = &grid.cols[panel.column];
-        let hint = if panel.message.is_empty() {
+        let hint = if panel.message.is_empty()
+            && grid
+                .cols
+                .iter()
+                .filter(|c| c.pinned && !c.hidden)
+                .map(|c| c.width as usize)
+                .sum::<usize>()
+                > r.width as usize / 2
+        {
+            "Pinned columns use over half the terminal."
+        } else if panel.message.is_empty() {
             "Reset restores automatic widths, order and visibility. Pins stay."
         } else {
             panel.message
@@ -125,6 +182,33 @@ impl Canvas<'_, '_> {
             (46, " r Reset ", C::Reset),
         ] {
             self.button(x + offset, bottom - 2, label, ink(CYAN), ColumnCommand(cmd));
+        }
+        for (off, name, cmd) in [
+            (0, " m Mark ", C::Mark),
+            (8, " o Only ", C::Only),
+            (16, " w Width ", C::Field(crate::columns::Input::Width)),
+            (25, " a Fit ", C::Fit),
+            (32, " F3 All ", C::FitAll),
+            (40, " u Undo ", C::Undo),
+            (48, " s Save ", C::Field(crate::columns::Input::Save)),
+            (56, " l Load ", C::Field(crate::columns::Input::Load)),
+        ] {
+            self.button(x + off, bottom - 1, name, ink(CYAN), ColumnCommand(cmd))
+        }
+        if let Some(field) = panel.field {
+            self.hits.clear();
+            self.put(x, bottom - 2, width, &" ".repeat(width as usize), ink(FG));
+            let label = format!("{field:?}  {}▏", input_tail(&panel.value, 40));
+            self.put(x, bottom - 2, width, &label, selected());
+            self.button(x, bottom, " Esc Cancel ", ink(CYAN), Dismiss);
+            self.button(
+                b.right() - 20,
+                bottom,
+                " Enter Apply ",
+                selected(),
+                ColumnCommand(C::Apply),
+            );
+            return;
         }
         self.button(x, bottom, " Esc Close ", ink(CYAN), Dismiss);
         self.put(x + 15, bottom, 24, "↑ ↓ Select   PgUp PgDn", ink(DIM));

@@ -213,8 +213,21 @@ impl App {
             Columns => self.notice = "Select a finished result grid first.".into(),
             CompareData => self.open_comparison(),
             Sum => self.sum_selection(),
-            Sort(i) => {
-                self.active().grid.sort_by(i);
+            RawDetail | HideEmpty => {
+                let g = &mut self.active().grid;
+                if action == RawDetail {
+                    g.raw_detail ^= true
+                } else {
+                    g.hide_empty ^= true
+                }
+                g.scroll = None;
+            }
+            Sort(i) | AddSort(i) => {
+                if action == Sort(i) {
+                    self.active().grid.sort_by(i)
+                } else {
+                    self.active().grid.extend_sort(i)
+                }
                 self.notice = if self.live() && self.tab().preview {
                     "Local sort · o for SQL Server order"
                 } else {

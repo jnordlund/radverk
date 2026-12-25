@@ -80,3 +80,32 @@ fn inspector_preserves_viewport_and_selection_and_reveals_selected_field() {
     assert!(!paint(&mut app, 120, 34).contains("Row detail"));
     assert_eq!(position(&app), before);
 }
+
+#[test]
+fn raw_detail_keeps_the_selected_field_when_moving_between_rows() {
+    use radverk::grid::{Column, Grid, Value::*};
+    let mut a = App::new();
+    a.focus(Pane::Results);
+    a.active().grid = Grid::new(
+        vec![Column::new("id", "int", 8), Column::new("note", "text", 12)],
+        vec![
+            vec![Null, Text("{\"a\":2}".into())],
+            vec![Text("".into()), Text("   ".into())],
+        ],
+    );
+    a.active().grid.col = 1;
+    a.act(Detail);
+    key(&mut a, Char('H'));
+    key(&mut a, Char('R'));
+    assert_eq!(a.tab().grid.detail_order(), [1]);
+    assert!(paint(&mut a, 120, 34).contains("{\"a\":2}"));
+    key(&mut a, Down);
+    key(&mut a, Char('R'));
+    assert_eq!((a.tab().grid.row, a.tab().grid.col), (1, 1));
+    assert!(paint(&mut a, 120, 34).contains("whitespace"));
+    key(&mut a, Left);
+    assert_eq!(a.tab().grid.detail_order(), [0, 1]);
+    assert!(paint(&mut a, 120, 34).contains("empty string"));
+    key(&mut a, Up);
+    assert!(paint(&mut a, 120, 34).contains("SQL NULL"));
+}
