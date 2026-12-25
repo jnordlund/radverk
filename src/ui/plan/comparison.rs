@@ -64,6 +64,9 @@ impl Canvas<'_, '_> {
             );
             return;
         }
+        if c.stage == Changes {
+            self.button(x + 35, bottom, " s Swap ", ink(CYAN), PlanCommand(C::Swap));
+        }
         if matches!(c.stage, Baseline | Candidate) {
             let info = if c.stage == Baseline {
                 "Captured statements · R result · S statement".into()

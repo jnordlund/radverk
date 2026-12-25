@@ -150,6 +150,15 @@ impl Comparison {
     }
 
     // Only the dialog can change while comparing. Grid rows stay in their original tabs.
+    fn compare_pair(&mut self) {
+        let [a, b] = self.pair;
+        let choices = self.choices.clone();
+        self.comparing = Some(start(move || {
+            Ok(diff::compare(&choices[a].statement, &choices[b].statement))
+        }));
+        self.stage = Stage::Changes;
+        self.selected = 0;
+    }
     pub fn command(&mut self, cmd: Command, tabs: &[Tab], page: usize) -> bool {
         use Command as C;
         use Stage::*;
@@ -209,6 +218,10 @@ impl Comparison {
                     .saturating_add_signed(d)
                     .min(count.saturating_sub(1))
             }
+            C::Swap if self.stage == Changes => {
+                self.pair.swap(0, 1);
+                self.compare_pair();
+            }
             C::Select(i) if i < count => self.selected = i,
             C::Details if count > 0 => match self.stage {
                 Baseline => {
@@ -223,13 +236,7 @@ impl Comparison {
                 }
                 Candidate => {
                     self.pair[1] = self.selected;
-                    let [a, b] = self.pair;
-                    let choices = self.choices.clone();
-                    self.comparing = Some(start(move || {
-                        Ok(diff::compare(&choices[a].statement, &choices[b].statement))
-                    }));
-                    self.stage = Changes;
-                    self.selected = 0;
+                    self.compare_pair();
                 }
                 Changes => self.fields(
                     tabs,

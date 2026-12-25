@@ -24,7 +24,19 @@ impl Canvas<'_, '_> {
             &format!(" {elapsed} "),
             ink(GOLD),
         );
-        let sample = match &monitor.latest {
+        let caption = monitor.label();
+        self.put(x, area.bottom(), w, &caption, ink(GOLD));
+        self.button(
+            x + 22,
+            area.bottom(),
+            " f Freeze   ",
+            ink(CYAN),
+            FreezeStats,
+        );
+        self.button(x + 34, area.bottom(), " [ ", ink(CYAN), StepStats(false));
+        self.button(x + 37, area.bottom(), " ] ", ink(CYAN), StepStats(true));
+        self.button(x + 40, area.bottom(), " y Copy ", ink(CYAN), CopyStats);
+        let sample = match monitor.displayed() {
             Err(message) => {
                 self.put(x, y, w, "Live statistics unavailable", ink(GOLD).bold());
                 self.f.render_widget(
@@ -43,7 +55,17 @@ impl Canvas<'_, '_> {
                 return;
             }
             Ok(None) => {
-                self.put(x, y, w, "Waiting for a visible request…", ink(DIM));
+                self.put(
+                    x,
+                    y,
+                    w,
+                    if caption == "Waiting" {
+                        "Waiting for a visible request…"
+                    } else {
+                        "Missing sample · No visible request"
+                    },
+                    ink(DIM),
+                );
                 self.put(
                     x,
                     y + 2,
@@ -127,14 +149,10 @@ impl Canvas<'_, '_> {
         }
         let suffix = if sample.clipped { "+" } else { "" };
         self.put(
-            x,
+            x + 49,
             area.bottom(),
-            w,
-            &format!(
-                " ↑↓ {}–{} / {total}{suffix} · Δ since last sample · — N/A ",
-                *top + 1,
-                (*top + rows).min(total)
-            ),
+            w.saturating_sub(49),
+            &format!("{}/{total}{suffix}", *top + 1),
             ink(DIM),
         );
     }

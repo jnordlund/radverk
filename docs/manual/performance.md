@@ -17,6 +17,10 @@ During a query, click **Live stats** in the Results header or choose **Show live
 - Use the wheel, arrows, `PgUp`, `PgDn`, `Home` or `End` to scroll. The view shows up to 256 operators. A trailing `+` indicates more.
 - With Results focused, press `Esc` or click **Results** to stop watching. Switching tabs also stops sampling. Reopening the view never reruns SQL. `F6` requests cancellation of the query.
 
+Press `f` to hold the display while sampling continues. Use `[` and `]` to step through the most recent 60 samples. Press `f` to follow the latest sample again. **Stale** warns after three seconds without an update. **gaps** counts missing requests or failed samples. A missing sample breaks the delta calculation. A measured zero remains zero.
+
+Press `y` to copy the buffered series as JSON, including samples collected while the display was frozen. Times are milliseconds from the oldest retained sample. The export contains operator names and counts and omits the SQL text. Closing the view discards the series.
+
 Each editor session has a unique SQL Server application name (`Radverk <UUID>`). Only opening the view starts a separate read connection. SQL Server must expose [request information](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql) and [operator profiles](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-profiles-transact-sql). Profiling must already be active when the statement starts. Missing permissions or unavailable counters leave ordinary results intact. Radverk does not enable profiling or change permissions.
 
 ## Explore an execution plan
@@ -34,6 +38,7 @@ In this sample plan, the Orders scan produced 26,000 rows against an estimate of
 </ol>
 </div>
 
+- Press `h` to reveal the operator with the highest known local cost, even inside a folded branch.
 - Use `↑` and `↓` or the wheel to select an operator. Use `←` and `→` to fold, expand or move between parent and child. Click a triangle or press `Space` to toggle a branch.
 - Press `Enter` for the original operator fields. Scroll with the arrows or `PgUp` and `PgDn`. Press `Esc` to return to the tree, then `Esc` to return to the unchanged grid.
 - Use `[` and `]` for statements in the tree or result sets in the grid. The tree includes all captured plan rows, even when the grid is filtered.
@@ -65,6 +70,8 @@ This example compares the first statement in two captured plans. The Orders oper
 1. Keep the plan tabs open. In **Results**, open **Tree** with `t`, then click **Compare** or press `c`. Comparing reads captured rows locally and never runs either query.
 2. Select baseline **A** and press `Enter`. Repeat for comparison **B**. Each choice shows the tab, plan type, result number (R), statement number (S), connection and database. Check the SQL preview before confirming. You can compare statements within one tab or across tabs, including estimated and actual plans.
 3. Browse differences with `↑`, `↓`, the wheel or a click. Press `Enter` for the original operator fields and ordered inputs. Switch between available sides with `←` and `→`. Use `Esc` to step back through the selections to the tree.
+
+Press `s` in Differences to swap A and B. Radverk recalculates matches and deltas locally. To export captured rows, close the tree and press `x` on the plan result. Check the filter and visible columns first. Plan rows can contain SQL and object names.
 
 **Changed** includes different inputs, join types, access methods, indexes and metrics. **Removed** appears only in A and **Added** only in B. Matching uses operator names and objects, then table or join role. A `?` flags multiple possible matches paired in tree order. Check the details before drawing conclusions, especially with partial captures.
 

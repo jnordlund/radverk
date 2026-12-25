@@ -161,6 +161,13 @@ impl Canvas<'_, '_> {
             &clip(&display_text(&stmt.sql), width),
             ink(DIM),
         );
+        self.button(
+            x,
+            y + 2,
+            " h Highest cost ",
+            ink(CYAN),
+            PlanCommand(C::Hottest),
+        );
         let name_width = width - 33;
         self.put(
             x,

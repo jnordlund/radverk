@@ -1,7 +1,10 @@
 //! Opt-in sampling on a separate connection. The editor never waits for a sample.
 use super::{Client, Login};
 use crate::storage::{Profile, Result};
-use std::time::Duration;
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 use tokio::{
     sync::mpsc,
     time::{sleep, timeout},
@@ -17,7 +20,7 @@ pub(super) fn application(id: uuid::Uuid) -> String {
     format!("Radverk {id}")
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Operator {
     pub node: i32,
     pub name: String,
@@ -26,7 +29,7 @@ pub struct Operator {
     pub delta: Option<i64>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Snapshot {
     pub session: i32,
     pub request: i32,
@@ -64,18 +67,107 @@ impl Snapshot {
     }
 }
 
+#[derive(Default)]
+struct Timeline {
+    samples: VecDeque<(Instant, Result<Option<Snapshot>>)>,
+    frozen: Option<(Instant, Result<Option<Snapshot>>)>,
+    missed: usize,
+}
 pub struct Monitor {
+    history: Timeline,
     stop: CancellationToken,
     updates: mpsc::Receiver<Result<Option<Snapshot>>>,
     pub latest: Result<Option<Snapshot>>,
 }
 
 impl Monitor {
+    pub fn displayed(&self) -> &Result<Option<Snapshot>> {
+        self.history
+            .frozen
+            .as_ref()
+            .map_or(&self.latest, |(_, s)| s)
+    }
+    pub fn freeze(&mut self) {
+        if self.history.frozen.take().is_none() {
+            self.history.frozen = self.history.samples.back().cloned();
+        }
+    }
+    pub fn step(&mut self, forward: bool) {
+        let Some((at, _)) = self
+            .history
+            .frozen
+            .as_ref()
+            .or_else(|| self.history.samples.back())
+        else {
+            return;
+        };
+        let samples = &self.history.samples;
+        let next = if forward {
+            samples.iter().find(|(t, _)| t > at)
+        } else {
+            samples.iter().rev().find(|(t, _)| t < at)
+        };
+        if let Some(s) = next {
+            self.history.frozen = Some(s.clone());
+        }
+    }
+    pub fn label(&self) -> String {
+        let Some((at, _)) = self
+            .history
+            .frozen
+            .as_ref()
+            .or_else(|| self.history.samples.back())
+        else {
+            return "Waiting".into();
+        };
+        let secs = at.elapsed().as_secs();
+        let state = if self.history.frozen.is_some() {
+            "Frozen"
+        } else if secs >= 3 {
+            "Stale"
+        } else {
+            "Live"
+        };
+        format!("{state} {secs}s · gaps {}", self.history.missed)
+    }
+    pub fn series(&self) -> impl FnOnce() -> String + Send + use<> {
+        let start = self.history.samples.front().map(|(t, _)| *t);
+        let rows: Vec<_> = self
+            .history
+            .samples
+            .iter()
+            .map(|(time, sample)| {
+                let elapsed = time.duration_since(start.unwrap()).as_millis();
+                let metrics = sample
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.as_ref())
+                    .map(|s| (s.offset, s.clipped, s.operators.clone()));
+                (elapsed, metrics)
+            })
+            .collect();
+        move || {
+            serde_json::Value::Array(rows.into_iter().map(|(ms,m)|match m {
+            None=>serde_json::json!({"ms":ms,"missing":true}),
+            Some((offset,clipped,ops))=>serde_json::json!({"ms":ms,"offset":offset,"clipped":clipped,"operators":ops})
+        }).collect()).to_string()
+        }
+    }
+
     pub fn poll(&mut self) {
         if let Ok(mut sample) = self.updates.try_recv() {
             if let (Ok(Some(prev)), Ok(Some(now))) = (&self.latest, &mut sample) {
                 now.compare(prev);
             }
+            if !matches!(sample, Ok(Some(_))) {
+                self.history.missed += 1;
+            }
+            if self.history.samples.len() == 60 {
+                self.history.samples.pop_front();
+            }
+            self.history
+                .samples
+                .push_back((Instant::now(), sample.clone()));
             self.latest = sample;
         }
     }
@@ -98,6 +190,7 @@ pub(super) fn start(
         stop: stop.clone(),
         updates,
         latest: Ok(None),
+        history: Timeline::default(),
     };
     std::thread::spawn(move || {
         if stop.is_cancelled() {
@@ -278,8 +371,50 @@ mod tests {
             stop: stop.clone(),
             updates,
             latest: Ok(None),
+            history: Timeline::default(),
         });
         assert!(stop.is_cancelled());
         assert!(!run.is_cancelled());
+    }
+
+    #[test]
+    fn missing_samples_break_deltas_and_freezing_keeps_the_series_live() {
+        let (tx, updates) = mpsc::channel(1);
+        let mut m = Monitor {
+            stop: CancellationToken::new(),
+            updates,
+            latest: Ok(None),
+            history: Timeline::default(),
+        };
+        tx.try_send(Ok(Some(snapshot(Some(0))))).unwrap();
+        m.poll();
+        m.freeze();
+        tx.try_send(Ok(None)).unwrap();
+        m.poll();
+        tx.try_send(Ok(Some(snapshot(Some(6))))).unwrap();
+        m.poll();
+        assert_eq!(
+            m.displayed().as_ref().unwrap().as_ref().unwrap().operators[0].observed,
+            Some(0)
+        );
+        assert!(m.label().contains("gaps 1"));
+        m.step(true);
+        assert!(matches!(m.displayed(), Ok(None)));
+        m.freeze();
+        assert_eq!(
+            m.displayed().as_ref().unwrap().as_ref().unwrap().operators[0].delta,
+            None
+        );
+        let report = m.series()();
+        assert!(!report.contains("SELECT"));
+        let j: serde_json::Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(j[0]["operators"][0]["observed"], 0);
+        assert_eq!(j[1]["missing"], true);
+        assert!(j[2]["operators"][0]["delta"].is_null());
+        for _ in 0..65 {
+            tx.try_send(Ok(None)).unwrap();
+            m.poll();
+        }
+        assert_eq!(m.history.samples.len(), 60);
     }
 }

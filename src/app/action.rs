@@ -137,6 +137,9 @@ pub enum Action {
     PlanCommand(crate::plan::Command),
     LiveStats,
     ScrollStats(isize),
+    FreezeStats,
+    StepStats(bool),
+    CopyStats,
 
     Relations,
     RelationCommand(crate::relations::Command),

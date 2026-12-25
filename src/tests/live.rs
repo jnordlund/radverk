@@ -60,6 +60,11 @@ fn isolated_live() {
         assert!(screen.contains(label), "{screen}");
     }
     assert!(!screen.contains('%'));
+    click(&mut app, FreezeStats);
+    assert!(paint(&mut app, 80, 24).contains("Frozen"));
+    app.focus(Pane::Results);
+    key(&mut app, Char('f'));
+    assert!(app.dialog.is_none() && !paint(&mut app, 80, 24).contains("Frozen"));
     app.act(Editor);
     app.input(Event::Paste("-- Changed while running\n".into()));
     assert!(app.tab().editor.text().contains("Changed while running"));

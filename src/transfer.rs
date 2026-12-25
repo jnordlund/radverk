@@ -154,6 +154,11 @@ impl App {
             self.clipboard = Some(start(move || Clipboard::Secret(secret).copy()));
         }
     }
+    pub fn copy_report(&mut self, report: impl FnOnce() -> String + Send + 'static) {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(start(move || Clipboard::Sql(report()).copy()));
+        }
+    }
     pub fn copy_name(&mut self, name: String) {
         if self.clipboard.is_none() {
             self.clipboard = Some(start(move || Clipboard::Sql(name).copy()));

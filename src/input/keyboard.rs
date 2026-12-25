@@ -183,6 +183,10 @@ impl App {
             _ if self.focus == Pane::Results && self.tab().query.stats.is_some() => match k.code {
                 Esc | Enter => Results,
                 Char('m') => Messages,
+                Char('f') => FreezeStats,
+                Char('[') => StepStats(false),
+                Char(']') => StepStats(true),
+                Char('y') => CopyStats,
                 Up => ScrollStats(-1),
                 Down => ScrollStats(1),
                 PageUp => ScrollStats(-(self.page as isize)),

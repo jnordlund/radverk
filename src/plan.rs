@@ -54,6 +54,8 @@ pub enum Command {
     Statement(isize),
     Details,
     Compare,
+    Swap,
+    Hottest,
     Back,
 }
 
@@ -154,6 +156,8 @@ impl Panel {
             Char(']') => C::Statement(1),
             Enter => C::Details,
             Char('c') => C::Compare,
+            Char('s') => C::Swap,
+            Char('h') => C::Hottest,
             _ => return None,
         }))
     }
@@ -242,6 +246,23 @@ impl Panel {
             C::Branch(true) if op.branch => self.selected += 1,
             C::Branch(false) if let Some(p) = op.parent => {
                 self.selected = self.visible.binary_search(&p).unwrap();
+            }
+            C::Hottest => {
+                if let Some((hot, _)) = stmt
+                    .operators
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, o)| o.cost.map(|cost| (i, cost)))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                {
+                    let mut ancestor = stmt.operators[hot].parent;
+                    while let Some(i) = ancestor {
+                        self.collapsed.remove(&(self.current, i));
+                        ancestor = stmt.operators[i].parent;
+                    }
+                    self.refresh();
+                    self.selected = self.visible.binary_search(&hot).unwrap();
+                }
             }
             C::Compare => {
                 self.comparison = Some(Comparison::open(tabs, sources, current, self.current))

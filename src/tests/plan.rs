@@ -321,3 +321,32 @@ fn compare_identical_statements_and_zero_or_missing_metrics() {
     );
     assert!(screen.contains("Executions"));
 }
+
+#[test]
+fn highest_cost_expands_ancestors_and_swapping_recomputes_differences_locally() {
+    let mut app = pair();
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    key(&mut app, Char(' '));
+    paint(&mut app, 80, 24);
+    click(&mut app, PlanCommand(C::Hottest));
+    let p = panel(&app);
+    let ops = &p.statements[p.current].operators;
+    let selected = ops[p.visible[p.selected]].cost.unwrap();
+    assert!(ops.iter().filter_map(|o| o.cost).all(|c| c <= selected));
+    for k in [Char('c'), Enter, Enter] {
+        key(&mut app, k);
+        settle(&mut app);
+    }
+    let before = panel(&app).comparison.as_ref().unwrap().pair;
+    assert_ne!(before[0], before[1]);
+    paint(&mut app, 80, 24);
+    click(&mut app, PlanCommand(C::Swap));
+    settle(&mut app);
+    assert_eq!(
+        panel(&app).comparison.as_ref().unwrap().pair,
+        [before[1], before[0]]
+    );
+    assert!(paint(&mut app, 80, 24).contains("Removed"));
+    assert!(app.history.is_empty() && app.tab().query.run.is_none());
+}

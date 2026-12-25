@@ -270,6 +270,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>Arrows</kbd> | Move between cells | All |
 | <kbd>u</kbd> | Toggle live query statistics while running | Live |
 | <kbd>t</kbd> | Explore F9/F10 plan tree · c compares plans | Live |
+| <kbd>h</kbd> / <kbd>s</kbd> | Reveal highest cost in tree / swap plans in Differences | Plans |
+| <kbd>f</kbd> / <kbd>[</kbd> / <kbd>]</kbd> / <kbd>y</kbd> | Freeze or resume / previous / next / copy JSON series | Live stats |
 | <kbd>← →</kbd> | Plan tree · Collapse or expand branch | Live |
 | <kbd>[ ]</kbd> | Plan tree · Previous or next statement | Live |
 | <kbd>Enter</kbd> | Plan tree · Operator details | Live |

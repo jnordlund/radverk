@@ -181,6 +181,18 @@ impl App {
             PlanTree if self.tab().has_plan() => self.open_plan(),
             PlanTree => {}
             LiveStats => self.toggle_stats(),
+            FreezeStats | StepStats(_) | CopyStats => {
+                if let Some(stats) = self.active().query.stats.as_mut() {
+                    match action {
+                        FreezeStats => stats.freeze(),
+                        StepStats(forward) => stats.step(forward),
+                        _ => {
+                            let export = stats.series();
+                            self.copy_report(export);
+                        }
+                    }
+                }
+            }
             ScrollStats(delta) => {
                 let q = &mut self.active().query;
                 q.stats_top = q.stats_top.saturating_add_signed(delta);
