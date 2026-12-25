@@ -1,17 +1,22 @@
-# Radverk 0.8.0 (release candidate)
+# Radverk 0.8.0
 
 ## Optional Rex Blocks on macOS
 
 - Connect a local Codex or Claude Code process from **Ctrl+E**. Review access for the current target before sharing selections, editor text, results or history. Grid cells are unmasked. Saved permissions still limit metadata, reads and estimates.
 - **New Codex** asks before giving a dedicated pane access to the local Rex server. Its temporary profile keeps Radverk MCP off without the startup override that disrupted Codex title generation. Use a dedicated server and close the pane when finished.
 - Review drafts or allow direct editing. Each replacement requires a fresh read and can be undone. It leaves the file and execution history unchanged.
-- The Apple Silicon archive and Homebrew formula include the [Lua plugin](docs/manual/agent-tui.md#set-up-the-plugin). Activation and updates are manual. The primary compatibility target is Rex Server 1.1.0-preview.4. Live client verification is pending.
+- The Apple Silicon archive and Homebrew formula include the [Lua plugin](docs/manual/agent-tui.md#set-up-the-plugin). Activation and updates are manual. The primary compatibility target is Rex Server 1.1.0-preview.4.
 - On macOS and Linux, `radverk skill upgrade` adds both offline references to managed Codex and Claude Code installations. Back up local changes before upgrading. Rex is optional.
 
 ## Editor and connection safeguards
 
 - On macOS, the editor stays responsive while waiting for Keychain. Cancel a waiting query with **F6**. A late reply cannot start a cancelled query.
 - With a paired MCP client, share a live selection, approve one replacement or receive an unsaved draft. An interrupted replacement ends the pairing. Check the editor before reconnecting.
+
+## Verification limits on macOS
+
+- [Rex clients](https://github.com/jnordlund/radverk/issues/161) · Testing covered server keymaps and isolated Codex and Claude Code sessions. Focus, physical mouse input and remapped shortcuts with two graphical clients remain unverified.
+- [Keychain](https://github.com/jnordlund/radverk/issues/155) · A locked test keychain denied access immediately. Controlled tests covered cancellation, the 60-second timeout and late replies. The interactive macOS unlock dialog remains unverified.
 
 # Radverk 0.7.5
 

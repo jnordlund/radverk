@@ -28,9 +28,9 @@ On first launch, press `d` to explore sample data or `c` to [connect to SQL Serv
 
 [Installation guide](https://radverk.dev/docs/getting-started/) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Radverk skill](https://radverk.dev/docs/agent-skill/) · [Review database design with metadata](https://radverk.dev/docs/agents/#review-database-design) · [Contributing](CONTRIBUTING.md)
 
-## Rex Blocks preview
+## Optional Rex Blocks on macOS
 
-On macOS, the upcoming release pairs a Radverk pane with a local Codex or Claude Code process. [Set up the optional plugin and try the demo](docs/manual/agent-tui.md#set-up-the-plugin) with a build that includes `radverk.lua`. The published 0.7.5 package predates this feature.
+Radverk 0.8.0 pairs a Radverk pane with a local Codex or Claude Code process through Rex Server 1.1.0-preview.4. The Apple Silicon archive and Homebrew formula include `radverk.lua`. [Enable the plugin and try the demo](docs/manual/agent-tui.md#set-up-the-plugin), then press **Ctrl+E** to manage sharing.
 
 Choose what the agent may read or edit for each target. Editor changes stay unsaved and never run automatically. Review shared results carefully because grid cells are unmasked. The TUI, CLI and MCP work without Rex on macOS and Linux.
 
