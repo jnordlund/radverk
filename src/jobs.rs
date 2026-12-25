@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub struct Inbox {
     pub notices: VecDeque<Notice>,
     pub unread: usize,
+    pub publications: VecDeque<String>,
     pub background: bool,
     last_alert: Option<std::time::Instant>,
 }
@@ -70,6 +71,31 @@ impl Inbox {
             );
             Ok(())
         });
+    }
+    pub fn record_publish(&mut self, form: &crate::provision::Form, ok: bool) {
+        let package = std::path::Path::new(&form.file)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("DACPAC");
+        self.publications.push_front(format!(
+            "{} · {} · {} · {}\n{:?} → {:?} / {:?}",
+            chrono::Local::now().format("%F %T"),
+            form.profile.environment,
+            if form.selected.is_some() {
+                "UPDATE"
+            } else {
+                "CREATE"
+            },
+            if ok {
+                "Completed"
+            } else {
+                "Not confirmed · check target"
+            },
+            package,
+            form.profile.name,
+            form.name
+        ));
+        self.publications.truncate(50);
     }
     pub fn finished(&mut self, tab: Uuid, status: &str, ms: u128) {
         self.notices.push_front(Notice {

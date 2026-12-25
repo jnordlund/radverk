@@ -79,6 +79,10 @@ This requires the matching [DacFx helper](https://github.com/jnordlund/radverk/t
 
 ## Publish a DACPAC
 
+In the Publish form use `F4` to inspect the last 50 publication attempts across all targets in this session. The history includes the local time, package filename, profile, database and outcome. Report generation alone creates no entry. If completion is unconfirmed, check the target before retrying. Press `Esc` to return.
+
+In update mode, `F7` opens a separate backup form for the selected database. `F8` opens a read-only comparison with the package path filled in. Both leave the publication form and require their own review. Return to Publish afterwards and obtain a fresh report.
+
 Use a trusted local schema package and the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac). Publishing can change a SQL Server database. Back up the target first and avoid concurrent schema changes.
 
 1. Select the destination profile in **Connections**. Press `d` in **Objects** to open **DBs**. For an update, highlight the database first. Press `a`, click **Publish** or choose **Publish a trusted DACPAC** from `Ctrl+P`.

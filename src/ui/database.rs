@@ -43,7 +43,7 @@ impl Modal for kind::Database {
             std::mem::discriminant(&p.state),
             p.show_activity,
             p.selected.is_some(),
-            p.acknowledged,
+            p.acknowledged || p.history.is_some(),
         )
     };
     const APPROVAL: ApprovalHook<Self> = |p| Approval::Page {
@@ -70,6 +70,32 @@ impl Canvas<'_, '_> {
     pub(super) fn database(&mut self, r: Rect, form: &mut Form, scroll: &mut u16) {
         let (area, target) = self.database_frame(r, form);
         form.can_approve = false;
+        if let Some(history) = &form.history {
+            let view = Rect::new(area.x, area.y + 4, area.width, area.height - 5);
+            let text = Paragraph::new(history.as_str())
+                .wrap(Wrap { trim: false })
+                .style(ink(FG));
+            let max = text
+                .line_count(area.width)
+                .saturating_sub(view.height as usize);
+            *scroll = (*scroll).min(max.min(u16::MAX as usize) as u16);
+            self.put(
+                area.x,
+                area.y + 2,
+                area.width,
+                "Publication history · all targets · this session",
+                ink(MINT),
+            );
+            self.f.render_widget(text.scroll((*scroll, 0)), view);
+            self.button(
+                area.x,
+                area.bottom(),
+                " Esc Back ",
+                selected(),
+                PublicationHistory,
+            );
+            return;
+        }
         if form.editing_delete() {
             let details = Rect::new(area.x, area.y + 2, area.width, area.height);
             return self.drop_database(form, details, &target, scroll);

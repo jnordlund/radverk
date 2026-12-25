@@ -108,6 +108,17 @@ impl Canvas<'_, '_> {
                 ink(DIM),
             );
         }
+        self.button(
+            x + 25,
+            y + 12,
+            " F4 History ",
+            ink(CYAN),
+            PublicationHistory,
+        );
+        if update {
+            self.button(x + 24, y + 7, " F7 Backup ", ink(CYAN), BeforeBackup);
+            self.button(x + 38, y + 7, " F8 Compare ", ink(CYAN), BeforeCompare);
+        }
         "Trusted schema packages only. Review does not apply changes."
     }
 

@@ -209,3 +209,36 @@ fn filters_keep_worker_indices_and_cannot_hide_included_changes_from_review() {
     assert_eq!(p.visible, [0, 1]);
     assert_eq!(p.selected, 1);
 }
+
+#[test]
+fn publish_history_and_preflight_never_apply_a_change() {
+    let mut a = fixture();
+    a.databases.as_mut().unwrap().entries[0].change_key = Some("A".repeat(64));
+    for (keycode, op) in [
+        (F(7), crate::provision::Operation::Backup),
+        (F(8), crate::provision::Operation::Compare),
+    ] {
+        a.act(PublishDacpac);
+        key(&mut a, F(3));
+        a.input(Event::Paste("/private/test.dacpac".into()));
+        let Some(Dialog::Database(f)) = &a.dialog else {
+            panic!()
+        };
+        a.inbox.record_publish(f, false);
+        key(&mut a, F(4));
+        let screen = paint(&mut a, 80, 24);
+        assert!(
+            screen.contains("test.dacpac")
+                && screen.contains("Not confirmed")
+                && !screen.contains("/private"),
+            "{screen}"
+        );
+        key(&mut a, Enter);
+        key(&mut a, Esc);
+        key(&mut a, keycode);
+        assert!(
+            matches!(&a.dialog,Some(Dialog::Database(f)) if f.operation==op && f.selected.is_some() && !f.running() && (if keycode==F(8){f.file=="/private/test.dacpac"}else{f.file.is_empty()}))
+        );
+        key(&mut a, Esc);
+    }
+}

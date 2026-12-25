@@ -7,6 +7,9 @@ use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods}
 
 impl Form {
     pub fn paste(&mut self, text: &str) {
+        if self.history.is_some() {
+            return;
+        }
         if self.operation != Operation::Delete && text.chars().any(char::is_control) {
             self.error = "Paste a single line without tabs.";
         } else if let Some(field) = self.field() {
@@ -16,7 +19,19 @@ impl Form {
 
     pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
         let press = k.kind == KeyEventKind::Press;
+        if self.history.is_some() {
+            return match k.code {
+                F(4) | Esc => Some(PublicationHistory.into()),
+                Enter => None,
+                _ => input::message_key(k, scroll),
+            };
+        }
+        let publish =
+            press && matches!(self.state, State::Edit) && self.operation == Operation::Publish;
         let command = match k.code {
+            F(4) if publish => PublicationHistory,
+            F(7) if publish && self.selected.is_some() => BeforeBackup,
+            F(8) if publish && self.selected.is_some() => BeforeCompare,
             Char('m')
                 if press
                     && k.modifiers.is_empty()

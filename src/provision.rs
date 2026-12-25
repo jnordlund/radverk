@@ -17,6 +17,9 @@ use tokio_util::sync::CancellationToken;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     TogglePublishMode,
+    PublicationHistory,
+    BeforeBackup,
+    BeforeCompare,
     ToggleDiagnostics,
     AcknowledgeDrop,
     PreviewDrop,
@@ -80,6 +83,7 @@ pub struct Form {
     pub(crate) approval: crate::dialog::ApprovalPage,
     pub diagnostics: radverk::diagnostics::Diagnostics,
     pub preparing: bool,
+    pub history: Option<String>,
     pub file: String,
     pub script: String,
     pub editing_file: bool,
@@ -148,6 +152,7 @@ impl Form {
             can_approve: false,
             approval: Default::default(),
             preparing: false,
+            history: None,
             diagnostics: Default::default(),
             editing_file: matches!(
                 operation,
@@ -589,6 +594,7 @@ impl App {
                 }
             }
             if form.operation == Operation::Publish && !form.preparing {
+                self.inbox.record_publish(form, result.is_ok());
                 for source in &mut self.sources {
                     let p = &source.profile;
                     if p.same_server(&form.profile) && p.database == form.name {
@@ -626,7 +632,55 @@ impl App {
         let Some(Dialog::Database(form)) = &mut self.dialog else {
             return;
         };
+        if form.history.is_some() {
+            if matches!(action, Action::Dismiss | Cmd(PublicationHistory)) {
+                form.history = None;
+                self.dialog_scroll = 0
+            }
+            return;
+        }
         match (&form.state, action) {
+            (State::Edit, Cmd(PublicationHistory)) if form.operation == Operation::Publish => {
+                self.dialog_scroll = 0;
+                form.history = Some(if self.inbox.publications.is_empty() {
+                    "No publish attempts in this session.".into()
+                } else {
+                    self.inbox
+                        .publications
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("\n\n")
+                });
+            }
+            (State::Edit, Cmd(cmd @ (BeforeBackup | BeforeCompare)))
+                if form.operation == Operation::Publish && form.selected.is_some() =>
+            {
+                let current = self
+                    .databases
+                    .as_ref()
+                    .and_then(|list| list.entries.get(self.table));
+                if form.profile != self.sources[self.target].profile
+                    || current != form.selected.as_ref()
+                {
+                    form.error = "Target changed. Start again.";
+                    return;
+                }
+                let file = form.file.clone();
+                let compare = cmd == BeforeCompare;
+                self.dialog_scroll = 0;
+                self.begin_database(if compare {
+                    Action::CompareSchema(self.table)
+                } else {
+                    Action::BackupDatabase(self.table)
+                });
+                if compare
+                    && let Some(Dialog::Database(f)) = &mut self.dialog
+                    && f.operation == Operation::Compare
+                {
+                    f.file = file;
+                }
+            }
             (State::Running { .. }, Cmd(Minimize))
                 if matches!(form.operation, Operation::Import | Operation::Export)
                     && self.bacpac.is_none() =>
