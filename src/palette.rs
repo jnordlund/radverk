@@ -541,8 +541,8 @@ pub fn available(app: &App) -> Vec<Entry> {
         }
     }
     for entry in &mut commands.0 {
-        if matches!(entry.action, Layout | Project) {
-            entry.key = shortcut(app.navigation(entry.action)).unwrap_or(entry.key)
+        if crate::settings::NAV.contains(&entry.action) {
+            entry.key = app.shortcut(entry.action).unwrap_or(entry.key)
         }
     }
     commands.0

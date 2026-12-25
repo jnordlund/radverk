@@ -282,7 +282,7 @@ impl Canvas<'_, '_> {
                     x,
                     y + 10,
                     60,
-                    "Rex · Ctrl+E opens Agents after setup. Sharing is optional.",
+                    "Rex · open Agents after setup. Sharing is optional.",
                     ink(DIM),
                 );
             }

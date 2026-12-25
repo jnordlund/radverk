@@ -440,8 +440,10 @@ impl Panel {
                     app.sidebar_draft(self.source.target, "Agent question", &prompt);
                     if app.tab().id != self.source.tab {
                         app.active().editor.select_all();
-                        app.notice =
-                            "Review the question. Ctrl+E opens Agents. Nothing shared.".into();
+                        app.notice = format!(
+                            "Review the question. {} opens Agents. Nothing shared.",
+                            app.assigned_keys()[3]
+                        );
                     }
                     return false;
                 }

@@ -592,8 +592,9 @@ impl App {
         let new = self.agents.proposals.len() > previous;
         if new || draft {
             self.notice = format!(
-                "Inbox · {} pending · Ctrl+E then 3",
-                self.agents.pending_count()
+                "Inbox · {} pending · {} then 3",
+                self.agents.pending_count(),
+                self.assigned_keys()[3]
             );
         }
         if edited {

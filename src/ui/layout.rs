@@ -48,10 +48,11 @@ impl Canvas<'_, '_> {
         self.button(
             r.x + 15,
             r.y,
-            if app.navigation(Layout) == Project {
-                "Ctrl+B Layout"
-            } else {
-                " F1 Layout "
+            match app.assigned_keys()[0] {
+                "F1" => " F1 Layout ",
+                "Ctrl+O" => "Ctrl+O Layout",
+                "Ctrl+E" => "Ctrl+E Layout",
+                _ => "Ctrl+B Layout",
             },
             ink(CYAN),
             Layout,
@@ -86,7 +87,7 @@ impl Canvas<'_, '_> {
             self.button(
                 r.right() - 29,
                 r.y,
-                " Ctrl+E Agents ",
+                &format!(" {} Agents ", app.assigned_keys()[3]),
                 ink(SHORTCUT),
                 Agents,
             );

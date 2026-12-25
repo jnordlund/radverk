@@ -46,7 +46,10 @@ impl App {
                 );
                 self.sidebar_draft(self.target, "Agent question", &prompt);
                 self.active().editor.select_all();
-                self.notice = "Review the question. Ctrl+E opens Agents. Nothing shared.".into();
+                self.notice = format!(
+                    "Review the question. {} opens Agents. Nothing shared.",
+                    self.assigned_keys()[3]
+                );
             }
             C::FavoriteObject => self.sidebar_library(true),
             C::Relationships | C::Join => {

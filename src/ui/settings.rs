@@ -42,6 +42,34 @@ impl Canvas<'_, '_> {
             self.put(x, y + 3, width, "Updating settings…", ink(GOLD));
             return;
         }
+        if p.mode == Mode::Bind {
+            self.put(
+                x,
+                y + 2,
+                width,
+                "Select a command, then press F1, Ctrl+B, Ctrl+O or Ctrl+E.",
+                ink(CYAN),
+            );
+            for (i, name) in crate::settings::NAMES.iter().enumerate() {
+                self.item(
+                    b,
+                    y + 4 + i as u16,
+                    &format!("{name:<24} {}", p.binding(i)),
+                    if i == p.command { selected() } else { ink(FG) },
+                    Preference(C::Choose(i)),
+                );
+            }
+            self.put(x, y + 10, width, &p.text, ink(GOLD));
+            self.button(x, y + 16, " Esc Back ", ink(CYAN), Preference(C::Close));
+            self.button(
+                x + 20,
+                y + 16,
+                " Enter Swap ",
+                selected(),
+                Preference(C::Accept),
+            );
+            return;
+        }
         if p.mode != Mode::List {
             self.put(
                 x,
@@ -110,6 +138,15 @@ impl Canvas<'_, '_> {
             );
         }
         self.put(x, y + 12, width, p.message, ink(GOLD));
+        if p.visible().contains(&crate::settings::Item::Bindings) {
+            self.button(
+                x + 43,
+                y + 16,
+                " k Edit keys ",
+                ink(CYAN),
+                Preference(C::Input(Mode::Bind)),
+            );
+        }
         for (offset, label, cmd) in [
             (0, " Enter Change ", C::Next),
             (16, " r Reset ", C::Reset),

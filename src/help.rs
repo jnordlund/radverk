@@ -373,7 +373,7 @@ pub enum Command {
 }
 
 pub struct Panel {
-    swapped: bool,
+    bindings: [&'static str; 4],
     pub live: bool,
     pub example: bool,
     pub tips: Vec<crate::palette::Entry>,
@@ -396,7 +396,7 @@ impl Panel {
         };
         Self {
             category,
-            swapped: app.navigation(Action::Layout) == Action::Project,
+            bindings: app.assigned_keys(),
             live: app.live(),
             example: false,
             tips: crate::palette::tips(app),
@@ -410,11 +410,7 @@ impl Panel {
     pub fn guidance(&self) -> (&'static str, &'static str) {
         match self.category {
             General => (
-                if self.swapped {
-                    "Try 0 twice, then Ctrl+B and p to pin the sidebar."
-                } else {
-                    "Try 0 twice, then F1 and p to pin the sidebar."
-                },
+                "Try 0 twice, then open Layout and press p to pin the sidebar.",
                 "getting-started",
             ),
             Connections => ("Select a profile, then Enter to connect.", "connections"),
@@ -430,7 +426,7 @@ impl Panel {
             Files => ("Use Ctrl+P and ~sales to find saved SQL.", "quick-queries"),
             Activity => ("Open a saved XEL file via Ctrl+P and xel.", "performance"),
             Agents => (
-                "Use Ctrl+E to review access before sharing.",
+                "Open Agents to review access before sharing.",
                 "agent-permissions",
             ),
             Troubleshooting => (
@@ -463,13 +459,13 @@ impl Panel {
             .iter()
             .copied()
             .map(|mut s| {
-                if self.swapped {
-                    s.key = match s.key {
-                        "F1" => "Ctrl+B",
-                        "Ctrl+B" => "F1",
-                        key => key,
-                    }
-                }
+                s.key = match s.key {
+                    "F1" => self.bindings[0],
+                    "Ctrl+B" => self.bindings[1],
+                    "Ctrl+O" if !s.label.contains("snippet") => self.bindings[2],
+                    "Ctrl+E" => self.bindings[3],
+                    key => key,
+                };
                 s
             })
             .filter(|s| s.live.is_none_or(|live| live == self.live))

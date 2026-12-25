@@ -515,3 +515,32 @@ fn appearance_preview_restores_every_workspace_role_on_escape() {
     );
     assert_eq!(before, paint(&mut app, 80, 24));
 }
+
+#[test]
+fn remap_requires_a_conflict_decision_and_preserves_inverse_help() {
+    let mut a = App::new();
+    a.act(Settings);
+    key(&mut a, Char('k'));
+    key(&mut a, F(5));
+    assert!(paint(&mut a, 80, 24).contains("Reserved"));
+    ctrl(&mut a, 'o');
+    assert!(paint(&mut a, 80, 24).contains("Conflict with Open file"));
+    key(&mut a, Enter);
+    key(&mut a, Down);
+    ctrl(&mut a, 'o');
+    key(&mut a, Enter);
+    key(&mut a, Esc);
+    ctrl(&mut a, 's');
+    assert_eq!(a.shortcut(Layout), Some("Ctrl+B"));
+    assert_eq!(a.shortcut(Open), Some("F1"));
+    assert_eq!(a.shortcut(Project), Some("Ctrl+O"));
+    let mut h = crate::help::Panel::new(&a);
+    h.category = crate::help::Category::General;
+    assert!(
+        h.entries()
+            .iter()
+            .any(|e| e.key == "Ctrl+B" && e.label.contains("layout"))
+    );
+    ctrl(&mut a, 'b');
+    assert!(matches!(a.dialog, Some(Dialog::Layout(_))));
+}

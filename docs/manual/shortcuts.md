@@ -1,5 +1,10 @@
 # Keyboard shortcuts
 
+## Edit workspace keys
+
+Open **Settings** from `Ctrl+P`, choose a layer and press `k`. Select Layout, Project, Open file or Agents, then press `F1`, `Ctrl+B`, `Ctrl+O` or `Ctrl+E`. Review the conflict and press `Enter` to swap both commands. This preserves a key for each command. Text input, local dialog keys, execution, cancellation, writes and approvals stay protected. Press `Esc` to return, `t` to test the effective draft and `Ctrl+S` from the list to apply. Reset the Keys row with `r` or export your layer as a reusable profile. The manual uses default keys.
+
+
 Use `Esc` to leave text input. Press `?` for help in the current panel. Use `Tab` to switch panes or press `→` to focus the shortcut list and `←` to return to the categories.
 
 Press `/` to search. For example, type `export` to find the shortcut for saving results. Press `Esc` twice to return.

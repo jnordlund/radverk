@@ -415,7 +415,7 @@ impl Canvas<'_, '_> {
             let key = if action == Copy && key == "y" {
                 key
             } else {
-                crate::palette::shortcut(app.navigation(action)).unwrap_or(key)
+                app.shortcut(action).unwrap_or(key)
             };
             let len = (key.width() + name.width() + 1) as u16;
             if x + len > end {

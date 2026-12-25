@@ -104,8 +104,10 @@ impl Panel {
                             &format!("-- Please explain this SQL.\n{sql}"),
                         );
                         app.active().editor.select_all();
-                        app.notice =
-                            "Review the question. Ctrl+E opens Agents. Nothing shared.".into();
+                        app.notice = format!(
+                            "Review the question. {} opens Agents. Nothing shared.",
+                            app.assigned_keys()[3]
+                        );
                     } else {
                         app.sidebar_draft(app.target, &label, sql)
                     }

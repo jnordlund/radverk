@@ -24,6 +24,41 @@ fn binary_option<'de, D: serde::Deserializer<'de>>(
     }
     Ok(v)
 }
+// Only navigation commands may change places. An imported configuration must
+// never turn a navigation key into a write, a run or an approval.
+pub const NAV: [Action; 4] = [
+    Action::Layout,
+    Action::Project,
+    Action::Open,
+    Action::Agents,
+];
+pub const NAMES: [&str; 4] = ["Layout", "Project", "Open file", "Agents"];
+const KEYS: [&str; 4] = ["F1", "Ctrl+B", "Ctrl+O", "Ctrl+E"];
+// Preserve the two original preset values. Other values encode the action
+// assigned to each key, most significant digit first.
+fn mapping(code: u32) -> [usize; 4] {
+    match code {
+        0 => [0, 1, 2, 3],
+        1 => [1, 0, 2, 3],
+        n => [1000, 100, 10, 1].map(|d| ((n / d) % 10) as usize),
+    }
+}
+fn binding_option<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<u32>, D::Error> {
+    let value = Option::<u32>::deserialize(d)?;
+    if let Some(v) = value {
+        let mut m = mapping(v);
+        m.sort();
+        if v > 3210 || m != [0, 1, 2, 3] {
+            return Err(serde::de::Error::custom(INVALID));
+        }
+    }
+    Ok(value)
+}
+fn key_index(a: Action) -> Option<usize> {
+    NAV.iter().position(|&x| x == a)
+}
 const MAX: u64 = 256 * 1024;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -33,7 +68,7 @@ pub struct Values {
     notify_seconds: Option<u32>,
     #[serde(deserialize_with = "binary_option")]
     light_theme: Option<u32>,
-    #[serde(deserialize_with = "binary_option")]
+    #[serde(deserialize_with = "binding_option")]
     swap_navigation: Option<u32>,
     #[serde(deserialize_with = "binary_option")]
     contrast: Option<u32>,
@@ -144,7 +179,12 @@ impl Item {
             return if value == 0 { "Dark" } else { "Light" }.into();
         }
         if self == Self::Bindings {
-            return if value == 0 { "F1/Ctrl+B" } else { "Ctrl+B/F1" }.into();
+            return match value {
+                0 => "F1/Ctrl+B",
+                1 => "Ctrl+B/F1",
+                _ => "Custom",
+            }
+            .into();
         }
         if value == 0 {
             "Off".into()
@@ -229,15 +269,18 @@ impl Settings {
         (item.default_value(), "Default")
     }
     fn navigation(&self, id: &str, a: Action) -> Action {
-        if self.effective(id, Item::Bindings).0 == 1 {
-            match a {
-                Action::Project => Action::Layout,
-                Action::Layout => Action::Project,
-                _ => a,
-            }
-        } else {
-            a
+        let m = mapping(self.effective(id, Item::Bindings).0);
+        key_index(a).map_or(a, |i| NAV[m[i]])
+    }
+    fn assigned(&self, id: &str) -> [&'static str; 4] {
+        let mut keys = KEYS;
+        for (i, dest) in mapping(self.effective(id, Item::Bindings).0)
+            .into_iter()
+            .enumerate()
+        {
+            keys[dest] = KEYS[i]
         }
+        keys
     }
     pub fn seconds(&self, id: &str, item: Item) -> u64 {
         item.env()
@@ -252,12 +295,14 @@ pub enum Mode {
     Import,
     Export,
     Test,
+    Bind,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
     Close,
     Scope,
     Select(Item),
+    Choose(usize),
     Next,
     Reset,
     Save,
@@ -276,6 +321,8 @@ pub struct Panel {
     pub name: String,
     pub scope: usize,
     pub item: Item,
+    pub command: usize,
+    pending: Option<usize>,
     pub mode: Mode,
     pub text: String,
     pub search: String,
@@ -338,9 +385,65 @@ impl Panel {
             self.text.push_str(s)
         }
     }
+    fn bindings(&self) -> u32 {
+        let layer = match self.scope {
+            0 => Some(self.draft.saved.global),
+            1 => self.draft.saved.profiles.get(&self.id).copied(),
+            _ => Some(self.draft.session),
+        };
+        layer
+            .and_then(|v| v.swap_navigation)
+            .unwrap_or_else(|| self.draft.effective(&self.id, Item::Bindings).0)
+    }
+    pub fn binding(&self, i: usize) -> &'static str {
+        KEYS[mapping(self.bindings())
+            .iter()
+            .position(|&x| x == i)
+            .unwrap()]
+    }
     pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
         use Command as C;
         if self.busy() {
+            return None;
+        }
+        if self.mode == Mode::Bind {
+            match k.code {
+                Esc => return Some(Action::Preference(C::Close)),
+                Up => {
+                    return Some(Action::Preference(C::Choose(
+                        self.command.saturating_sub(1),
+                    )));
+                }
+                Down => {
+                    return Some(Action::Preference(C::Choose(
+                        (self.command + 1).min(NAV.len() - 1),
+                    )));
+                }
+                Enter => return Some(Action::Preference(C::Accept)),
+                _ => {}
+            }
+            self.pending = None;
+            let allowed = matches!(
+                (k.code, k.modifiers),
+                (F(1), Mods::NONE) | (Char(_), Mods::CONTROL)
+            );
+            if let Some(slot) = crate::palette::global_key(k, true)
+                .and_then(key_index)
+                .filter(|_| allowed)
+            {
+                let other = mapping(self.bindings())[slot];
+                if other == self.command {
+                    self.text = "Already assigned.".into()
+                } else {
+                    self.pending = Some(slot);
+                    self.text = format!(
+                        "Conflict with {} · Enter swaps with {}",
+                        NAMES[other], NAMES[self.command]
+                    );
+                }
+            } else {
+                self.text = "Reserved or local key. Use F1, Ctrl+B, Ctrl+O or Ctrl+E.".into()
+            }
             return None;
         }
         if self.mode == Mode::Test && k.code != Esc {
@@ -351,6 +454,8 @@ impl Panel {
                 k.modifiers,
                 k.code,
                 match action {
+                    Some(Action::Open) => "Open file",
+                    Some(Action::Agents) => "Agents",
                     Some(Action::Layout) => "Layout",
                     Some(Action::Project) => "SQL project",
                     Some(_) => "Reserved · conflict",
@@ -383,6 +488,7 @@ impl Panel {
                 Tab => C::Scope,
                 Down => C::Move(1),
                 Up => C::Move(-1),
+                Char('k') => C::Input(Mode::Bind),
                 Char('t') => C::Input(Mode::Test),
                 Char('/') => C::Input(Mode::Search),
                 Enter | Right => C::Next,
@@ -397,6 +503,14 @@ impl Panel {
     }
 }
 impl App {
+    pub fn assigned_keys(&self) -> [&'static str; 4] {
+        self.settings.assigned(self.settings_id())
+    }
+    pub fn shortcut(&self, a: Action) -> Option<&'static str> {
+        key_index(a)
+            .map(|i| self.assigned_keys()[i])
+            .or_else(|| crate::palette::shortcut(a))
+    }
     pub fn navigation(&self, a: Action) -> Action {
         self.settings.navigation(self.settings_id(), a)
     }
@@ -432,6 +546,8 @@ impl App {
             name,
             scope: 2,
             item: Item::Warn,
+            command: 0,
+            pending: None,
             mode: Mode::List,
             text: String::new(),
             search: String::new(),
@@ -467,6 +583,28 @@ impl App {
             return;
         }
         p.message = "";
+        if p.mode == Mode::Bind {
+            match c {
+                C::Close => p.mode = Mode::List,
+                C::Choose(i) if i < NAV.len() => {
+                    p.command = i;
+                    p.pending = None;
+                    p.text.clear()
+                }
+                C::Accept => {
+                    if let Some(slot) = p.pending.take() {
+                        let mut m = mapping(p.bindings());
+                        let old = m.iter().position(|&x| x == p.command).unwrap();
+                        m.swap(slot, old);
+                        p.layer().swap_navigation =
+                            Some(m.into_iter().fold(0, |n, i| n * 10 + i as u32));
+                        p.text = "Swapped in draft. Esc returns to settings.".into();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         if p.mode != Mode::List && !matches!(c, C::Accept | C::Close) {
             return;
         }
@@ -481,6 +619,7 @@ impl App {
             }
             C::Input(mode) => {
                 p.mode = mode;
+                p.pending = None;
                 p.text = if mode == Mode::Search {
                     p.search.clone()
                 } else {

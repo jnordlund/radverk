@@ -63,7 +63,7 @@ impl Modal for kind::TargetDetails {
         }
         let sharing = app
             .sharing_label()
-            .unwrap_or_else(|| "Check session access with Ctrl+E".into());
+            .unwrap_or_else(|| format!("Check session access with {}", app.assigned_keys()[3]));
         body.push_str(&format!("\n\nAgents · {}", display_text(&sharing)));
         let message = Message::new(
             " Run target and result origin ",
