@@ -240,7 +240,7 @@ impl Canvas<'_, '_> {
                     )
                 })
                 .unwrap_or_else(|| {
-                    "Select a LOCAL or DEV database in DBs, then return with Ctrl+B.".into()
+                    "Select a LOCAL or DEV database in DBs, then reopen Project.".into()
                 });
             self.put(
                 x,

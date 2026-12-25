@@ -431,3 +431,33 @@ fn database_tools_explain_blocked_operations_and_stop_existing_restore_locally()
     key(&mut app, Enter);
     assert!(paint(&mut app, 80, 24).contains("already exists") && !app.busy());
 }
+
+#[test]
+fn settings_preview_esc_restores_theme_and_key_test_cannot_run() {
+    use crate::settings::{Command as C, Item};
+    let mut app = App::new();
+    app.act(Settings);
+    app.act(Preference(C::Select(Item::Theme)));
+    key(&mut app, Enter);
+    assert!(app.light_theme());
+    paint(&mut app, 80, 24);
+    key(&mut app, Char('t'));
+    key(&mut app, F(5));
+    assert!(paint(&mut app, 80, 24).contains("Reserved"));
+    assert!(app.tab().job.is_none());
+    key(&mut app, Esc);
+    key(&mut app, Esc);
+    assert!(!app.light_theme());
+    app.act(Settings);
+    app.act(Preference(C::Select(Item::Bindings)));
+    key(&mut app, Enter);
+    ctrl(&mut app, 's');
+    let entries = crate::palette::available(&app);
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.action == Layout && e.key == "Ctrl+B")
+    );
+    ctrl(&mut app, 'b');
+    assert!(matches!(app.dialog, Some(Dialog::Layout(_))));
+}

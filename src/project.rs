@@ -230,7 +230,8 @@ impl App {
                         .and_then(|dbs| dbs.entries.get(self.table))
                         .filter(|db| db.accessible && db.change_key.is_some())
                     else {
-                        p.status = "Esc → Objects → d DBs. Select a user database, then Ctrl+B.";
+                        p.status =
+                            "Esc → Objects → d DBs. Select a user database, then reopen Project.";
                         return;
                     };
                     let source = &self.sources[self.target];

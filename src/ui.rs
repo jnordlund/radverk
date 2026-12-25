@@ -344,4 +344,31 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     canvas.footer(app, Rect::new(0, main, w, 3));
     canvas.popup(app, area);
     app.hits = canvas.hits.0;
+    if app.light_theme() {
+        for cell in &mut f.buffer_mut().content {
+            cell.fg = light(cell.fg);
+            cell.bg = light(cell.bg);
+        }
+    }
+}
+
+// Apply after all overlays so syntax, data grids and modal dialogs switch together.
+fn light(color: Color) -> Color {
+    match color {
+        BG => Color::Rgb(249, 250, 253),
+        FG => Color::Rgb(24, 33, 45),
+        DIM => Color::Rgb(75, 90, 110),
+        MINT => Color::Rgb(0, 94, 63),
+        CYAN => Color::Rgb(0, 76, 121),
+        RED => Color::Rgb(170, 19, 34),
+        GOLD => Color::Rgb(120, 74, 0),
+        Color::Rgb(r, g, b) => {
+            let invert = |x: u8| {
+                x.saturating_add(255 - r.max(g).max(b))
+                    .saturating_sub(r.min(g).min(b))
+            };
+            Color::Rgb(invert(r), invert(g), invert(b))
+        }
+        _ => color,
+    }
 }

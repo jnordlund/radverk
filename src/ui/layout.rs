@@ -45,7 +45,17 @@ impl Canvas<'_, '_> {
             (false, false) => " z Maximize ",
         };
         self.button(r.x + 2, r.y, label, ink(CYAN), Maximize);
-        self.button(r.x + 15, r.y, " F1 Layout ", ink(CYAN), Layout);
+        self.button(
+            r.x + 15,
+            r.y,
+            if app.navigation(Layout) == Project {
+                "Ctrl+B Layout"
+            } else {
+                " F1 Layout "
+            },
+            ink(CYAN),
+            Layout,
+        );
         let menu = !app.maximized && (app.focus != Pane::Editor || app.syntax.current().is_none());
         if menu {
             self.button(

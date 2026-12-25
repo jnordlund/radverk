@@ -425,3 +425,5 @@ These keys apply in the focused Radverk terminal. The [optional Rex plugin](agen
 ### Settings
 
 Open **Settings** from `Ctrl+P`. Use `Tab` to switch layers, `/` to search, arrows to select, `Enter` to change, `r` to reset, `i` to import, `x` to export, `Ctrl+S` to apply and `Esc` to cancel.
+
+**Keys · Layout / Project** exchanges `F1` and `Ctrl+B` together. The help list and command palette show the applied bindings. Press `t` in Settings to test terminal key events. A reserved global binding is flagged as a conflict. Local bindings still depend on context. The test never runs a command. Press `Esc` to leave the test.

@@ -48,6 +48,7 @@ impl Canvas<'_, '_> {
                 y + 3,
                 width,
                 match p.mode {
+                    Mode::Test => "Press a key to inspect it without activation · Esc Back",
                     Mode::Import => "Import JSON into selected layer · review before saving",
                     Mode::Export => "Export selected layer · new JSON file",
                     _ => "Search settings · clear to show all",
@@ -62,6 +63,9 @@ impl Canvas<'_, '_> {
                 selected(),
             );
             self.button(x, y + 16, " Esc Cancel ", ink(CYAN), Preference(C::Close));
+            if p.mode == Mode::Test {
+                return;
+            }
             self.button(
                 x + 20,
                 y + 16,
@@ -111,6 +115,7 @@ impl Canvas<'_, '_> {
             (16, " r Reset ", C::Reset),
             (28, " i Import ", C::Input(Mode::Import)),
             (40, " x Export ", C::Input(Mode::Export)),
+            (52, " t Test key ", C::Input(Mode::Test)),
         ] {
             self.button(x + offset, y + 14, label, ink(CYAN), Preference(cmd))
         }

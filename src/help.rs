@@ -37,6 +37,7 @@ impl Category {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Shortcut {
     pub category: Category,
     pub key: &'static str,
@@ -372,6 +373,7 @@ pub enum Command {
 }
 
 pub struct Panel {
+    swapped: bool,
     pub live: bool,
     pub example: bool,
     pub tips: Vec<crate::palette::Entry>,
@@ -394,6 +396,7 @@ impl Panel {
         };
         Self {
             category,
+            swapped: app.navigation(Action::Layout) == Action::Project,
             live: app.live(),
             example: false,
             tips: crate::palette::tips(app),
@@ -407,7 +410,11 @@ impl Panel {
     pub fn guidance(&self) -> (&'static str, &'static str) {
         match self.category {
             General => (
-                "Try 0 twice, then F1 and p to pin the sidebar.",
+                if self.swapped {
+                    "Try 0 twice, then Ctrl+B and p to pin the sidebar."
+                } else {
+                    "Try 0 twice, then F1 and p to pin the sidebar."
+                },
                 "getting-started",
             ),
             Connections => ("Select a profile, then Enter to connect.", "connections"),
@@ -450,10 +457,21 @@ impl Panel {
         .filter(|c| self.live || !matches!(c, Databases | Rows | Activity))
     }
 
-    pub fn entries(&self) -> Vec<&'static Shortcut> {
+    pub fn entries(&self) -> Vec<Shortcut> {
         let search = self.query.as_ref().map(|q| q.trim().to_ascii_lowercase());
         let mut entries: Vec<_> = SHORTCUTS
             .iter()
+            .copied()
+            .map(|mut s| {
+                if self.swapped {
+                    s.key = match s.key {
+                        "F1" => "Ctrl+B",
+                        "Ctrl+B" => "F1",
+                        key => key,
+                    }
+                }
+                s
+            })
             .filter(|s| s.live.is_none_or(|live| live == self.live))
             .filter(|s| match &search {
                 None => s.category == self.category,

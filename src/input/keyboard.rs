@@ -112,7 +112,7 @@ impl App {
             return self.act(EditorCommand(crate::editor::commands::Command::Error(line)));
         }
         if let Some(action) = crate::palette::global_key(k, self.live()) {
-            return self.act(action);
+            return self.act(self.navigation(action));
         }
         if self.editing {
             if ctrl && matches!(k.code, Char('z' | 'y')) {

@@ -15,6 +15,15 @@ use std::{
 
 const INVALID: &str = "Unsupported settings. Check the version and values.";
 const IO: &str = "Cannot read or save settings. Check the path and permissions.";
+fn binary_option<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<u32>, D::Error> {
+    let v = Option::<u32>::deserialize(d)?;
+    if v.is_some_and(|v| v > 1) {
+        return Err(serde::de::Error::custom(INVALID));
+    }
+    Ok(v)
+}
 const MAX: u64 = 256 * 1024;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -22,6 +31,10 @@ pub struct Values {
     #[serde(alias = "tx_seconds")]
     warn_seconds: Option<u32>,
     notify_seconds: Option<u32>,
+    #[serde(deserialize_with = "binary_option")]
+    light_theme: Option<u32>,
+    #[serde(deserialize_with = "binary_option")]
+    swap_navigation: Option<u32>,
 }
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -45,25 +58,31 @@ pub struct Settings {
 pub enum Item {
     Warn,
     Notify,
+    Theme,
+    Bindings,
 }
 impl Item {
-    pub const ALL: &[Self] = &[Self::Warn, Self::Notify];
+    pub const ALL: &[Self] = &[Self::Warn, Self::Notify, Self::Theme, Self::Bindings];
     pub fn name(self) -> &'static str {
         match self {
             Self::Warn => "Transactions · warn after",
             Self::Notify => "Queries · notify after",
+            Self::Theme => "Appearance · theme",
+            Self::Bindings => "Keys · Layout / Project",
         }
     }
     fn default_value(self) -> u32 {
         match self {
             Self::Warn => 300,
-            Self::Notify => 0,
+            Self::Notify | Self::Theme | Self::Bindings => 0,
         }
     }
     fn field(self, v: &mut Values) -> &mut Option<u32> {
         match self {
             Self::Warn => &mut v.warn_seconds,
             Self::Notify => &mut v.notify_seconds,
+            Self::Theme => &mut v.light_theme,
+            Self::Bindings => &mut v.swap_navigation,
         }
     }
     fn get(self, mut v: Values) -> Option<u32> {
@@ -73,18 +92,28 @@ impl Item {
         std::env::var(match self {
             Self::Warn => "RADVERK_TX_WARN_SECONDS",
             Self::Notify => "RADVERK_NOTIFY_SECONDS",
+            _ => return None,
         })
         .ok()?
         .parse()
         .ok()
     }
     fn next(self, value: u32) -> u32 {
+        if matches!(self, Self::Theme | Self::Bindings) {
+            return u32::from(value == 0);
+        }
         [0, 5, 15, 30, 60, 120, 300, 600, 1800]
             .into_iter()
             .find(|&v| v > value)
             .unwrap_or(0)
     }
     pub fn label(self, value: u32) -> String {
+        if self == Self::Theme {
+            return if value == 0 { "Dark" } else { "Light" }.into();
+        }
+        if self == Self::Bindings {
+            return if value == 0 { "F1/Ctrl+B" } else { "Ctrl+B/F1" }.into();
+        }
         if value == 0 {
             "Off".into()
         } else {
@@ -167,6 +196,17 @@ impl Settings {
         }
         (item.default_value(), "Default")
     }
+    fn navigation(&self, id: &str, a: Action) -> Action {
+        if self.effective(id, Item::Bindings).0 == 1 {
+            match a {
+                Action::Project => Action::Layout,
+                Action::Layout => Action::Project,
+                _ => a,
+            }
+        } else {
+            a
+        }
+    }
     pub fn seconds(&self, id: &str, item: Item) -> u64 {
         item.env()
             .unwrap_or_else(|| self.effective(id, item).0)
@@ -179,6 +219,7 @@ pub enum Mode {
     Search,
     Import,
     Export,
+    Test,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
@@ -258,7 +299,7 @@ impl Panel {
     }
     pub fn paste(&mut self, s: &str) {
         if !self.busy()
-            && self.mode != Mode::List
+            && matches!(self.mode, Mode::Search | Mode::Import | Mode::Export)
             && s.len() + self.text.len() <= 4096
             && !s.chars().any(char::is_control)
         {
@@ -268,6 +309,22 @@ impl Panel {
     pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
         use Command as C;
         if self.busy() {
+            return None;
+        }
+        if self.mode == Mode::Test && k.code != Esc {
+            let action =
+                crate::palette::global_key(k, true).map(|a| self.draft.navigation(&self.id, a));
+            self.text = format!(
+                "{:?} {:?} · {}",
+                k.modifiers,
+                k.code,
+                match action {
+                    Some(Action::Layout) => "Layout",
+                    Some(Action::Project) => "SQL project",
+                    Some(_) => "Reserved · conflict",
+                    None => "Local or unassigned",
+                }
+            );
             return None;
         }
         let cmd = if self.mode != Mode::List {
@@ -294,6 +351,7 @@ impl Panel {
                 Tab => C::Scope,
                 Down => C::Move(1),
                 Up => C::Move(-1),
+                Char('t') => C::Input(Mode::Test),
                 Char('/') => C::Input(Mode::Search),
                 Enter | Right => C::Next,
                 Char('r') => C::Reset,
@@ -307,6 +365,15 @@ impl Panel {
     }
 }
 impl App {
+    pub fn navigation(&self, a: Action) -> Action {
+        self.settings.navigation(self.settings_id(), a)
+    }
+    pub fn light_theme(&self) -> bool {
+        if let Some(Dialog::Settings(p)) = &self.dialog {
+            return p.draft.effective(&p.id, Item::Theme).0 == 1;
+        }
+        self.settings.effective(self.settings_id(), Item::Theme).0 == 1
+    }
     pub fn load_settings(&mut self) {
         match load() {
             Ok(saved) => self.settings.saved = saved,
