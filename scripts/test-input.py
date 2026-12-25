@@ -10,6 +10,8 @@ from pty_terminal import session
 ROOT = Path(__file__).resolve().parents[1]
 ORIGINAL = b"-- original"
 ESC = b"\x1b"
+# Match ESCAPE_WAIT in vendor/crossterm/src/event/source/unix/tty.rs.
+ESCAPE_WAIT_NS = 25_000_000
 
 
 def paste(data):
@@ -29,6 +31,7 @@ def send(fd, data):
 
 
 def check(binary, root, chunks, expected, standalone):
+    """Return the write duration only if the ESC timing precondition was missed."""
     path = root / "input.sql"
     path.write_bytes(ORIGINAL)
     args = ["--cwd", root, "--env", f"HOME={root}", "--env", f"RADVERK_CONFIG_DIR={root}/config",
@@ -39,10 +42,21 @@ def check(binary, root, chunks, expected, standalone):
         send(fd, b"\r")
         expect(terminal, "INSERT")
         # Bypass pexpect's per-send delay. Keep each chunk in a single write.
-        for index, chunk in enumerate(chunks):
-            if index:
-                # Once the prefix is known, even a longer pause must be safe.
-                time.sleep(0.005 if index == 1 else 0.04)
+        timing = ""
+        started = time.monotonic_ns()
+        send(fd, chunks[0])
+        if len(chunks) > 1:
+            # The first chunk ends in a bare ESC. A descheduled writer can
+            # accidentally send standalone Escape instead of a split sequence.
+            time.sleep(0.005)
+            send(fd, chunks[1])
+            elapsed = time.monotonic_ns() - started
+            if elapsed >= ESCAPE_WAIT_NS:
+                return elapsed
+            timing = f", ESC writes took {elapsed / 1e6:.2f} ms"
+        for chunk in chunks[2:]:
+            # Once the prefix is known, even a longer pause must be safe.
+            time.sleep(0.04)
             send(fd, chunk)
         if standalone:
             expect(terminal, "Enter Edit", timeout=0.5)
@@ -50,7 +64,7 @@ def check(binary, root, chunks, expected, standalone):
         expect(terminal, "Saved input.sql")
         saved = path.read_bytes()
         if saved != expected:
-            raise AssertionError(f"Saved {len(saved)} bytes, expected {len(expected)}")
+            raise AssertionError(f"Saved {len(saved)} bytes, expected {len(expected)}{timing}")
         if not standalone:
             send(fd, ESC)
             expect(terminal, "Enter Edit", timeout=0.5)
@@ -83,10 +97,18 @@ def cases():
 def main(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="input-") as home:
         for count, (name, chunks, expected) in enumerate(cases(), 1):
+            case = f"Case {count} ({name}, first write {len(chunks[0])} bytes)"
             try:
-                check(binary, Path(home), chunks, expected, standalone=name == "Escape")
+                for _ in range(3):
+                    late = check(binary, Path(home), chunks, expected, standalone=name == "Escape")
+                    if late is None:
+                        break
+                    print(f"{case}: ESC writes took {late / 1e6:.2f} ms, outside the ESC window",
+                          file=sys.stderr)
+                else:
+                    raise TimeoutError("Could not deliver the split sequence within the ESC window")
             except Exception as error:
-                raise RuntimeError(f"Case {count} ({name}, first write {len(chunks[0])} bytes)") from error
+                raise RuntimeError(case) from error
     print(f"PASS  {count} terminal input and standalone Escape cases")
 
 
