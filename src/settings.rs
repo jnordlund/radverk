@@ -66,6 +66,8 @@ pub struct Values {
     #[serde(alias = "tx_seconds")]
     warn_seconds: Option<u32>,
     notify_seconds: Option<u32>,
+    #[serde(skip)]
+    desktop: Option<u32>,
     #[serde(deserialize_with = "binary_option")]
     light_theme: Option<u32>,
     #[serde(deserialize_with = "binding_option")]
@@ -99,6 +101,7 @@ pub struct Settings {
 pub enum Item {
     Warn,
     Notify,
+    Desktop,
     Theme,
     Bindings,
     Contrast,
@@ -114,10 +117,12 @@ impl Item {
         Self::Accent,
         Self::Corners,
         Self::Contrast,
+        Self::Desktop,
     ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Warn => "Transactions · warn after",
+            Self::Desktop => "Queries · system alerts",
             Self::Notify => "Queries · notify after",
             Self::Theme => "Appearance · theme",
             Self::Accent => "Appearance · focus",
@@ -135,6 +140,7 @@ impl Item {
     fn field(self, v: &mut Values) -> &mut Option<u32> {
         match self {
             Self::Warn => &mut v.warn_seconds,
+            Self::Desktop => &mut v.desktop,
             Self::Notify => &mut v.notify_seconds,
             Self::Theme => &mut v.light_theme,
             Self::Accent => &mut v.blue_focus,
@@ -174,6 +180,9 @@ impl Item {
         }
         if self == Self::Contrast {
             return if value == 0 { "Normal" } else { "High" }.into();
+        }
+        if self == Self::Desktop {
+            return if value == 0 { "Off" } else { "On" }.into();
         }
         if self == Self::Theme {
             return if value == 0 { "Dark" } else { "Light" }.into();
@@ -281,6 +290,9 @@ impl Settings {
             keys[dest] = KEYS[i]
         }
         keys
+    }
+    pub fn alerts(&self) -> bool {
+        self.session.desktop == Some(1)
     }
     pub fn seconds(&self, id: &str, item: Item) -> u64 {
         item.env()
@@ -567,7 +579,8 @@ impl App {
             }
             Some(Ok(Outcome::Exported)) => p.message = "Exported selected layer only.",
             Some(Ok(Outcome::Imported(v))) => {
-                *p.layer() = v;
+                let desktop = p.layer().desktop;
+                *p.layer() = Values { desktop, ..v };
                 p.message = "Imported draft · Ctrl+S to apply."
             }
             Some(Err(e)) => p.message = e.message(),
@@ -656,6 +669,10 @@ impl App {
             }
             C::Next | C::Reset if p.visible().contains(&p.item) => {
                 let item = p.item;
+                if item == Item::Desktop && p.scope != 2 {
+                    p.message = "System alerts are session only. Select Session.";
+                    return;
+                }
                 let effective = p.draft.effective(&p.id, item).0;
                 let slot = item.field(p.layer());
                 *slot = (c == C::Next).then(|| item.next(slot.unwrap_or(effective)));

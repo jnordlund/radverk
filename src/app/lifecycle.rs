@@ -136,6 +136,7 @@ impl App {
                     );
                     seconds > 0 && tab.start.elapsed().as_secs() >= seconds
                 } {
+                    self.inbox.alert(self.settings.alerts());
                     self.notice = format!("Tab {} · {} · {} ms", i + 1, tab.status, tab.ms);
                 }
                 if let Some(file) = tab.query.quick.take() {

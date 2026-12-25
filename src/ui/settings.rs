@@ -137,7 +137,7 @@ impl Canvas<'_, '_> {
                 Preference(C::Select(i)),
             );
         }
-        self.put(x, y + 12, width, p.message, ink(GOLD));
+        self.put(x, y + 13, width, p.message, ink(GOLD));
         if p.visible().contains(&crate::settings::Item::Bindings) {
             self.button(
                 x + 43,

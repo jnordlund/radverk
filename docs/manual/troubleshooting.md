@@ -144,6 +144,8 @@ See [Agent troubleshooting](agent-troubleshooting.md) for client setup, saved cr
 
 Open **Jobs and notifications** in `Ctrl+P`. Choose a running tab, minimized transfer, project or pending agent review. Press `Enter` or click the row to return to its source. Use `m` to mark the session's query notifications as read. This leaves jobs and outstanding decisions in place. The latest 50 query completions are kept in memory. A closed tab cannot redirect you to a different query.
 
+For optional desktop alerts, set **Queries · notify after** to a positive threshold and enable **Queries · system alerts** in the Session layer of Settings. Apply with `Ctrl+S`. Alerts are off on each launch and excluded from settings files. The terminal must report loss of focus. Radverk requests at most one generic completion alert per ten seconds via macOS notifications or `/usr/bin/notify-send` on Linux. No query or connection details are included. If desktop delivery is unavailable, check Jobs.
+
 Press `d` for **Doctor**. Review the exact report before pressing `y` to copy. The report uses fixed labels, version and platform information and local presence checks. It excludes paths, SQL, query results, profiles, credentials and error text. Nothing is submitted. The same checks work outside the interface.
 
 ```sh

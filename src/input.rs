@@ -13,7 +13,11 @@ impl App {
             self.agents.cancel_edit();
         }
         match event {
-            Event::FocusLost => self.invalidate_controls(),
+            Event::FocusLost => {
+                self.inbox.background = true;
+                self.invalidate_controls()
+            }
+            Event::FocusGained => self.inbox.background = false,
             Event::Resize(..) => {
                 self.column_offset = 0;
                 self.invalidate_controls();

@@ -68,7 +68,12 @@ use std::{
 struct Capture;
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
+        let _ = execute!(
+            io::stdout(),
+            DisableMouseCapture,
+            DisableBracketedPaste,
+            event::DisableFocusChange
+        );
     }
 }
 fn main() -> std::process::ExitCode {
@@ -146,7 +151,12 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
     app.styles = sql_tools::styles::Styles::load();
     ratatui::run(|terminal| -> io::Result<()> {
         let _capture = Capture;
-        execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+        execute!(
+            io::stdout(),
+            EnableMouseCapture,
+            EnableBracketedPaste,
+            event::EnableFocusChange
+        )?;
         let mut next = Instant::now();
         let mut agent_poll = next;
         app.poll_syntax(next);

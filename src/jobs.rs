@@ -12,12 +12,65 @@ use uuid::Uuid;
 pub struct Inbox {
     pub notices: VecDeque<Notice>,
     pub unread: usize,
+    pub background: bool,
+    last_alert: Option<std::time::Instant>,
 }
 pub struct Notice {
     tab: Uuid,
     text: String,
 }
+// Do not interpolate query text, outcomes, target names or paths into any
+// external command. Suppress output so helpers cannot write to the terminal.
+fn local_command(program: &str, args: &[&str]) -> Option<bool> {
+    use std::{
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let now = Instant::now();
+    while now.elapsed() < Duration::from_secs(3) {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status.success()),
+            Ok(None) => std::thread::sleep(Duration::from_millis(40)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
 impl Inbox {
+    pub fn alert(&mut self, enabled: bool) {
+        if !enabled
+            || !self.background
+            || self.last_alert.is_some_and(|t| t.elapsed().as_secs() < 10)
+        {
+            return;
+        }
+        self.last_alert = Some(std::time::Instant::now());
+        let _ = start(|| {
+            #[cfg(target_os = "macos")]
+            local_command(
+                "/usr/bin/osascript",
+                &[
+                    "-e",
+                    r#"display notification "A query finished. Check Jobs for details." with title "Radverk""#,
+                ],
+            );
+            #[cfg(not(target_os = "macos"))]
+            local_command(
+                "/usr/bin/notify-send",
+                &["Radverk", "A query finished. Check Jobs for details."],
+            );
+            Ok(())
+        });
+    }
     pub fn finished(&mut self, tab: Uuid, status: &str, ms: u128) {
         self.notices.push_front(Notice {
             tab,
@@ -214,4 +267,20 @@ impl App {
             _ => {}
         }
     }
+}
+
+#[test]
+fn desktop_alerts_require_background_and_opt_in_and_coalesce() {
+    let mut app = App::new();
+    app.inbox.alert(true);
+    app.input(crossterm::event::Event::FocusLost);
+    assert!(app.inbox.background && !app.settings.alerts());
+    app.inbox.alert(false);
+    assert!(app.inbox.last_alert.is_none());
+    let last = std::time::Instant::now();
+    app.inbox.last_alert = Some(last);
+    app.inbox.alert(true);
+    assert_eq!(app.inbox.last_alert, Some(last));
+    app.input(crossterm::event::Event::FocusGained);
+    assert!(!app.inbox.background);
 }
