@@ -351,11 +351,17 @@ def test(binary, root, stack):
         screen("Malmö")
         tui.send("\x05")
         screen("1 Sessions")
+        screen("Sessions · MCP labels are supplied by the agent")
         assert "4 Rex" not in tui.capture() and not server.calls
 
     with session(["--", binary, "--file", sql], False) as (tui, _):
         screen("Malmö")
         tui.send("\r\x01\x05")
+        screen("No agents found")
+        tui.send("1")
+        screen("Sessions · Enter Agent access · MCP labels are supplied by the agent")
+        assert "4 Rex" in tui.capture()
+        tui.send("4")
         screen("No agents found")
         tui.send("n")
         screen("Start Codex with access")

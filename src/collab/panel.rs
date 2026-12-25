@@ -558,6 +558,17 @@ fn line(f: &mut Frame, y: u16, text: &str, color: Color) {
     );
 }
 
+fn session_labels() -> (&'static str, &'static str) {
+    #[cfg(target_os = "macos")]
+    if rex::available() {
+        return (
+            "   4 Rex",
+            "Sessions · Enter Agent access · MCP labels are supplied by the agent",
+        );
+    }
+    ("", "Sessions · MCP labels are supplied by the agent")
+}
+
 impl Hub {
     pub(crate) fn screen(&self) -> PanelScreen {
         PanelScreen {
@@ -768,13 +779,7 @@ impl Hub {
             .iter()
             .filter(|p| p.state == State::Pending)
             .count();
-        let rex_tab = "";
-        #[cfg(target_os = "macos")]
-        let rex_tab = if rex::available() {
-            "   4 Rex"
-        } else {
-            rex_tab
-        };
+        let (rex_tab, sessions_heading) = session_labels();
         let tabs = format!(
             "1 Sessions ({})   2 Activity   3 Proposals ({pending} pending){rex_tab}   Esc Close",
             self.clients.len()
@@ -794,11 +799,7 @@ impl Hub {
                 self.rex.rows(&self.clients),
             ),
             Page::Sessions => (
-                if rex_tab.is_empty() {
-                    "Sessions · MCP labels are supplied by the agent"
-                } else {
-                    "Sessions · Enter Agent access · MCP labels are supplied by the agent"
-                },
+                sessions_heading,
                 "p Invite   s Share   l Live   e Edit once   r Revoke   d Disconnect   ↑ ↓",
                 "Press p to create a one-time invitation for a local MCP client.",
                 self.clients
