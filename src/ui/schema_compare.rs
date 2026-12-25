@@ -31,6 +31,7 @@ impl Canvas<'_, '_> {
         let end = b.bottom() - 2;
         let width = w - 4;
         let title = match p.stage {
+            Setup if p.package.is_some() => " DACPAC · Source → Target ",
             Setup => " Live schema compare · Source → Target ",
             Profiles => " Choose saved profile ",
             Databases => " Choose database ",
@@ -54,6 +55,25 @@ impl Canvas<'_, '_> {
             let line = y + i as u16 * 2;
             let color = if i == 0 { CYAN } else { MINT };
             self.put(x, line, 8, side, ink(color).bold());
+            if i == 0
+                && let Some(file) = &p.package
+            {
+                self.put(
+                    x + 8,
+                    line,
+                    width - 8,
+                    "Trusted DACPAC · read only",
+                    ink(CYAN),
+                );
+                self.put(
+                    x + 8,
+                    line + 1,
+                    width - 8,
+                    &input_tail(&display_text(&file.to_string_lossy()), (width - 8) as usize),
+                    ink(FG),
+                );
+                continue;
+            }
             if let Some(profile) = profile {
                 let name = format!(
                     "{} · {} · {}",
@@ -140,22 +160,24 @@ impl Canvas<'_, '_> {
                 {
                     self.diagnostic(x, body + 9, width, detail);
                 }
-                self.button(
-                    x + 12,
-                    end,
-                    " a Source ",
-                    ink(CYAN),
-                    SchemaCommand(C::Choose(false)),
-                );
-                self.button(
-                    x + 24,
-                    end,
-                    " b Target ",
-                    ink(CYAN),
-                    SchemaCommand(C::Choose(true)),
-                );
-                if p.target.is_some() {
-                    self.button(x + 36, end, " w Swap ", ink(CYAN), SchemaCommand(C::Swap));
+                if p.package.is_none() {
+                    self.button(
+                        x + 12,
+                        end,
+                        " a Source ",
+                        ink(CYAN),
+                        SchemaCommand(C::Choose(false)),
+                    );
+                    self.button(
+                        x + 24,
+                        end,
+                        " b Target ",
+                        ink(CYAN),
+                        SchemaCommand(C::Choose(true)),
+                    );
+                    if p.target.is_some() {
+                        self.button(x + 36, end, " w Swap ", ink(CYAN), SchemaCommand(C::Swap));
+                    }
                 }
                 self.button(
                     b.right() - 20,

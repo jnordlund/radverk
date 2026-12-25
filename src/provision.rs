@@ -20,6 +20,7 @@ pub enum Command {
     PublicationHistory,
     BeforeBackup,
     BeforeCompare,
+    InteractiveCompare,
     ToggleDiagnostics,
     AcknowledgeDrop,
     PreviewDrop,
@@ -640,6 +641,41 @@ impl App {
             return;
         }
         match (&form.state, action) {
+            (State::Edit, Cmd(InteractiveCompare)) if form.operation == Operation::Compare => {
+                let selected = self
+                    .databases
+                    .as_ref()
+                    .and_then(|list| list.entries.get(self.table));
+                if form.profile != self.sources[self.target].profile
+                    || selected.is_none()
+                    || selected != form.selected.as_ref()
+                {
+                    form.error = "Target changed. Start again.";
+                    return;
+                }
+                if !form.script.is_empty() {
+                    form.error = "Clear Save SQL. Choose the output after selecting changes.";
+                    return;
+                }
+                match form.review(self.sources[self.target].login) {
+                    Ok(State::Review {
+                        plan: Plan::Compare(path, None),
+                    }) => {
+                        let mut target = form.profile.clone();
+                        target.database.clone_from(&form.name);
+                        self.dialog = Some(Dialog::Schema(Box::new(
+                            crate::schema_compare::Panel::package(
+                                path,
+                                target,
+                                form.diagnostics.enabled(),
+                            ),
+                        )));
+                        self.dialog_scroll = 0;
+                    }
+                    Err(e) => form.error = e.message(),
+                    _ => {}
+                }
+            }
             (State::Edit, Cmd(PublicationHistory)) if form.operation == Operation::Publish => {
                 self.dialog_scroll = 0;
                 form.history = Some(if self.inbox.publications.is_empty() {

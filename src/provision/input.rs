@@ -29,6 +29,12 @@ impl Form {
         let publish =
             press && matches!(self.state, State::Edit) && self.operation == Operation::Publish;
         let command = match k.code {
+            F(4) if press
+                && self.operation == Operation::Compare
+                && matches!(self.state, State::Edit) =>
+            {
+                InteractiveCompare
+            }
             F(4) if publish => PublicationHistory,
             F(7) if publish && self.selected.is_some() => BeforeBackup,
             F(8) if publish && self.selected.is_some() => BeforeCompare,

@@ -62,6 +62,10 @@ Press `y` to copy the retained activity events. Check object names before sharin
 
 ## Compare a DACPAC with a database
 
+For interactive review, press `m` on the database in **DBs**, supply a trusted DACPAC, leave **Save SQL** blank and choose `F4 Select objects`. Verify the file and fixed target, then press `Enter`. Use the matching DacFx helper. Filter and inspect objects as for live comparisons below. Press `Space` to change selection, `g` to review generated SQL and `s` to save a new script. The package stays on the source side. This workflow cannot publish or execute the script. Reopen comparison after changing the package or target.
+
+For a single report, follow these steps.
+
 Select the target in **DBs**, press `m` and choose a trusted local schema package. Use `Tab` or `↑` and `↓` to move between **DACPAC** and the optional **Save SQL** path. Review differences and use `Tab` to switch between the report and activity. Comparison leaves the target unchanged. Publishing is a separate operation.
 
 ## Compare two live database schemas

@@ -109,8 +109,8 @@ impl Canvas<'_, '_> {
             );
         }
         self.button(
-            x + 25,
-            y + 12,
+            x + 20,
+            area.bottom(),
             " F4 History ",
             ink(CYAN),
             PublicationHistory,
@@ -132,6 +132,13 @@ impl Canvas<'_, '_> {
         };
         self.database_field(area, form, y + 5, label, &form.file, true);
         if compare {
+            self.button(
+                x + 20,
+                area.bottom(),
+                " F4 Select objects ",
+                ink(CYAN),
+                InteractiveCompare,
+            );
             self.database_field(area, form, y + 7, "Save SQL", &form.script, false);
         }
         self.put(

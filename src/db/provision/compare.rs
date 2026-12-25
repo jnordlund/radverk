@@ -79,6 +79,54 @@ impl Session {
         });
         Self { commands, events }
     }
+    pub fn package(path: std::path::PathBuf, target: Profile, diagnostics: Diagnostics) -> Self {
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct PackageRequest<'a> {
+            package: &'a Path,
+            target: Endpoint<'a>,
+        }
+        let (commands, rx) = mpsc::channel();
+        let (tx, events) = mpsc::sync_channel(4);
+        std::thread::spawn(move || {
+            let compare = || {
+                if !path.is_absolute()
+                    || !path
+                        .extension()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("dacpac"))
+                    || !path.symlink_metadata().is_ok_and(|m| m.is_file())
+                {
+                    return Err("Choose an existing .dacpac file.".into());
+                }
+                let prepared = HelperProfile::new(&target)?;
+                run(
+                    || {
+                        let password = target.password()?;
+                        let mut endpoint = Endpoint::new(&prepared, &target.database, &password);
+                        endpoint.diagnostics = diagnostics.enabled();
+                        let mut bytes = Zeroizing::new(Vec::new());
+                        serde_json::to_writer(
+                            &mut *bytes,
+                            &PackageRequest {
+                                package: &path,
+                                target: endpoint,
+                            },
+                        )
+                        .map_err(|_| FAILED)?;
+                        bytes.push(b'\n');
+                        Ok(bytes)
+                    },
+                    rx,
+                    tx.clone(),
+                    diagnostics.clone(),
+                )
+            };
+            if let Err(e) = compare() {
+                let _ = tx.send(Err(e));
+            }
+        });
+        Self { commands, events }
+    }
     pub fn request(&self, req: Request) -> Result<()> {
         self.commands.send(req).map_err(|_| FAILED.into())
     }

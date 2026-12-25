@@ -225,7 +225,8 @@ fn publish_history_and_preflight_never_apply_a_change() {
             panic!()
         };
         a.inbox.record_publish(f, false);
-        key(&mut a, F(4));
+        assert!(paint(&mut a, 80, 24).contains("F4 History"));
+        click(&mut a, PublicationHistory);
         let screen = paint(&mut a, 80, 24);
         assert!(
             screen.contains("test.dacpac")
@@ -241,4 +242,30 @@ fn publish_history_and_preflight_never_apply_a_change() {
         );
         key(&mut a, Esc);
     }
+}
+
+#[test]
+fn interactive_package_setup_is_directional_and_requires_current_target() {
+    let mut a = fixture();
+    a.act(CompareSchema(0));
+    a.input(Event::Paste("source.dacpac".into()));
+    let prior = a.databases.as_ref().unwrap().entries[0].clone();
+    a.databases.as_mut().unwrap().entries[0].name = "elsewhere".into();
+    key(&mut a, F(4));
+    assert!(paint(&mut a, 80, 24).contains("Target changed"));
+    a.databases.as_mut().unwrap().entries[0] = prior;
+    assert!(paint(&mut a, 80, 24).contains("F4 Select objects"));
+    click(&mut a, InteractiveCompare);
+    for c in ['a', 'b', 'w'] {
+        key(&mut a, Char(c));
+    }
+    let screen = paint(&mut a, 80, 24);
+    assert!(
+        screen.contains("source.dacpac")
+            && screen.contains("sample")
+            && screen.contains("Enter Compare")
+            && !screen.contains("Swap")
+            && !a.busy(),
+        "{screen}"
+    );
 }

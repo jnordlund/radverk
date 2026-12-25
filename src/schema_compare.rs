@@ -52,6 +52,7 @@ enum Loaded {
 
 pub struct Panel {
     pub source: Profile,
+    pub package: Option<std::path::PathBuf>,
     pub target: Option<Profile>,
     pub stage: Stage,
     profiles: Vec<Profile>,
@@ -111,9 +112,17 @@ impl Drop for Panel {
 }
 
 impl Panel {
+    pub fn package(path: std::path::PathBuf, target: Profile, diagnose: bool) -> Self {
+        let mut p = Self::new(target.clone(), vec![]);
+        p.package = Some(path);
+        p.target = Some(target);
+        p.diagnose = diagnose;
+        p
+    }
     fn new(source: Profile, profiles: Vec<Profile>) -> Self {
         Self {
             source,
+            package: None,
             target: None,
             stage: Stage::Setup,
             profiles,
@@ -370,8 +379,10 @@ impl Panel {
             {
                 self.selected = i
             }
-            C::Choose(target) if self.stage == Setup => self.choose(target),
-            C::Swap if self.stage == Setup => {
+            C::Choose(target) if self.stage == Setup && self.package.is_none() => {
+                self.choose(target)
+            }
+            C::Swap if self.stage == Setup && self.package.is_none() => {
                 if let Some(target) = self.target.as_mut() {
                     std::mem::swap(&mut self.source, target);
                 }
@@ -381,10 +392,15 @@ impl Panel {
                     self.progress = "Opening comparison…";
                     self.diagnostics =
                         radverk::diagnostics::Diagnostics::new(std::mem::take(&mut self.diagnose));
-                    self.session = Some(Session::open(
-                        [self.source.clone(), target.clone()],
-                        self.diagnostics.clone(),
-                    ));
+                    self.session = Some(match &self.package {
+                        Some(file) => {
+                            Session::package(file.clone(), target.clone(), self.diagnostics.clone())
+                        }
+                        None => Session::open(
+                            [self.source.clone(), target.clone()],
+                            self.diagnostics.clone(),
+                        ),
+                    });
                 } else {
                     self.choose(true);
                 }

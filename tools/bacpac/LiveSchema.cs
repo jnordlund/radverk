@@ -14,6 +14,7 @@ internal static class LiveSchema
             Database, User, Password, Trust, "Radverk Schema Compare");
     }
 
+    record PackageRequest(string Package, Endpoint Target);
     record Command(string Action, int Index);
 
     static void Send(object message)
@@ -34,15 +35,19 @@ internal static class LiveSchema
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         try
         {
-            var endpoints = JsonSerializer.Deserialize<Endpoint[]>(Console.ReadLine()!)!;
-            if (endpoints.Length != 2) return 10;
+            var input = Console.ReadLine()!;
+            var package = input.StartsWith('{') ? JsonSerializer.Deserialize<PackageRequest>(input) : null;
+            var endpoints = package == null ? JsonSerializer.Deserialize<Endpoint[]>(input)! : [package.Target];
+            if (package == null && endpoints.Length != 2) return 10;
+            if (package != null && (!Path.IsPathFullyQualified(package.Package) ||
+                !package.Package.EndsWith(".dacpac", StringComparison.OrdinalIgnoreCase))) return 10;
             Diagnostics.Enabled = endpoints.All(e => e.Diagnostics);
             var builders = endpoints.Select(e => e.Connection).ToArray();
             DacTls.Require(builders);
             var connections = builders.Select(b => b.ConnectionString).ToArray();
             for (int i = 0; i < endpoints.Length; i++)
             {
-                Send(new { phase = i == 0 ? "source" : "target" });
+                Send(new { phase = i == 0 && package == null ? "source" : "target" });
                 using var db = new SqlConnection(connections[i]);
                 db.Open();
                 using var check = db.CreateCommand();
@@ -50,8 +55,10 @@ internal static class LiveSchema
                 if (check.ExecuteScalar() is not 1) return 22;
             }
             Send(new { phase = "comparing" });
-            var comparison = new SchemaComparison(new SchemaCompareDatabaseEndpoint(connections[0]),
-                new SchemaCompareDatabaseEndpoint(connections[1]));
+            var target = new SchemaCompareDatabaseEndpoint(connections[^1]);
+            var comparison = package == null
+                ? new SchemaComparison(new SchemaCompareDatabaseEndpoint(connections[0]), target)
+                : new SchemaComparison(new SchemaCompareDacpacEndpoint(package.Package), target);
             var result = comparison.Compare();
             if (!result.IsValid) return 20;
             var nodes = new List<SchemaDifference>();
@@ -86,7 +93,7 @@ internal static class LiveSchema
                 var cmd = JsonSerializer.Deserialize<Command>(line)!;
                 if (cmd.Action == "script")
                 {
-                    var scripts = result.GenerateScript(endpoints[1].Database);
+                    var scripts = result.GenerateScript(endpoints[^1].Database);
                     if (!scripts.Success || !string.IsNullOrWhiteSpace(scripts.MasterScript)
                         || string.IsNullOrWhiteSpace(scripts.Script)) Send(new { error = "script" });
                     else
