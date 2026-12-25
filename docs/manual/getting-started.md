@@ -173,6 +173,12 @@ dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radve
 
 ## Update or uninstall
 
+### Before upgrading or rolling back
+
+Close Radverk and back up the entire configuration directory privately before changing versions. Keep the executable and matching helpers together. The separate `interface.json` holds interface preferences. A configuration backup does not include credentials stored in the system keyring.
+
+A previous executable such as 0.8.0 can reject newer profile fields, including `editor` and macOS `session_only`. For rollback, preserve the newer configuration separately and restore the matching pre-upgrade backup before opening profiles. Do not remove individual fields to make the file load. This could discard read-only restrictions or change how a password is stored. Verify the environment, server, database and access policy before reconnecting. Use a restricted database login for enforceable read-only access.
+
 **Linux** — Run the [Linux installation command](#linux) to update or switch to stable. To opt into previews, run the following command. Both channels use the same installation and profiles.
 
 ```sh
