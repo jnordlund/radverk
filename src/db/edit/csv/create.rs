@@ -12,6 +12,7 @@ pub struct Snapshot {
     path: PathBuf,
     source: String,
     rows: Vec<RowData>,
+    swedish: bool,
 }
 
 #[derive(Debug)]
@@ -75,14 +76,33 @@ fn digits(s: &str) -> Option<(usize, usize)> {
     Some((a.trim_start_matches('0').len(), b.len()))
 }
 
-fn infer(rows: &[RowData], i: usize) -> String {
+fn localized(s: &str) -> String {
+    if s.len() == 10 && s.as_bytes()[2] == b'/' && s.as_bytes()[5] == b'/' && s.is_ascii() {
+        let iso = format!("{}-{}-{}", &s[6..], &s[3..5], &s[..2]);
+        if date(&iso) {
+            return iso;
+        }
+    }
+    let decimal = s.replace(',', ".");
+    if !s.contains('.') && digits(&decimal).is_some() {
+        decimal
+    } else {
+        s.to_owned()
+    }
+}
+
+fn infer(rows: &[RowData], i: usize, swedish: bool) -> String {
     let values = || rows.iter().filter_map(|row| row[i].as_deref());
     let width = values()
         .map(|s| s.encode_utf16().count())
         .max()
         .unwrap_or(1)
         .max(1);
-    if values().next().is_some() {
+    let normalized: Vec<_> = values()
+        .map(|s| if swedish { localized(s) } else { s.to_owned() })
+        .collect();
+    let values = || normalized.iter().map(String::as_str);
+    if values().next().is_some() && !values().any(|s| s.starts_with('+')) {
         if values().all(|s| matches!(s, "true" | "false")) {
             return "bit".into();
         }
@@ -182,6 +202,16 @@ impl Snapshot {
         schema: String,
         name: String,
     ) -> Checked<(Arc<Self>, Draft)> {
+        Self::load_format(path, delimiter, header, schema, name, false)
+    }
+    pub fn load_format(
+        path: PathBuf,
+        delimiter: char,
+        header: bool,
+        schema: String,
+        name: String,
+        swedish: bool,
+    ) -> Checked<(Arc<Self>, Draft)> {
         let path = crate::expand_home(path)?;
         if !matches!(delimiter, ',' | ';' | '\t' | '|') {
             return Err("Invalid delimiter.".into());
@@ -246,12 +276,20 @@ impl Snapshot {
             }
             draft.columns.push(Column {
                 name,
-                datatype: infer(sample, i),
+                datatype: infer(sample, i, swedish),
                 nullable: sample.iter().any(|r| r[i].is_none()),
                 ..Default::default()
             });
         }
-        Ok((Arc::new(Self { path, source, rows }), draft))
+        Ok((
+            Arc::new(Self {
+                path,
+                source,
+                rows,
+                swedish,
+            }),
+            draft,
+        ))
     }
 
     pub fn count(&self) -> usize {
@@ -309,9 +347,20 @@ impl Snapshot {
         let mut first = None;
         let mut count = 0;
         let mut report = String::from("data_row,source_column,reason\n");
+        let mut rows = Vec::with_capacity(self.rows.len());
         for (r, row) in self.rows.iter().enumerate() {
+            let mut projected = Vec::with_capacity(indices.len());
             for (&i, (kind, c)) in indices.iter().zip(kinds.iter().zip(&draft.columns)) {
-                if let Err(e) = kind.check(row[i].as_deref(), c.nullable) {
+                let value = row[i].as_deref().map(|v| {
+                    if self.swedish && matches!(kind, Kind::Decimal(..) | Kind::Date) {
+                        localized(v)
+                    } else {
+                        v.to_owned()
+                    }
+                });
+                let valid = kind.check(value.as_deref(), c.nullable);
+                projected.push(value);
+                if let Err(e) = valid {
                     count += 1;
                     first.get_or_insert_with(|| {
                         (
@@ -329,6 +378,7 @@ impl Snapshot {
                     writeln!(&mut report, "{},{},{}", r + 1, i + 1, e).unwrap();
                 }
             }
+            rows.push(projected);
         }
         if let Some((cell, message)) = first {
             return Err(ValidationError {
@@ -344,11 +394,6 @@ impl Snapshot {
             .collect::<Vec<_>>()
             .join(", ");
         let insert = insert_statement(&draft.qualified(), &columns, kinds.len(), "");
-        let rows: Vec<Vec<_>> = self
-            .rows
-            .iter()
-            .map(|row| indices.iter().map(|&i| &row[i]).collect())
-            .collect();
         let payload = serde_json::to_string(&rows).map_err(|_| "Cannot encode CSV data.")?;
         Ok(Import {
             indices,
@@ -601,6 +646,28 @@ mod tests {
             col.dropped = true;
         }
         assert!(s.validate(&d).is_err());
+    }
+    #[test]
+    fn swedish_conversions_are_explicit_and_text_is_lossless() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.csv");
+        fs::write(
+            &path,
+            "price;day;literal;phone;code\n-12,30;29/02/2024;1,20;+46;001",
+        )
+        .unwrap();
+        let (s, mut d) =
+            Snapshot::load_format(path, ';', true, "dbo".into(), "data".into(), true).unwrap();
+        assert_eq!(d.columns[0].datatype, "decimal(4,2)");
+        assert_eq!(d.columns[1].datatype, "date");
+        assert!(d.columns[3].datatype.starts_with("nvarchar"));
+        d.columns[2].datatype = "nvarchar(20)".into();
+        assert_eq!(
+            s.validate(&d).unwrap().payload,
+            r#"[["-12.30","2024-02-29","1,20","+46","001"]]"#
+        );
+        assert_eq!(localized("29/02/2023"), "29/02/2023");
+        assert_eq!(localized("1.234,50"), "1.234,50");
     }
     #[test]
     fn invalid_files_never_make_a_plan() {

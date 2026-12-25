@@ -131,6 +131,8 @@ Existing column names, identity settings and primary keys are protected. Tables 
 
 ## Create a table from CSV
 
+By default, use a decimal point and ISO dates. In the file dialog press `F6` for **Swedish** to also accept decimal commas and dates like `31/12/2026`. Use a semicolon delimiter or quote decimal commas in comma-separated files. Do not use thousands separators. The sample shows the original input. Conversion applies to decimal and date destinations only. Choose `nvarchar` to keep the literal spelling. Leading plus signs and leading zeroes suggest text.
+
 In **Objects** on a live connection, press `c`, click **CSV** or choose **Create a new table from CSV** from `Ctrl+P`. The destination is the database shown in Objects. To append to an **existing** table instead, open its fixed preview and use `c` in **Results**. Press `Enter` for exact header matches or `F2` to map columns. In the mapping preview, use `↑` and `↓` to inspect each source and its first value, `←` and `→` to cycle writable destinations and `x` to skip. Unmatched headers start skipped. Press `F2` to change the file or `Enter` to validate all records. Check every mapping, omission and sample before confirming. Required columns must occur exactly once. A changed header requires a new mapping.
 
 1. Enter a UTF-8 file path, an existing schema (default `dbo`) and a new table name. Use `Tab` or `Shift+Tab` to move and `Ctrl+U` to clear a field. On **Delimiter**, click ◀ or ▶ or press `←` or `→` to cycle through comma, semicolon, tab and pipe. From comma, ◀ wraps to pipe. `Space` selects the next delimiter. Click **Header row** or press `Space` on that field to toggle it.

@@ -146,6 +146,19 @@ impl Canvas<'_, '_> {
                 } else {
                     radverk::db::edit::create::TYPES
                 };
+                if file {
+                    self.button(
+                        x,
+                        y + 12,
+                        if p.swedish {
+                            " F6 Swedish · 12,34 · DD/MM/YYYY "
+                        } else {
+                            " F6 Standard · 12.34 · YYYY-MM-DD "
+                        },
+                        ink(CYAN),
+                        CsvCommand(C::Field(5)),
+                    );
+                }
                 self.put(x, y + 13, width, hint, ink(FG));
                 self.put(
                     x,

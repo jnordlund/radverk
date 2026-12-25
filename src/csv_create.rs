@@ -50,6 +50,7 @@ pub struct Panel {
     pub fields: [String; 3],
     pub delimiter: usize,
     pub header: bool,
+    pub swedish: bool,
     pub field: usize,
     pub snapshot: Option<Arc<Snapshot>>,
     pub table: Table,
@@ -89,6 +90,7 @@ impl App {
             fields: [String::new(), "dbo".into(), String::new()],
             delimiter: 0,
             header: true,
+            swedish: false,
             field: 0,
             snapshot: None,
             table: Table::default(),
@@ -170,7 +172,11 @@ impl App {
                     profile.name,
                     profile.endpoint(),
                     profile.database,
-                    p.fields[0],
+                    format_args!(
+                        "{} · {}",
+                        p.fields[0],
+                        if p.swedish { "Swedish" } else { "Standard" }
+                    ),
                     plan.definition()
                 );
                 p.plan = Some(plan);
@@ -256,6 +262,7 @@ impl Panel {
         let cmd = match k.code {
             Esc => C::Back,
             _ if self.busy() => return None,
+            F(6) if self.stage == Stage::File => C::Field(5),
             Tab | Down => C::Move(1),
             BackTab | Up => C::Move(-1),
             Left | Right if k.modifiers.is_empty() => {
@@ -325,6 +332,10 @@ impl Panel {
                 self.field = i;
                 match (self.stage, i) {
                     (Stage::File, 3) => self.cycle_delimiter(1),
+                    (Stage::File, 5) => {
+                        self.swedish = !self.swedish;
+                        self.field = 4
+                    }
                     (Stage::File, 4) => self.header = !self.header,
                     (Stage::Edit, 2) => self.column.nullable = !self.column.nullable,
                     _ => {}
@@ -335,9 +346,10 @@ impl Panel {
                 let [path, schema, name] = self.fields.clone();
                 let delim = DELIMITERS[self.delimiter].0;
                 let header = self.header;
+                let sv = self.swedish;
                 self.job = Some(start(move || {
                     Ok(
-                        match Snapshot::load(path.into(), delim, header, schema, name) {
+                        match Snapshot::load_format(path.into(), delim, header, schema, name, sv) {
                             Ok((s, t)) => Outcome::Loaded(s, t),
                             Err(e) => Outcome::Invalid(e),
                         },
