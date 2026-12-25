@@ -48,7 +48,11 @@ def check(binary, root, chunks, expected, standalone):
         if len(chunks) > 1:
             # The first chunk ends in a bare ESC. A descheduled writer can
             # accidentally send standalone Escape instead of a split sequence.
-            time.sleep(0.005)
+            # With a 5 ms sleep these writes spanned 38-52 ms on hosted macOS.
+            # Spin only for this short gap (18 cases) and still check for overruns.
+            resume = time.monotonic_ns() + 5_000_000
+            while time.monotonic_ns() < resume:
+                pass
             send(fd, chunks[1])
             elapsed = time.monotonic_ns() - started
             if elapsed >= ESCAPE_WAIT_NS:
