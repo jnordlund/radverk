@@ -32,7 +32,81 @@ pub const NAV: [Action; 4] = [
     Action::Open,
     Action::Agents,
 ];
-pub const NAMES: [&str; 4] = ["Layout", "Project", "Open file", "Agents"];
+pub const NAMES: [&str; 10] = [
+    "Layout",
+    "Project",
+    "Open file",
+    "Agents",
+    "Palette",
+    "Settings",
+    "Jobs",
+    "About",
+    "Library",
+    "History",
+];
+// Portable profiles refer to stable names, never to discriminants of Action.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum Alias {
+    Layout,
+    Project,
+    Open,
+    Agents,
+    Palette,
+    Settings,
+    Jobs,
+    About,
+    Library,
+    History,
+}
+const ALIASES: [Alias; 10] = [
+    Alias::Layout,
+    Alias::Project,
+    Alias::Open,
+    Alias::Agents,
+    Alias::Palette,
+    Alias::Settings,
+    Alias::Jobs,
+    Alias::About,
+    Alias::Library,
+    Alias::History,
+];
+const ALT: [&str; 12] = [
+    "Alt+A", "Alt+B", "Alt+C", "Alt+D", "Alt+E", "Alt+F", "Alt+G", "Alt+H", "Alt+I", "Alt+J",
+    "Alt+K", "Alt+L",
+];
+type Extra = [Option<Alias>; 12];
+impl Alias {
+    fn action(self) -> Action {
+        match self {
+            Self::Layout => Action::Layout,
+            Self::Project => Action::Project,
+            Self::Open => Action::Open,
+            Self::Agents => Action::Agents,
+            Self::Palette => Action::Palette,
+            Self::Settings => Action::Settings,
+            Self::Jobs => Action::JobsPanel,
+            Self::About => Action::About,
+            Self::Library => Action::Library,
+            Self::History => Action::History,
+        }
+    }
+    fn name(self) -> &'static str {
+        NAMES[ALIASES.iter().position(|&x| x == self).unwrap()]
+    }
+}
+fn alt_slot(k: KeyEvent) -> Option<usize> {
+    match (k.code, k.modifiers) {
+        (Char(c @ 'a'..='l'), Mods::ALT) => Some((c as u8 - b'a') as usize),
+        _ => None,
+    }
+}
+#[derive(Clone, Copy)]
+enum Pending {
+    Swap(usize),
+    Extra(usize),
+    Clear,
+}
+
 const KEYS: [&str; 4] = ["F1", "Ctrl+B", "Ctrl+O", "Ctrl+E"];
 // Preserve the two original preset values. Other values encode the action
 // assigned to each key, most significant digit first.
@@ -72,6 +146,7 @@ pub struct Values {
     light_theme: Option<u32>,
     #[serde(deserialize_with = "binding_option")]
     swap_navigation: Option<u32>,
+    extra_keys: Option<Extra>,
     #[serde(deserialize_with = "binary_option")]
     contrast: Option<u32>,
     #[serde(deserialize_with = "binary_option")]
@@ -277,6 +352,13 @@ impl Settings {
         }
         (item.default_value(), "Default")
     }
+    fn extra(&self, id: &str) -> Extra {
+        self.session
+            .extra_keys
+            .or_else(|| self.saved.profiles.get(id)?.extra_keys)
+            .or(self.saved.global.extra_keys)
+            .unwrap_or_default()
+    }
     fn navigation(&self, id: &str, a: Action) -> Action {
         let m = mapping(self.effective(id, Item::Bindings).0);
         key_index(a).map_or(a, |i| NAV[m[i]])
@@ -334,7 +416,7 @@ pub struct Panel {
     pub scope: usize,
     pub item: Item,
     pub command: usize,
-    pending: Option<usize>,
+    pending: Option<Pending>,
     pub mode: Mode,
     pub text: String,
     pub search: String,
@@ -407,7 +489,33 @@ impl Panel {
             .and_then(|v| v.swap_navigation)
             .unwrap_or_else(|| self.draft.effective(&self.id, Item::Bindings).0)
     }
-    pub fn binding(&self, i: usize) -> &'static str {
+    fn layer_keys(&self) -> Extra {
+        let global = self.draft.saved.global.extra_keys.unwrap_or_default();
+        match self.scope {
+            0 => global,
+            1 => self
+                .draft
+                .saved
+                .profiles
+                .get(&self.id)
+                .and_then(|v| v.extra_keys)
+                .unwrap_or(global),
+            _ => self.draft.extra(&self.id),
+        }
+    }
+    pub fn names_for(&self, i: usize) -> String {
+        let mut keys = vec![];
+        if i < NAV.len() {
+            keys.push(self.binding(i))
+        }
+        for (slot, a) in self.layer_keys().iter().enumerate() {
+            if *a == Some(ALIASES[i]) {
+                keys.push(ALT[slot])
+            }
+        }
+        keys.join(" ")
+    }
+    fn binding(&self, i: usize) -> &'static str {
         KEYS[mapping(self.bindings())
             .iter()
             .position(|&x| x == i)
@@ -428,17 +536,36 @@ impl Panel {
                 }
                 Down => {
                     return Some(Action::Preference(C::Choose(
-                        (self.command + 1).min(NAV.len() - 1),
+                        (self.command + 1).min(NAMES.len() - 1),
                     )));
                 }
                 Enter => return Some(Action::Preference(C::Accept)),
                 _ => {}
             }
             self.pending = None;
-            let allowed = matches!(
-                (k.code, k.modifiers),
-                (F(1), Mods::NONE) | (Char(_), Mods::CONTROL)
-            );
+            if let Some(slot) = alt_slot(k) {
+                self.pending = Some(Pending::Extra(slot));
+                self.text = match self.layer_keys()[slot] {
+                    Some(other) => format!(
+                        "{} in use by {} · Enter reassigns to {}",
+                        ALT[slot],
+                        other.name(),
+                        NAMES[self.command]
+                    ),
+                    None => format!("Enter assigns {} to {}", ALT[slot], NAMES[self.command]),
+                };
+                return None;
+            }
+            if k.code == Backspace {
+                self.pending = Some(Pending::Clear);
+                self.text = "Enter removes extra keys for this command.".into();
+                return None;
+            }
+            let allowed = self.command < NAV.len()
+                && matches!(
+                    (k.code, k.modifiers),
+                    (F(1), Mods::NONE) | (Char(_), Mods::CONTROL)
+                );
             if let Some(slot) = crate::palette::global_key(k, true)
                 .and_then(key_index)
                 .filter(|_| allowed)
@@ -447,18 +574,26 @@ impl Panel {
                 if other == self.command {
                     self.text = "Already assigned.".into()
                 } else {
-                    self.pending = Some(slot);
+                    self.pending = Some(Pending::Swap(slot));
                     self.text = format!(
                         "Conflict with {} · Enter swaps with {}",
                         NAMES[other], NAMES[self.command]
                     );
                 }
             } else {
-                self.text = "Reserved or local key. Use F1, Ctrl+B, Ctrl+O or Ctrl+E.".into()
+                self.text = "Reserved or local key. Use Alt+A to Alt+L for extra keys.".into()
             }
             return None;
         }
         if self.mode == Mode::Test && k.code != Esc {
+            if let Some(slot) = alt_slot(k) {
+                self.text = format!(
+                    "{} · Navigation · {}",
+                    ALT[slot],
+                    self.draft.extra(&self.id)[slot].map_or("Unassigned", Alias::name)
+                );
+                return None;
+            }
             let action =
                 crate::palette::global_key(k, true).map(|a| self.draft.navigation(&self.id, a));
             self.text = format!(
@@ -515,6 +650,21 @@ impl Panel {
     }
 }
 impl App {
+    pub fn extra_key(&self, k: KeyEvent) -> Option<Action> {
+        if self.editing {
+            return None;
+        }
+        let slot = alt_slot(k)?;
+        self.settings.extra(self.settings_id())[slot].map(Alias::action)
+    }
+    pub fn extra_help(&self) -> Vec<(&'static str, &'static str)> {
+        self.settings
+            .extra(self.settings_id())
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, a)| Some((ALT[i], a?.name())))
+            .collect()
+    }
     pub fn assigned_keys(&self) -> [&'static str; 4] {
         self.settings.assigned(self.settings_id())
     }
@@ -599,13 +749,13 @@ impl App {
         if p.mode == Mode::Bind {
             match c {
                 C::Close => p.mode = Mode::List,
-                C::Choose(i) if i < NAV.len() => {
+                C::Choose(i) if i < NAMES.len() => {
                     p.command = i;
                     p.pending = None;
                     p.text.clear()
                 }
-                C::Accept => {
-                    if let Some(slot) = p.pending.take() {
+                C::Accept => match p.pending.take() {
+                    Some(Pending::Swap(slot)) => {
                         let mut m = mapping(p.bindings());
                         let old = m.iter().position(|&x| x == p.command).unwrap();
                         m.swap(slot, old);
@@ -613,7 +763,22 @@ impl App {
                             Some(m.into_iter().fold(0, |n, i| n * 10 + i as u32));
                         p.text = "Swapped in draft. Esc returns to settings.".into();
                     }
-                }
+                    Some(change) => {
+                        let mut keys = p.layer_keys();
+                        let selected = Some(ALIASES[p.command]);
+                        match change {
+                            Pending::Extra(slot) => keys[slot] = selected,
+                            Pending::Clear => keys
+                                .iter_mut()
+                                .filter(|v| **v == selected)
+                                .for_each(|v| *v = None),
+                            Pending::Swap(_) => unreachable!(),
+                        }
+                        p.layer().extra_keys = Some(keys);
+                        p.text = "Extra keys updated in draft.".into();
+                    }
+                    None => {}
+                },
                 _ => {}
             }
             return;
@@ -674,6 +839,9 @@ impl App {
                     return;
                 }
                 let effective = p.draft.effective(&p.id, item).0;
+                if item == Item::Bindings && c == C::Reset {
+                    p.layer().extra_keys = None
+                }
                 let slot = item.field(p.layer());
                 *slot = (c == C::Next).then(|| item.next(slot.unwrap_or(effective)));
             }

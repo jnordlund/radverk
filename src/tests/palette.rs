@@ -554,3 +554,30 @@ fn remap_requires_a_conflict_decision_and_preserves_inverse_help() {
     ctrl(&mut a, 'b');
     assert!(matches!(a.dialog, Some(Dialog::Layout(_))));
 }
+
+#[test]
+fn extra_keys_conflict_and_reassign_without_intercepting_sql() {
+    use crate::settings::Command as C;
+    let mut a = App::new();
+    let chord = KeyEvent::new(Char('j'), crossterm::event::KeyModifiers::ALT);
+    a.act(Settings);
+    key(&mut a, Char('k'));
+    a.act(Preference(C::Choose(5)));
+    a.input(Event::Key(chord));
+    key(&mut a, Enter);
+    a.act(Preference(C::Choose(6)));
+    a.input(Event::Key(chord));
+    assert!(paint(&mut a, 80, 24).contains("in use by Settings"));
+    key(&mut a, Enter);
+    key(&mut a, Esc);
+    ctrl(&mut a, 's');
+    assert_eq!(a.extra_key(chord), Some(JobsPanel));
+    a.editing = true;
+    assert_eq!(a.extra_key(chord), None);
+    a.editing = false;
+    let mut h = crate::help::Panel::new(&a);
+    h.query = Some("Alt+J".into());
+    assert!(h.entries().iter().any(|e| e.label == "Jobs"));
+    a.input(Event::Key(chord));
+    assert!(matches!(a.dialog, Some(Dialog::Jobs(_))));
+}

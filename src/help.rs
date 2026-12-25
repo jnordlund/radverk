@@ -373,6 +373,7 @@ pub enum Command {
 }
 
 pub struct Panel {
+    extra: Vec<Shortcut>,
     bindings: [&'static str; 4],
     pub live: bool,
     pub example: bool,
@@ -396,6 +397,11 @@ impl Panel {
         };
         Self {
             category,
+            extra: app
+                .extra_help()
+                .into_iter()
+                .map(|(key, name)| entry(General, key, name))
+                .collect(),
             bindings: app.assigned_keys(),
             live: app.live(),
             example: false,
@@ -457,6 +463,7 @@ impl Panel {
         let search = self.query.as_ref().map(|q| q.trim().to_ascii_lowercase());
         let mut entries: Vec<_> = SHORTCUTS
             .iter()
+            .chain(&self.extra)
             .copied()
             .map(|mut s| {
                 s.key = match s.key {

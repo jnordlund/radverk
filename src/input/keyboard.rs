@@ -5,6 +5,12 @@ use radverk::db::metadata::Section;
 
 impl App {
     pub(super) fn workspace_key(&mut self, k: KeyEvent) {
+        if let Some(action) = self.extra_key(k) {
+            if k.kind == KeyEventKind::Press {
+                self.act(action)
+            }
+            return;
+        }
         let ctrl = k.modifiers.contains(Mods::CONTROL);
         let shift = k.modifiers.contains(Mods::SHIFT);
         if self.editing {

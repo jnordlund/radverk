@@ -4,6 +4,8 @@
 
 Open **Settings** from `Ctrl+P`, choose a layer and press `k`. Select Layout, Project, Open file or Agents, then press `F1`, `Ctrl+B`, `Ctrl+O` or `Ctrl+E`. Review the conflict and press `Enter` to swap both commands. This preserves a key for each command. Text input, local dialog keys, execution, cancellation, writes and approvals stay protected. Press `Esc` to return, `t` to test the effective draft and `Ctrl+S` from the list to apply. Reset the Keys row with `r` or export your layer as a reusable profile. The manual uses default keys.
 
+In the key editor you can also assign extra navigation keys to any of the ten listed commands. Select a row, press `Alt+A` through `Alt+L` and review the current owner. Press `Enter` to assign or reassign it. Repeat to add another key. Use `Backspace`, then `Enter`, to clear extras for one command. The first edit copies the inherited set into your selected layer. Resetting the Keys row restores inheritance. These aliases appear under General in Help. They never run while entering SQL or working in a dialog. Use the key tester first, as some terminals send Option characters as text.
+
 
 Use `Esc` to leave text input. Press `?` for help in the current panel. Use `Tab` to switch panes or press `→` to focus the shortcut list and `←` to return to the categories.
 

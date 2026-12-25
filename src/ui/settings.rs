@@ -47,24 +47,24 @@ impl Canvas<'_, '_> {
                 x,
                 y + 2,
                 width,
-                "Select a command, then press F1, Ctrl+B, Ctrl+O or Ctrl+E.",
+                "F1 Ctrl+B/O/E swap first four · Alt+A–L add · Backspace clears extras",
                 ink(CYAN),
             );
             for (i, name) in crate::settings::NAMES.iter().enumerate() {
                 self.item(
                     b,
                     y + 4 + i as u16,
-                    &format!("{name:<24} {}", p.binding(i)),
+                    &clip(&format!("{name:<16} {}", p.names_for(i)), width),
                     if i == p.command { selected() } else { ink(FG) },
                     Preference(C::Choose(i)),
                 );
             }
-            self.put(x, y + 10, width, &p.text, ink(GOLD));
+            self.put(x, y + 14, width, &p.text, ink(GOLD));
             self.button(x, y + 16, " Esc Back ", ink(CYAN), Preference(C::Close));
             self.button(
                 x + 20,
                 y + 16,
-                " Enter Swap ",
+                " Enter Confirm ",
                 selected(),
                 Preference(C::Accept),
             );
