@@ -3,12 +3,13 @@ use crate::project::Command as C;
 
 impl Modal for kind::Project {
     type State = ();
-    type Screen = (bool, bool, bool);
+    type Screen = (bool, bool, bool, Option<C>);
     const SCREEN: ScreenKey<Self> = |_, app| {
         (
             app.project.files.is_some(),
             app.project.diagnostics,
             app.project.busy(),
+            app.project.review,
         )
     };
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
@@ -42,6 +43,48 @@ impl Canvas<'_, '_> {
                 .title(" SQL project "),
             b,
         );
+        if let Some(action) = p.review {
+            let Some(files) = &p.files else { return };
+            let path = display_text(&files.project.to_string_lossy());
+            self.put(
+                x,
+                y,
+                width,
+                if action == C::Analyze {
+                    "Trust this project for one analysis?"
+                } else {
+                    "Trust this project for one build?"
+                },
+                ink(GOLD).bold(),
+            );
+            self.put(
+                x,
+                y + 2,
+                width,
+                "MSBuild can run project code and download dependencies.",
+                ink(FG),
+            );
+            self.put(
+                x,
+                y + 3,
+                width,
+                "Only proceed if you trust this project and its dependencies.",
+                ink(FG),
+            );
+            self.f.render_widget(
+                Paragraph::new(path.as_str()).wrap(Wrap { trim: false }),
+                Rect::new(x, y + 5, width, end - y - 6),
+            );
+            self.button(x, end, " Esc Cancel ", ink(CYAN), ProjectCommand(C::Back));
+            self.button(
+                x + 16,
+                end,
+                " y Trust once ",
+                ink(GOLD),
+                ProjectCommand(C::Trust),
+            );
+            return;
+        }
         if p.busy() {
             self.button(x, end, " F6 Cancel ", ink(GOLD), ProjectCommand(C::Cancel));
         } else {

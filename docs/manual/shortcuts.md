@@ -348,6 +348,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | Key | Action | Context |
 | --- | --- | --- |
 | <kbd>Ctrl+P xel</kbd> | Open offline XEL event file | All |
+| <kbd>y</kbd> | Trust one build or analysis | Project review |
+| <kbd>D</kbd> | Confirm explicit volume deletion | Docker removal |
 | <kbd>Ctrl+B</kbd> | SQL project · Open or return | All |
 | <kbd>Ctrl+O</kbd> | Open a SQL file or .sqlproj, including paths starting with `~/` | All |
 | <kbd>Ctrl+S</kbd> | Save SQL file | All |

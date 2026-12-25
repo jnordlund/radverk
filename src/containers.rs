@@ -28,6 +28,7 @@ pub enum Command {
     Profile,
     Remove,
     Confirm,
+    Purge,
 }
 
 #[derive(Clone, Default)]
@@ -231,7 +232,14 @@ impl Panel {
             C::Back
         } else if self.removal.is_some() {
             match k.code {
-                _ if crate::dialog::input::confirms(k) => C::Confirm,
+                _ if self.removal == Some(false) && crate::dialog::input::confirms(k) => C::Confirm,
+                Char('D')
+                    if self.removal == Some(true)
+                        && k.kind == KeyEventKind::Press
+                        && (k.modifiers - Mods::SHIFT).is_empty() =>
+                {
+                    C::Purge
+                }
                 Char(' ') if k.kind == KeyEventKind::Press => C::Toggle,
                 Enter => C::Back,
                 _ => return None,
@@ -298,7 +306,7 @@ impl Panel {
             };
             match cmd {
                 Toggle if row.volume.is_some() => self.removal = Some(!purge),
-                Confirm => {
+                Confirm | Purge if (cmd == Purge) == purge => {
                     self.removal = None;
                     let d = self.docker.clone().unwrap();
                     self.launch("Removing container…", move || {

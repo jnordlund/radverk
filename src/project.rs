@@ -21,6 +21,7 @@ pub enum Command {
     Back,
     Build,
     Analyze,
+    Trust,
     Toggle,
     Open,
     Publish,
@@ -33,6 +34,7 @@ pub enum Command {
 #[derive(Default)]
 pub struct Project {
     pub files: Option<Files>,
+    pub review: Option<Command>,
     pub issues: Vec<Item>,
     pub package: Option<Arc<Artifact>>,
     pub selected: usize,
@@ -108,6 +110,7 @@ impl Project {
             return None;
         }
         Some(Action::ProjectCommand(match k.code {
+            _ if crate::dialog::input::confirms(k) => C::Trust,
             Esc => C::Back,
             F(6) => C::Cancel,
             Enter => C::Open,
@@ -150,6 +153,22 @@ impl App {
             }
             return;
         }
+        let approved = p.review.is_some() && cmd == C::Trust;
+        let cmd = if let Some(action) = p.review {
+            match cmd {
+                C::Trust => {
+                    p.review = None;
+                    action
+                }
+                C::Back | C::Cancel => {
+                    p.review = None;
+                    return;
+                }
+                _ => return,
+            }
+        } else {
+            cmd
+        };
         match cmd {
             C::Back => self.dialog = None,
             C::Browse => self.picker(false, false, None),
@@ -192,9 +211,7 @@ impl App {
                 let Some(files) = &p.files else { return };
                 let project = files.project.clone();
                 let dir = project.parent().unwrap();
-                if cmd != C::Publish {
-                    p.package = None;
-                }
+
                 if self.tabs.iter().any(|t| {
                     t.file.as_ref().is_some_and(|f| f.path.starts_with(dir))
                         && (t.editor.dirty() || t.saving.is_some())
@@ -229,6 +246,11 @@ impl App {
                     self.review_project(package, db.clone());
                     return;
                 }
+                if !approved {
+                    p.review = Some(cmd);
+                    return;
+                }
+                p.package = None;
                 p.selected = 0;
                 p.diagnostics = false;
                 p.issues.clear();

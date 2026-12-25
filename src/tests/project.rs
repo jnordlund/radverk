@@ -100,3 +100,17 @@ fn unsupported_projects_do_not_start_builds() {
         key(&mut app, Esc);
     }
 }
+
+#[test]
+fn build_and_analysis_require_separate_fresh_trust() {
+    let (temp, mut app) = fixture();
+    for c in ['b', 'a'] {
+        key(&mut app, Char(c));
+        assert!(paint(&mut app, 80, 24).contains("y Trust once"));
+        key(&mut app, Enter);
+        assert!(!app.project.busy());
+        click(&mut app, ProjectCommand(C::Back));
+        key(&mut app, Char('y'));
+        assert!(!app.project.busy() && !temp.path().join("obj").exists());
+    }
+}

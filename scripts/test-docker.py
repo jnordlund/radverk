@@ -98,7 +98,9 @@ def exercise(t, name, other, owned, purge):
     if purge:
         t.send(" ")
         t.expect("[x] Permanently")
-    t.send("y")
+        t.send("y")
+        t.expect("D Remove and erase volume")
+    t.send("D" if purge else "y")
     t.expect("Removed container", "n New", absent=(name, other), timeout=30)
     assert cid not in docker("ps", "-aq", "--no-trunc").splitlines()
     assert (volume in docker("volume", "ls", "-q").splitlines()) != purge

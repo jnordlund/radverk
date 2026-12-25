@@ -588,3 +588,9 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn occupied_port_fails_before_creation_or_start() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    assert!(Docker::available(listener.local_addr().unwrap().port()).is_err());
+}

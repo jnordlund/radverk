@@ -188,7 +188,14 @@ impl Canvas<'_, '_> {
                 "Saved connection profiles are unchanged.",
                 ink(DIM),
             );
-            buttons.extend([(" Esc Cancel ", C::Back), (" y Remove ", C::Confirm)]);
+            buttons.extend([
+                (" Esc Cancel ", C::Back),
+                if purge {
+                    (" D Remove and erase volume ", C::Purge)
+                } else {
+                    (" y Remove ", C::Confirm)
+                },
+            ]);
         } else {
             self.put(x, y, width, "Managed containers", ink(MINT).bold());
             self.put(
@@ -301,7 +308,11 @@ impl Canvas<'_, '_> {
                     xx,
                     end,
                     label,
-                    ink(if cmd == C::Confirm { RED } else { CYAN }),
+                    ink(if matches!(cmd, C::Confirm | C::Purge) {
+                        RED
+                    } else {
+                        CYAN
+                    }),
                     DockerCommand(cmd),
                 );
                 xx += label.width() as u16 + 1;
