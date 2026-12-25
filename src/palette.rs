@@ -918,6 +918,12 @@ impl Commands {
                 TargetDetails,
             );
         }
+        self.add(
+            General,
+            "",
+            "Settings · preferences and notifications",
+            Settings,
+        );
         self.add(General, "", "Adjust panel layout", Layout);
         self.add(
             General,

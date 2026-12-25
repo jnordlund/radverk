@@ -128,12 +128,13 @@ impl App {
                 stats.poll();
             }
             if running && !tab.query_running() {
-                if tab.query.outcome.is_some()
-                    && std::env::var("RADVERK_NOTIFY_SECONDS")
-                        .ok()
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .is_some_and(|s| s > 0 && tab.start.elapsed().as_secs() >= s)
-                {
+                if tab.query.outcome.is_some() && {
+                    let seconds = self.settings.seconds(
+                        self.sources.get(tab.target).map_or("", |s| &s.profile.id),
+                        crate::settings::Item::Notify,
+                    );
+                    seconds > 0 && tab.start.elapsed().as_secs() >= seconds
+                } {
                     self.notice = format!("Tab {} · {} · {} ms", i + 1, tab.status, tab.ms);
                 }
                 if let Some(file) = tab.query.quick.take() {

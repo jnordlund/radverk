@@ -44,6 +44,8 @@ impl App {
     fn workspace_action(&mut self, action: Action) {
         match action {
             Focus(pane) => self.focus(pane),
+            Settings => self.open_settings(),
+            Preference(_) => {}
             Layout | Maximize | ResetLayout | ToggleSidebar | PinSidebar | SetPreset(_) => {
                 self.layout_action(action)
             }

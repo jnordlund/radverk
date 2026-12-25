@@ -327,7 +327,14 @@ impl Message {
             let _ = write!(
                 body,
                 "\n{}Open for {} s · depth and XACT_STATE checked on Commit",
-                if t.tx_overdue() { "LONG · " } else { "" },
+                if t.tx_overdue(
+                    app.settings
+                        .seconds(app.settings_id(), crate::settings::Item::Warn)
+                ) {
+                    "LONG · "
+                } else {
+                    ""
+                },
                 start.elapsed().as_secs()
             );
         }
@@ -354,7 +361,14 @@ impl Message {
             " Transaction status ",
             body,
             " Esc Close ",
-            if t.tx_overdue() { RED } else { color },
+            if t.tx_overdue(
+                app.settings
+                    .seconds(app.settings_id(), crate::settings::Item::Warn),
+            ) {
+                RED
+            } else {
+                color
+            },
         )
         .with_buttons(Buttons::Transactions(state.actions()))
     }

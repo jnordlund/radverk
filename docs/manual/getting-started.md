@@ -211,3 +211,11 @@ For [clipboard access](troubleshooting.md#copy-and-paste-on-linux), install `wl-
 macOS packages require **Apple Silicon**. There are no release packages for Intel Macs or Windows.
 
 On Omarchy, use the [Linux command](#linux). In Foot, press `y` to copy a result cell or selection and `Super+V` to paste into the SQL editor.
+
+## Interface settings
+
+Press `Ctrl+P`, search for **Settings** and press `Enter`. Use `/` to search, then `Enter` to finish. Use `Tab` to select **Global**, **Profile** (the active query tab’s saved profile) or **Session**. A session override applies to every tab until exit. The effective value shows its source. Session wins over Profile, then Global, then the built-in default. Explicit `RADVERK_TX_WARN_SECONDS` and `RADVERK_NOTIFY_SECONDS` environment values take precedence.
+
+Select the transaction warning or query notification delay. Press `Enter` to cycle values, including **Off**. Press `r` to inherit again. `Ctrl+S` applies the draft. `Esc` discards it. Global and profile choices live in `interface.json` beside the profile configuration.
+
+Use `x` to export the selected draft layer to a new JSON file. Use `i` to replace the selected layer in the draft and review before applying. Exports contain only interface preferences. They omit profile IDs, credentials, permissions, SQL and history. Unknown fields and future versions are rejected.

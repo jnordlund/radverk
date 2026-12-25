@@ -691,15 +691,12 @@ impl Tab {
             self.query.sets.last_mut().expect("metadata before rows")
         }
     }
-    pub fn tx_overdue(&self) -> bool {
+    pub fn tx_overdue(&self, threshold: u64) -> bool {
         self.query.transaction
-            && self.query.tx_since.is_some_and(|start| {
-                let threshold = std::env::var("RADVERK_TX_WARN_SECONDS")
-                    .ok()
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .unwrap_or(300);
-                threshold > 0 && start.elapsed().as_secs() >= threshold
-            })
+            && self
+                .query
+                .tx_since
+                .is_some_and(|start| threshold > 0 && start.elapsed().as_secs() >= threshold)
     }
 
     fn record_submission(&mut self, status: &str, messages: &str, control: Option<Transaction>) {

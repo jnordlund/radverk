@@ -44,6 +44,7 @@ pub struct App {
     pub usage: std::collections::BTreeMap<String, crate::library::quick::Usage>,
     pub quick: radverk::storage::Result<crate::library::quick::Bindings>,
     pub library_root: radverk::storage::Result<PathBuf>,
+    pub settings: crate::settings::Settings,
     pub project: crate::project::Project,
     pub(crate) opening: Option<Job<OpenedFile>>,
     pub tabs: Vec<Tab>,
@@ -107,6 +108,7 @@ impl App {
             usage: Default::default(),
             quick: Ok(Default::default()),
             library_root: radverk::storage::Profiles::path().map(|p| p.with_file_name("library")),
+            settings: Default::default(),
             project: Default::default(),
             opening: None,
             tabs: vec![

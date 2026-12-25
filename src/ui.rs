@@ -32,6 +32,7 @@ mod results;
 mod review;
 mod schema_compare;
 mod security;
+mod settings;
 mod sidebar;
 mod sql_review;
 mod store;

@@ -39,6 +39,7 @@ mod rows;
 mod schema_compare;
 mod script_review;
 mod scripting;
+mod settings;
 mod sidebar;
 mod sql_tools;
 mod store;
@@ -134,6 +135,7 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
 }
 
 fn run_workspace(app: &mut app::App) -> io::Result<()> {
+    app.load_settings();
     app.load_profile_stars();
     app.init_recovery();
     app.load_shortcuts();

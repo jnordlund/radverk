@@ -17,7 +17,13 @@ impl Canvas<'_, '_> {
             use crate::query::TransactionState::*;
             let (label, color) = match app.tab().transaction_state() {
                 Ready => (" F12 TX · None ", CYAN),
-                Open if app.tab().tx_overdue() => (" F12 TX · Long! ", RED),
+                Open if app.tab().tx_overdue(
+                    app.settings
+                        .seconds(app.settings_id(), crate::settings::Item::Warn),
+                ) =>
+                {
+                    (" F12 TX · Long! ", RED)
+                }
                 Open => (" F12 TX · Open ", GOLD),
                 Busy => (" F12 TX · Busy ", DIM),
                 Unavailable => (" F12 TX · N/A ", DIM),

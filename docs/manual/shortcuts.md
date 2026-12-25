@@ -421,3 +421,7 @@ These keys apply in the focused Radverk terminal. The [optional Rex plugin](agen
 | <kbd>End</kbd> | Follow latest events | Live |
 | <kbd>Tab</kbd> | Schema Compare · Activity or report | Live |
 | <kbd>F6</kbd> | Request cancellation when available | Live |
+
+### Settings
+
+Open **Settings** from `Ctrl+P`. Use `Tab` to switch layers, `/` to search, arrows to select, `Enter` to change, `r` to reset, `i` to import, `x` to export, `Ctrl+S` to apply and `Esc` to cancel.

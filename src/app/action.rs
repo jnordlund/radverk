@@ -5,6 +5,8 @@ use radverk::db;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Focus(super::Pane),
+    Settings,
+    Preference(crate::settings::Command),
     Layout,
     Maximize,
     ResetLayout,
