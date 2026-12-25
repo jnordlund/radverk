@@ -395,3 +395,39 @@ fn denied_login_does_not_offer_to_repeat_the_run() {
     key(&mut a, Enter);
     assert!(a.tab().query.run.is_none() && a.tab().editor.text() == "SELECT 1;");
 }
+
+#[test]
+fn database_tools_explain_blocked_operations_and_stop_existing_restore_locally() {
+    let mut app = query_fixture("DEV");
+    app.sources[0].login = |_| panic!("Must not connect");
+    app.databases = Some(Databases {
+        entries: vec![radverk::db::Database {
+            name: "sample_db".into(),
+            accessible: false,
+            change_key: None,
+            owner: String::new(),
+            status: "ONLINE".into(),
+        }],
+        status: "",
+        job: None,
+    });
+    app.focus(Pane::Objects);
+    key(&mut app, Char('M'));
+    app.input(Event::Paste("backup".into()));
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("Database tools")
+            && screen.contains("sample_db")
+            && screen.contains("Blocked · no access"),
+        "{screen}"
+    );
+    key(&mut app, Enter);
+    assert!(matches!(app.dialog, Some(Dialog::Palette(_))));
+    key(&mut app, Esc);
+    app.act(RestoreDatabase);
+    app.input(Event::Paste("/data/test.bak".into()));
+    key(&mut app, Tab);
+    app.input(Event::Paste("sample_db".into()));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("already exists") && !app.busy());
+}

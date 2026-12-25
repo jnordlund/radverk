@@ -227,3 +227,51 @@ fn quiet_import_preserves_log_position_and_expires_sql_samples() {
             .any(|row| row.contains("✓ Update database") && row.contains("1m 39s"))
     );
 }
+
+#[test]
+fn minimized_import_preserves_cancel_and_partial_outcome_on_its_original_target() {
+    let (mut app, tx) = fixture();
+    let (done, rx) = mpsc::channel();
+    let Some(Dialog::Database(form)) = &mut app.dialog else {
+        panic!()
+    };
+    let State::Running { job, stop, .. } = &mut form.state else {
+        panic!()
+    };
+    let token = stop.clone();
+    *job = Some(rx);
+    paint(&mut app, 80, 24);
+    click(&mut app, crate::provision::Command::Minimize);
+    assert!(app.dialog.is_none() && app.busy());
+    app.act(Editor);
+    app.input(Event::Paste("-- local".into()));
+    send(&tx, 11);
+    app.tick();
+    assert!(app.editing && app.dialog.is_none());
+    paint(&mut app, 120, 34);
+    click(&mut app, ResumeBacpac);
+    assert!(paint(&mut app, 80, 24).contains("Sample011"));
+    key(&mut app, F(6));
+    assert!(token.is_cancelled());
+    key(&mut app, Char('m'));
+    assert!(app.dialog.is_none());
+    send(&tx, 12);
+    done.send(Err("Outcome unknown.".into())).unwrap();
+    app.tick();
+    assert!(app.dialog.is_none());
+    app.act(Quit);
+    assert!(!app.quit);
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("Outcome unknown.")
+            && screen.contains("Sample012")
+            && screen.contains("sample_import"),
+        "{screen}"
+    );
+    let Some(Dialog::Database(form)) = &app.dialog else {
+        panic!()
+    };
+    let report = form.activity.as_ref().unwrap().report();
+    assert!(report.contains("Cancellation requested") && report.contains("Outcome unknown."));
+    assert!(app.tab().editor.text().contains("-- local"));
+}

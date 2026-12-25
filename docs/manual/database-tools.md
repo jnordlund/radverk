@@ -2,6 +2,8 @@
 
 With a live connection, press `2` then `d` for **DBs**. Check the highlighted database and environment before starting an operation. Use `F6` to request cancellation when available and check the final status in **Activity**.
 
+Press `Shift+M` or click **M Tools** in the focused database list. Search for a tool and check **Selected** against the active tab. A blocked item shows the reason and cannot start a job. The menu distinguishes server backup paths from local package files. Restore and BACPAC import require a new name. Radverk rejects names already in the list before contacting the server.
+
 | Goal | Key in DBs | File |
 | --- | --- | --- |
 | Transfer schema and data | `x` export, `i` import | Local `.bacpac` |
@@ -54,7 +56,9 @@ After three seconds without an event, **Last event** shows how long the log has 
 
 Use the mouse wheel, arrow keys or `PgUp` and `PgDn` to read earlier events. **Paused** means the view has stopped following new events. The transfer continues and the timer keeps running. Press `End` to follow again.
 
-Radverk keeps the latest 500 events. After **Finished** appears, use `Home` for the oldest retained event and `End` for the result. Press `Enter` to close the log.
+Press `m` during import or export to minimize the BACPAC job. Select **BACPAC job** in the footer or search for it in `Ctrl+P`. The job stays bound to its original target, including after `F6`. Check the final outcome before retrying. Quitting with a minimized job returns to its log first.
+
+Press `y` to copy the retained activity events. Check object names before sharing them. Radverk keeps the latest 500 events. After **Finished** appears, use `Home` for the oldest retained event and `End` for the result. Press `Enter` to close the log.
 
 ## Compare a DACPAC with a database
 

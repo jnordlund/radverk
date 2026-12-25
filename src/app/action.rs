@@ -19,6 +19,8 @@ pub enum Action {
     ManageAgent,
     Palette,
     ContextMenu,
+    ResumeBacpac,
+    DatabaseBlocked(&'static str),
     Sidebar(crate::sidebar::Command),
     TargetDetails,
     Locate(crate::palette::Location),

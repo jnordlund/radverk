@@ -54,6 +54,10 @@ impl App {
                     || self.project.busy())
     }
     pub fn begin_close(&mut self, quit: bool, indices: Vec<usize>) {
+        if self.bacpac.is_some() && (quit || indices.len() == self.tabs.len()) {
+            self.resume_bacpac();
+            return;
+        }
         if indices.is_empty() {
             return;
         }

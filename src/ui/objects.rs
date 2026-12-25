@@ -58,6 +58,9 @@ impl Canvas<'_, '_> {
         if let Some(dbs) = &app.databases
             && !dbs.entries.is_empty()
         {
+            if app.focus == Pane::Objects && b.width >= 24 {
+                self.button(b.right() - 18, b.y, " M Tools ", ink(CYAN), ContextMenu);
+            }
             let enabled = dbs
                 .entries
                 .get(app.table)

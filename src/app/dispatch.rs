@@ -52,6 +52,8 @@ impl App {
             #[cfg(target_os = "macos")]
             ManageAgent => self.manage_rex(),
             TargetDetails => self.dialog = Some(Dialog::TargetDetails(())),
+            DatabaseBlocked(reason) => self.notice = reason.into(),
+            ResumeBacpac => self.resume_bacpac(),
             ContextMenu => self.open_context_menu(None),
             Palette => {
                 self.dialog = Some(Dialog::Palette(Box::new(crate::palette::Panel::new(self))))

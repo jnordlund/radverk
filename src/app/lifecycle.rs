@@ -8,7 +8,8 @@ mod tests;
 
 impl App {
     pub fn busy(&self) -> bool {
-        self.dialog.as_ref().is_some_and(Dialog::busy)
+        self.bacpac.as_ref().is_some_and(|f| f.running())
+            || self.dialog.as_ref().is_some_and(Dialog::busy)
             || self.recovery.job.is_some()
             || self.completion.is_some()
             || self
@@ -33,6 +34,7 @@ impl App {
     fn poll_jobs(&mut self) {
         self.recovery_tick(std::time::Instant::now());
         self.project.tick();
+        self.poll_bacpac();
         if let Some(result) = poll(&mut self.connections.saving_stars) {
             match result {
                 Ok(stars) => self.connections.stars = stars,

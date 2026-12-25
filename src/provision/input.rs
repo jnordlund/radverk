@@ -17,6 +17,21 @@ impl Form {
     pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
         let press = k.kind == KeyEventKind::Press;
         let command = match k.code {
+            Char('m')
+                if press
+                    && k.modifiers.is_empty()
+                    && matches!(self.state, State::Running { .. }) =>
+            {
+                Minimize
+            }
+            Char('y')
+                if press
+                    && k.modifiers.is_empty()
+                    && self.activity.is_some()
+                    && matches!(self.state, State::Running { .. } | State::Done(_)) =>
+            {
+                CopyActivity
+            }
             Tab | BackTab if self.editing_delete() => {
                 let back = k.code == BackTab || k.modifiers.contains(Mods::SHIFT);
                 DropFocus(if back { -1 } else { 1 })

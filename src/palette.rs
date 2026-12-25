@@ -87,9 +87,23 @@ impl Entry {
                 false,
             ),
             Preview(_) | Reload | Page(_) if live => ("Reads rows from SQL Server.", false),
-            CreateDatabase | DeleteDatabase(_) | RenameDatabase(_) | RestoreDatabase
-            | PublishDacpac | ImportBacpac | Designer | NewCsv | Edit | DeleteRow | InsertRow
-            | ImportCsv | ReviewTransaction(_) => {
+            DatabaseBlocked(reason) => (reason, true),
+            BackupDatabase(_) => ("New .bak file on SQL Server · review before backup", false),
+            RestoreDatabase => (
+                "Server .bak → new database only · inspect header first",
+                true,
+            ),
+            ExportBacpac(_) | ExtractDacpac(_) => (
+                "Local package file · review source and destination first",
+                false,
+            ),
+            ImportBacpac => ("Local BACPAC → new database only · review required", true),
+            PublishDacpac => (
+                "Trusted local DACPAC · review deployment before publish",
+                true,
+            ),
+            CreateDatabase | DeleteDatabase(_) | RenameDatabase(_) | Designer | NewCsv | Edit
+            | DeleteRow | InsertRow | ImportCsv | ReviewTransaction(_) => {
                 ("May change data · Opens controls for review first.", true)
             }
             Sidebar(Side::CloseOthers) => ("Review unpinned tabs before closing.", true),
@@ -171,7 +185,36 @@ impl Panel {
 
     fn open(app: &App, context: bool, opener: Option<(Pane, bool)>) -> Self {
         let mut entries = available(app);
-        if context {
+        if context
+            && app.focus == Pane::Objects
+            && let Some(dbs) = &app.databases
+        {
+            entries.retain(|e| e.category == Databases);
+            if let Some(db) = dbs.entries.get(app.table) {
+                let reason = if !db.accessible {
+                    "Blocked · no access to the selected database"
+                } else {
+                    "Blocked · protected database"
+                };
+                for (key, label) in [
+                    ("b", "Backup database (.bak)"),
+                    ("x", "Export BACPAC"),
+                    ("s", "Export DACPAC"),
+                    ("m", "Compare schema from DACPAC"),
+                    ("F2", "Rename database"),
+                    ("Del", "Drop database"),
+                ] {
+                    if !entries.iter().any(|e| e.key.eq_ignore_ascii_case(key)) {
+                        entries.push(Entry {
+                            category: Databases,
+                            key,
+                            label: format!("{label} · blocked").into(),
+                            action: DatabaseBlocked(reason),
+                        });
+                    }
+                }
+            }
+        } else if context {
             entries.retain(|e| {
                 !matches!(
                     e.action,
@@ -343,6 +386,9 @@ impl App {
             // Keep the original entry ID even when a job finishes between paint and click.
             PickCommand(i) if panel.matches.contains(&i) => {
                 let entry = panel.entries[i].clone();
+                if matches!(entry.action, DatabaseBlocked(_)) {
+                    return;
+                }
                 let Some(Dialog::Palette(panel)) = self.dialog.take() else {
                     unreachable!()
                 };
@@ -433,6 +479,9 @@ pub fn available(app: &App) -> Vec<Entry> {
     let running = t.query.run.is_some() || t.job.is_some();
     let idle = !running && t.read.is_none() && t.cell.pending.is_none();
     let mut commands = Commands(Vec::new());
+    if app.bacpac.is_some() {
+        commands.add(Databases, "", "Return to BACPAC job", ResumeBacpac);
+    }
     match app.focus {
         Pane::Connections | Pane::Objects => commands.tree(app),
         Pane::Queries if app.tab_cursor != app.current => commands.add(

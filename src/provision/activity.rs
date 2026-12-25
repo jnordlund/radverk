@@ -39,6 +39,21 @@ impl Activity {
         log
     }
 
+    pub fn report(&self) -> String {
+        let mut lines = vec![format!(
+            "Activity · {} earlier entries omitted",
+            self.discarded
+        )];
+        lines.extend(self.entries.iter().map(|u| {
+            format!(
+                "{}s · {:?} · {}",
+                u.at.saturating_duration_since(self.start).as_secs(),
+                u.kind,
+                u.text
+            )
+        }));
+        lines.join("\n")
+    }
     pub fn seconds(&self) -> u64 {
         self.elapsed
             .unwrap_or_else(|| self.start.elapsed().as_secs())

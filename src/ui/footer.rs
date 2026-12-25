@@ -142,6 +142,10 @@ impl Canvas<'_, '_> {
             }
             x += 2;
         }
+        if app.bacpac.is_some() && end >= x + 16 {
+            self.button(x, y, " BACPAC job ", ink(GOLD), ResumeBacpac);
+            x += 14;
+        }
         // Leave notices (including errors from other tabs) and sharing visible.
         if !app.notice.is_empty() {
             self.put(x, y, end - x, &clip(&app.notice, end - x), ink(CAUTION));

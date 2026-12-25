@@ -24,7 +24,9 @@ impl Canvas<'_, '_> {
         let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
         self.dialog_frame(
             b,
-            if panel.context {
+            if panel.context && app.focus == Pane::Objects && app.databases.is_some() {
+                " Database tools · type to search "
+            } else if panel.context {
                 " Context menu "
             } else {
                 " Command palette "

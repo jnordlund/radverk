@@ -27,6 +27,8 @@ pub enum Command {
     DatabaseField(bool),
     ScrollActivity(isize),
     ToggleActivity,
+    Minimize,
+    CopyActivity,
 }
 
 impl From<Command> for Action {
@@ -210,6 +212,18 @@ impl Form {
             && matches!(self.state, State::Done(Err(provision::BUSY)))
     }
 
+    fn poll_running(&mut self) -> Option<Result<Output>> {
+        let State::Running { job, updates, .. } = &mut self.state else {
+            return None;
+        };
+        // Observe completion before draining the last events.
+        let result = poll(job);
+        let activity = self.activity.as_mut().unwrap();
+        for update in updates.try_iter().take(LIMIT) {
+            activity.push(update);
+        }
+        result
+    }
     pub fn running(&self) -> bool {
         matches!(self.state, State::Running { .. } | State::Inspecting(..))
     }
@@ -412,7 +426,44 @@ impl App {
         self.dialog = Some(Dialog::Database(Box::new(form)));
         self.focus(Pane::Objects);
     }
+    pub fn resume_bacpac(&mut self) {
+        if let Some(form) = self.bacpac.take() {
+            self.dialog_scroll = 0;
+            self.dialog = Some(Dialog::Database(form));
+        }
+    }
+
+    pub fn poll_bacpac(&mut self) {
+        let Some(form) = &mut self.bacpac else { return };
+        if let Some(result) = form.poll_running() {
+            let status = result.map(|_| ());
+            form.activity
+                .as_mut()
+                .unwrap()
+                .finish(status.map_err(|e| e.message()));
+            form.transition(State::Done(status));
+            self.notice = if status.is_err() {
+                "BACPAC stopped · Check for partial output"
+            } else {
+                "BACPAC completed · Review activity"
+            }
+            .into();
+            if form.operation == Operation::Import
+                && self.databases.is_some()
+                && self
+                    .sources
+                    .get(self.target)
+                    .is_some_and(|s| s.profile == form.profile && !s.retired)
+            {
+                self.databases = Some(Databases::load(&self.sources[self.target]));
+            }
+        }
+    }
     pub fn begin_database(&mut self, action: Action) {
+        if self.bacpac.is_some() {
+            self.resume_bacpac();
+            return;
+        }
         let Some(dbs) = &self.databases else { return };
         let source = &self.sources[self.target];
         let (operation, selected) = match action {
@@ -482,17 +533,8 @@ impl App {
             }
             return;
         }
-        let State::Running { job, updates, .. } = &mut form.state else {
-            return;
-        };
-        // Observe completion first. A completed worker has already sent all
-        // updates, including those emitted between the last two frames.
-        let result = poll(job);
-        let activity = form.activity.as_mut().unwrap();
-        for update in updates.try_iter().take(LIMIT) {
-            activity.push(update);
-        }
-        if let Some(result) = result {
+        if let Some(result) = form.poll_running() {
+            let activity = form.activity.as_mut().unwrap();
             if let Ok(Output::Deployment(deployment)) = result {
                 form.transition(State::Review {
                     plan: Plan::Publish(deployment),
@@ -585,6 +627,29 @@ impl App {
             return;
         };
         match (&form.state, action) {
+            (State::Running { .. }, Cmd(Minimize))
+                if matches!(form.operation, Operation::Import | Operation::Export)
+                    && self.bacpac.is_none() =>
+            {
+                let Some(Dialog::Database(f)) = self.dialog.take() else {
+                    unreachable!()
+                };
+                self.bacpac = Some(f);
+                self.notice = "BACPAC job · Ctrl+P to return".into();
+            }
+            (_, Cmd(CopyActivity)) if let Some(log) = &form.activity => {
+                let text = log.report();
+                self.copy_name(text);
+            }
+            (State::Edit, Action::Confirm)
+                if matches!(form.operation, Operation::Import | Operation::Restore)
+                    && self
+                        .databases
+                        .as_ref()
+                        .is_some_and(|d| d.entries.iter().any(|db| db.name == form.name)) =>
+            {
+                form.error = "Database already exists. Choose a new name.";
+            }
             (
                 State::Edit
                 | State::Review {

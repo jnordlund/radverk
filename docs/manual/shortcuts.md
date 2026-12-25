@@ -178,6 +178,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>F2</kbd> | [Toggle diagnostics for this operation](troubleshooting.md#diagnose-one-operation) | BACPAC, DACPAC or live schema comparison dialog |
 | <kbd>Del</kbd> | Drop database | Live |
 | <kbd>i</kbd> | Import BACPAC | Live |
+| <kbd>Shift+M</kbd> | Search database tools and check blocked actions | DBs |
+| <kbd>m</kbd> / <kbd>y</kbd> | Minimize a transfer / copy the activity log | BACPAC |
 | <kbd>x</kbd> | Export BACPAC | Live |
 | <kbd>b</kbd> | Database backup (.bak) | Live |
 | <kbd>o</kbd> | Restore database (.bak) | Live |
