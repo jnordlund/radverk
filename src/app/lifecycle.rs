@@ -9,12 +9,19 @@ mod tests;
 impl App {
     pub fn busy(&self) -> bool {
         self.dialog.as_ref().is_some_and(Dialog::busy)
+            || self.recovery.job.is_some()
+            || self.completion.is_some()
+            || self
+                .tabs
+                .get(self.current)
+                .is_some_and(|t| t.editor.due.is_some())
             || self.inspector.busy()
             || self.project.busy()
             || self.databases.as_ref().is_some_and(|dbs| dbs.job.is_some())
             || self.sources.iter().any(|source| source.job.is_some())
             || self.tabs.iter().any(Tab::busy)
             || self.opening.is_some()
+            || self.connections.saving_stars.is_some()
             || self.clipboard.is_some()
             || self.exporting.is_some()
     }
@@ -24,7 +31,14 @@ impl App {
     }
 
     fn poll_jobs(&mut self) {
+        self.recovery_tick(std::time::Instant::now());
         self.project.tick();
+        if let Some(result) = poll(&mut self.connections.saving_stars) {
+            match result {
+                Ok(stars) => self.connections.stars = stars,
+                Err(reason) => self.notice = reason.into(),
+            }
+        }
         self.inspector.tick();
         self.poll_dialog_jobs();
         self.tick_sources();
@@ -32,6 +46,7 @@ impl App {
         self.dialog_after_sources();
         self.tick_tabs();
         self.poll_opening();
+        self.poll_completions();
         self.poll_transfer();
         self.dialog_after_tabs();
     }
@@ -58,7 +73,7 @@ impl App {
             {
                 self.notice.push(' ');
                 self.notice.push_str(source.status);
-            } else {
+            } else if source.recovered_until.is_none() && !source.retry_credentials() {
                 self.notice = source.status.into();
             }
             if self.dialog.is_none()
@@ -77,6 +92,7 @@ impl App {
     }
 
     fn tick_tabs(&mut self) {
+        let mut conflict = None;
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let running = tab.query_running();
             tab.tick_demo();
@@ -110,12 +126,47 @@ impl App {
                 stats.poll();
             }
             if running && !tab.query_running() {
+                if let Some(file) = tab.query.quick.take() {
+                    let u = self.usage.entry(file).or_default();
+                    u.count += 1;
+                    u.ms = tab.ms;
+                    u.rows = tab.grid.rows.len()
+                        + tab.query.sets.iter().map(|g| g.rows.len()).sum::<usize>();
+                    u.last = Some(std::time::Instant::now());
+                }
                 self.agents.finished(tab);
                 crate::history::finish(&mut self.history, tab);
             }
             if let Some(message) = tab.poll_save() {
+                if let Some(path) = tab.saving_path.take() {
+                    if tab.save_error.is_none() {
+                        if let Some(d) = &tab.file {
+                            self.places.remember(
+                                self.sources
+                                    .get(tab.target)
+                                    .map_or_else(|| "demo".into(), |s| s.profile.id.clone()),
+                                &d.path,
+                            )
+                        }
+                    } else if i == self.current
+                        && self.dialog.is_none()
+                        && tab.save_error.is_some_and(crate::files::conflict)
+                    {
+                        conflict = Some(path)
+                    } else if matches!(self.dialog, Some(Dialog::Discard(_))) {
+                        self.closing.waiting = false;
+                        self.closing.message =
+                            format!("Save failed · {} · Esc to review with Ctrl+S", tab.name);
+                    }
+                }
                 self.notice = message;
             }
+        }
+        if let Some(path) = conflict {
+            self.dialog_scroll = 0;
+            self.dialog = Some(Dialog::Conflict(Box::new(crate::files::Conflict::new(
+                self, path,
+            ))));
         }
     }
 
@@ -139,6 +190,7 @@ impl App {
                 return;
             }
         };
+        self.places.remember(self.place_key(target), &doc.path);
         // Discard only the untouched tab created for this launch. A user can
         // edit, save, run or close it while the file is still being read.
         if let Some(id) = placeholder

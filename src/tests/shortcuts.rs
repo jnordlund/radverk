@@ -189,3 +189,35 @@ fn offline_xel_is_available_without_a_connection() {
     key(&mut app, Esc);
     assert!(app.dialog.is_none());
 }
+
+#[test]
+fn examples_and_troubleshooting_work_offline_and_follow_focus() {
+    let mut a = App::new();
+    for (pane, action, url) in [
+        (Pane::Editor, Run, "docs/editor/"),
+        (Pane::Results, Detail, "docs/results/"),
+    ] {
+        a.act(Focus(pane));
+        key(&mut a, Char('?'));
+        let tips = &panel(&a).tips;
+        assert_eq!(tips.len(), 3);
+        assert!(tips.iter().any(|e| e.action == action));
+        key(&mut a, Enter);
+        assert!(paint(&mut a, 80, 24).contains(url));
+        key(&mut a, Enter);
+        assert!(!paint(&mut a, 80, 24).contains(url));
+        a.act(Shortcuts(Command::Choose(Category::Troubleshooting)));
+        assert!(paint(&mut a, 80, 24).contains("Check blocking"));
+        key(&mut a, Char('/'));
+        a.input(Event::Paste("codex".into()));
+        assert!(
+            panel(&a)
+                .entries()
+                .iter()
+                .any(|e| e.category == Category::Agents)
+        );
+        key(&mut a, Esc);
+        key(&mut a, Esc);
+        assert_eq!(a.focus, pane);
+    }
+}

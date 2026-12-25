@@ -1,6 +1,15 @@
 //! Browse the selected connection's favorites and the shared local SQL library.
+mod actions;
 mod input;
+pub use actions::{MENU, Op};
 pub mod quick;
+
+pub(crate) fn query_names(root: &std::path::Path) -> radverk::storage::Result<Vec<String>> {
+    Ok(store::list(root, Section::Queries, None)?
+        .into_iter()
+        .map(|e| e.label)
+        .collect())
+}
 mod store;
 
 use crate::{
@@ -48,7 +57,17 @@ pub enum Command {
     Edit,
     Shortcuts,
     Slot(usize),
+    More,
+    Context(usize),
+    Choose(usize),
+    DeleteConfirmed,
+    Preview,
+    Install,
+    Recent,
+    QuickSearch,
     Reserved,
+    Always,
+    Local,
     Clear,
 }
 
@@ -60,6 +79,12 @@ enum Output {
 }
 
 pub struct Panel {
+    pub preview: bool,
+    pub menu: Option<usize>,
+    pub edit: Option<String>,
+    pub destination: usize,
+    pub delete_shown: bool,
+    pub recent: bool,
     root: PathBuf,
     scope: Option<(String, String)>,
     pub candidate: Option<Favorite>,
@@ -69,6 +94,9 @@ pub struct Panel {
     pub selected: usize,
     pub slot: Option<usize>,
     pub rejected_key: bool,
+    pub local: bool,
+    pub always: bool,
+    manage: bool,
     entries: Vec<Entry>,
     highlight: Option<String>,
     job: Option<Job<Output>>,
@@ -85,7 +113,9 @@ impl Panel {
         let q = self.search.to_lowercase();
         self.entries
             .iter()
-            .filter(|e| q.is_empty() || e.label.to_lowercase().contains(&q))
+            .filter(|e| {
+                q.is_empty() || e.label.to_lowercase().contains(&q) || e.search.contains(&q)
+            })
             .collect()
     }
 
@@ -94,6 +124,12 @@ impl Panel {
             return None;
         }
         self.message = "";
+        if self.menu.is_some() {
+            if self.operation() == Some(Op::Delete) {
+                return None;
+            }
+            return self.edit.as_mut();
+        }
         if let Some(name) = &mut self.name {
             return Some(name);
         }
@@ -103,6 +139,7 @@ impl Panel {
 
     fn load(&mut self, section: Section) {
         self.section = section;
+        self.recent = false;
         self.entries.clear();
         self.selected = 0;
         self.highlight = None;
@@ -111,7 +148,7 @@ impl Panel {
         let root = self.root.clone();
         let scope = self.scope.clone();
         self.job = Some(start(move || {
-            let entries = store::list(&root, section, scope)?;
+            let entries = store::browse(&root, section, scope)?;
             Ok(Output::List(
                 entries,
                 (section == Queries).then(|| quick::Bindings::load(&root)),
@@ -155,11 +192,7 @@ impl Panel {
         };
         let file = store::file_name(name)?;
         let e = &app.tab().editor;
-        let sql = if self.section == Snippets {
-            e.sql_input()
-        } else {
-            e.file_text()
-        };
+        let sql = e.sql_input();
         if sql.trim().is_empty() {
             return Err("Enter SQL in the editor first.".into());
         }
@@ -180,6 +213,9 @@ impl Panel {
             return Ok(false);
         }
         self.message = "";
+        if self.menu.is_some() {
+            return self.more(app, action);
+        }
         if self.slot.is_some()
             || (self.section == Queries
                 && self.name.is_none()
@@ -219,6 +255,42 @@ impl Panel {
                     .min(self.matches().len().saturating_sub(1));
             }
             Cmd(Save) => self.create(app)?,
+            Cmd(Preview) => self.preview ^= true,
+            Cmd(Install) if self.section == Queries => {
+                let dir = self.root.join("queries");
+                self.writing = true;
+                self.job = Some(start(move || {
+                    store::diagnostics(&dir)?;
+                    Ok(Output::Saved(
+                        "Diagnostics/Blocking.sql".into(),
+                        "Diagnostics added. No SQL executed.",
+                    ))
+                }))
+            }
+            Cmd(Recent) if self.section != Favorites => {
+                self.recent ^= true;
+                self.selected = 0;
+                if self.recent {
+                    self.entries.sort_by_key(|e| {
+                        std::cmp::Reverse(
+                            app.recent_files
+                                .get(&(self.section.folder(), e.label.clone()))
+                                .copied(),
+                        )
+                    })
+                } else {
+                    self.entries
+                        .sort_by_cached_key(|e| (!e.details.star, e.label.to_lowercase()))
+                }
+            }
+            Cmd(More | Context(_)) if self.section != Favorites => {
+                if let Cmd(Context(i)) = action {
+                    self.selected = i
+                }
+                if self.selected_entry().is_some() {
+                    self.menu = Some(0)
+                }
+            }
             Cmd(Remove) if self.section == Favorites => {
                 let f = self
                     .matches()
@@ -249,6 +321,10 @@ impl Panel {
                     app.last_click = None;
                     return Ok(true);
                 }
+                app.recent_files.insert(
+                    (self.section.folder(), entry.label.clone()),
+                    std::time::Instant::now(),
+                );
                 let path = self.root.join(self.section.folder()).join(&entry.label);
                 if self.section == Queries || action == Cmd(Edit) {
                     app.open(path);
@@ -257,8 +333,12 @@ impl Panel {
                 if app.tab().read.is_some() {
                     return Err("Wait for the preview to finish.".into());
                 }
+                let preview = entry.sql.clone();
                 self.job = Some(start(move || {
                     let doc = files::load(path)?;
+                    if preview.as_ref() != Some(&doc.original) {
+                        return Err("Snippet changed or unavailable. Reopen F3.".into());
+                    }
                     if doc.original.trim().is_empty() {
                         return Err("The snippet is empty.".into());
                     }
@@ -286,6 +366,12 @@ impl App {
         };
         let source = self.sources.get(self.target);
         let mut panel = Box::new(Panel {
+            preview: true,
+            menu: None,
+            edit: None,
+            destination: 0,
+            delete_shown: false,
+            recent: false,
             root,
             scope: source.map(|s| (s.profile.id.clone(), s.profile.database.clone())),
             candidate: source
@@ -297,6 +383,9 @@ impl App {
             selected: 0,
             slot: None,
             rejected_key: false,
+            local: false,
+            always: false,
+            manage: false,
             entries: vec![],
             highlight: None,
             job: None,
@@ -309,6 +398,19 @@ impl App {
             Queries
         });
         self.dialog = Some(Dialog::Library(panel));
+    }
+
+    pub fn sidebar_library(&mut self, favorite: bool) {
+        self.open_library(favorite);
+        if let Some(Dialog::Library(p)) = &mut self.dialog {
+            if favorite {
+                if let Some(candidate) = p.candidate.clone() {
+                    p.favorite(candidate, true);
+                }
+            } else {
+                p.name = Some(String::new());
+            }
+        }
     }
 
     pub fn library_action(&mut self, action: Action) {
@@ -351,6 +453,9 @@ impl App {
                     p.selected = entries.iter().position(|e| e.label == label).unwrap_or(0);
                 }
                 p.entries = entries;
+                if std::mem::take(&mut p.manage) {
+                    self.library_action(Action::LibraryCommand(Command::Shortcuts))
+                }
             }
             Ok(Output::Saved(label, msg)) => {
                 p.name = None;
@@ -366,4 +471,40 @@ impl App {
             }
         }
     }
+}
+
+pub(crate) fn snippets(root: &std::path::Path, prefix: &str) -> Result<Vec<(String, String)>> {
+    use std::io::Read;
+    let mut list = vec![];
+    for e in store::list(root, Snippets, None)?
+        .into_iter()
+        .filter(|e| e.label.to_lowercase().starts_with(prefix))
+        .take(32)
+    {
+        let path = root.join(Snippets.folder()).join(&e.label);
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+        }
+        let Ok(file) = options.open(path) else {
+            continue;
+        };
+        if !file
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 32768)
+        {
+            continue;
+        }
+        let mut sql = String::new();
+        if file.take(32769).read_to_string(&mut sql).is_ok()
+            && sql.len() <= 32768
+            && !sql.trim().is_empty()
+        {
+            list.push((e.label, sql));
+        }
+    }
+    Ok(list)
 }

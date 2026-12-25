@@ -21,6 +21,7 @@ fn self_reference_prioritizes_the_selected_column_and_retries_only_the_related_r
     };
     let catalog = Catalog {
         omitted_identifiers: false,
+        descriptions: Default::default(),
         objects: vec![obj.clone()],
         relations: vec![Relation {
             parent: 0,
@@ -86,6 +87,23 @@ fn isolated_relations() {
     app.act(Target(1));
     settle(&mut app);
     let i = app.sources[1].fixture_row("linkchild");
+    app.table = i;
+    app.focus(Pane::Objects);
+    key(&mut app, F(4));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("nvarchar (30) FK NULL"), "{screen}");
+    key(&mut app, Esc);
+    key(&mut app, Char('j'));
+    key(&mut app, Enter);
+    assert!(
+        app.tab()
+            .editor
+            .text()
+            .contains("ON [a].[owner] = [b].[tenant] AND [a].[ref] = [b].[co]]de]")
+    );
+    assert!(app.tab().last_sql.is_empty() && app.tab().query.session.is_none());
+    assert_eq!(app.tab().target, 1);
+    app.focus(Pane::Objects);
     app.act(Preview(i));
     settle(&mut app);
     let original = app.tab().id;

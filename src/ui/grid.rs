@@ -1,6 +1,51 @@
 use super::*;
 use crate::grid::Value;
 
+// Keep frame cost bounded even for multi-megabyte cells. The inspector,
+// clipboard and exports still use the original value.
+fn cell_label(value: &Value, width: u16) -> String {
+    let Value::Text(text) = value else {
+        return clip(&value.label(), width);
+    };
+    if text.is_empty() || text == "NULL" {
+        return clip(&value.label(), width);
+    }
+    let (first, last) = if text.len() > 1024 {
+        (
+            &text[..text.floor_char_boundary(512)],
+            &text[text.ceil_char_boundary(text.len() - 512)..],
+        )
+    } else {
+        let clean = display_text(text);
+        if clean.width() <= usize::from(width) {
+            return clean;
+        }
+        (text.as_str(), text.as_str())
+    };
+    let mut label = String::new();
+    let mut left = usize::from(width / 2);
+    for part in display_text(first).graphemes(true) {
+        if part.width() > left {
+            break;
+        }
+        left -= part.width();
+        label.push_str(part);
+    }
+    let suffix = display_text(last);
+    let mut right = usize::from(width).saturating_sub(label.width() + 1);
+    let mut start = suffix.len();
+    for (i, part) in suffix.grapheme_indices(true).rev() {
+        if part.width() > right {
+            break;
+        }
+        right -= part.width();
+        start = i;
+    }
+    label.push('…');
+    label.push_str(&suffix[start..]);
+    label
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn grid(&mut self, r: Rect, g: &mut Grid, live: bool, server_filter: bool) {
         let h = (r.height - 2) as usize;
@@ -67,17 +112,7 @@ impl Canvas<'_, '_> {
                 }
                 let cell = Rect::new(x, y, w, 1);
                 self.f.buffer_mut().set_style(cell, style);
-                // The inspector and clipboard retain the full value. Keep frame cost
-                // independent of a multi-megabyte text or binary cell.
-                let short = match v {
-                    Value::Text(s) if s.len() > 512 => {
-                        let mut prefix = s[..s.floor_char_boundary(512)].to_owned();
-                        prefix.push('…');
-                        prefix
-                    }
-                    _ => v.label(),
-                };
-                let label = clip(&display_text(&short), w.saturating_sub(2));
+                let label = cell_label(v, w.saturating_sub(2));
                 let at = if v.is_numeric() {
                     x + w - 1 - label.width() as u16
                 } else {

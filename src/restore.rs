@@ -15,6 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn at_start(v: &[usize; 4]) -> bool {
+    *v == [0; 4]
+}
 const READ: &str = "Cannot read workspace. Original kept.";
 const WRITE: &str = "Cannot save workspace.";
 const CHANGED: &str = "Another session saved this workspace. Its changes were kept.";
@@ -31,11 +34,15 @@ struct Destination {
 struct SavedTab {
     target: Destination,
     file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "at_start")]
+    position: [usize; 4],
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedLayout {
+    #[serde(default)]
+    preferences: crate::layout::Preferences,
     splits: crate::layout::Splits,
     maximized: Option<Pane>,
 }
@@ -119,6 +126,47 @@ impl Workspace {
             .join(format!("{id}.json")))
     }
 
+    // Only the workspace UUID is needed to highlight a profile at startup.
+    // A missing hint must never prevent startup or change an explicit target.
+    pub fn last_profile() -> Option<String> {
+        let path = Profiles::path().ok()?.with_file_name("last-profile");
+        let meta = path.symlink_metadata().ok()?;
+        if !meta.is_file() || meta.len() != 36 {
+            return None;
+        }
+        let id = fs::read_to_string(path).ok()?;
+        uuid::Uuid::parse_str(&id).ok().map(|id| id.to_string())
+    }
+
+    pub fn remember(&self) -> std::io::Result<()> {
+        let Some(id) = self
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| uuid::Uuid::parse_str(s).ok())
+        else {
+            return Ok(());
+        };
+        let Some(dir) = self.path.parent().and_then(Path::parent) else {
+            return Ok(());
+        };
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        write!(file, "{id}")?;
+        file.persist(dir.join("last-profile"))?;
+        Ok(())
+    }
+
+    // Called from the database lookup worker. No documents are opened.
+    pub fn last_database(id: &str) -> Option<String> {
+        let bytes = read(&Self::for_profile(id).ok()?).ok()??;
+        let snapshot: Snapshot = serde_json::from_slice(&bytes).ok()?;
+        let active = &snapshot.tabs.get(snapshot.active)?.target;
+        [active, &snapshot.tree]
+            .into_iter()
+            .find(|t| t.profile == id)
+            .map(|t| t.database.clone())
+    }
+
     // File I/O happens before the terminal starts and after it has been restored.
     pub fn load(path: PathBuf, app: &mut App) -> Result<bool> {
         Self::load_with(path, app, files::load)
@@ -152,7 +200,11 @@ impl Workspace {
         };
         let snapshot = Snapshot {
             collapsed: app.connections.collapsed.clone(),
-            layout: (app.maximized || app.splits != Default::default()).then_some(SavedLayout {
+            layout: (app.maximized
+                || app.splits != Default::default()
+                || app.layout != Default::default())
+            .then_some(SavedLayout {
+                preferences: app.layout,
                 splits: app.splits,
                 maximized: app.maximized.then_some(app.focus),
             }),
@@ -163,6 +215,11 @@ impl Workspace {
                 .iter()
                 .map(|t| SavedTab {
                     target: target(t.target, t.query.database.as_ref()),
+                    position: if t.file.is_some() {
+                        t.editor.position()
+                    } else {
+                        t.restore_position
+                    },
                     file: t
                         .file
                         .as_ref()
@@ -209,6 +266,35 @@ impl Workspace {
 }
 
 impl App {
+    // Reload missing references additively. Never replace a live session.
+    pub fn restore_previous(&mut self) {
+        let Some(snapshot) = self
+            .workspace
+            .as_ref()
+            .and_then(|w| w.previous.as_deref())
+            .and_then(|s| serde_json::from_slice::<Snapshot>(s).ok())
+        else {
+            self.notice = "No previous workspace.".into();
+            return;
+        };
+        for saved in snapshot.tabs {
+            if let Some(path) = saved.file.filter(|p| p.is_absolute())
+                && let Some(target) =
+                    self.database_target(&saved.target.profile, &saved.target.database)
+                && !self
+                    .tabs
+                    .iter()
+                    .any(|t| t.target == target && t.document_path() == Some(&path))
+            {
+                let mut t = self.blank(target, "Loading", "");
+                t.restore_position = saved.position;
+                t.missing_file = Some(path.clone());
+                t.restoring = Some(crate::workspace::start(move || files::load(path)));
+                self.tabs.push(t);
+            }
+        }
+        self.notice = "Previous workspace · existing tabs kept.".into()
+    }
     // Source indices stay stable for existing tabs, including after database changes.
     pub fn database_target(&mut self, id: &str, database: &str) -> Option<usize> {
         if let Some(i) = self
@@ -248,6 +334,7 @@ impl Snapshot {
                 current = tabs.len();
             }
             let mut tab = app.blank(target, "untitled", "");
+            tab.restore_position = saved.position;
             if let Some(path) = saved.file {
                 let label = if path.is_absolute() {
                     "Loading"
@@ -280,6 +367,13 @@ impl Snapshot {
             .find(|path| app.connections.collapsed.contains(*path))
             .map(str::to_owned);
         let focus = self.layout.as_ref().and_then(|l| l.maximized);
+        app.layout = self
+            .layout
+            .as_ref()
+            .map(|l| l.preferences)
+            .unwrap_or_default();
+        app.sidebar_override = None;
+        app.sidebar_return = None;
         app.splits = self.layout.map(|l| l.splits).unwrap_or_default();
         app.maximized = focus.is_some();
         app.focus(focus.unwrap_or(Pane::Connections));

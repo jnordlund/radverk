@@ -13,6 +13,8 @@ pub enum Category {
     Rows,
     Files,
     Activity,
+    Agents,
+    Troubleshooting,
 }
 
 use Category::*;
@@ -29,6 +31,8 @@ impl Category {
             Rows => "Row editing",
             Files => "Files",
             Activity => "Activity",
+            Agents => "Agents",
+            Troubleshooting => "Troubleshooting",
         }
     }
 }
@@ -82,6 +86,62 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(General, "h", "Query history").button("History", Action::History),
     entry(General, "q", "Quit Radverk").button("Quit", Action::Quit),
     entry(General, "?", "Keyboard shortcuts"),
+    entry(General, "0", "Toggle sidebar in navigation mode"),
+    entry(General, "M", "Open context menu or right-click"),
+    entry(
+        General,
+        "Ctrl+P target",
+        "Inspect run target and result origin",
+    ),
+    entry(General, "3 then /", "Find a query by name or target"),
+    entry(General, "3 then i", "Inspect selected query"),
+    entry(General, "3 then p", "Pin or unpin selected query"),
+    entry(General, "3 then r", "Rename selected query"),
+    entry(General, "3 then d", "Duplicate selected query"),
+    entry(General, "Shift+↑ ↓", "Queries · Move within pin group"),
+    entry(Agents, "Ctrl+E", "Pair an agent and review permissions"),
+    entry(Agents, "A / M / N", "Access · All, metadata or none"),
+    entry(Agents, "", "Share only the SQL and results needed"),
+    entry(Agents, "", "Review proposed edits before applying"),
+    #[cfg(target_os = "macos")]
+    entry(Agents, "", "Rex · Check pane and PID before sharing"),
+    entry(
+        Troubleshooting,
+        "Connection",
+        "Failed · Check host, port and login",
+    ),
+    #[cfg(target_os = "macos")]
+    entry(
+        Troubleshooting,
+        "Credentials",
+        "Waiting · Check the Keychain prompt",
+    ),
+    #[cfg(not(target_os = "macos"))]
+    entry(
+        Troubleshooting,
+        "Credentials",
+        "Waiting · Unlock Secret Service",
+    ),
+    entry(
+        Troubleshooting,
+        "Query stuck",
+        "Check blocking · F6 requests cancel",
+    ),
+    entry(
+        Troubleshooting,
+        "Agent missing",
+        "Check pairing and session access",
+    ),
+    entry(
+        Troubleshooting,
+        "Permissions",
+        "Denied · Check profile and session",
+    ),
+    entry(
+        Troubleshooting,
+        "Syntax",
+        "Unavailable · Check SQL helper setup",
+    ),
     entry(General, "Tab / ← →", "Help · Categories or shortcut list"),
     entry(Connections, "1", "Focus Connections in navigation mode"),
     entry(Connections, "↑ ↓", "Select a profile or group"),
@@ -99,6 +159,13 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Connections, "Space / ← →", "Docker · Image or storage"),
     entry(Connections, "p", "Manage connection profiles").button("Profiles", Action::Profiles),
     entry(Connections, "Enter", "Connect and show objects").sql(),
+    entry(Connections, "n", "New query on selected profile").sql(),
+    entry(Connections, "i", "Compare selected profile and active tab").sql(),
+    entry(Connections, "F3", "Toggle profile favorite").sql(),
+    entry(Connections, "e", "Edit selected profile").sql(),
+    entry(Connections, "t", "Test selected connection").sql(),
+    entry(Connections, "F4", "View certificate and compare SHA-256").sql(),
+    entry(Connections, "F2", "Password, Entra or Kerberos status").sql(),
     entry(Connections, "Enter", "Focus demo objects").demo(),
     entry(Connections, "c", "Connect to SQL Server")
         .demo()
@@ -115,7 +182,11 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Objects, "/", "Find objects and columns").sql(),
     entry(Objects, "d", "Show databases").sql(),
     entry(Objects, "r", "Refresh objects").sql(),
+    entry(Objects, "R", "Reload schema after login failure").sql(),
     entry(Objects, "PgDn", "Show more columns").sql(),
+    entry(Objects, "F4", "Object details and columns").sql(),
+    entry(Objects, "j", "Create JOIN draft from a foreign key").sql(),
+    entry(Objects, "l", "Follow a relationship").sql(),
     entry(Objects, "k", "Show keys").sql(),
     entry(Objects, "F3", "Open favorites").sql(),
     entry(Objects, "i", "Show indexes").sql(),
@@ -161,7 +232,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Editor, "Esc", "Dismiss suggestions or navigate"),
     entry(Editor, "F5", "Run selection or entire script").sql(),
     entry(Editor, "F5", "Simulate execution").demo(),
-    entry(Editor, "F6", "Cancel query"),
+    entry(Editor, "F6", "Cancel query or pending sign-in"),
     entry(Editor, "F7", "Format selection or entire script"),
     entry(Editor, "F8", "Run current statement"),
     entry(Editor, "F9", "Show estimated execution plan").sql(),
@@ -176,7 +247,14 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Editor, "Ctrl+Z", "Undo"),
     entry(Editor, "Ctrl+Y", "Redo"),
     entry(Editor, "F2", "Editor tools"),
+    entry(Editor, "Shift+F7", "Review SQL formatting and styles"),
     entry(Editor, "Ctrl+F", "Find and replace"),
+    entry(Editor, "Ctrl+H", "Open replacement"),
+    entry(Editor, "Ctrl+Shift+F", "Search open tabs"),
+    entry(Editor, "Ctrl+T", "Find · Review replacements"),
+    entry(Editor, "Ctrl+R", "Find · Replace selected match"),
+    entry(Editor, "F2", "Suggestions · Toggle details"),
+    entry(Editor, "F3", "Suggestions · Toggle inline preview"),
     entry(Editor, "Ctrl+L", "Go to line"),
     entry(Editor, "Ctrl+K", "Toggle line comments"),
     entry(Editor, "Ctrl+D", "Duplicate lines"),
@@ -184,7 +262,8 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Editor, "F4", "Go to first SQL error in Messages").sql(),
     entry(Editor, "Alt+N", "Next syntax error"),
     entry(Editor, "Alt+P", "Previous syntax error"),
-    entry(Editor, "Ctrl+P", "Enable or disable live syntax checks"),
+    entry(Editor, "Ctrl+P", "Enable, disable or delay syntax checks"),
+    entry(Editor, "Ctrl+P", "Syntax details · F for Quick Fix"),
     entry(Editor, "Ctrl+P", "Toggle SQLCMD mode for this tab").sql(),
     entry(Editor, "JOIN + Space", "Suggest joins from foreign keys"),
     entry(Editor, "↑ / ↓", "Browse suggestions or use wheel"),
@@ -205,7 +284,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Results, "v", "Columns · hide, show or move"),
     entry(Results, "Space", "Columns · Toggle visibility"),
     entry(Results, "← / →", "Columns · Move within pin group"),
-    entry(Results, "r", "Columns · Reset order and visibility"),
+    entry(Results, "r", "Columns · Reset widths, order, visibility"),
     entry(Results, "=", "Sum selected numeric values"),
     entry(Results, "d", "Compare data across results"),
     entry(Results, "s", "Sort loaded rows"),
@@ -216,6 +295,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Results, "Enter", "Toggle row detail"),
     entry(Results, "Esc", "Close detail or clear filter"),
     entry(Results, "m", "Toggle messages"),
+    entry(Results, "D", "Copy SQL to new tab after login failure").sql(),
     entry(Results, "[ / ]", "Previous or next result set").sql(),
     entry(Results, "[ / ]", "Preview · Previous or next page").sql(),
     entry(Results, "l", "Preview · Open related rows").sql(),
@@ -248,6 +328,8 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Files, "Tab / ← →", "SQL project · Scripts or diagnostics"),
     entry(Files, "Ctrl+O", "Open SQL file or .sqlproj").button("Open", Action::Open),
     entry(Files, "Ctrl+S", "Save SQL file").button("Save", Action::Save),
+    entry(Files, "Ctrl+Shift+S", "Save all changed SQL files").button("Save all", Action::SaveAll),
+    entry(Files, "Ctrl+P", "Quick Open or restore workspace"),
     entry(Files, "Ctrl+G", "Save SQL as a new file").button("Save as", Action::SaveAs),
     entry(Files, "Ctrl+U", "Clear file path"),
     entry(Files, "F3", "Open SQL library").button("Library", Action::Library),
@@ -256,6 +338,17 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Files, "Ctrl+R", "Library · Remove favorite"),
     entry(Files, "Ctrl+O", "Library · Edit snippet as a file"),
     entry(Files, "Ctrl+K", "Library · Quick Query shortcuts"),
+    entry(Files, "M / F2 / F4", "Library · Actions, preview or recent"),
+    entry(Files, "F9", "Library · Add diagnostic queries"),
+    entry(Files, "/   O   F4", "Quick Queries · Search, open or sort"),
+    entry(Files, "F2 / F4", "Shortcut · Scope or always review"),
+    entry(Editor, "F2 / F3", "SQLCMD review · Files or variables").sql(),
+    entry(
+        Editor,
+        "F6 / F7 / F8",
+        "SQLCMD · Diff, reveal or next batch",
+    )
+    .sql(),
     entry(General, "Space", "Quick Queries in navigation mode"),
     entry(Files, "Space 1–9", "Run Quick Query in navigation mode").sql(),
     entry(Activity, "↑ ↓", "Scroll activity log").sql(),
@@ -274,11 +367,14 @@ pub enum Command {
     SwitchPane,
     Search,
     ClearSearch,
+    Example,
     Back,
 }
 
 pub struct Panel {
     pub live: bool,
+    pub example: bool,
+    pub tips: Vec<crate::palette::Entry>,
     pub category: Category,
     pub query: Option<String>,
     pub list_focus: bool,
@@ -299,6 +395,8 @@ impl Panel {
         Self {
             category,
             live: app.live(),
+            example: false,
+            tips: crate::palette::tips(app),
             query: None,
             list_focus: false,
             top: 0,
@@ -306,6 +404,34 @@ impl Panel {
         }
     }
 
+    pub fn guidance(&self) -> (&'static str, &'static str) {
+        match self.category {
+            General => (
+                "Try 0 twice, then F1 and p to pin the sidebar.",
+                "getting-started",
+            ),
+            Connections => ("Select a profile, then Enter to connect.", "connections"),
+            Objects => ("Select a table, then v to preview rows.", "objects"),
+            Databases => (
+                "Check the target before any database change.",
+                "database-tools",
+            ),
+            Editor if self.live => ("F5 can write. Try SELECT 1 on a test database.", "editor"),
+            Editor => ("Type SELECT 1, then F5 to simulate.", "editor"),
+            Results => ("Press / to filter rows, then Esc to clear.", "results"),
+            Rows => ("Review the row and new value before writing.", "results"),
+            Files => ("Use Ctrl+P and ~sales to find saved SQL.", "quick-queries"),
+            Activity => ("Open a saved XEL file via Ctrl+P and xel.", "performance"),
+            Agents => (
+                "Use Ctrl+E to review access before sharing.",
+                "agent-permissions",
+            ),
+            Troubleshooting => (
+                "If blocked, inspect the session before F6.",
+                "troubleshooting",
+            ),
+        }
+    }
     pub fn categories(&self) -> impl Iterator<Item = Category> + '_ {
         [
             General,
@@ -317,6 +443,8 @@ impl Panel {
             Rows,
             Files,
             Activity,
+            Agents,
+            Troubleshooting,
         ]
         .into_iter()
         .filter(|c| self.live || !matches!(c, Databases | Rows | Activity))
@@ -332,14 +460,19 @@ impl Panel {
                 Some(q) => {
                     let text = format!("{} {} {}", s.category.label(), s.key, s.label)
                         .to_ascii_lowercase();
-                    q.split_whitespace().all(|word| text.contains(word))
+                    crate::palette::matches_words(q, &text)
                 }
             })
             .collect();
         if let Some(q) = search {
             // A single key such as "m" should not match every word containing it.
             if q.len() == 1 && entries.iter().any(|s| s.key.eq_ignore_ascii_case(&q)) {
-                entries.retain(|s| s.key.eq_ignore_ascii_case(&q));
+                let typed = self.query.as_ref().unwrap().trim();
+                if entries.iter().any(|s| s.key == typed) {
+                    entries.retain(|s| s.key == typed);
+                } else {
+                    entries.retain(|s| s.key.eq_ignore_ascii_case(&q));
+                }
             } else {
                 entries.sort_by_key(|s| !s.key.eq_ignore_ascii_case(&q));
             }
@@ -350,6 +483,10 @@ impl Panel {
     pub fn apply(&mut self, command: Command) {
         use Command::*;
         match command {
+            Example => {
+                self.example = !self.example;
+                return;
+            }
             Choose(category) => {
                 self.category = category;
                 self.query = None;
@@ -381,6 +518,7 @@ impl Panel {
                 self.list_focus = false;
             }
         }
+        self.example = false;
         self.top = 0;
     }
 
@@ -402,7 +540,8 @@ impl Panel {
         let command = match key.code {
             Esc | Enter if searching => Back,
             Char('u') if ctrl && searching => ClearSearch,
-            Esc | Enter => return Some(Action::Dismiss),
+            Enter => Example,
+            Esc => return Some(Action::Dismiss),
             Up | Down => {
                 let delta = if key.code == Up { -1 } else { 1 };
                 if searching || self.list_focus {

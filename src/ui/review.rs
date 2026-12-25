@@ -16,14 +16,42 @@ impl Modal for kind::RowWrite {
 
 impl Modal for kind::Approve {
     type State = Box<crate::query::Review>;
-    type Screen = ();
-    const SCREEN: ScreenKey<Self> = |_, _| ();
+    type Screen = (crate::script_review::View, usize, bool);
+    const SCREEN: ScreenKey<Self> = |p, _| {
+        (
+            p.inspector.view,
+            p.inspector.cursor,
+            p.inspector.input.is_some(),
+        )
+    };
     const APPROVAL: ApprovalHook<Self> = |p| Approval::Review(&mut p.body);
     const JOBS: Jobs<Self::State> = Jobs::Review(|p| &p.body);
-    const KEY: Key<Self> = |p, k, _| input::review_key(k, p.body.page);
-    const PASTE: Paste<Self> = |_, _| {};
+    const KEY: Key<Self> = |p, k, _| {
+        if p.script.is_some() {
+            p.inspector.key(k, p.body.page)
+        } else {
+            input::review_key(k, p.body.page)
+        }
+    };
+    const PASTE: Paste<Self> = |p, s| {
+        if let Some(v) = &mut p.inspector.input
+            && v.len() + s.len() <= 4096
+            && !s.chars().any(char::is_control)
+        {
+            v.push_str(&s)
+        }
+    };
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::script_action);
     const SUBMIT: fn(&mut App, Self::State) = |app, review| app.approve(*review);
     const DRAW: Draw<Self> = |review, ui, app, r| {
+        if review.script.is_some()
+            && matches!(
+                review.inspector.view,
+                crate::script_review::View::Files | crate::script_review::View::Variables
+            )
+        {
+            return ui.script_browser(review, r);
+        }
         if review.snapshot.proposal.is_some() {
             let prod = review.snapshot.mode != Mode::Estimate
                 && app.environment(app.tab().target) == Environment::Prod;
@@ -149,7 +177,34 @@ impl Canvas<'_, '_> {
         } else {
             title
         };
-        self.review_sql(&mut review.body, r, title, &description, submit);
+        let script = review.script.is_some();
+        let title = if review.quick.is_some() && !review.snapshot.target.starts_with("PROD") {
+            " Quick Query · Review execution "
+        } else {
+            title
+        };
+        let description = if review.mismatch {
+            "Objects differs from the original tab · Review the target below".into()
+        } else {
+            description
+        };
+        let locked = script
+            && (review.inspector.masked
+                || review.inspector.view != crate::script_review::View::Sql);
+        self.review_sql(
+            &mut review.body,
+            r,
+            title,
+            if review.inspector.masked {
+                "Masked · F7 reveals values for review before approval"
+            } else {
+                &description
+            },
+            if locked { "" } else { submit },
+        );
+        if script {
+            self.script_bar(review, r)
+        }
     }
 
     pub(super) fn review_sql(
@@ -214,7 +269,11 @@ impl Canvas<'_, '_> {
         review.page = height - pinned;
         let sql_top = review.top - target_top;
         for (i, (_, line)) in sql.page(sql_top, height - target_height).enumerate() {
-            self.put(x, sql_y + i as u16, width, line, ink(FG));
+            if title.contains("SQLCMD") || title.contains("Quick Query") {
+                self.sql_line(x, sql_y + i as u16, width, line)
+            } else {
+                self.put(x, sql_y + i as u16, width, line, ink(FG));
+            }
         }
         if total > height {
             let range = format!(
@@ -241,6 +300,10 @@ impl Canvas<'_, '_> {
             );
             self.button(x + 40, footer, " End ", ink(CYAN), ScrollReview(isize::MAX));
         }
+        if submit.is_empty() {
+            review.can_approve = false;
+            return;
+        }
         review.can_approve =
             height > target_height && sql_top + height - target_height > review.sql_start;
         if !review.can_approve {
@@ -250,5 +313,213 @@ impl Canvas<'_, '_> {
         // Stay left of the grid's Delete button even at 80 columns. Changing
         // the panel height can put both buttons on the same terminal row.
         self.button(x + 48, footer, submit, ink(accent).bold(), Confirm);
+    }
+}
+
+use crate::script_review::{Cmd as S, View as V};
+impl Canvas<'_, '_> {
+    fn script_bar(&mut self, review: &Review, r: Rect) {
+        let x = (r.width - 74) / 2 + 2;
+        let y = r.bottom() - 1;
+        self.button(x, y, " F2 Files ", ink(CYAN), S::View(V::Files));
+        self.button(x + 11, y, " F3 Vars ", ink(CYAN), S::View(V::Variables));
+        self.button(
+            x + 21,
+            y,
+            if review.inspector.view == V::Compare {
+                " F6 SQL "
+            } else {
+                " F6 Diff "
+            },
+            ink(CYAN),
+            S::View(if review.inspector.view == V::Compare {
+                V::Sql
+            } else {
+                V::Compare
+            }),
+        );
+        self.button(
+            x + 31,
+            y,
+            if review.inspector.revealed {
+                " F7 Mask "
+            } else {
+                " F7 Reveal "
+            },
+            ink(GOLD),
+            S::Reveal,
+        );
+        self.button(x + 43, y, " F8 Batch ", ink(CYAN), S::Batch(1));
+        if !review.inspector.masked && review.inspector.view == V::Sql {
+            self.button(x + 54, y, " Ctrl+O Copy ", ink(CYAN), S::Expanded)
+        }
+    }
+    fn script_browser(&mut self, review: &Review, r: Rect) {
+        let s = review.script.as_ref().unwrap();
+        let p = &review.inspector;
+        let files = p.view == V::Files;
+        let b = self.sheet(
+            r,
+            if files {
+                " SQLCMD · Include tree "
+            } else {
+                " SQLCMD · Variables "
+            },
+        );
+        let (x, y, w) = (b.x, b.y, b.width);
+        let count = if files {
+            s.sources.includes.len() + 1
+        } else {
+            s.variables.len()
+        };
+        self.put(x, y, w, &display_text(&review.snapshot.target), ink(GOLD));
+        self.put(
+            x,
+            y + 1,
+            w,
+            if files {
+                "File ID · source · included from file:line"
+            } else {
+                "Name · value · defined at file:line · uses"
+            },
+            ink(DIM),
+        );
+        let first = (p.cursor + 1).saturating_sub(8);
+        for i in first..(first + 8).min(count) {
+            let label = if files {
+                if !p.revealed && s.sources.hidden_path(i) {
+                    let (parent, line) = s.sources.parents[i - 1];
+                    format!("↳ {i}  ••• · {parent}:{line}")
+                } else if i == 0 {
+                    format!("0  {}", s.sources.label(0))
+                } else {
+                    let (parent, line) = s.sources.parents[i - 1];
+                    let mut depth = 1;
+                    let mut j = parent;
+                    while j != 0 {
+                        depth += 1;
+                        j = s.sources.parents[j - 1].0
+                    }
+                    format!(
+                        "{}↳ {i}  {} · {parent}:{line}",
+                        "  ".repeat(depth),
+                        s.sources.includes[i - 1]
+                            .0
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                    )
+                }
+            } else {
+                let v = &s.variables[i];
+                let (file, line) = v.defined;
+                let value = if v.hidden && !p.revealed {
+                    "•••"
+                } else {
+                    &v.value
+                };
+                format!(
+                    "{} = {} · {file}:{line} · {}",
+                    v.name,
+                    clip(value, 23),
+                    if v.uses.is_empty() {
+                        "unused".into()
+                    } else {
+                        format!("{} uses", v.uses.len())
+                    }
+                )
+            };
+            self.button(
+                x,
+                y + 2 + (i - first) as u16,
+                &clip(&display_text(&label), w),
+                if i == p.cursor { selected() } else { ink(FG) },
+                S::Select(i),
+            );
+        }
+        if files {
+            self.put(
+                x,
+                y + 11,
+                w,
+                &display_text(&s.sources.review_label(p.cursor, p.revealed)),
+                ink(FG),
+            );
+            if p.cursor == 0 {
+                self.put(
+                    x,
+                    b.bottom() - 2,
+                    38,
+                    "Choose an included file to open it.",
+                    ink(DIM),
+                )
+            } else if !p.revealed && s.sources.hidden_path(p.cursor) {
+                self.put(
+                    x,
+                    b.bottom() - 2,
+                    38,
+                    "Reveal paths with F7 to open.",
+                    ink(GOLD),
+                )
+            } else {
+                self.button(x, b.bottom() - 2, " F4 Open source ", ink(CYAN), S::Open);
+            }
+        } else if let Some(v) = s.variables.get(p.cursor) {
+            let uses = v
+                .uses
+                .iter()
+                .skip(p.use_page * 4)
+                .take(4)
+                .map(|(i, l)| format!("{i}:{l}"))
+                .collect::<Vec<_>>()
+                .join("  ");
+            self.put(x, y + 11, w, &format!("Used at  {uses}"), ink(DIM));
+            if v.uses.len() > 4 && p.input.is_none() {
+                self.button(x, y + 12, " ← Previous ", ink(CYAN), S::Uses(-1));
+                self.put(
+                    x + 14,
+                    y + 12,
+                    21,
+                    &format!("{} / {}", p.use_page + 1, v.uses.len().div_ceil(4)),
+                    ink(DIM),
+                );
+                self.button(x + 36, y + 12, " → Next ", ink(CYAN), S::Uses(1));
+            }
+            if let Some(input) = &p.input {
+                let value = if p.revealed {
+                    input_tail(input, 30)
+                } else {
+                    "•".repeat(input.chars().count().min(30))
+                };
+                self.put(
+                    x,
+                    y + 13,
+                    w,
+                    &format!("Override all definitions for this run  {value}▏"),
+                    ink(GOLD),
+                );
+            }
+            self.button(
+                x,
+                b.bottom() - 2,
+                if p.input.is_none() {
+                    " Enter Set value for this run "
+                } else {
+                    " Enter Expand again "
+                },
+                selected(),
+                S::Edit,
+            );
+        }
+        self.button(
+            x + w - 18,
+            b.bottom() - 2,
+            " Esc Back to SQL ",
+            ink(CYAN),
+            S::View(V::Sql),
+        );
+        if p.input.is_none() {
+            self.script_bar(review, r)
+        }
     }
 }

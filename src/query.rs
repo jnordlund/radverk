@@ -8,7 +8,7 @@ use crate::{
 use radverk::db::execution::{Event, Mode, Outcome, RowLimit, Run, Session, Transaction};
 use radverk::db::sqlcmd::{self, Script, Sources};
 use radverk::storage::Environment;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::mpsc::error::TryRecvError;
 
 #[derive(PartialEq)]
@@ -23,15 +23,24 @@ pub struct Approval {
     tab: uuid::Uuid,
     session: Option<uuid::Uuid>,
     profile_id: String,
-    sqlcmd: Option<(u64, Option<std::path::PathBuf>)>,
+    document: Option<(uuid::Uuid, u64)>,
+    sqlcmd: Option<Option<std::path::PathBuf>>,
 }
 
 // Fit the smallest supported terminal. Resizing changes only the page height.
 pub const REVIEW_WIDTH: u16 = 68;
 
-pub(crate) const WAITING_FOR_KEYCHAIN: &str = "Waiting for Keychain";
+pub(crate) const WAITING_FOR_KEYCHAIN: &str = if cfg!(target_os = "macos") {
+    "Waiting for Keychain"
+} else {
+    "Waiting for Secret Service"
+};
 
 pub struct Review {
+    pub quick: Option<crate::library::quick::Proof>,
+    pub mismatch: bool,
+    verified: bool,
+    pub inspector: crate::script_review::Inspector,
     pub snapshot: Approval,
     pub body: ReviewBody,
     pub script: Option<Script>,
@@ -56,65 +65,36 @@ impl Review {
             snapshot,
             body,
             script: None,
+            quick: None,
+            mismatch: false,
+            verified: false,
+            inspector: Default::default(),
         }
     }
 
     // This runs entirely on the preparation worker, including wrapping long scripts.
-    fn sqlcmd(snapshot: Approval) -> Result<Self, String> {
-        let (_, path) = snapshot.sqlcmd.as_ref().unwrap();
+    pub fn sqlcmd(
+        snapshot: Approval,
+        mut inspector: crate::script_review::Inspector,
+    ) -> Result<Self, String> {
+        let path = snapshot.sqlcmd.as_ref().unwrap();
         let base = std::env::current_dir().map_err(|_| "Cannot resolve working directory")?;
-        let script = sqlcmd::expand(
+        let script = sqlcmd::expand_with(
             &snapshot.sql,
             path.as_deref(),
             &base,
             snapshot.selection.map_or(1, |(line, _)| line),
+            inspector.overrides.clone(),
         )?;
-        let sources = &script.sources;
-        let mut text = format!(
-            "Files: {} · Batches: {}\n",
-            sources.includes.len() + 1,
-            script.batches
-        );
-        let dir = path
-            .as_deref()
-            .and_then(std::path::Path::parent)
-            .unwrap_or(&base);
-        let mut show = |kind: &str, label: &str| {
-            text.push_str(kind);
-            text.push_str(&label.replace(char::is_control, "�"));
-            text.push('\n');
-        };
-        show("Source   ", &sources.label(0));
-        if !sources.includes.is_empty() {
-            show("Base     ", &dir.to_string_lossy());
-            for (included, _) in &sources.includes {
-                show(
-                    "Include  ",
-                    &included
-                        .strip_prefix(dir)
-                        .unwrap_or(included)
-                        .to_string_lossy(),
-                );
-            }
-        }
-        text.push_str("── Expanded SQL ──");
-        let sql_start = Document::plain(&text, REVIEW_WIDTH, Format::Sql).lines;
-        text.push('\n');
-        text.push_str(&script.sql);
-        let body = ReviewBody {
-            target: Document::plain(&snapshot.target, REVIEW_WIDTH, Format::Heading),
-            sql: Some(Document::plain(&text, REVIEW_WIDTH, Format::Sql)),
-            pending: None,
-            top: 0,
-            page: 0,
-            can_approve: false,
-            approval: Default::default(),
-            sql_start,
-        };
+        let body = inspector.document(&snapshot, &script);
         Ok(Self {
             snapshot,
             body,
             script: Some(script),
+            inspector,
+            quick: None,
+            mismatch: false,
+            verified: false,
         })
     }
 }
@@ -162,7 +142,11 @@ pub struct Query {
     pub mode: Mode,
     pub session: Option<Session>,
     pub lost: bool,
+    pub credential_failed: bool,
     pub run: Option<Run>,
+    // Captured at submission. The editor selection can change while SQL runs.
+    pub quick: Option<String>,
+    pub submitted_scope: &'static str,
     pub stats: Option<radverk::db::live::Monitor>,
     pub stats_top: usize,
     pub transaction: bool,
@@ -205,10 +189,7 @@ impl Query {
 
 impl App {
     pub fn query_target(&self) -> String {
-        let t = self.tab();
-        let p = &self.sources[t.target].profile;
-        let db = t.query.database.as_ref().unwrap_or(&p.database);
-        format!("{} · {} · {} / {}", p.environment, p.name, p.endpoint(), db)
+        self.tab_target(self.current)
     }
     fn snapshot(&self, mode: Mode, limit: RowLimit, control: Option<Transaction>) -> Approval {
         let t = self.tab();
@@ -235,8 +216,11 @@ impl App {
             tab: t.id,
             session: t.query.session.as_ref().map(Session::id),
             profile_id: self.sources[t.target].profile.id.clone(),
+            document: control
+                .is_none()
+                .then_some((t.editor.document_id, t.editor.revision)),
             sqlcmd: (t.sqlcmd && control.is_none())
-                .then(|| (t.editor.revision, t.file.as_ref().map(|d| d.path.clone()))),
+                .then(|| t.file.as_ref().map(|d| d.path.clone())),
         }
     }
     pub fn review_transaction(&mut self, action: Transaction) {
@@ -244,11 +228,10 @@ impl App {
             self.notice = "Transaction action unavailable in this tab.".into();
             return;
         }
-        #[cfg(target_os = "linux")]
         if self.prompt_query_password() {
             return;
         }
-        self.active().editor.choices.clear();
+        self.active().editor.cancel_choices();
         let snapshot = self.snapshot(Mode::Run, RowLimit::Standard, Some(action));
         self.dialog = Some(Dialog::Approve(Box::new(Review::new(snapshot))));
     }
@@ -270,19 +253,18 @@ impl App {
             self.notice = "A request is still running".into();
             return;
         }
-        self.active().editor.choices.clear();
+        self.active().editor.cancel_choices();
         let snapshot = self.snapshot(mode, limit, None);
         if snapshot.sql.trim().is_empty() {
             self.notice = "No SQL to run".into();
             return;
         }
-        #[cfg(target_os = "linux")]
         if self.prompt_query_password() {
             return;
         }
         if snapshot.sqlcmd.is_some() {
             self.dialog = Some(Dialog::Sqlcmd(Some(start(move || {
-                Ok(Review::sqlcmd(snapshot))
+                Ok(Review::sqlcmd(snapshot, Default::default()))
             }))));
         } else if limit == RowLimit::Large
             || mode == Mode::Profile
@@ -290,8 +272,31 @@ impl App {
         {
             self.dialog = Some(Dialog::Approve(Box::new(Review::new(snapshot))));
         } else {
-            self.submit(snapshot, None)
+            self.submit(snapshot, None, None)
         }
+    }
+    pub fn run_quick(
+        &mut self,
+        proof: crate::library::quick::Proof,
+        review: bool,
+        summary: String,
+        different: bool,
+    ) {
+        let snapshot = self.snapshot(Mode::Run, RowLimit::Standard, None);
+        if !review {
+            self.submit(snapshot, None, Some(proof));
+            return;
+        }
+        let mut r = Review::new(snapshot);
+        if !summary.is_empty() {
+            let text = format!("{summary}── SQL · bound parameters ──\n{}", r.snapshot.sql);
+            r.body = ReviewBody::new(&r.snapshot.target, &text);
+            r.body.sql_start =
+                Document::plain(summary.trim_end(), REVIEW_WIDTH, Format::Sql).lines + 1;
+        }
+        r.quick = Some(proof);
+        r.mismatch = different;
+        self.dialog = Some(Dialog::Approve(Box::new(r)));
     }
     pub fn poll_sqlcmd(&mut self) {
         let Some(Dialog::Sqlcmd(job)) = &mut self.dialog else {
@@ -301,6 +306,11 @@ impl App {
         let result = result.unwrap_or_else(|error| Err(error.into()));
         self.dialog_scroll = 0;
         self.dialog = Some(match result {
+            Ok(review) if review.verified => {
+                self.dialog = None;
+                self.approve(review);
+                return;
+            }
             Ok(review) => Dialog::Approve(Box::new(review)),
             Err(error) => Dialog::SqlcmdError(error),
         });
@@ -329,6 +339,7 @@ impl App {
             tab: tab.id,
             session: tab.query.session.as_ref().map(Session::id),
             profile_id: p.profile.id.clone(),
+            document: None,
             sqlcmd: None,
         })
     }
@@ -337,7 +348,6 @@ impl App {
         let snapshot = self
             .proposal_snapshot(index, mode)
             .ok_or("Select a tab on this proposal’s exact profile and database first.")?;
-        #[cfg(target_os = "linux")]
         if self.prompt_password(self.tab().target, None) {
             return Ok(());
         }
@@ -346,8 +356,50 @@ impl App {
     }
 
     pub fn approve(&mut self, review: Review) {
-        if !review.body.allows_approval() {
+        if review.inspector.masked
+            || review.inspector.view != crate::script_review::View::Sql
+            || !review.body.allows_approval()
+        {
             self.notice = "Display the SQL before approving.".into();
+            return;
+        }
+        if (review.quick.is_some() || review.script.is_some())
+            && (self.sources[self.tab().target].retired
+                || self.tab().query.lost
+                || self.tab().busy()
+                || self.snapshot(
+                    review.snapshot.mode,
+                    review.snapshot.limit,
+                    review.snapshot.control,
+                ) != review.snapshot
+                || review.quick.as_ref().is_some_and(|p| !p.matches(self)))
+        {
+            self.notice = "Target or SQL changed. Run again to review.".into();
+            return;
+        }
+        if !review.verified
+            && (review.quick.is_some()
+                || review
+                    .script
+                    .as_ref()
+                    .is_some_and(|s| !s.sources.includes.is_empty()))
+        {
+            let mut r = review;
+            self.dialog = Some(Dialog::Sqlcmd(Some(start(move || {
+                if let Some(q) = &r.quick
+                    && let Err(e) = q.verify()
+                {
+                    return Ok(Err(format!("Quick Query · {e}")));
+                }
+                if r.script.as_ref().is_some_and(|s| !s.sources.unchanged()) {
+                    return Ok(Err(
+                        "Included file changed or unavailable. Press Esc and run again to review."
+                            .into(),
+                    ));
+                }
+                r.verified = true;
+                Ok(Ok(r))
+            }))));
             return;
         }
         let approval = review.snapshot;
@@ -371,7 +423,7 @@ impl App {
                 self.tab_cursor = self.current;
                 self.focus(Pane::Results);
             }
-            self.submit(approval, None);
+            self.submit(approval, None, None);
             if !estimate {
                 let tab = &self.tabs[self.current];
                 self.agents.submitted(index, tab);
@@ -390,9 +442,17 @@ impl App {
             self.notice = "Target or SQL changed. Run again to review.".into();
             return;
         }
-        self.submit(approval, review.script);
+        self.submit(approval, review.script, review.quick);
     }
-    fn submit(&mut self, mut approval: Approval, script: Option<Script>) {
+    fn submit(
+        &mut self,
+        mut approval: Approval,
+        script: Option<Script>,
+        quick: Option<crate::library::quick::Proof>,
+    ) {
+        let quick_file = quick.as_ref().map(|q| q.file().to_string());
+        let params = quick.map(|q| q.params).unwrap_or_default();
+        let bound = !params.is_empty();
         let sources = script.map(|script| {
             approval.sql = script.sql;
             script.sources
@@ -451,12 +511,20 @@ impl App {
                         .session
                         .get_or_insert_with(|| Session::with_config(login_profile(), source.login)),
                 };
-                session.submit_with_limit(
-                    approval.sql.clone(),
-                    first_line,
-                    Duration::from_secs(60),
-                    approval.limit,
-                )
+                if bound {
+                    session.submit_bound(
+                        approval.sql.clone(),
+                        params,
+                        profile.editor.query_timeout(),
+                    )
+                } else {
+                    session.submit_with_limit(
+                        approval.sql.clone(),
+                        first_line,
+                        profile.editor.query_timeout(),
+                        approval.limit,
+                    )
+                }
             }
             _ => Session::analyze(
                 login_profile(),
@@ -471,6 +539,7 @@ impl App {
             Ok(run) => {
                 self.drag = None;
                 self.last_click = None;
+                tab.query.quick = quick_file;
                 tab.last_sql = approval.sql;
                 tab.start = Instant::now();
                 tab.ms = 0;
@@ -480,6 +549,7 @@ impl App {
                 tab.grid = Grid::new(vec![Column::new("Result", "", 16)], vec![]);
                 tab.query.mode = mode;
                 tab.query.control = approval.control;
+                tab.query.credential_failed = false;
                 tab.query.run = Some(run);
                 tab.query.sets.clear();
                 tab.query.current = 0;
@@ -491,17 +561,17 @@ impl App {
                 tab.query.origin = None;
                 tab.query.outcome = None;
                 tab.query.source_offset = if mode == Mode::Run { 0 } else { first_line - 1 };
-                tab.query.messages = format!(
-                    "{} · {}\n",
-                    approval.target,
-                    if approval.control.is_some() {
-                        "Transaction control"
-                    } else if approval.selection.is_some() {
-                        "Selection"
-                    } else {
-                        "Script"
-                    }
-                );
+                tab.query.submitted_scope = if approval.control.is_some() {
+                    "Transaction control"
+                } else if approval.proposal.is_some() {
+                    "Agent proposal"
+                } else if approval.selection.is_some() {
+                    "Selection"
+                } else {
+                    "Script"
+                };
+                tab.query.messages =
+                    format!("{} · {}\n", approval.target, tab.query.submitted_scope);
                 tab.query.message_start = tab.query.messages.len();
                 match mode {
                     Mode::Estimate => tab
@@ -521,6 +591,7 @@ impl App {
                 if approval.proposal.is_none()
                     && mode != Mode::Estimate
                     && approval.control.is_none()
+                    && !bound
                     && tab.query.sources.is_none()
                 {
                     self.remember();
@@ -585,7 +656,7 @@ impl Tab {
         } else {
             Default::default()
         });
-        self.editor.choices.clear()
+        self.editor.cancel_choices()
     }
     pub fn change_result(&mut self, delta: isize) {
         let q = &mut self.query;
@@ -614,6 +685,7 @@ impl Tab {
         self.query.outcome = Some(Outcome::Disconnected);
         self.query.lost = true;
         self.query.transaction = false;
+        self.tx_log.clear();
         self.query.scroll = 0;
         self.query.messages.push_str(messages);
         self.status = "Disconnected";
@@ -679,9 +751,37 @@ impl Tab {
                     Outcome::TimedOut => "Timed out",
                     Outcome::Disconnected => return self.session_lost(&r.messages),
                 };
+                self.query.credential_failed =
+                    r.login_failed && self.query.run.as_ref().is_some_and(Run::credential_failed);
                 self.query.run = None;
                 self.query.outcome = Some(r.outcome);
                 self.query.lost = r.login_failed;
+                if !r.transaction || !self.query.transaction {
+                    self.tx_log.clear()
+                }
+                if r.transaction {
+                    let mut line = self.status.to_owned();
+                    for rows in r
+                        .messages
+                        .lines()
+                        .filter(|l| l.ends_with(" affected"))
+                        .take(4)
+                    {
+                        line.push_str(" · ");
+                        line.extend(rows.chars().take(64));
+                    }
+                    line.push_str(" · ");
+                    line.extend(
+                        self.last_sql
+                            .chars()
+                            .take(1024)
+                            .map(|c| if c.is_control() { ' ' } else { c }),
+                    );
+                    self.tx_log.push_back(line);
+                    if self.tx_log.len() > 50 {
+                        self.tx_log.pop_front();
+                    }
+                }
                 self.query.transaction = r.transaction;
                 self.query.database = Some(r.database);
                 // Driver error offsets refer to the original message buffer. Add

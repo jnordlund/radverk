@@ -52,6 +52,9 @@ fn separate_live_targets_and_failed_refresh() {
             id: uuid::Uuid::new_v4().to_string(),
             name: db.into(),
             host: "fixture.invalid".into(),
+            editor: Default::default(),
+            #[cfg(target_os = "macos")]
+            session_only: false,
             #[cfg(target_os = "linux")]
             secret_service: false,
             trust_server_certificate: false,
@@ -251,38 +254,44 @@ fn keychain_denied() {
     }
 }
 
-#[cfg(target_os = "macos")]
+fn saved_login_app() -> App {
+    let app = query_fixture("DEV");
+    #[cfg(target_os = "linux")]
+    let app = {
+        let mut app = app;
+        app.sources[0].profile.secret_service = true;
+        app
+    };
+    app
+}
+
 #[test]
 fn keychain_wait_is_visible_and_f6_finishes_before_the_prompt_returns() {
     check_late_keychain_login(StopLogin::F6);
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn dropping_a_tab_discards_its_pending_keychain_login() {
     check_late_keychain_login(StopLogin::DropTab);
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "waits for the full 60-second Keychain deadline"]
 fn keychain_deadline_discards_a_successful_login_without_connecting() {
     check_late_keychain_login(StopLogin::Deadline);
 }
 
-#[cfg(target_os = "macos")]
 enum StopLogin {
     F6,
     DropTab,
     Deadline,
 }
 
-#[cfg(target_os = "macos")]
 fn check_late_keychain_login(stop: StopLogin) {
     use radverk::db::execution::{Event as QueryEvent, Outcome, Session};
     use std::{net::TcpListener, sync::mpsc};
 
-    let mut app = query_fixture("DEV");
+    let mut app = saved_login_app();
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     app.sources[0].profile.port = Some(server.local_addr().unwrap().port());
@@ -306,7 +315,9 @@ fn check_late_keychain_login(stop: StopLogin) {
     for (width, height) in [(80, 24), (140, 40)] {
         let screen = paint(&mut app, width, height);
         assert!(
-            screen.contains("Waiting for Keychain") && screen.contains("No SQL sent"),
+            screen.contains(crate::query::WAITING_FOR_KEYCHAIN)
+                && screen.contains("60 s")
+                && screen.contains("No SQL sent"),
             "{screen}"
         );
         assert!(!screen.contains("u Live stats"));
@@ -353,17 +364,38 @@ fn check_late_keychain_login(stop: StopLogin) {
         assert!(app.tab().query.messages.contains("No SQL sent"));
         assert_eq!(app.tab().editor.text(), "SELECT 42;");
         assert!(app.tab().query.run.is_none() && app.tab().query.lost);
+        let original = app.current;
+        let mut other = query_fixture("PROD").sources.remove(0);
+        other.profile.name = "other".into();
+        app.sources.push(other);
+        app.select_target(1);
+        assert_ne!(app.target, app.tab().target);
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains("Copy SQL to new tab"), "{screen}");
+        if matches!(stop, StopLogin::F6) {
+            let id = app.tab().id;
+            click(&mut app, CopyStoppedSql(id));
+        } else {
+            key(&mut app, Esc);
+            key(&mut app, Char('D'));
+        }
+        assert_ne!(original, app.current);
+        assert_eq!(app.tabs[original].editor.text(), "SELECT 42;");
+        assert_eq!(app.tab().target, app.tabs[original].target);
+        assert_eq!(app.tab().editor.text(), "SELECT 42;");
+        assert!(app.editing && app.tab().editor.dirty());
+        assert!(app.tab().query.run.is_none() && app.tab().query.session.is_none());
+        assert!(app.sources[0].job.is_none());
     } else {
         assert!(app.tab().editor.text().is_empty());
         assert!(app.tab().query.session.is_none());
     }
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn schema_shows_keychain_wait_until_the_lookup_finishes() {
     static PROMPT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let mut app = query_fixture("DEV");
+    let mut app = saved_login_app();
     let prompt = PROMPT.lock().unwrap();
     app.sources[0].login = |_| {
         let _approved = PROMPT.lock().unwrap();
@@ -371,21 +403,68 @@ fn schema_shows_keychain_wait_until_the_lookup_finishes() {
     };
     app.sources[0].refresh();
     let deadline = Instant::now() + Duration::from_secs(2);
-    while !app.sources[0].status.starts_with("Waiting for Keychain") {
+    while !app.sources[0]
+        .status
+        .starts_with(crate::query::WAITING_FOR_KEYCHAIN)
+    {
         app.tick();
         assert!(Instant::now() < deadline, "{}", app.sources[0].status);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(paint(&mut app, 140, 40).contains("Waiting for Keychain"));
+    assert!(paint(&mut app, 140, 40).contains(crate::query::WAITING_FOR_KEYCHAIN));
     drop(prompt);
     settle(&mut app);
     assert_eq!(app.sources[0].status, "Keychain access denied");
+    assert!(paint(&mut app, 80, 24).contains("Reload schema"));
+    app.act(Editor);
+    for width in [80, 120] {
+        let screen = paint(&mut app, width, 24);
+        assert!(
+            screen.contains("Reload schema") && screen.contains("Esc Done"),
+            "{screen}"
+        );
+    }
+    key(&mut app, Char('R'));
+    key(&mut app, Char('D'));
+    assert_eq!(app.tab().editor.text(), "RD");
+    assert!(app.sources[0].job.is_none());
+    key(&mut app, Esc);
+    for width in [80, 120] {
+        let screen = paint(&mut app, width, 24);
+        assert!(screen.contains("Enter Edit"), "{screen}");
+    }
+    key(&mut app, Char('R'));
+    assert!(app.sources[0].job.is_some());
+    settle(&mut app);
+    paint(&mut app, 140, 40);
+    click(&mut app, RetrySchema(0));
+    assert!(app.sources[0].job.is_some());
+    app.sources[0].job = Some(crate::workspace::start_schema(
+        |_, _| Ok(Default::default()),
+    ));
+    settle(&mut app);
+    assert!(!app.sources[0].retry_credentials());
+    let screen = paint(&mut app, 140, 40);
+    assert!(screen.contains("Connected · Schema loaded"), "{screen}");
+    assert!(app.tab().query.session.is_none());
 }
 
-#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "interactive terminal check with a simulated credential prompt"]
+fn interactive_credential_wait() {
+    let mut app = saved_login_app();
+    app.sources[0].login = |_| {
+        std::thread::sleep(Duration::from_secs(4));
+        Err("Test credential denied.".into())
+    };
+    app.sources[0].refresh();
+    app.active().editor.insert("SELECT 42;");
+    crate::run_ui(app).unwrap();
+}
+
 #[test]
 fn keychain_timeout_leaves_the_sql_unsent_and_requires_a_new_session() {
-    let mut app = query_fixture("DEV");
+    let mut app = saved_login_app();
     app.sources[0].login = |_| Err(radverk::storage::Error::Timeout("Keychain timed out."));
     app.active().editor.insert("SELECT 42;");
     key(&mut app, F(5));
@@ -396,4 +475,131 @@ fn keychain_timeout_leaves_the_sql_unsent_and_requires_a_new_session() {
     key(&mut app, F(5));
     assert!(app.tab().query.run.is_none());
     assert_eq!(app.notice, "Session closed. Open a new tab.");
+}
+
+#[test]
+fn compact_list_separates_selection_from_active_tab_and_opens_a_blank_query() {
+    for (width, height, pointer) in [
+        (80, 24, false),
+        (99, 30, true),
+        (100, 30, false),
+        (120, 34, true),
+        (132, 40, false),
+        (160, 46, true),
+    ] {
+        let mut a = query_fixture("DEV");
+        let mut other = query_fixture("PROD").sources.remove(0);
+        other.profile.name = "orders".into();
+        other.profile.database = "OtherDb".into();
+        a.sources.push(other);
+        a.active().editor.insert("SELECT 17");
+        a.act(Focus(Pane::Connections));
+        paint(&mut a, width, height);
+        if pointer {
+            click(&mut a, SelectTarget(1));
+        } else {
+            key(&mut a, Down);
+        }
+        let text = paint(&mut a, width, height);
+        let list = a.panels[0];
+        let row = |y: u16| {
+            text.chars()
+                .skip(usize::from(y) * usize::from(width))
+                .take(usize::from(list.width))
+                .collect::<String>()
+        };
+        assert!(row(1).contains("DEV   fixture") && row(1).contains('●'));
+        assert!(!row(2).contains('●'));
+        assert!(
+            text.contains("› PROD  orders") && text.contains("Disconnected"),
+            "{text}"
+        );
+        assert_eq!((a.target, a.tab().target), (1, 0));
+        assert!(a.dialog.is_none() && !a.busy());
+        if pointer {
+            mouse(&mut a, Mouse::Down(L), list.right() - 6, list.bottom() - 1);
+        } else {
+            key(&mut a, Char('i'));
+        }
+        let details = paint(&mut a, width, height);
+        assert!(
+            details.contains("OtherDb") && details.contains("SQL password"),
+            "{details}"
+        );
+        key(&mut a, Esc);
+        let text = paint(&mut a, width, height);
+        assert!(text.contains("n New"), "{text}");
+        if pointer {
+            let button = a
+                .hits
+                .iter()
+                .find(|(r, id)| *id == New && r.y == height - 2)
+                .unwrap()
+                .0;
+            mouse(&mut a, Mouse::Down(L), button.x, button.y);
+        } else {
+            key(&mut a, Char('n'));
+        }
+        assert_eq!(a.tabs.len(), 2);
+        assert!(a.editing && a.tab().target == 1 && a.tab().editor.text().is_empty());
+        assert_eq!(a.tabs[0].editor.text(), "SELECT 17");
+        assert_eq!(a.tabs[0].target, 0);
+        assert!(
+            a.tabs
+                .iter()
+                .all(|t| t.query.session.is_none() && t.saving.is_none())
+        );
+        assert!(a.history.is_empty() && !a.busy());
+    }
+}
+
+#[test]
+fn connection_status_follows_schema_even_when_the_catalog_is_empty() {
+    use crate::workspace::start_schema;
+    let mut a = query_fixture("LOCAL");
+    a.act(Focus(Pane::Connections));
+    a.sources[0].job = Some(start_schema(|_, _| Ok(Default::default())));
+    assert!(paint(&mut a, 80, 24).contains("Connecting"));
+    settle(&mut a);
+    let text = paint(&mut a, 80, 24);
+    assert!(
+        text.contains("Connected") && text.contains("No visible objects"),
+        "{text}"
+    );
+    a.sources[0].job = Some(start_schema(|_, _| Err("Test denied".into())));
+    settle(&mut a);
+    let text = paint(&mut a, 80, 24);
+    assert!(
+        text.contains("Error") && text.contains("Test denied"),
+        "{text}"
+    );
+    a.sources[0].install(Default::default());
+    assert!(paint(&mut a, 80, 24).contains("Disconnected"));
+}
+
+#[test]
+fn explicit_connect_uses_selected_profile_and_keeps_the_editor_after_denial() {
+    for double_click in [false, true] {
+        let mut a = query_fixture("DEV");
+        let mut other = query_fixture("LOCAL").sources.remove(0);
+        other.profile.name = "warehouse".into();
+        other.login = |_| Err("Synthetic denial".into());
+        a.sources.push(other);
+        a.active().editor.insert("SELECT 17");
+        paint(&mut a, 120, 34);
+        click(&mut a, SelectTarget(1));
+        assert!(a.focus == Pane::Connections && !a.busy());
+        paint(&mut a, 120, 34);
+        if double_click {
+            click(&mut a, SelectTarget(1));
+        } else {
+            key(&mut a, Enter);
+        }
+        assert!(a.focus == Pane::Objects && a.sources[1].job.is_some());
+        settle(&mut a);
+        assert!(paint(&mut a, 120, 34).contains("Synthetic denial"));
+        assert_eq!((a.target, a.tab().target), (1, 0));
+        assert_eq!(a.tab().editor.text(), "SELECT 17");
+        assert!(a.history.is_empty() && a.tab().query.session.is_none());
+    }
 }

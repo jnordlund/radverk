@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub struct Connections {
+    pub stars: BTreeSet<String>,
+    pub saving_stars: Option<crate::workspace::Job<BTreeSet<String>>>,
     pub colors: GroupColors,
     pub collapsed: BTreeSet<String>,
     pub group: Option<String>,

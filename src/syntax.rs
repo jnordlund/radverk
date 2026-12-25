@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     ToggleSyntax,
+    SyntaxDelay,
     SyntaxStep(bool),
     SyntaxJump(usize),
     SyntaxDetails,
@@ -27,7 +28,7 @@ use Command::*;
 const PAUSE: Duration = Duration::from_millis(400);
 const MAX_BYTES: usize = 1024 * 1024;
 
-#[derive(Debug, serde::Deserialize, PartialEq)]
+#[derive(Clone, Debug, serde::Deserialize, PartialEq)]
 pub struct Diagnostic {
     pub line: usize,
     pub column: usize,
@@ -43,6 +44,8 @@ pub enum Pause {
 #[derive(Default)]
 pub struct Live {
     pub disabled: bool,
+    delay: usize,
+    counts: std::collections::HashMap<uuid::Uuid, (u64, usize)>,
     pub errors: Vec<Diagnostic>,
     pub selected: Option<usize>,
     pub status: Option<Pause>,
@@ -52,6 +55,34 @@ pub struct Live {
 }
 
 impl Live {
+    pub fn delay(&self) -> Duration {
+        [
+            PAUSE,
+            Duration::from_millis(800),
+            Duration::from_millis(1500),
+            Duration::from_millis(200),
+        ][self.delay]
+    }
+    pub fn checking(&self) -> bool {
+        self.job.is_some() || self.due.is_some()
+    }
+    pub fn matches(&self, t: &crate::app::Tab) -> bool {
+        !self.disabled
+            && !t.sqlcmd
+            && self.document == Some((t.editor.document_id, t.editor.revision))
+    }
+    pub fn count(&self, t: &crate::app::Tab) -> usize {
+        if self.disabled || t.sqlcmd {
+            return 0;
+        }
+        if self.matches(t) && !self.errors.is_empty() {
+            return self.errors.len();
+        }
+        self.counts
+            .get(&t.editor.document_id)
+            .filter(|(rev, _)| *rev == t.editor.revision)
+            .map_or(0, |(_, n)| *n)
+    }
     pub fn timeout(&self, now: Instant) -> Duration {
         if self.job.is_some() {
             Duration::from_millis(40)
@@ -76,6 +107,8 @@ impl App {
             .then_some((tab.editor.document_id, tab.editor.revision));
         let mut changed = false;
         if live.document != document {
+            live.counts
+                .retain(|id, _| self.tabs.iter().any(|t| t.editor.document_id == *id));
             live.errors.clear();
             live.selected = None;
             live.document = document;
@@ -83,7 +116,7 @@ impl App {
             // Toggling checks back on explicitly retries discovery.
             if live.status != Some(Pause::Unavailable) {
                 live.status = None;
-                live.due = document.map(|_| now + PAUSE);
+                live.due = document.map(|_| now + live.delay());
             }
             changed = true;
         }
@@ -94,12 +127,15 @@ impl App {
             live.job = None;
             match result {
                 Ok(Output::Diagnostics(errors)) if live.due.is_none() && document.is_some() => {
+                    live.counts
+                        .insert(tab.editor.document_id, (tab.editor.revision, errors.len()));
                     live.errors = errors;
                     changed = true;
                 }
                 // A failed helper affects all tabs, even if the request became
                 // stale during startup. Don't respawn on every editing pause.
                 Err(_) => {
+                    live.counts.clear();
                     live.status = Some(Pause::Unavailable);
                     live.due = None;
                     changed = true;
@@ -108,6 +144,7 @@ impl App {
             }
         }
         if live.job.is_none() && live.due.is_some_and(|due| now >= due) {
+            changed = true;
             live.due = None;
             let sql = tab.editor.text();
             if sql.len() > MAX_BYTES {
@@ -117,13 +154,31 @@ impl App {
                 live.job = Some(self.sql_worker.submit(Operation::Diagnostics, sql, 0..0));
             }
         }
+        let caret = tab.editor.caret();
+        if let Some(i) = live
+            .errors
+            .iter()
+            .position(|e| e.line == caret.row + 1 && e.column == caret.col + 1)
+            && live.selected != Some(i)
+        {
+            live.selected = Some(i);
+            changed = true;
+        }
         changed
     }
 
     pub fn syntax_action(&mut self, action: Command) {
         let live = &mut self.syntax;
         match action {
+            SyntaxDelay => {
+                live.delay = (live.delay + 1) % 4;
+                if live.due.is_some() {
+                    live.due = Some(Instant::now() + live.delay())
+                }
+                self.notice = format!("Local syntax delay · {} ms", live.delay().as_millis());
+            }
             ToggleSyntax => {
+                live.counts.clear();
                 live.disabled = !live.disabled;
                 live.job = None;
                 live.errors.clear();
@@ -139,26 +194,16 @@ impl App {
                 .into();
             }
             SyntaxDetails => {
-                let body = if let Some((i, error)) = live.current() {
-                    format!(
-                        "Error {} of {} · Line {}, column {}\n\n{}",
-                        i + 1,
-                        live.errors.len(),
-                        error.line,
-                        error.column,
-                        error.message.replace(char::is_control, " ")
-                    )
-                } else if live.status == Some(Pause::Unavailable) {
-                    "Install or update the SQL helper, then toggle live syntax checks off and on. See README.".into()
+                if live.status == Some(Pause::Unavailable) {
+                    self.dialog_scroll = 0;
+                    self.dialog = Some(Dialog::Syntax("Install or update the SQL helper, then toggle live syntax checks off and on. See README.".into()));
                 } else {
-                    return;
-                };
-                self.dialog_scroll = 0;
-                self.dialog = Some(Dialog::Syntax(body));
+                    self.open_sql_review(true)
+                }
             }
             SyntaxJump(_) | SyntaxStep(_) => {
                 let count = live.errors.len();
-                if count == 0 {
+                if count == 0 || !live.matches(&self.tabs[self.current]) {
                     self.notice = "No local syntax errors to navigate.".into();
                     return;
                 }

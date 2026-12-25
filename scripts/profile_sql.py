@@ -79,8 +79,6 @@ def check_profiles(path, binary, port, password):
         t.send("temp710")
         t.click("ADO.NET string")
         t.paste("Server=example.invalid;Database=Sample;User ID=fixture;Password=" + marker)
-        t.expect("••••••••", absent=(marker, "example.invalid"))
-        t.click("Ctrl+S Parse")
         t.expect("New connection profile", "example.invalid", "••••••••", absent=(marker,))
         t.send("\x13")
         t.expect("Save connection profile", "y  Save", absent=(marker,))

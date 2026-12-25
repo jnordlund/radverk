@@ -37,10 +37,12 @@ fn editor_find_wraps_preserves_unicode_and_replaces_in_one_undo() {
         click(&mut app, EditorCommand(Cmd::Menu));
         assert!(paint(&mut app, w, h).contains("Toggle line comments"));
         click(&mut app, EditorCommand(Cmd::Find));
+        ctrl(&mut app, 'u');
         app.input(Event::Paste("Åäö".into()));
         key(&mut app, Char('1'));
         key(&mut app, Enter);
-        assert!(paint(&mut app, w, h).contains("Match 1 of 2"));
+        let screen = paint(&mut app, w, h);
+        assert!(screen.contains("Match 1 of 2"), "{screen}");
         assert_eq!(app.tab().editor.selected().as_deref(), Some("Åäö1"));
         click(&mut app, EditorCommand(Cmd::Previous));
         assert_eq!(app.tab().editor.selection_start(), Some((2, 10)));
@@ -51,6 +53,8 @@ fn editor_find_wraps_preserves_unicode_and_replaces_in_one_undo() {
         click(&mut app, EditorCommand(Cmd::Replace));
         assert!(app.tab().editor.text().ends_with("N'東京';"));
         ctrl(&mut app, 't');
+        paint(&mut app, 80, 24);
+        key(&mut app, Enter);
         assert_eq!(app.tab().editor.text(), original.replace("Åäö1", "東京"));
         key(&mut app, Enter);
         assert!(paint(&mut app, w, h).contains("No matches"));
@@ -61,8 +65,11 @@ fn editor_find_wraps_preserves_unicode_and_replaces_in_one_undo() {
         assert!(app.editing && !app.busy());
     }
     ctrl(&mut app, 'f');
+    ctrl(&mut app, 'u');
     app.input(Event::Paste("Åäö1".into()));
     ctrl(&mut app, 't');
+    paint(&mut app, 80, 24);
+    key(&mut app, Enter);
     assert_eq!(app.tab().editor.text(), original.replace("Åäö1", ""));
     key(&mut app, Esc);
     ctrl(&mut app, 'z');
@@ -311,4 +318,149 @@ fn messages_scroll_through_a_long_wrapped_script() {
     let up = shown(&mut app);
     assert!(up.windows(2).all(|w| w[1] == w[0] + 1), "{up:?}");
     assert_eq!(up.last(), Some(&(end.last().unwrap() - 5)));
+}
+
+#[test]
+fn reviewed_multi_tab_replacement_is_atomic_and_undoable() {
+    let mut a = with_text("x1 x2\r\nx3\nx4");
+    a.tabs.push(a.blank(0, "Second", "x5 x6"));
+    a.act(EditorCommand(Cmd::AllTabs));
+    key(&mut a, F(7));
+    a.input(Event::Paste(r"x(\d)".into()));
+    key(&mut a, Tab);
+    a.input(Event::Paste("å$1".into()));
+    settle(&mut a);
+    ctrl(&mut a, 't');
+    paint(&mut a, 80, 24);
+    assert!(paint(&mut a, 80, 24).contains("6 of 6 selected"));
+    assert_eq!(a.tab().editor.revision, 0);
+    click(&mut a, EditorCommand(Cmd::Pick(1)));
+    key(&mut a, F(4));
+    assert!(paint(&mut a, 80, 24).contains("6 of 6 selected"));
+    key(&mut a, Char(' '));
+    paint(&mut a, 80, 24);
+    click(&mut a, EditorCommand(Cmd::Apply));
+    settle(&mut a);
+    assert_eq!(a.tab().editor.file_text(), "å1 x2\r\nå3\nå4");
+    assert_eq!(a.tabs[1].editor.text(), "å5 å6");
+    key(&mut a, Esc);
+    a.tabs[1].editor.insert("extra");
+    ctrl(&mut a, 'z');
+    assert!(a.notice.contains("newer"));
+    assert!(a.tab().editor.text().starts_with("å1"));
+    a.current = 1;
+    ctrl(&mut a, 'z');
+    a.act(Undo);
+    assert_eq!(a.tabs[0].editor.file_text(), "x1 x2\r\nx3\nx4");
+    assert_eq!(a.tab().editor.text(), "x5 x6");
+    ctrl(&mut a, 'y');
+    assert_eq!(a.tab().editor.text(), "å5 å6");
+    assert_eq!(a.tabs[0].editor.file_text(), "å1 x2\r\nå3\nå4");
+    assert!(
+        a.tabs
+            .iter()
+            .all(|t| t.editor.dirty() && t.saving.is_none() && t.query.session.is_none())
+    );
+    assert!(a.history.is_empty());
+}
+
+#[test]
+fn search_rejects_stale_preview_even_after_undo_or_target_change() {
+    for target in [false, true] {
+        let mut a = with_text("a");
+        a.tabs.push(a.blank(0, "Second", "a"));
+        a.act(EditorCommand(Cmd::AllTabs));
+        key(&mut a, Char('a'));
+        key(&mut a, Tab);
+        key(&mut a, Char('b'));
+        ctrl(&mut a, 't');
+        paint(&mut a, 80, 24);
+        if target {
+            a.tabs[1].query.database = Some("Changed".into())
+        } else {
+            let e = &mut a.tabs[1].editor;
+            e.insert("x");
+            e.key(KeyEvent::new(Char('z'), Mods::CONTROL));
+        }
+        key(&mut a, Enter);
+        assert!(paint(&mut a, 80, 24).contains("Review again"));
+        assert!(a.tabs.iter().all(|t| t.editor.text() == "a"));
+    }
+}
+
+#[test]
+fn find_scopes_code_and_selection() {
+    let mut a = with_text("Å å Å2 /* Å /* Å */ */ 'Å' -- Å\nÅ");
+    a.active().editor.click(0, 0, false);
+    a.active().editor.click(1, 0, true);
+    ctrl(&mut a, 'f');
+    key(&mut a, F(8));
+    key(&mut a, F(6));
+    key(&mut a, F(4));
+    assert!(paint(&mut a, 80, 24).contains("3 matches"));
+    key(&mut a, F(2));
+    key(&mut a, F(2));
+    assert!(paint(&mut a, 80, 24).contains("1 matches"));
+    key(&mut a, Tab);
+    key(&mut a, Char('X'));
+    ctrl(&mut a, 't');
+    paint(&mut a, 80, 24);
+    key(&mut a, Enter);
+    key(&mut a, Esc);
+    assert!(a.tab().editor.text().starts_with("X å Å2"));
+    ctrl(&mut a, 'z');
+    assert_eq!(a.tab().editor.selected().as_deref(), Some("Å"));
+}
+
+#[test]
+fn find_requires_painted_review_and_filters_targets() {
+    let mut a = with_text("a");
+    let mut other = a.blank(0, "Second", "a");
+    other.query.database = Some("Alternate".into());
+    a.tabs.push(other);
+    a.input(Event::Key(KeyEvent::new(
+        Char('F'),
+        Mods::CONTROL | Mods::SHIFT,
+    )));
+    key(&mut a, Char('a'));
+    key(&mut a, Tab);
+    key(&mut a, Char('b'));
+    key(&mut a, F(10));
+    assert!(paint(&mut a, 80, 24).contains("2 matches"));
+    key(&mut a, F(10));
+    assert!(paint(&mut a, 80, 24).contains("1 matches"));
+    ctrl(&mut a, 't');
+    key(&mut a, Enter);
+    assert_eq!(a.tab().editor.text(), "a");
+    assert!(paint(&mut a, 80, 24).contains("1 of 1 selected"));
+    key(&mut a, Enter);
+    assert_eq!(a.tab().editor.text(), "b");
+    assert_eq!(a.tabs[1].editor.text(), "a");
+    key(&mut a, Esc);
+    ctrl(&mut a, 'h');
+    key(&mut a, F(11));
+    assert!(matches!(&a.dialog,Some(Dialog::Tools(p)) if p.find=="a"));
+}
+
+#[test]
+fn regex_scan_discards_prior_requests_and_ignores_literals() {
+    let mut a = with_text("SELECT foo FROM foo AS foo WHERE foo.id = 'foo'; -- foo");
+    ctrl(&mut a, 'f');
+    key(&mut a, F(7));
+    a.input(Event::Paste("(".into()));
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("Invalid or overly complex"));
+    ctrl(&mut a, 'u');
+    a.input(Event::Paste("foo".into()));
+    key(&mut a, F(8));
+    key(&mut a, F(9));
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("1 matches"));
+    key(&mut a, F(9));
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("1 matches"));
+    key(&mut a, F(9));
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("2 matches"));
+    assert_eq!(a.tab().editor.revision, 0);
 }

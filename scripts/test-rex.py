@@ -975,9 +975,11 @@ def check_transactions(t, directory):
     if not re.search(r"│\s*1\s+1\s*│\s*inside79", t.screen):
         raise RuntimeError("Editor SQL missed the transaction")
     t.send("\x17")
-    t.expect("Open transaction", "y  Disconnect")
+    t.expect("Open transaction", "F12 Review transaction", absent=("y  Disconnect",))
+    t.send("y")
+    t.expect("Resolve each open transaction")
     t.send("\x1b")
-    t.expect("TxDepth", absent=("y  Disconnect",))
+    t.expect("TxDepth", absent=("F12 Review transaction",))
     t.send("n")
     t.expect("INSERT", "F12 TX · None")
     t.send(f12)

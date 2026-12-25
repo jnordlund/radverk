@@ -11,6 +11,7 @@ const FAILED: &str = "Clipboard unavailable";
 
 pub(super) enum Clipboard {
     Sql(String),
+    Secret(radverk::storage::Secret),
     Cells(View),
 }
 
@@ -85,6 +86,7 @@ impl Clipboard {
         let writer = thread::spawn(move || {
             match self {
                 Self::Sql(sql) => out.write_all(sql.as_bytes())?,
+                Self::Secret(s) => out.write_all(s.as_bytes())?,
                 Self::Cells(view) => view.clipboard(&mut out)?,
             }
             out.flush()

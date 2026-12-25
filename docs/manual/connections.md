@@ -2,7 +2,7 @@
 
 ## Connect to SQL Server
 
-Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS stores passwords in Keychain. Linux uses session passwords by default. You can also use [Kerberos](#sign-in-with-kerberos) on macOS and Linux and [Microsoft Entra ID](#sign-in-with-microsoft-entra-id) for Azure SQL.
+Use **SQL Server authentication** with a username and password. Start with a read-only login on a test database. Radverk requires TLS. macOS uses Keychain by default. Linux uses session passwords by default. You can also use [Kerberos](#sign-in-with-kerberos) on macOS and Linux and [Microsoft Entra ID](#sign-in-with-microsoft-entra-id) for Azure SQL.
 
 Run `radverk` with no saved profiles. Use `↑` and `↓` to highlight an option and `Enter` to open it. **Connect to SQL Server** is highlighted first. Press `↓` then `Enter`, or just `i`, to import an ADO.NET string.
 
@@ -17,16 +17,28 @@ Run `radverk` with no saved profiles. Use `↑` and `↓` to highlight an option
 </ol>
 </div>
 
-- Give the profile a short name such as `lab`. Use `Tab`, `↑` or `↓` to move between fields. An asterisk marks each required field. Leave **Port** blank for the default TCP port or a named instance.
+- Give the profile a short name such as `lab` or leave **Name** empty and press `Tab` after entering the server and database to get a suggestion. Use `Tab`, `↑` or `↓` to move between fields. An asterisk marks each required field. Leave **Port** blank for the default TCP port or a named instance.
 - Click ◀ or press `←` for the previous value. Click ▶ or press `→` or `Space` for the next. Clicking an arrow focuses the field. For example, from **DEV** in **Environment**, click ◀ for **LOCAL** or ▶ for **STAGE**. This also works when importing an ADO.NET connection string.
 - Enter **Database** directly or press `F3` (**Databases**) after filling in your login details. With an empty database field, `Ctrl+T` also opens the list. Radverk signs in to `master` and lists databases the account can access. If the account cannot use `master` or the database is missing from the list, type its name directly.
+- When editing an unchanged database, the picker prefers the most recent visible database from the saved workspace. System databases start hidden. Search includes them, so typing `mast` finds `master`. Press `F4` to toggle system databases or `F5` to refresh the list.
 - Type to filter, move with the arrow keys or mouse wheel, and press `Enter` or click a row. `Ctrl+U` clears the filter. `Esc` cancels the lookup or returns to the unchanged draft. Choosing a row fills **Database**. Test that database separately with `Ctrl+T`.
 - Press `F4` (**Advanced**) for **Group**, **Color** and certificate settings. Press `F4` again to collapse them and keep the values. The form expands when an imported or saved profile uses these settings, and after a certificate verification error. A warning stays visible if verification is off.
-- For import, paste into **ADO.NET string** and press `Ctrl+S` to parse it. Check the destination and certificate settings before testing.
-- If import flags `MultipleActiveResultSets`, `Application Name` or `Connect Timeout`, remove the named option from the source string. Clear the hidden field with `Ctrl+U`, paste the revised string and press `Ctrl+S` again. Unknown options are rejected without displaying their names or values.
+- Press `F8` on a new profile to import. Press `Esc` before parsing to return to the draft. Paste a single ADO.NET connection string to fill the form automatically. If typing it into the hidden field, press `Ctrl+S` to parse. Check the suggested name, destination and certificate settings. Import never tests, saves or grants access.
+- Each new password character adds a dot, including pasted characters. `Backspace` removes one and `Ctrl+U` clears the field. An existing password never fills this field. Select **Session only** in **Password storage** to keep the password in memory until exit on macOS or Linux. The next launch prompts for it. Agents cannot use a session password.
+- If import flags `MultipleActiveResultSets`, `Application Name` or `Connect Timeout`, remove the named option from the source string. Clear the hidden field with `Ctrl+U`, then paste the revised string. Unknown options are rejected without displaying their names or values.
 - Press `Ctrl+T` for **Test connection**. Local validation keeps this label. After a failed attempt, press `F2` or click **Details** to see the stage and any available SQL Server codes. This does not reconnect. Use `F2` or `Esc` to hide the details.
 - Check the highlighted field and the [failure message](troubleshooting.md#troubleshoot-a-sql-password-connection). Press `Ctrl+U` to clear just that field, enter the correction and retry with `Ctrl+T`. The other values stay filled.
 - After a successful test, press `Esc` to edit or `y` to **Save and open**. Check **LIVE SQL** and the target in **Query**. Demo tabs and sample results stay out of the new workspace.
+
+### Advanced settings and review
+
+Press `F1` for help with the current field. In **Advanced** (`F4`), use `F6` for certificates and `F7` for group and color. Collapsing a group keeps its values. `F9` restores certificate verification and clears the pin. `F10` clears group and color only.
+
+Press `F5` in **Advanced** to switch between groups and **Limits**. Enter whole seconds from 1 to 65535. The default connection timeout is 20 seconds and the editor query timeout is 60 seconds. Clear a value with `Ctrl+U` to use its default. In **Limits**, `F9` resets both timeouts and turns off **Read-only editor**.
+
+**Read-only editor** checks the final SQL batch, including expanded SQLCMD input, before running it or generating a plan. It requires the [SQL helper](getting-started.md) and accepts only a single batch of SELECT statements. Use a restricted SQL Server login for real access control. This setting applies to editor execution. Other database tools and [agent permissions](agent-permissions.md) have separate controls.
+
+In **Profiles** (`p`), edit a profile with `e`. Press `F8` to duplicate its settings with a new identity and no password or agent permissions. Press `Ctrl+S` to review changes before saving. Use `F2` to see all settings, including the default limits. The agent level is a snapshot from when you opened Profiles. Check the environment, server, database, TLS and password storage. Changing the login, target, storage or editor limits creates a new workspace and requires a fresh SQL password for password logins. Existing tabs retain their text and results and disconnect. Agent grants do not follow the new identity. If the saved profile changed during review, reopen **Profiles** and review the current version.
 
 ### If a profile fails to save
 
@@ -46,13 +58,13 @@ The same choice is available through `TrustServerCertificate=True` in ADO.NET im
 
 ## Open a saved profile
 
-Run `radverk` again. The picker lists saved profiles without connecting or asking for credentials.
+Run `radverk` again. After a normal exit, the picker highlights the last workspace profile if it still exists. It lists saved profiles without connecting or asking for credentials. Press `/` to search by name, group, host, environment or database. `Ctrl+U` clears the search and `Esc` returns to the full list. Select a row and press `F3` or click **Favorite** to add or remove a star. The picker and **Connections** share the same favorites. A star applies to the saved profile across databases and leaves the list order unchanged.
 
-1. Click a row or use `↑` and `↓`. For longer lists, use the mouse wheel, `Page Up`, `Page Down`, `Home` or `End`. Check the environment, server and database before opening a profile.
+1. Click a row or use `↑` and `↓`. For longer lists, use the mouse wheel, `Page Up`, `Page Down`, `Home` or `End`. Check the environment, server, database and authentication method before opening a profile.
 2. Click **Open** or press `Enter`. Sign in as you would with `radverk lab` or `radverk --profile lab`. Radverk restores that profile’s saved workspace when available. Restored SQL files open without running.
 3. Check **LIVE SQL** and the active tab’s target. Objects load automatically for the opened profile. If the restored object tree pointed to another profile, Radverk loads the opened profile’s default database. Restored tabs retain their own targets.
 
-On macOS, **Objects** and a new query tab can each need the saved SQL password. Each waits up to 60 seconds for Keychain. While [Waiting for Keychain](editor.md#waiting-for-keychain-on-macos) is visible, you can still switch tabs or press `F6` to cancel the query. Cancelling the query leaves the object list free to finish loading.
+When **Objects** and a query tab need the same saved login at the same time, they share one [password lookup](editor.md#waiting-for-a-saved-password). Each request has its own 60-second limit and database target. Pressing `F6` in the query tab leaves the schema request running. Session passwords bypass Keychain and Secret Service.
 
 Two sessions using the same profile can save identical workspaces even when they exit together. A session waits briefly for an overlapping save to finish before checking for changes. If both save different changes, Radverk keeps the first save and reports a conflict in the second session.
 
@@ -61,6 +73,24 @@ Use `radverk lab -d Sample --file report.sql` to open a file on a specific datab
 Choose **Add** (`a`) or **Import** (`i`) to set up another profile. Press `Esc` in the form to go back. From the list, `d` or `Esc` opens the offline demo and `q` quits.
 
 In the demo, save or close edited tabs, finish running tasks and disconnect agents. Click **Connect** or press `Esc` then `c` to reopen the picker. Demo tabs, results and query history stay out of the live workspace. **Profiles** (`1` then `p`) manages settings and tests connections while the editor stays simulated.
+
+### Start a query on another profile
+
+Press `Esc` to leave the editor, then `1` for **Connections**. Click once or use `↑` and `↓` to choose a profile. The `›` marks the target for new tabs. The `●` stays beside the active SQL tab’s profile. Browsing does not sign in or change the tab that `F5` will run.
+
+- Press `i` or click **Info** to compare the selected profile, the active tab and the source of the displayed results. Check the server and port or named instance, database and authentication method here if the list is clipped.
+- Press `Enter`, click **Connect** or double-click the profile to load **Objects**. Press `r` to retry. The status at the bottom of **Connections** describes the selected profile’s object lookup.
+
+Right-click a profile or press `M` to open its menu. Use `n` for a new query, `d` to browse databases, `t` to test the connection, `e` to edit the saved profile or `F3` to toggle its star. Testing can ask for credentials. Editing and cancelling leaves the saved profile unchanged.
+
+| Status | Meaning |
+| --- | --- |
+| ○ Disconnected | No current lookup result for this target. |
+| ◌ Connecting… | Radverk is signing in or loading objects. Check **Objects** for a Keychain prompt. |
+| ✓ Connected | The last lookup succeeded, even if your account cannot see any objects. |
+| ! Error | The last lookup failed. Check **Objects** or **Info** for details. |
+
+Press `n` or click **New** in **Connections** to open a blank query on the selected target. You can also right-click the profile or press `M` and choose **New query tab**. Opening this tab does not run SQL or save the previous tab. Each tab has its own SQL session and may need to sign in when you run a query.
 
 ## Create a profile from the command line
 
@@ -102,8 +132,11 @@ If a saved Microsoft Entra ID or Kerberos profile fails, press `1`, then `p`, se
 By default, Radverk checks the server name and certificate chain against system trust. For a self-signed SQL Server or an internal CA, you can instead pin the exact server certificate to a single profile. This keeps TLS mandatory and leaves system trust unchanged. SQL passwords, Kerberos and Entra ID all support pinning.
 
 1. Get the server's public **leaf certificate** from the administrator over a trusted channel. Use a single PEM or DER file, up to 256 KiB. Keep the private key on the server.
-2. Confirm the SHA-256 fingerprint independently **before testing**. For PEM, run `openssl x509 -in /path/to/server.pem -noout -fingerprint -sha256`. For DER, add `-inform DER`.
-3. In **Profiles**, add or edit a profile. Click **Pin certificate** or reach it with `Tab` and enter the absolute file path. Leave **Skip verification** off. Use `Ctrl+S` to review the path and fingerprint, then `y` to save. Press `t` to test the saved profile.
+2. Obtain the expected SHA-256 fingerprint independently, for example by calling the administrator. To check the file yourself, run `openssl x509 -in /path/to/server.pem -noout -fingerprint -sha256`. For DER, add `-inform DER`. Hashing the file alone cannot establish its origin.
+3. In **Profiles**, add or edit a profile. Open **Advanced** with `F4`, leave **Skip verification** off and enter the absolute path in **Pin certificate**. Press `Ctrl+K` to inspect the file. The same check applies after importing a path.
+4. Check the target, subject, issuer, DNS names and expiry. A warning appears with 30 days or less remaining. `F2` shows the supplied chain, which contains only the server leaf. `y` copies the file fingerprint.
+5. Paste the **independently obtained** 64 hexadecimal digits into **Expected**. Colons and whitespace are allowed when pasting. Red digits differ from the file. Use `Ctrl+U` to clear the comparison. Press `Enter` to use a match in the draft. This step neither connects nor saves.
+6. Press `Ctrl+T` to test. Use `Ctrl+S` to review and `y` to save. Radverk checks the file again before saving.
 
 For the CLI, append `--server-certificate` and the path to `profile add`, `profile edit` or `profile import`. For example, with a current Kerberos ticket, run
 
@@ -128,7 +161,11 @@ radverk profile repin lab /path/to/replacement.pem "$EXPECTED_SHA256"
 radverk profile test lab
 ```
 
-The path can stay the same. A mismatch, expired replacement or unchanged fingerprint leaves the profile untouched. In **Profiles**, you can instead clear **Pin certificate** with `Ctrl+U`, enter the path again and review the new fingerprint before saving. Omitting the pin on a full CLI `profile edit` restores system verification.
+The path can stay the same. A mismatch, expired replacement or unchanged fingerprint leaves the CLI profile untouched. Omitting the pin on a full CLI `profile edit` restores system verification.
+
+In **Connections**, select the profile and press `F4` or right-click and choose **View certificate**. Compare **Saved** with **File**. Changed digits appear in amber. For a different file, use **Edit path** (`F4`), clear with `Ctrl+U`, enter the new path and press `Ctrl+K`. Use `F3` to switch between the old and new fields when the original file is still available at a different path and matches the saved pin.
+
+Use `←` and `→` to review other profiles sharing the path or saved fingerprint and their agent access. Verify the replacement against the independent fingerprint as above and save each profile separately.
 
 Rotation starts a new workspace and keeps the login method, password storage choice and other connection settings. Enter the SQL password again when prompted and review agent grants for the new identity. Reconnect any existing sessions that should use the new certificate.
 
@@ -149,17 +186,17 @@ Enable TCP/IP on the instance and make sure [SQL Server Browser](https://learn.m
 
 ## Change an expired SQL password
 
-Open or test a SQL login profile with its current password. If SQL Server reports an expired password (18487) or requires a change at the next sign-in (18488), Radverk opens **Change SQL password**.
+To change a password before it expires, select the SQL login in **Connections** and press `F2` or choose **Change password** from its context menu. Radverk also opens **Change SQL password** when SQL Server reports an expired password (18487) or requires a change at the next sign-in (18488).
 
-1. Check the profile, server and login. A password change affects that login everywhere it is used.
-2. Enter the new password twice. Use `Tab` to move between fields or `Ctrl+U` to clear the current field. Both fields are masked.
+1. Check the profile, server, login, TLS and storage. A change affects that login everywhere. Update other profiles listed for the same server and login separately.
+2. Enter the new password twice. `Tab` switches fields and `Ctrl+U` clears one. A dot appears for each new character and the form shows when the entries match. Alternatively, `F4` generates a password and fills both fields. Use `F2` to copy a generated password to your password manager before submitting. Clipboard history may retain it.
 3. Choose **Change password and sign in** or press `Enter` in the confirmation field. Press `Esc` before submitting to cancel.
 
 In an interactive terminal, `radverk profile test lab` prompts for the new password twice and asks for confirmation. Non-interactive clients report the error without changing the password.
 
 Radverk updates the session or secure credential store only after SQL Server accepts the change. A Linux `--session-only` override leaves the keyring untouched. If you tested a draft with an explicit password, save the profile to keep the updated credential. Radverk never reruns a query after a password change.
 
-If the connection drops during the change, verify the login before trying another change. If the server accepted the change but local storage failed, use the new password to update the profile.
+If the connection drops and the outcome is uncertain, press `F5` to verify the new login. If the login succeeded but local storage failed, unlock the keyring and press `F5` to retry storage only, or `F6` to use the password for this session and update the saved login separately. Neither recovery action sends another password change.
 
 ## Choose an authentication method
 
@@ -201,6 +238,12 @@ radverk lab
 
 Use `profile edit` with the same arguments to edit the profile. The profile stores the method, never a Kerberos principal or ticket. Each new connection uses the current cache. Existing sessions keep their original identity. Restart Radverk after changing principals. There is no automatic SQL password fallback. External DacFx operations that require SQL passwords are unavailable with this method.
 
+### Check the local ticket
+
+Select the profile in **Connections** and press `F2`. Radverk checks the local ticket cache and GSSAPI without contacting SQL Server. Check the expected SPN and compare the current principal with the cache identity observed when editor connections opened. This observation alone cannot verify the server-side identity. Existing sessions keep their original login. When the ticket lifetime is available, fewer than 15 minutes remaining appears in amber.
+
+Press `y` to copy the command `klist`. After renewing your ticket outside Radverk, use `r` to check again. Press `t` for a separate database test and `F2` for diagnostic details.
+
 ### Verify the domain identity
 
 1. Use a dedicated test database with a synthetic table and read-only domain access. Replace the sample server and database above. Verify the expected principal with `klist`, test the profile and open it.
@@ -227,6 +270,14 @@ Use `profile edit` with the same arguments to edit the profile. The profile stor
 Use a fully qualified DNS name and either a trusted certificate matching that name or a [pinned server certificate](#pin-a-server-certificate). Entra profiles reject IP addresses, named SQL Server instances and disabled certificate verification. Your organization must grant the selected account access to the target database. Use the actual database name, even if your account has no access to `master`.
 
 In **Connections** (`1`), press `p` and choose **Add** or **Edit**. Click **Authentication** or focus it and press `Space`. Choose a method, enter your account (`name@domain`) and tenant ID (GUID), and fill in **Client ID** for [Entra MFA](#entra-mfa) unless you use the environment variable below. Press `Ctrl+T` to test. Press `Ctrl+S` to review and `y` to save. Save open SQL first. Changing authentication replaces the workspace and switching away from a SQL login removes its saved password.
+
+### Manage a saved sign-in
+
+Select the profile in **Connections** and press `F2`. Check the expected account, tenant and cloud. Press `r` to sign in again and compare the provider account when available. Azure CLI uses its current session. Radverk never switches the active account or subscription.
+
+For MFA, open the displayed Microsoft page on a trusted device. `o` requests a browser on the machine running Radverk, which may be remote over SSH. `y` copies the temporary code. Keep it private. Check the countdown, request a new code with `r` or cancel with `Esc`.
+
+Once signed in, press `t` for a separate database test or `F2` for details. Use `s` to clear this profile’s Radverk sign-in. Existing SQL sessions and Azure CLI stay signed in. Explicitly sign in again before opening another connection in this process. No editor query is replayed.
 
 ### Azure SQL endpoints and clouds
 
@@ -269,7 +320,7 @@ radverk profile test lab-mfa
 
 The saved client ID takes precedence. If you leave **Client ID** blank or omit `--client-id` on add or edit, Radverk reads `RADVERK_ENTRA_CLIENT_ID` at sign-in. Existing profiles can keep using this variable. To stop setting it, edit the profile and save the GUID.
 
-Open the displayed Microsoft sign-in page in a trusted browser on any device. Only enter the code for the sign-in you just started. Verify the app, account and tenant. Use **Esc Cancel** in Profiles or `Ctrl+C` during terminal sign-in. If the code expires, [start a new sign-in](troubleshooting.md#entra-mfa-sign-in-fails).
+Open the displayed Microsoft sign-in page in a trusted browser on any device. Only enter the code for the sign-in you just started. Verify the app, account and tenant. In **Profiles**, press `o` to open the page on the terminal host or `y` to copy the active code. Use **Esc Cancel** in Profiles or `Ctrl+C` during terminal sign-in. If the code expires, [start a new sign-in](troubleshooting.md#entra-mfa-sign-in-fails).
 
 ### Azure CLI
 

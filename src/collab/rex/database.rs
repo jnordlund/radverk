@@ -81,7 +81,7 @@ impl Drop for Permissions {
 }
 
 impl Permissions {
-    fn invalidate(&mut self) {
+    pub(in crate::collab) fn invalidate(&mut self) {
         self.link.cancel(None);
         self.cancel_edit();
         if let Some(job) = &self.job {

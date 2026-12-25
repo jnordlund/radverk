@@ -17,21 +17,65 @@ pub struct Script {
     pub sql: String,
     pub sources: Sources,
     pub batches: usize,
+    pub starts: Vec<usize>,
+    pub variables: Vec<Variable>,
+    pub masked: String,
+    pub original: String,
+}
+#[derive(Debug)]
+pub struct Variable {
+    pub name: String,
+    pub value: String,
+    pub defined: (usize, usize),
+    pub uses: Vec<(usize, usize)>,
+    pub hidden: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct Sources {
     pub root: Option<PathBuf>,
     pub includes: Vec<(PathBuf, String)>,
+    pub parents: Vec<(usize, usize)>,
+    requested: Vec<PathBuf>,
+    hidden_paths: Vec<bool>,
     // File zero is the editor. Each inclusion owns the exact source used for this run.
     lines: Vec<(usize, usize)>,
 }
 
 impl Sources {
+    // Check both the original reference (including symlinks) and the reviewed bytes.
+    pub fn unchanged(&self) -> bool {
+        self.includes
+            .iter()
+            .zip(&self.requested)
+            .all(|((expected, text), requested)| {
+                let Ok(path) = requested.canonicalize() else {
+                    return false;
+                };
+                if path != *expected || !path.is_file() {
+                    return false;
+                }
+                let mut now = String::new();
+                File::open(path)
+                    .and_then(|f| f.take((text.len() + 1) as u64).read_to_string(&mut now))
+                    .is_ok()
+                    && now == *text
+            })
+    }
     pub fn location(&self, expanded_line: usize) -> Option<(usize, usize)> {
         self.lines.get(expanded_line.checked_sub(1)?).copied()
     }
 
+    pub fn hidden_path(&self, id: usize) -> bool {
+        id != 0 && self.hidden_paths[id - 1]
+    }
+    pub fn review_label(&self, id: usize, revealed: bool) -> String {
+        if !revealed && self.hidden_path(id) {
+            format!("Include {id} · •••")
+        } else {
+            self.label(id)
+        }
+    }
     pub fn label(&self, id: usize) -> String {
         if id == 0 {
             self.root
@@ -45,7 +89,13 @@ impl Sources {
 
 #[derive(Default)]
 struct Processor {
-    vars: HashMap<String, String>,
+    vars: HashMap<String, usize>,
+    variables: Vec<Variable>,
+    overrides: HashMap<String, String>,
+    masked: String,
+    original: String,
+    refs: usize,
+    values: usize,
     stack: Vec<PathBuf>,
     lexer: Lexer,
     sources: Sources,
@@ -60,7 +110,17 @@ pub fn expand(
     base: &Path,
     first_line: usize,
 ) -> Result<Script, String> {
+    expand_with(text, path, base, first_line, Default::default())
+}
+pub fn expand_with(
+    text: &str,
+    path: Option<&Path>,
+    base: &Path,
+    first_line: usize,
+    overrides: HashMap<String, String>,
+) -> Result<Script, String> {
     let mut p = Processor {
+        overrides,
         bytes: text.len(),
         ..Default::default()
     };
@@ -78,7 +138,8 @@ pub fn expand(
         0,
         first_line,
     )?;
-    let batches = batches::split(&p.sql, 1).len();
+    let starts: Vec<_> = batches::split(&p.sql, 1).iter().map(|(n, _)| *n).collect();
+    let batches = starts.len();
     if batches == 0 {
         return Err("No SQL batches to run".into());
     }
@@ -86,6 +147,10 @@ pub fn expand(
         sql: p.sql,
         sources: p.sources,
         batches,
+        starts,
+        masked: p.masked,
+        original: p.original,
+        variables: p.variables,
     })
 }
 
@@ -102,18 +167,21 @@ impl Processor {
         for (i, raw) in lines.enumerate() {
             let number = first_line + i;
             self.line(raw, dir, id, number)
-                .map_err(|e| format!("{}:{number} · {e}", self.sources.label(id)))?;
+                .map_err(|e| format!("{}:{number} · {e}", self.sources.review_label(id, false)))?;
         }
         Ok(())
     }
 
     fn line(&mut self, raw: &str, dir: &Path, id: usize, number: usize) -> Result<(), String> {
-        let text = self.substitute(raw)?;
+        let (text, masked, derived) = self.substitute(raw, id, number)?;
         let code = text.trim_start();
         if self.lexer.outside_token() && (code.starts_with(':') || code.starts_with("!!")) {
             let (command, args) = words(code);
             if command.eq_ignore_ascii_case(":setvar") {
                 let (name, value) = words(args);
+                if derived && words(words(masked.trim_start()).1).0 != name {
+                    return Err("Use a literal :setvar name".into());
+                }
                 if name.is_empty() || name.contains(['"', '$', '(', ')']) {
                     return Err("Invalid :setvar name".into());
                 }
@@ -121,7 +189,31 @@ impl Processor {
                 if value.is_empty() {
                     self.vars.remove(&key);
                 } else {
-                    self.vars.insert(key, argument(value)?);
+                    let parsed = argument(value)?;
+                    let value = self.overrides.get(&key).cloned().unwrap_or(parsed);
+                    if value.contains(['\n', '\r'])
+                        || value.len() > MAX_BYTES
+                        || self.variables.len() >= MAX_LINES
+                    {
+                        return Err("SQLCMD variable limit reached".into());
+                    }
+                    self.values += value.len();
+                    if self.values > MAX_BYTES {
+                        return Err("SQLCMD variable values exceed 8 MiB".into());
+                    }
+                    let hidden = derived
+                        || !value.bytes().all(|b| b.is_ascii_digit())
+                        || ["pass", "secret", "key", "token", "pwd", "credential"]
+                            .iter()
+                            .any(|w| key.contains(w));
+                    self.vars.insert(key, self.variables.len());
+                    self.variables.push(Variable {
+                        name: name.into(),
+                        value,
+                        defined: (id, number),
+                        uses: vec![],
+                        hidden,
+                    });
                 }
                 return Ok(());
             }
@@ -130,9 +222,17 @@ impl Processor {
                 if file.is_empty() {
                     return Err("Missing :r path".into());
                 }
+                self.sources.parents.push((id, number));
+                self.sources
+                    .hidden_paths
+                    .push(derived || self.sources.hidden_path(id));
                 return self.include(&dir.join(file));
             }
-            return Err(format!("Unsupported SQLCMD directive {command}"));
+            return Err(if derived {
+                "Unsupported SQLCMD directive".into()
+            } else {
+                format!("Unsupported SQLCMD directive {command}")
+            });
         }
         // These SQLCMD commands also have forms without the colon. Never let
         // an unsupported batch repeat or exit reach the server as ordinary SQL.
@@ -146,7 +246,11 @@ impl Processor {
                     .get(..5)
                     .is_some_and(|s| s.eq_ignore_ascii_case("EXIT("))
             {
-                return Err(format!("Unsupported SQLCMD directive {command}"));
+                return Err(if derived {
+                    "Unsupported SQLCMD directive".into()
+                } else {
+                    format!("Unsupported SQLCMD directive {command}")
+                });
             }
         }
         self.lexer.separator(&text);
@@ -154,19 +258,44 @@ impl Processor {
             return Err("SQLCMD exceeds 200,000 lines".into());
         }
         self.sources.lines.push((id, number));
+        self.masked.push_str(&masked);
+        self.masked.push('\n');
+        self.original.push_str(raw);
+        self.original.push('\n');
         self.sql.push_str(&text);
         self.sql.push('\n');
         Ok(())
     }
 
-    fn substitute(&mut self, mut raw: &str) -> Result<String, String> {
+    fn substitute(
+        &mut self,
+        mut raw: &str,
+        id: usize,
+        number: usize,
+    ) -> Result<(String, String, bool), String> {
+        let mut masked = String::new();
+        let mut derived = false;
         let mut out = String::new();
         while let Some((prefix, rest)) = raw.split_once("$(") {
             let (name, tail) = rest.split_once(')').ok_or("Unclosed SQLCMD variable")?;
-            let value = self
+            let index = self
                 .vars
                 .get(&name.to_lowercase())
                 .ok_or_else(|| format!("Undefined variable $({name})"))?;
+            self.refs += 1;
+            if self.refs > MAX_LINES {
+                return Err("Too many SQLCMD variable references".into());
+            }
+            let variable = &mut self.variables[*index];
+            variable.uses.push((id, number));
+            let value = &variable.value;
+            derived |= variable.hidden;
+            masked.push_str(prefix);
+            if variable.hidden {
+                masked.push_str("•••")
+            } else {
+                masked.push_str(value)
+            }
             self.expanded += prefix.len() + value.len();
             if self.expanded > MAX_BYTES {
                 return Err("SQLCMD expansion exceeds 8 MiB".into());
@@ -180,7 +309,8 @@ impl Processor {
             return Err("SQLCMD expansion exceeds 8 MiB".into());
         }
         out.push_str(raw);
-        Ok(out)
+        masked.push_str(raw);
+        Ok((out, masked, derived))
     }
 
     fn include(&mut self, path: &Path) -> Result<(), String> {
@@ -189,9 +319,14 @@ impl Processor {
         }
         let unreadable =
             |e| crate::storage::Error::io("Cannot read UTF-8 include file.", e).to_string();
+        self.sources.requested.push(path.to_owned());
         let path = path.canonicalize().map_err(unreadable)?;
         if self.stack.contains(&path) {
-            return Err(format!("Circular include: {}", path.display()));
+            return Err(if self.sources.hidden_paths.last() == Some(&true) {
+                "Circular include".into()
+            } else {
+                format!("Circular include: {}", path.display())
+            });
         }
         if !path.metadata().map_err(unreadable)?.is_file() {
             return Err("Choose a regular SQLCMD include file.".into());
@@ -255,6 +390,13 @@ mod tests {
         assert_eq!(script.sql, "SELECT 'Malmö'\r\nGO\nSELECT N'Åby centrum'\n");
         assert_eq!(script.batches, 2);
         assert_eq!(script.sources.lines, [(2, 1), (2, 2), (0, 10)]);
+        assert!(script.sources.unchanged());
+        for i in [1, 2] {
+            assert!(!script.sources.review_label(i, false).contains("Seed Data"));
+            assert!(script.sources.review_label(i, true).contains("Seed Data"));
+        }
+        fs::write(root.join("Seed Data/two.sql"), "SELECT 0").unwrap();
+        assert!(!script.sources.unchanged());
     }
 
     #[test]

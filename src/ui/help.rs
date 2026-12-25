@@ -3,8 +3,8 @@ use crate::help::{Category, Command::*, Panel};
 
 impl Modal for kind::Help {
     type State = crate::help::Panel;
-    type Screen = (Category, bool);
-    const SCREEN: ScreenKey<Self> = |p, _| (p.category, p.query.is_some());
+    type Screen = (Category, bool, bool);
+    const SCREEN: ScreenKey<Self> = |p, _| (p.category, p.query.is_some(), p.example);
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Idle;
     const KEY: Key<Self> = |p, k, _| p.key(k);
@@ -23,7 +23,7 @@ impl Modal for kind::Help {
             ModalOutcome::Keep
         }
         Open | OpenXel | Docker | Project | Save | SaveAs | Quit | History | Export | Library
-        | Profiles | Connect => ModalOutcome::Handoff(action),
+        | Profiles | Connect | Agents => ModalOutcome::Handoff(action),
         _ => ModalOutcome::prompt(action),
     });
     const DRAW: Draw<Self> = |p, ui, _, r| ui.help(p, r);
@@ -65,24 +65,51 @@ impl Canvas<'_, '_> {
             ]),
             _ => None,
         };
-        let end = footer - if note.is_some() { 5 } else { 2 };
+        let end = footer
+            - if note.is_some() || panel.example {
+                5
+            } else {
+                2
+            };
         panel.page = (end - first) as usize;
         let entries = panel.entries();
         panel.top = panel.top.min(entries.len().saturating_sub(panel.page));
-        self.f.render_widget(Clear, b);
-        self.f.render_widget(
-            Block::bordered()
-                .style(ink(FG))
-                .border_style(ink(MINT))
-                .title(" Keyboard shortcuts "),
-            b,
-        );
+        self.dialog_frame(b, " Keyboard shortcuts ");
+
         let mode = if panel.live {
             " Help · SQL Server "
         } else {
             " Help · Demo "
         };
         self.put(right - mode.width() as u16, b.y, w, mode, ink(MINT));
+        let col = (right - x) / 3;
+        for (i, e) in panel.tips.iter().enumerate() {
+            let text = format!("{} {}", e.key, e.label);
+            self.put(
+                x + col * i as u16,
+                b.y + 1,
+                col - 1,
+                &clip(&text, col - 1),
+                ink(if e.consequence(panel.live).1 {
+                    CAUTION
+                } else {
+                    SHORTCUT
+                }),
+            );
+        }
+        if !searching {
+            self.button(
+                x,
+                search + 1,
+                if panel.example {
+                    " Enter Hide example "
+                } else {
+                    " Enter Example "
+                },
+                ink(SHORTCUT),
+                Shortcuts(Example),
+            );
+        }
         let field = Rect::new(x, search, right - x, 1);
         let style = ink(FG).bg(ROW);
         self.f.buffer_mut().set_style(field, style);
@@ -151,7 +178,12 @@ impl Canvas<'_, '_> {
                 if active {
                     self.put(x, row, 1, "›", style);
                 }
-                self.put(x + 2, row, area.width - 2, category.label(), style);
+                let label = if category == Category::Troubleshooting && area.width < 17 {
+                    "Troubleshoot"
+                } else {
+                    category.label()
+                };
+                self.put(x + 2, row, area.width - 2, label, style);
                 self.hits.push((area, Shortcuts(Choose(category))));
             }
         }
@@ -171,7 +203,7 @@ impl Canvas<'_, '_> {
                 self.button(
                     x,
                     row,
-                    entry.category.label(),
+                    &clip(entry.category.label(), split - x - 1),
                     ink(DIM),
                     Shortcuts(Choose(entry.category)),
                 );
@@ -183,7 +215,17 @@ impl Canvas<'_, '_> {
                 self.button(right - label.width() as u16, row, &label, ink(MINT), action);
             }
         }
-        if let Some([one, two]) = note {
+        if panel.example {
+            let (example, section) = panel.guidance();
+            self.put(keys, end + 1, right - keys, example, ink(CAUTION));
+            self.put(
+                keys,
+                end + 2,
+                right - keys,
+                &format!("https://radverk.dev/docs/{section}/"),
+                ink(SHORTCUT),
+            );
+        } else if let Some([one, two]) = note {
             self.put(keys, end + 1, right - keys, one, ink(GOLD));
             self.put(keys, end + 2, right - keys, two, ink(DIM));
         }

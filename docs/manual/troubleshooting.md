@@ -53,7 +53,7 @@ If your keyboard intercepts `F1`, open **Commands** with `Ctrl+P` or a click. Se
 </ol>
 </div>
 
-Press `Esc` to return to the workspace. Use `r` inside the layout dialog to restore the default sizes.
+Press `Esc` to return to the workspace. Use `r` inside the layout dialog to restore the default sizes, Auto and an unpinned sidebar. See [workspace search](shortcuts.md#search-the-workspace) for search prefixes and the context menu.
 
 ## A feature is missing
 
@@ -61,9 +61,9 @@ Check [your version](index.md#which-version-am-i-using). If **SIMULATED** appear
 
 ## My tab says Missing or Loading
 
-**Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. Unsaved text and result rows are excluded.
+**Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. The workspace excludes unsaved text and result rows. For unsaved SQL, see [optional local recovery copies](editor.md#recover-a-workspace).
 
-Files on an unresponsive network drive show **Loading** during workspace restoration. You can switch tabs and open local files while you wait. When the drive responds, untouched tabs load automatically. If you edited a waiting tab, Radverk keeps your changes as a **Draft** and asks for a path when you save. An unmounted drive normally produces **Missing** tabs. Remount the drive and reopen the workspace to retry.
+Files on an unresponsive network drive show **Loading** during workspace restoration. You can switch tabs and open local files while you wait. When the drive responds, untouched tabs load automatically. If you edited a waiting tab, Radverk keeps your changes as a **Draft** and asks for a path when you save. An unmounted drive normally produces **Missing** tabs. Remount the drive, choose **Restore previous workspace** in `Ctrl+P`, highlight the missing file and press `r` to retry. Use `l` to locate a moved file or `s` to skip it.
 
 ## Linux asks for my password again
 
@@ -74,6 +74,8 @@ See [session passwords and SSH](connections.md#save-a-linux-password-or-connect-
 Install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Press `y` in **Results** to copy a cell or selection. In **Query**, select SQL and press `Ctrl+C`. Paste with your terminal's paste shortcut. Without a display or clipboard helper, press `x` in **Results** to export a file.
 
 ## Entra MFA sign-in fails
+
+For a saved profile, press `F2` in **Connections** to [check the identity and request a new code](connections.md#manage-a-saved-sign-in). If sign-in succeeds, use `t` to check database access separately. For integrated authentication, [check the local Kerberos ticket](connections.md#check-the-local-ticket) before testing SQL access.
 
 Open **Connections** (`1`), press `p`, select the profile and press `e`. Check [Entra MFA settings](connections.md#entra-mfa) and press `Ctrl+T` to try again.
 
@@ -89,11 +91,16 @@ Check write access to the settings directory and close other settings editors. O
 
 ## Troubleshoot a SQL password connection
 
-On macOS, if **Objects** or **Results** shows [Waiting for Keychain](editor.md#waiting-for-keychain-on-macos), check the system prompt. The 60-second limit for this wait is separate from network and query timeouts.
+If a [password change](connections.md#change-an-expired-sql-password) stopped partway through, check the **Server**, **Login** and **Storage** steps before retrying. Use the recovery action shown for the failed step.
 
-- Press `F6` to stop a waiting query. A prompt may stay open after cancellation or timeout. Answering it later cannot start that query.
-- After unlocking Keychain, focus **Objects** and press `r` to reload a failed object list. If the query session closed, open a new tab, check the target and review the SQL before pressing `F5` again.
+If **Objects** or **Results** shows a [saved password wait](editor.md#waiting-for-a-saved-password), check the macOS Keychain prompt or unlock your Linux desktop keyring. The 60-second limit is independent of the connection and query timeouts.
+
+- To cancel a waiting query, press `F6` in that tab. Answering a system prompt after cancellation or timeout cannot start that query.
+- To recover a failed schema lookup, select the affected profile and click **Reload schema** or press `R` in navigation mode. This never repeats your SQL.
+- To recover a stopped query, choose **Copy SQL to new tab** or press `D` in navigation mode. Check the target and script before running it again.
 - A Rex agent cannot open a Keychain prompt. If it reports that the saved password is unavailable while Radverk is using Keychain, finish or dismiss the system prompt and retry the agent request.
+
+A connection test shows elapsed time after two seconds. Press `Esc` or click **Cancel** to keep your draft, then `Ctrl+T` to retry. A system password dialog may remain open. Its late reply cannot start the cancelled login or approve a save. Adjust the connection and query timeouts separately in [Advanced settings](connections.md#advanced-settings-and-review).
 
 After a failed test in setup or **Profiles**, press `F2` for the stage and up to four SQL Server error numbers when available. The details exclude the raw driver message and connection string. The form still shows your profile settings.
 

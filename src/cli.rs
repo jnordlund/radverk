@@ -245,9 +245,8 @@ fn prompt(text: &str) -> Result<Secret> {
     Ok(s)
 }
 
-#[cfg(target_os = "linux")]
 fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
-    if !p.uses_password() || (p.secret_service && !session_only) {
+    if !p.uses_password() || (!p.session_password() && !session_only) {
         return Ok(());
     }
     let tls = if p.trust_server_certificate {
@@ -262,7 +261,7 @@ fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
         p.user,
         p.endpoint()
     ))?;
-    radverk::storage::vault::set(&p.account(), &password)
+    radverk::storage::session::set(&p.account(), &password)
 }
 
 fn change_password(p: &Profile, reason: &str) -> Result<()> {
@@ -338,10 +337,7 @@ fn prepare_identity(p: &Profile, diagnostics: &Diagnostics) -> Result<()> {
 }
 
 fn authenticate(p: &Profile, diag: &Diagnostics, session_only: bool) -> Result<()> {
-    #[cfg(not(target_os = "linux"))]
-    let _ = session_only;
     prepare_identity(p, diag)?;
-    #[cfg(target_os = "linux")]
     sign_in(p, session_only)?;
     Ok(())
 }
@@ -377,7 +373,7 @@ fn new_profile_password(profile: &Profile) -> Result<Option<Secret>> {
         Ok(None)
     } else if profile.uses_secret_service() {
         prompt("SQL password (save in Secret Service): ").map(Some)
-    } else if cfg!(target_os = "linux") {
+    } else if profile.session_password() {
         Ok(None)
     } else {
         prompt("SQL password: ").map(Some)
@@ -423,6 +419,8 @@ fn list() -> Result<()> {
                 "  [Kerberos]"
             } else if p.uses_secret_service() {
                 "  [Secret Service]"
+            } else if p.session_password() && cfg!(target_os = "macos") {
+                "  [Session only]"
             } else {
                 ""
             },
@@ -677,6 +675,13 @@ fn save_connection(
         database,
         user,
         kerberos: c.kerberos,
+        editor: existing
+            .map(|i| settings.profiles[i].editor)
+            .unwrap_or_default(),
+        #[cfg(target_os = "macos")]
+        session_only: !c.kerberos
+            && entra.is_none()
+            && existing.is_some_and(|i| settings.profiles[i].session_only),
         #[cfg(target_os = "linux")]
         secret_service: !c.kerberos
             && entra.is_none()

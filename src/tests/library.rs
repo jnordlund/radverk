@@ -464,6 +464,12 @@ fn isolated_quick_query() {
         "WAITFOR DELAY '00:00:10'; SELECT 27;",
     );
     bind(&mut setup, "Slow.sql", '4');
+    seed(
+        &mut setup,
+        "Typed.sql",
+        "-- @param Id int = 72\n-- @param Label nvarchar\n-- @param Enabled bit = 1\n-- @param N bigint = 4000000000\nSELECT @Id AS Id, @Label AS Label, @Enabled AS Enabled, @N AS N;",
+    );
+    bind(&mut setup, "Typed.sql", '5');
     drop(setup);
 
     let mut app = isolated_app();
@@ -478,6 +484,26 @@ fn isolated_quick_query() {
     assert_eq!(app.history[0].sql, sql);
     assert_eq!(app.history[0].environment, Environment::Dev);
     assert!(app.history_store.is_none());
+    quick(&mut app, '5');
+    settle(&mut app);
+    let value = "O'Neil Å · @Id";
+    key(&mut app, Tab);
+    app.input(Event::Paste(value.into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 104, 36);
+    assert!(
+        screen.contains(value) && screen.contains("y  Run SQL"),
+        "{screen}"
+    );
+    key(&mut app, Char('y'));
+    settle_with_timeout(&mut app, Duration::from_secs(20));
+    assert_eq!(app.tab().grid.rows.len(), 1, "{}", app.tab().query.messages);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "72");
+    assert_eq!(app.tab().grid.rows[0][1].raw(), value);
+    assert_eq!(app.tab().grid.rows[0][3].raw(), "4000000000");
+    assert_eq!(app.history.len(), 1);
+    assert!(!app.tab().last_sql.contains(value));
     quick(&mut app, '4');
     let started = Instant::now();
     while app.tab().query.run.is_none() {
@@ -604,4 +630,197 @@ fn quick_menu_does_not_dispatch_on_a_different_target() {
     key(&mut app, Char('1'));
     assert!(app.notice.contains("live database"));
     assert!(app.dialog.is_none() && !app.busy() && app.tabs.len() == 1);
+}
+
+#[test]
+fn selected_query_round_trip_through_folder_tags_and_insert_preserves_target() {
+    let (mut a, dir) = fixture();
+    a.active().editor.insert("SELECT 123;");
+    for _ in 0..4 {
+        a.input(Event::Key(KeyEvent::new(Left, Mods::SHIFT)))
+    }
+    library(&mut a);
+    save(&mut a, "Sales/Part");
+    let path = dir.path().join("library/queries/Sales/Part.sql");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "123;");
+    key(&mut a, Char('M'));
+    assert!(paint(&mut a, 80, 24).contains("Move to folder"));
+    click(&mut a, LibraryCommand(C::Choose(7)));
+    a.input(Event::Paste("weekly".into()));
+    key(&mut a, Enter);
+    settle(&mut a);
+    key(&mut a, Esc);
+    a.active().editor = crate::editor::Editor::new("SELECT ");
+    key(&mut a, End);
+    library(&mut a);
+    a.input(Event::Paste("weekly".into()));
+    let ui = paint(&mut a, 80, 24);
+    assert!(
+        ui.contains("123;") && ui.contains("Sales/Part.sql") && ui.contains("PROD"),
+        "{ui}"
+    );
+    let hit = find(&a, LibraryCommand(C::Pick(0)));
+    mouse(
+        &mut a,
+        Mouse::Down(crossterm::event::MouseButton::Right),
+        hit.x,
+        hit.y,
+    );
+    assert!(paint(&mut a, 80, 24).contains("Insert in   PROD"));
+    click(&mut a, LibraryCommand(C::Choose(1)));
+    assert_eq!(a.tab().editor.text(), "SELECT 123;");
+    assert!(a.history.is_empty() && a.tab().query.session.is_none());
+    ctrl(&mut a, 'z');
+    assert_eq!(a.tab().editor.text(), "SELECT ");
+}
+
+#[test]
+fn quick_parameter_review_rejects_file_binding_and_target_changes() {
+    for change in 0..6 {
+        let (mut a, dir) = fixture();
+        seed(
+            &mut a,
+            "Lookup.sql",
+            "-- @param Id int\nSELECT @Id AS Value;",
+        );
+        bind(&mut a, "Lookup", '3');
+        quick(&mut a, '3');
+        settle(&mut a);
+        key(&mut a, Enter);
+        assert!(paint(&mut a, 80, 24).contains("required parameter"));
+        a.input(Event::Paste("51".into()));
+        if change == 0 {
+            a.sources[0].profile.database = "Elsewhere".into();
+        }
+        key(&mut a, Enter);
+        settle(&mut a);
+        if change != 0 {
+            let screen = paint(&mut a, 80, 24);
+            assert!(
+                screen.contains("@Id  int")
+                    && screen.contains("51")
+                    && screen.contains("SELECT @Id"),
+                "{screen}"
+            );
+            match change {
+                1 => fs::write(dir.path().join("library/queries/Lookup.sql"), "SELECT 2;").unwrap(),
+                2 => fs::remove_file(dir.path().join("library/quick-queries.json")).unwrap(),
+                3 => a.sources[0].profile.host = "changed.invalid".into(),
+                4 => a.active().editor.revision += 1,
+                _ => a.tabs[0].editor.document_id = uuid::Uuid::new_v4(),
+            }
+            key(&mut a, Char('y'));
+            settle(&mut a);
+        }
+        assert!(a.tabs.iter().all(|t| t.query.session.is_none()) && a.history.is_empty());
+    }
+}
+
+#[test]
+fn shortcut_scope_always_review_and_search_are_independent_of_prod() {
+    let (mut a, dir) = fixture();
+    a.sources[0].profile.environment = Environment::Dev;
+    a.focus(Pane::Queries);
+    seed(&mut a, "Scoped.sql", "SELECT 62 AS Needle;");
+    library(&mut a);
+    ctrl(&mut a, 'k');
+    key(&mut a, F(2));
+    key(&mut a, F(4));
+    key(&mut a, Enter);
+    settle(&mut a);
+    key(&mut a, Esc);
+    a.load_shortcuts();
+    key(&mut a, Char(' '));
+    key(&mut a, Char('/'));
+    a.input(Event::Paste("needle".into()));
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("Scoped.sql"));
+    key(&mut a, Enter);
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("Quick Query · Review"));
+    key(&mut a, Esc);
+    let mut other = query_fixture("DEV");
+    other.library_root = Ok(dir.path().join("library"));
+    other.load_shortcuts();
+    other.focus(Pane::Queries);
+    quick(&mut other, '1');
+    settle(&mut other);
+    assert_eq!(other.tabs.len(), 1);
+    assert!(other.tab().query.session.is_none());
+}
+
+#[test]
+fn diagnostics_are_optional_repeatable_and_keep_existing_files() {
+    let (mut a, dir) = fixture();
+    library(&mut a);
+    let diagnostics = dir.path().join("library/queries/Diagnostics");
+    assert!(!diagnostics.exists());
+    key(&mut a, F(9));
+    settle(&mut a);
+    assert_eq!(fs::read_dir(&diagnostics).unwrap().count(), 5);
+    let own = diagnostics.join("Sessions.sql");
+    fs::write(&own, "SELECT 29;").unwrap();
+    key(&mut a, F(9));
+    settle(&mut a);
+    assert_eq!(fs::read_to_string(own).unwrap(), "SELECT 29;");
+    assert!(a.history.is_empty() && a.tab().query.session.is_none());
+}
+
+#[test]
+fn library_preserves_concurrent_changes_and_rejects_directory_links() {
+    let (mut a, dir) = fixture();
+    seed(&mut a, "Example.sql", "SELECT 41;");
+    let base = dir.path().join("library/queries");
+    std::os::unix::fs::symlink(dir.path(), base.join("Outside")).unwrap();
+    a.active().editor.insert("SELECT 51;");
+    library(&mut a);
+    save(&mut a, "Outside/New");
+    assert!(!dir.path().join("New.sql").exists());
+    key(&mut a, Esc);
+    key(&mut a, Char('M'));
+    paint(&mut a, 80, 24);
+    click(&mut a, LibraryCommand(C::Choose(12)));
+    key(&mut a, Char('y'));
+    assert!(paint(&mut a, 80, 24).contains("Delete this SQL file"));
+    fs::write(base.join("Example.sql"), "SELECT 42;").unwrap();
+    key(&mut a, Char('y'));
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("Library file changed"));
+    assert_eq!(
+        fs::read_to_string(base.join("Example.sql")).unwrap(),
+        "SELECT 42;"
+    );
+}
+
+#[test]
+fn quick_menu_sorts_by_session_usage_and_opens_reviewed_text_without_running() {
+    let (mut a, dir) = fixture();
+    seed(&mut a, "A.sql", "SELECT 11;");
+    seed(&mut a, "B.sql", "SELECT 22;");
+    bind(&mut a, "A.sql", '1');
+    bind(&mut a, "B.sql", '2');
+    let t = std::time::Instant::now();
+    for (name, count, last) in [
+        ("A.sql", 5, t),
+        ("B.sql", 2, t + std::time::Duration::from_secs(1)),
+    ] {
+        a.usage.insert(
+            name.into(),
+            crate::library::quick::Usage {
+                count,
+                last: Some(last),
+                ..Default::default()
+            },
+        );
+    }
+    key(&mut a, Char(' '));
+    settle(&mut a);
+    key(&mut a, F(4));
+    assert!(paint(&mut a, 80, 24).contains("›  2   B.sql"));
+    key(&mut a, F(4));
+    assert!(paint(&mut a, 80, 24).contains("›  1   A.sql"));
+    fs::write(dir.path().join("library/queries/A.sql"), "SELECT 99;").unwrap();
+    key(&mut a, Char('O'));
+    assert_eq!(a.tab().editor.text(), "SELECT 11;");
+    assert!(a.tab().editor.dirty() && a.tab().query.session.is_none() && a.history.is_empty());
 }

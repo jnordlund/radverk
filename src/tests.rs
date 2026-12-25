@@ -9,6 +9,7 @@ mod csv_import;
 mod database;
 mod designer;
 mod diagnostics;
+mod documents;
 mod editor;
 mod editor_tools;
 mod export;
@@ -33,6 +34,7 @@ mod rows;
 mod schema_compare;
 mod scripting;
 mod shortcuts;
+mod sidebar;
 mod sql_tools;
 mod sqlcmd;
 mod store;
@@ -165,6 +167,9 @@ pub(crate) fn query_fixture(environment: &str) -> App {
         color: None,
         environment,
         id: uuid::Uuid::new_v4().to_string(),
+        editor: Default::default(),
+        #[cfg(target_os = "macos")]
+        session_only: false,
         #[cfg(target_os = "linux")]
         secret_service: false,
         trust_server_certificate: environment == Environment::Local,

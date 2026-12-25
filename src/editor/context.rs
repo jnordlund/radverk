@@ -22,7 +22,7 @@ pub(super) fn word_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '$' | '#' | '@')
 }
 
-fn tokens(sql: &str, cursor: usize) -> Option<Vec<Token>> {
+fn tokens(sql: &str, cursor: usize, mut excluded: impl FnMut(Range<usize>)) -> Option<Vec<Token>> {
     let mut result = Vec::new();
     let mut chars = sql.char_indices().peekable();
     while let Some((start, c)) = chars.next() {
@@ -33,6 +33,7 @@ fn tokens(sql: &str, cursor: usize) -> Option<Vec<Token>> {
         let name = match c {
             '-' if chars.next_if(|&(_, v)| v == '-').is_some() => {
                 while chars.next_if(|&(_, v)| v != '\n').is_some() {}
+                excluded(start..chars.peek().map_or(sql.len(), |t| t.0));
                 if start < cursor && cursor <= chars.peek().map_or(sql.len(), |t| t.0) {
                     return None;
                 }
@@ -52,6 +53,7 @@ fn tokens(sql: &str, cursor: usize) -> Option<Vec<Token>> {
                     }
                 }
                 let end = chars.peek().map_or(sql.len(), |t| t.0);
+                excluded(start..end);
                 if start < cursor && (cursor < end || (cursor == end && depth != 0)) {
                     return None;
                 }
@@ -70,6 +72,7 @@ fn tokens(sql: &str, cursor: usize) -> Option<Vec<Token>> {
                 }
                 let end = chars.peek().map_or(sql.len(), |t| t.0);
                 if c == '\'' {
+                    excluded(start..end);
                     if start < cursor && (cursor < end || (cursor == end && !closed)) {
                         return None;
                     }
@@ -97,7 +100,7 @@ fn tokens(sql: &str, cursor: usize) -> Option<Vec<Token>> {
                 .next()?
                 .trim()
                 .is_empty();
-        if go || c == ';' {
+        if cursor != usize::MAX && (go || c == ';') {
             if start >= cursor {
                 break;
             }
@@ -112,6 +115,71 @@ fn tokens(sql: &str, cursor: usize) -> Option<Vec<Token>> {
         });
     }
     Some(result)
+}
+
+// Shared lexer keeps comments, escaped strings and quoted identifiers distinct.
+// Roles are lexical hints for navigation; never use them to rewrite SQL automatically.
+pub(super) fn search_spans(sql: &str, role: usize) -> Vec<Range<usize>> {
+    let mut skipped = vec![];
+    let words = tokens(sql, usize::MAX, |r| skipped.push(r)).unwrap_or_default();
+    if role == 0 {
+        return skipped;
+    }
+    let mut spans = vec![];
+    let mut aliases = std::collections::HashSet::new();
+    let mut tables = std::collections::HashSet::new();
+    for (i, t) in words.iter().enumerate() {
+        if t.is("AS") {
+            aliases.insert(i + 1);
+        }
+        if !(t.is("JOIN") || t.is("FROM") || t.is("UPDATE") || t.is("INTO")) {
+            continue;
+        }
+        let mut j = i + 1;
+        while words.get(j).is_some_and(Token::identifier) {
+            tables.insert(j);
+            j += 1;
+            if !words.get(j).is_some_and(|t| t.is(".")) {
+                break;
+            }
+            j += 1;
+        }
+        if j > i + 1 {
+            aliases.insert(j);
+        }
+    }
+    let valid = |t: &Token| {
+        t.quoted
+            || t.identifier()
+                && !t.name.starts_with(|c: char| c.is_ascii_digit())
+                && !super::KEYWORDS.contains(&t.name.to_ascii_uppercase().as_str())
+    };
+    let names: std::collections::HashSet<_> = aliases
+        .iter()
+        .filter_map(|&i| words.get(i))
+        .filter(|t| valid(t))
+        .map(|t| t.name.to_lowercase())
+        .collect();
+    for (i, t) in words.iter().enumerate() {
+        if !valid(t) {
+            continue;
+        }
+        let k = if tables.contains(&i) {
+            1
+        } else if aliases.contains(&i)
+            || words.get(i + 1).is_some_and(|w| w.is(".")) && names.contains(&t.name.to_lowercase())
+        {
+            3
+        } else if words.get(i + 1).is_some_and(|w| w.is("(")) {
+            continue;
+        } else {
+            2
+        };
+        if role == k {
+            spans.push(t.start..t.end);
+        }
+    }
+    spans
 }
 
 // Bind a nested SELECT to its own FROM list. Function arguments and grouping
@@ -160,6 +228,7 @@ pub(super) struct Source {
 }
 
 pub(super) struct Context {
+    pub locals: Vec<(String, Vec<String>)>,
     pub replace: Range<usize>,
     pub prefix: String,
     pub qualifiers: Vec<String>,
@@ -170,7 +239,8 @@ pub(super) struct Context {
 
 impl Context {
     pub fn parse(sql: &str, cursor: usize) -> Option<Self> {
-        let tokens = tokens(sql, cursor)?;
+        let tokens = tokens(sql, cursor, |_| {})?;
+        let mut locals = locals(sql, cursor, &tokens);
         let tokens = query_scope(&tokens, cursor);
         let mut replace = cursor..cursor;
         let mut prefix = String::new();
@@ -232,6 +302,21 @@ impl Context {
                 continue;
             }
             let mut j = i + 1;
+            if tokens.get(j).is_some_and(|t| t.is("("))
+                && tokens.get(j + 1).is_some_and(|t| t.is("SELECT"))
+                && let Some(end) = closing(tokens, j)
+                && let Some(alias) = tokens
+                    .get(end + 1 + usize::from(tokens.get(end + 1).is_some_and(|t| t.is("AS"))))
+                    .filter(|t| t.identifier())
+            {
+                locals.push((alias.name.clone(), projected(&tokens[j + 2..end], false)));
+                sources.push(Source {
+                    schema: None,
+                    table: alias.name.clone(),
+                    alias: None,
+                });
+                continue;
+            }
             let Some(first) = tokens.get(j).filter(|v| v.identifier()) else {
                 continue;
             };
@@ -266,6 +351,7 @@ impl Context {
             });
         }
         Some(Self {
+            locals,
             replace,
             prefix,
             qualifiers,
@@ -274,4 +360,121 @@ impl Context {
             join,
         })
     }
+}
+
+// Only infer explicit names. Wildcards and calculated expressions without aliases
+// do not identify a column reliably without a database query.
+fn projected(tokens: &[Token], definition: bool) -> Vec<String> {
+    let mut names = vec![];
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (i, t) in tokens.iter().enumerate() {
+        if t.is("(") {
+            depth += 1;
+        }
+        if t.is(")") {
+            depth = depth.saturating_sub(1);
+        }
+        if depth == 0 && (t.is(",") || t.is("FROM") || i + 1 == tokens.len()) {
+            let end = i + usize::from(!t.is(",") && !t.is("FROM"));
+            let part = &tokens[start..end];
+            let name = if definition {
+                part.first()
+            } else {
+                part.last()
+            };
+            if let Some(n) = name.filter(|n| {
+                n.identifier() && (n.quoted || !n.name.starts_with(|c: char| c.is_ascii_digit()))
+            }) {
+                names.push(n.name.clone());
+            }
+            if t.is("FROM") {
+                break;
+            }
+            start = i + 1;
+        }
+    }
+    names
+}
+
+fn closing(tokens: &[Token], i: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (k, t) in tokens.iter().enumerate().skip(i) {
+        if t.is("(") {
+            depth += 1
+        }
+        if t.is(")") {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(k);
+            }
+        }
+    }
+    None
+}
+
+fn locals(sql: &str, cursor: usize, statement: &[Token]) -> Vec<(String, Vec<String>)> {
+    let mut result = vec![];
+    if sql.contains('#')
+        && let Some(all) = tokens(&sql[..cursor], usize::MAX, |_| {})
+    {
+        for (i, w) in all.windows(4).enumerate() {
+            if w[0].is("CREATE")
+                && w[1].is("TABLE")
+                && w[2].name.starts_with('#')
+                && w[3].is("(")
+                && let Some(end) = closing(&all, i + 3)
+            {
+                result.push((w[2].name.clone(), projected(&all[i + 4..end], true)));
+            }
+        }
+    }
+    for (i, w) in statement.windows(3).enumerate() {
+        if !(w[0].is("WITH") || w[0].is(",")) || !w[1].identifier() {
+            continue;
+        }
+        let mut j = i + 2;
+        let mut fields = None;
+        if w[2].is("(")
+            && let Some(end) = closing(statement, j)
+        {
+            fields = Some(projected(&statement[j + 1..end], true));
+            j = end + 1;
+        }
+        if statement.get(j).is_some_and(|t| t.is("AS"))
+            && statement.get(j + 1).is_some_and(|t| t.is("("))
+            && statement.get(j + 2).is_some_and(|t| t.is("SELECT"))
+            && let Some(end) = closing(statement, j + 1)
+        {
+            result.push((
+                w[1].name.clone(),
+                fields.unwrap_or_else(|| projected(&statement[j + 3..end], false)),
+            ));
+        }
+    }
+    result
+}
+
+pub(super) fn parameter(sql: &str, cursor: usize) -> Option<(String, usize)> {
+    let words = tokens(sql, cursor, |_| {})?;
+    let mut depth = 0;
+    let mut pos = 0;
+    for (i, t) in words
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, t)| t.start < cursor)
+    {
+        if t.is(")") {
+            depth += 1
+        } else if t.is("(") {
+            if depth == 0 {
+                return Some((words.get(i.checked_sub(1)?)?.name.to_ascii_uppercase(), pos));
+            }
+            depth -= 1;
+        } else if depth == 0 && t.is(",") {
+            pos += 1
+        }
+    }
+    None
 }

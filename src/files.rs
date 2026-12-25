@@ -1,3 +1,4 @@
+pub mod picker;
 use radverk::storage::IoContext;
 use radverk::storage::Result;
 use std::{
@@ -20,6 +21,18 @@ pub fn load(path: PathBuf) -> Result<Document> {
     Ok(Document { path, original })
 }
 
+const CHANGED: &str = "File changed on disk. Save to another path.";
+pub fn conflict(error: radverk::storage::Error) -> bool {
+    use radverk::storage::Error;
+    matches!(
+        error,
+        Error::Message(CHANGED)
+            | Error::Io {
+                kind: std::io::ErrorKind::AlreadyExists,
+                ..
+            }
+    )
+}
 pub fn save(path: PathBuf, expected: Option<String>, text: String) -> Result<Document> {
     let dir = path
         .parent()
@@ -29,7 +42,6 @@ pub fn save(path: PathBuf, expected: Option<String>, text: String) -> Result<Doc
     let mut next = tempfile::NamedTempFile::new_in(dir).io_context(err)?;
     next.write_all(text.as_bytes()).io_context(err)?;
     if let Some(before) = expected {
-        const CHANGED: &str = "File changed on disk. Save to another path.";
         let mut locked = radverk::storage::lock_replacement(&path, CHANGED)?;
         let mut current = String::new();
         locked
@@ -50,4 +62,96 @@ pub fn save(path: PathBuf, expected: Option<String>, text: String) -> Result<Doc
         path: path.canonicalize().io_context(err)?,
         original: text,
     })
+}
+
+use crate::{
+    app::{App, Dialog},
+    dialog::ApprovalPage,
+    workspace::{Job, poll, start},
+};
+pub struct Conflict {
+    pub path: PathBuf,
+    pub disk: Option<Document>,
+    pub suggestion: Option<PathBuf>,
+    job: Option<Job<(Document, Option<PathBuf>)>>,
+    pub message: String,
+    pub approval: ApprovalPage,
+    pub offered: bool,
+    source: (uuid::Uuid, uuid::Uuid, u64),
+}
+impl Conflict {
+    pub fn new(app: &App, path: PathBuf) -> Self {
+        let t = app.tab();
+        let p = path.clone();
+        let job = start(move || {
+            if !fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
+                return Err("Use Save As for missing files or links.".into());
+            }
+            let doc = load(p)?;
+            let stem = doc.path.file_stem().unwrap_or_default().to_string_lossy();
+            let suggestion = (2..=101)
+                .map(|i| doc.path.with_file_name(format!("{stem}-{i}.sql")))
+                .find(|p| matches!(p.try_exists(), Ok(false)));
+            Ok((doc, suggestion))
+        });
+        Self {
+            path,
+            disk: None,
+            suggestion: None,
+            job: Some(job),
+            message: "Reading current disk version…".into(),
+            source: (t.id, t.editor.document_id, t.editor.revision),
+            offered: false,
+            approval: Default::default(),
+        }
+    }
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+    pub fn tick(&mut self) {
+        if let Some(result) = poll(&mut self.job) {
+            match result {
+                Ok((doc, next)) => {
+                    self.disk = Some(doc);
+                    self.suggestion = next;
+                    self.message =
+                        "− Disk   + Editor   ·   Replace only if disk is still unchanged".into()
+                }
+                Err(e) => self.message = e.into(),
+            }
+        }
+    }
+}
+impl App {
+    pub fn conflict_action(&mut self, a: crate::app::Action) {
+        use crate::app::Action::*;
+        let Some(Dialog::Conflict(p)) = self.dialog.as_ref() else {
+            return;
+        };
+        let t = self.tab();
+        if (t.id, t.editor.document_id, t.editor.revision) != p.source || t.saving.is_some() {
+            self.dialog = None;
+            self.notice = "Document changed. Review again.".into();
+            return;
+        }
+        match a {
+            Confirm if p.approval.allows(self.dialog_scroll) => {
+                if let Some(d) = &p.disk {
+                    let path = d.path.clone();
+                    let original = d.original.clone();
+                    self.dialog = None;
+                    self.active().save(path, Some(original))
+                }
+            }
+            SaveAs => self.picker(true, false, None),
+            Save if p.approval.allows(self.dialog_scroll) => {
+                if let Some(path) = p.suggestion.clone() {
+                    self.dialog = None;
+                    self.active().save(path, None)
+                }
+            }
+            Dismiss => self.dialog = None,
+            _ => {}
+        }
+    }
 }

@@ -18,6 +18,9 @@ pub struct Tab {
     pub designed: bool,
     pub sqlcmd: bool,
     pub name: String,
+    pub alias: Option<String>,
+    pub pinned: bool,
+    pub agent_revision: Option<u64>,
     pub target: usize,
     pub editor: Editor,
     pub grid: Grid,
@@ -32,6 +35,10 @@ pub struct Tab {
     pub file: Option<Document>,
     pub missing_file: Option<PathBuf>,
     pub restoring: Option<Job<Document>>,
+    pub tx_log: std::collections::VecDeque<String>,
+    pub restore_position: [usize; 4],
+    pub saving_path: Option<PathBuf>,
+    pub save_error: Option<radverk::storage::Error>,
     pub saving: Option<Job<Document>>,
 }
 
@@ -40,6 +47,9 @@ impl super::App {
     // restores can all change which parent folders are needed.
     pub(crate) fn tab_label(&self, index: usize) -> String {
         let tab = &self.tabs[index];
+        if let Some(label) = &tab.alias {
+            return label.clone();
+        }
         let name = tab.name.replace(char::is_control, "�");
         let Some(path) = tab.document_path() else {
             return name;
@@ -85,7 +95,7 @@ impl super::App {
 }
 
 impl Tab {
-    fn document_path(&self) -> Option<&Path> {
+    pub(crate) fn document_path(&self) -> Option<&Path> {
         self.file
             .as_ref()
             .map(|doc| doc.path.as_path())
@@ -106,6 +116,9 @@ impl Tab {
             designed: false,
             sqlcmd: false,
             name: name.into(),
+            alias: None,
+            pinned: false,
+            agent_revision: None,
             target,
             editor,
             grid,
@@ -124,6 +137,10 @@ impl Tab {
             file: None,
             missing_file: None,
             restoring: None,
+            tx_log: Default::default(),
+            restore_position: [0; 4],
+            saving_path: None,
+            save_error: None,
             saving: None,
         }
     }
@@ -147,6 +164,7 @@ impl Tab {
         } else if let Ok(doc) = result {
             let mut editor = Editor::new(&doc.original);
             editor.catalog = self.editor.catalog.take();
+            editor.restore_position(self.restore_position);
             self.editor = editor;
             self.document(doc);
         } else {
@@ -165,8 +183,10 @@ impl Tab {
         self.file = Some(doc);
         self.missing_file = None;
     }
-    pub(super) fn save(&mut self, path: PathBuf, expected: Option<String>) {
+    pub(crate) fn save(&mut self, path: PathBuf, expected: Option<String>) {
         let text = self.editor.file_text();
+        self.saving_path = Some(path.clone());
+        self.save_error = None;
         self.saving = Some(start(move || {
             files::save(radverk::expand_home(path)?, expected, text)
         }));
@@ -184,6 +204,11 @@ impl Tab {
         self.start = Instant::now();
         self.preview = false;
         self.last_sql = sql;
+        self.query.submitted_scope = if self.editor.has_selection() {
+            "Selection"
+        } else {
+            "Script"
+        };
         self.query.document = Some(self.editor.document_id);
         self.query.revision = self.editor.revision;
         self.grid = Grid::new(demo::schema(table), vec![]);
@@ -200,11 +225,11 @@ impl Tab {
         self.ms = self.start.elapsed().as_millis();
     }
 
-    pub(super) fn query_running(&self) -> bool {
+    pub fn query_running(&self) -> bool {
         self.job.is_some() || self.query.run.is_some()
     }
 
-    pub(super) fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.query_running()
             || self.read.is_some()
             || self.cell.pending.is_some()
@@ -217,7 +242,10 @@ impl Tab {
                 self.document(doc);
                 format!("Saved {}", self.name)
             }
-            Err(e) => e.into(),
+            Err(e) => {
+                self.save_error = Some(e);
+                e.into()
+            }
         })
     }
 

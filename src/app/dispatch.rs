@@ -24,16 +24,18 @@ impl App {
 
         self.dialog_scroll = 0;
         if self.sources.get(self.target).is_some_and(|s| s.retired)
-            && matches!(action, New | ListDatabases | Refresh | Target(_) | Open)
+            && matches!(
+                action,
+                New | ListDatabases | Refresh | Target(_) | Open | QuickOpen
+            )
         {
             self.act(Profiles);
             return;
         }
+        let needs_login = matches!(action, Refresh | ListDatabases);
         #[cfg(target_os = "linux")]
-        if self.live()
-            && matches!(action, Refresh | ListDatabases | SessionPassword)
-            && self.prompt_password(self.target, Some(action))
-        {
+        let needs_login = needs_login || action == SessionPassword;
+        if self.live() && needs_login && self.prompt_password(self.target, Some(action)) {
             return;
         }
         self.workspace_action(action);
@@ -42,16 +44,23 @@ impl App {
     fn workspace_action(&mut self, action: Action) {
         match action {
             Focus(pane) => self.focus(pane),
-            Layout | Maximize | ResetLayout => self.layout_action(action),
+            Layout | Maximize | ResetLayout | ToggleSidebar | PinSidebar | SetPreset(_) => {
+                self.layout_action(action)
+            }
             Agents => self.open_agents(),
             #[cfg(target_os = "macos")]
             ManageAgent => self.manage_rex(),
-            Palette => self.dialog = Some(Dialog::Palette(crate::palette::Panel::new(self))),
+            TargetDetails => self.dialog = Some(Dialog::TargetDetails(())),
+            ContextMenu => self.open_context_menu(None),
+            Palette => {
+                self.dialog = Some(Dialog::Palette(Box::new(crate::palette::Panel::new(self))))
+            }
             Help => self.dialog = Some(Dialog::Help(crate::help::Panel::new(self))),
 
             #[cfg(target_os = "linux")]
             SessionPassword => {}
             Connect => self.start_setup(),
+            Sidebar(cmd) => self.sidebar(cmd),
             Profiles => {
                 self.dialog = Some(Dialog::Profiles(Box::new(crate::profiles::Panel::open())))
             }
@@ -64,9 +73,30 @@ impl App {
             }
             EditGroup | Branch(_) => {}
             Browse(delta) => self.step_target(delta),
+            SelectTarget(i) => {
+                self.focus(Pane::Connections);
+                self.select_target(i);
+            }
             Target(i) => self.activate_target(i),
             ListDatabases => self.toggle_databases(),
             Refresh => self.refresh_objects(),
+            Certificate(_) | Identity(_) => {}
+            RetrySchema(i) => {
+                if i == self.target
+                    && self.databases.is_none()
+                    && self.sources.get(i).is_some_and(|s| s.retry_credentials())
+                {
+                    self.act(Refresh);
+                }
+            }
+            CopyStoppedSql(id) => {
+                if self.tab().id == id
+                    && self.tab().query.credential_failed
+                    && !self.tab().query_running()
+                {
+                    self.copy_sql_tab(self.current);
+                }
+            }
             FindObject => self.find_object(),
             MoreColumns => self.next_columns(),
             ScrollObjects(delta) => self.scroll_objects(delta),
@@ -96,11 +126,16 @@ impl App {
                 self.focus(Pane::Queries);
             }
             New => self.new_tab(),
-            Open => self.dialog = Some(Dialog::Path((false, Default::default()))),
+            Open | QuickOpen => self.picker(false, action == QuickOpen, None),
+            RestoreWorkspace => self.review_recovery(),
+            PickFile(_) | Recover(_) => {}
             Save | SaveAs => self.save_document(action == SaveAs),
+            SaveAll => self.save_all((0..self.tabs.len()).collect()),
+            Closing(_) => {}
             Close | Quit => self.request_close(action == Quit),
             Project => self.open_project(),
             History => self.dialog = Some(Dialog::History(crate::history::Panel::new(self))),
+            ScriptReview(_) | QuickField(_) | QuickOpenSlot(_) => {}
             QuickQuery(slot) => {
                 if let Err(e) = self.quick_query(slot) {
                     self.notice = e.into();
@@ -117,12 +152,21 @@ impl App {
             }
             EditorCommand(cmd) => self.editor_command(cmd),
             Complete(i) => self.active().editor.accept(i),
-            Suggest => self.active().editor.suggest(),
-            Undo | Redo => self.active().editor.key(crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Char(if action == Undo { 'z' } else { 'y' }),
-                crossterm::event::KeyModifiers::CONTROL,
-            )),
+            Suggest => self.request_completions(),
+            CompletionInline => self.active().editor.inline_preview ^= true,
+            CompletionDetails => {
+                let e = &mut self.active().editor;
+                e.details ^= true;
+                e.details_scroll = 0;
+            }
+            CompletionPage(d) => {
+                let e = &mut self.active().editor;
+                e.details_scroll = e.details_scroll.saturating_add_signed(d as i16);
+            }
+            Undo | Redo => self.document_undo(action == Redo),
             SyntaxCommand(cmd) => self.syntax_action(cmd),
+            ReviewFormat => self.open_sql_review(false),
+            SqlReview(_) => {}
             FormatSql | RunStatement => self.sql_tool(action == FormatSql),
             Run if self.live() => self.run_editor(Mode::Run),
             Run => self.run_demo(),
@@ -195,13 +239,13 @@ impl App {
             DeleteRow => self.delete_row(),
 
             // Only a matching dialog or mouse gesture can consume these actions.
-            ProfileCommand(_) | PasswordField(_) | SearchCommand(_) | DatabaseCommand(_)
-            | Generate(_) | ScrollMetadata(_) | DockerCommand(_) | ProjectCommand(_)
-            | CsvCommand(_) | DesignCommand(_) | SchemaCommand(_) | StoreCommand(_)
-            | ProfilerCommand(_) | LibraryCommand(_) | HistoryCommand(_) | PlanCommand(_)
-            | PickCommand(_) | Shortcuts(_) | RelationCommand(_) | RuleCommand(_)
-            | RowCommand(_) | ColumnCommand(_) | CompareCommand(_) | Resize(_) | Adjust(..)
-            | Divider(_) | Inspector | Dismiss | Confirm | ScrollReview(_) => {}
+            ProfileCommand(_) | PasswordStep(_) | PasswordField(_) | SearchCommand(_)
+            | DatabaseCommand(_) | Generate(_) | ScrollMetadata(_) | DockerCommand(_)
+            | ProjectCommand(_) | CsvCommand(_) | DesignCommand(_) | SchemaCommand(_)
+            | StoreCommand(_) | ProfilerCommand(_) | LibraryCommand(_) | HistoryCommand(_)
+            | PlanCommand(_) | Locate(_) | PickCommand(_) | Shortcuts(_) | RelationCommand(_)
+            | RuleCommand(_) | RowCommand(_) | ColumnCommand(_) | CompareCommand(_) | Resize(_)
+            | Adjust(..) | Divider(_) | Inspector | Dismiss | Confirm | ScrollReview(_) => {}
         }
     }
 }

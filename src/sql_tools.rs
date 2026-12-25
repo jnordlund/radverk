@@ -1,4 +1,6 @@
 //! Local SQL analysis. A pending dialog pins the tab and blocks edits, not the event loop.
+pub mod review;
+pub mod styles;
 mod worker;
 
 use crate::app::{Action, App, Dialog};
@@ -11,22 +13,40 @@ const FAILED: &str = "SQL analysis failed. Check the SQL helper.";
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Output {
+    Fix {
+        comma: usize,
+    },
+    Styled {
+        formatted: String,
+        cursor: usize,
+        style: styles::Style,
+    },
     Diagnostics(Vec<crate::syntax::Diagnostic>),
-    Statement { start: usize, end: usize },
-    Format { formatted: String, cursor: usize },
+    Statement {
+        start: usize,
+        end: usize,
+    },
+    Format {
+        formatted: String,
+        cursor: usize,
+    },
 }
 
 pub struct Pending {
     pub format: bool,
     pub job: Job,
-    pub document: (uuid::Uuid, u64),
-    pub range: std::ops::Range<usize>,
+    pub source: review::Source,
+    pub style: Option<styles::Style>,
 }
 
 impl App {
     pub fn sql_tool(&mut self, format: bool) {
         if self.tab().sqlcmd {
             self.notice = "F7/F8 unavailable in SQLCMD mode. Select SQL and use F5.".into();
+            return;
+        }
+        if format && self.styles.unavailable {
+            self.notice = "Cannot read formatter.json. Review with Shift+F7.".into();
             return;
         }
         let tab = self.active();
@@ -49,8 +69,11 @@ impl App {
             self.notice = "No SQL here.".into();
             return;
         }
-        let range = tab.editor.range();
-        let document = (tab.editor.document_id, tab.editor.revision);
+        let source = review::Source::new(self);
+        let range = source.range.clone();
+        let style = format
+            .then(|| self.styles.chosen(source.profile()).1)
+            .filter(|s| *s != styles::Style::STANDARD);
         let operation = if format {
             Operation::Format
         } else {
@@ -58,9 +81,13 @@ impl App {
         };
         self.dialog = Some(Dialog::Sql(Pending {
             format,
-            job: self.sql_worker.submit(operation, sql, range.clone()),
-            document,
-            range,
+            job: if let Some(s) = style {
+                self.sql_worker.styled(sql, range, source.caret, s)
+            } else {
+                self.sql_worker.submit(operation, sql, range)
+            },
+            source,
+            style,
         }));
     }
 
@@ -71,15 +98,25 @@ impl App {
         let Some(result) = poll(&mut pending.job) else {
             return;
         };
+        let Some(Dialog::Sql(pending)) = self.dialog.take() else {
+            unreachable!()
+        };
         let format = pending.format;
-        let editor = &self.tabs[self.current].editor;
-        let current = pending.document == (editor.document_id, editor.revision)
-            && pending.range == editor.range();
-        self.dialog = None;
+        let current = pending.source.current(self);
+        let style = pending.style;
         if !current {
             self.notice = "SQL changed. Try again.".into();
             return;
         }
+        let result = match result {
+            Ok(Output::Styled {
+                style: s,
+                formatted,
+                cursor,
+            }) if Some(s) == style => Ok(Output::Format { formatted, cursor }),
+            Ok(Output::Format { .. }) if style.is_some() => Err(SETUP.into()),
+            other => other,
+        };
         match result {
             Err(message) => self.notice = message.into(),
             Ok(Output::Format { formatted, cursor }) if format => {

@@ -23,6 +23,36 @@ impl App {
         let (x, y) = (m.column, m.row);
         let hit = self.hit(x, y);
         match m.kind {
+            Press(MouseButton::Right) => {
+                let Some(i) = self.panels.iter().position(|r| r.contains((x, y).into())) else {
+                    return;
+                };
+                self.last_click = None;
+                let opener = (self.focus, self.editing);
+                let pane = Pane::ALL[i];
+                if pane != self.focus {
+                    self.focus(pane);
+                }
+                match hit.map(|(_, a)| a) {
+                    Some(SelectTarget(i)) => self.select_target(i),
+                    Some(ToggleGroup(Some(i))) => {
+                        if let Some(crate::connections::Row::Group(path)) =
+                            self.connection_rows().0.get(i)
+                        {
+                            self.connections.group = Some((*path).into());
+                        }
+                    }
+                    Some(Table(i)) => self.table = i,
+                    Some(Switch(i)) => self.tab_cursor = i,
+                    Some(Cell(row, col)) => self.active().grid.select(row, col, false),
+                    Some(Sort(col)) => {
+                        let row = self.tab().grid.row;
+                        self.active().grid.select(row, col, false);
+                    }
+                    _ => {}
+                }
+                self.open_context_menu(Some(opener));
+            }
             Press(MouseButton::Left) => {
                 self.drag = None;
                 let Some((area, a)) = hit else { return };
@@ -39,11 +69,29 @@ impl App {
                 if !double {
                     self.last_click = Some((Instant::now(), a, x, y))
                 }
-                if !matches!(a, Complete(_) | Palette) {
-                    self.active().editor.choices.clear()
+                if !matches!(
+                    a,
+                    Complete(_)
+                        | CompletionInline
+                        | CompletionDetails
+                        | CompletionPage(_)
+                        | Palette
+                ) {
+                    self.active().editor.cancel_choices()
                 }
                 match a {
+                    SelectTarget(i) if double => self.act(Target(i)),
+                    SelectTarget(_) => {
+                        self.act(a);
+                        // Changing sources clears the previous object's click.
+                        self.last_click = Some((Instant::now(), a, x, y));
+                    }
                     Cell(..) if double => self.act(Detail),
+                    Switch(_) => {
+                        // Moving the cursor scrolls the tab list. Keep the hit target
+                        // at the same position until release or an actual drag.
+                        self.drag = Some((a, x, y, 0));
+                    }
                     Divider(i) if double => self.act(Fit(i)),
                     Divider(i) => self.drag = Some((a, x, y, self.tab().grid.cols[i].width)),
                     Resize(split) => self.drag = Some((a, x, y, split.size(&self.panels))),
@@ -68,7 +116,16 @@ impl App {
                         (start as i32 + p as i32 - s as i32).clamp(0, 65535) as u16
                     };
                     match a {
-                        Divider(i) => self.active().grid.cols[i].width = delta(x, sx).clamp(5, 60),
+                        Switch(i) => {
+                            if let Some((_, Switch(j))) = hit
+                                && i != j
+                                && self.tabs[i].pinned == self.tabs[j].pinned
+                            {
+                                self.reorder_tab(i, j);
+                                self.drag = Some((Switch(j), sx, sy, 1));
+                            }
+                        }
+                        Divider(i) => self.active().grid.cols[i].set_width(delta(x, sx)),
                         Resize(split) => {
                             use crate::layout::Split;
                             let size = match split {
@@ -93,6 +150,11 @@ impl App {
                 }
             }
             Release(MouseButton::Left) => {
+                if let Some((Switch(i), _, _, 0)) = self.drag
+                    && matches!(hit,Some((_,Switch(j))) if i==j)
+                {
+                    self.act(Switch(i));
+                }
                 // The Queries title doubles as the grip for the lower sidebar split.
                 if let Some((Resize(crate::layout::Split::Queries), sx, sy, _)) = self.drag.take()
                     && (sx, sy) == (x, y)

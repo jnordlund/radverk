@@ -76,7 +76,7 @@ pub(super) fn sign_in(
     cloud: Cloud,
     stop: &CancellationToken,
     diagnostics: &Diagnostics,
-    show: impl FnOnce(Secret),
+    show: impl FnOnce(Secret, std::time::Instant),
 ) -> Result<Token> {
     let client = match auth.client_id {
         Some(id) => id,
@@ -112,7 +112,11 @@ pub(super) fn sign_in(
 }
 
 impl Device {
-    async fn acquire(&self, stop: &CancellationToken, show: impl FnOnce(Secret)) -> Result<Token> {
+    async fn acquire(
+        &self,
+        stop: &CancellationToken,
+        show: impl FnOnce(Secret, std::time::Instant),
+    ) -> Result<Token> {
         tokio::select! {
             biased;
             _ = stop.cancelled() => Err(CANCELLED),
@@ -120,7 +124,7 @@ impl Device {
         }
     }
 
-    async fn authorize(&self, show: impl FnOnce(Secret)) -> Result<Token> {
+    async fn authorize(&self, show: impl FnOnce(Secret, std::time::Instant)) -> Result<Token> {
         let base = format!("{}/{}/oauth2/v2.0", self.cloud.authority, self.tenant);
         let scope = format!("{}.default openid profile", self.cloud.resource);
         let response = self
@@ -156,7 +160,7 @@ impl Device {
             .post(format!("{base}/token"))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(body);
-        show(grant.user_code);
+        show(grant.user_code, deadline.into_std());
         let interval = grant.interval.unwrap_or(5).clamp(1, MAX_DEVICE_SECS);
         let issued = timeout_at(deadline, self.poll(poll, interval))
             .await

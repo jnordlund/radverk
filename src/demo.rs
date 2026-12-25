@@ -166,6 +166,7 @@ pub fn completion_catalog() -> &'static radverk::db::schema::Catalog {
     use std::sync::LazyLock;
     static CATALOG: LazyLock<Catalog> = LazyLock::new(|| Catalog {
         omitted_identifiers: false,
+        descriptions: Default::default(),
         objects: TABLES
             .iter()
             .enumerate()

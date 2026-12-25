@@ -17,6 +17,7 @@ fn fixture(sql: &str) -> App {
     };
     app.sources[0].install(Catalog {
         omitted_identifiers: false,
+        descriptions: Default::default(),
         objects: vec![
             table("odd]schema", "Main", &["tenant", "key"]),
             table("dbo", "Items", &["tenant", "owner]id", "étoile"]),
@@ -236,4 +237,174 @@ fn alias_selects_correct_fixture_in_a_join() {
             assert!(editor.choices.is_empty());
         }
     }
+}
+
+#[test]
+fn local_columns_fuzzy_aliases_and_signature() {
+    for sql in [
+        "WITH q AS (SELECT value AS label FROM dbo.Items) SELECT q.la| FROM q",
+        "WITH q(label) AS (SELECT tenant FROM dbo.Items) SELECT x.la| FROM q x",
+        "CREATE TABLE #t(label nvarchar(10), other int); SELECT x.la| FROM #t AS x",
+        "SELECT x.la| FROM (SELECT tenant AS label FROM dbo.Items) x",
+    ] {
+        let mut a = fixture(sql);
+        assert_eq!(a.tab().editor.choices[0].label, "label", "{sql}");
+        key(&mut a, Tab);
+        assert!(a.tab().editor.text().contains(".label FROM"));
+    }
+    let a = fixture("SELECT * FROM itm|");
+    assert!(
+        a.tab()
+            .editor
+            .choices
+            .iter()
+            .any(|s| s.label == "dbo.Items" && s.detail == "Fuzzy match")
+    );
+    let a = fixture("SELECT * FROM dbo.Items i JOIN It|");
+    assert!(
+        a.tab()
+            .editor
+            .choices
+            .iter()
+            .any(|s| s.label == "dbo.Items AS i2")
+    );
+    let mut a = fixture("SELECT SUBSTRING(|");
+    key(&mut a, Esc);
+    key(&mut a, Char('x'));
+    key(&mut a, Char(','));
+    assert!(paint(&mut a, 80, 24).contains("argument 2"));
+}
+#[test]
+fn two_edge_joins_show_both_predicates_before_one_undo() {
+    let mut a = fixture("SELECT * FROM [odd]]schema].Main m JOIN |");
+    let e = &mut a.active().editor;
+    let c = std::sync::Arc::make_mut(e.catalog.as_mut().unwrap());
+    c.relations.push(Relation {
+        parent: 1,
+        referenced: 2,
+        protected: false,
+        columns: vec![("tenant".into(), "outdated".into())],
+    });
+    e.suggest();
+    let i = e
+        .choices
+        .iter()
+        .position(|v| v.label.contains("via Items"))
+        .unwrap();
+    assert!(e.choices[0].label == "JOIN dbo.Items");
+    e.choice = i;
+    let preview = paint(&mut a, 120, 34);
+    assert!(preview.contains("Two foreign keys") && preview.contains("outdated"));
+    key(&mut a, Tab);
+    let text = a.tab().editor.text();
+    assert_eq!(text.matches(" ON ").count(), 2);
+    assert!(text.contains(" AND "));
+    ctrl(&mut a, 'z');
+    assert!(a.tab().editor.text().ends_with("JOIN "));
+}
+#[test]
+fn delayed_library_completion_never_follows_a_tab_or_revision() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("snippets")).unwrap();
+    std::fs::write(
+        root.path().join("snippets/local.sql"),
+        "SELECT ${1:col} FROM ${2:tbl}",
+    )
+    .unwrap();
+    let mut a = fixture("loc|");
+    a.library_root = Ok(root.path().into());
+    a.act(Suggest);
+    let old = a.current;
+    a.act(New);
+    settle(&mut a);
+    assert!(a.tab().editor.choices.is_empty() && a.tab().editor.text().is_empty());
+    a.act(Switch(old));
+    a.act(Editor);
+    a.act(Suggest);
+    a.active().editor.insert("x");
+    settle(&mut a);
+    assert!(a.tab().editor.choices.is_empty());
+    ctrl(&mut a, 'z');
+    a.act(Suggest);
+    settle(&mut a);
+    let i = a
+        .tab()
+        .editor
+        .choices
+        .iter()
+        .position(|s| s.label == "local.sql")
+        .unwrap();
+    a.act(Complete(i));
+    assert_eq!(a.tab().editor.selected().as_deref(), Some("col"));
+    a.input(Event::Paste("fält".into()));
+    key(&mut a, Tab);
+    assert_eq!(a.tab().editor.selected().as_deref(), Some("tbl"));
+    a.input(Event::Paste("items".into()));
+    assert_eq!(a.tab().editor.text(), "SELECT fält FROM items");
+    assert!(a.history.is_empty() && a.tab().query.session.is_none());
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_completion_metadata() {
+    let mut a = isolated_app();
+    a.act(New);
+    a.active().editor.insert("SELECT p. FROM dbo.Probe AS p");
+    a.active().editor.click(9, 0, false);
+    a.act(Suggest);
+    let list = &a.tab().editor.choices;
+    assert!(list.iter().any(|v| v.label == "value"
+        && v.detail.contains("Fixture quantity")
+        && v.detail.contains("int NOT NULL")));
+    assert!(
+        list.iter()
+            .any(|v| v.label == "id" && v.detail.contains(" PK"))
+    );
+    let i = list
+        .iter()
+        .position(|v| v.label == "All columns · p")
+        .unwrap();
+    a.act(Complete(i));
+    assert_eq!(
+        a.tab().editor.text(),
+        "SELECT p.id, p.value FROM dbo.Probe AS p"
+    );
+    assert!(a.history.is_empty() && a.tab().query.session.is_none());
+}
+
+#[test]
+fn manual_completion_survives_disabled_auto_and_delayed_results_cancel() {
+    let mut a = fixture("SELECT * FROM dbo.Items i JOIN|");
+    a.active().editor.cancel_choices();
+    a.active().editor.automatic = Some(350);
+    key(&mut a, Char(' '));
+    assert!(a.tab().editor.due.is_some());
+    key(&mut a, Esc);
+    assert!(a.tab().editor.due.is_none() && a.editing);
+    a.active().editor.automatic = None;
+    key(&mut a, Char('M'));
+    assert!(a.tab().editor.choices.is_empty());
+    ctrl(&mut a, ' ');
+    assert!(a.tab().editor.choices[0].label.starts_with("JOIN"));
+    paint(&mut a, 80, 24);
+    let before = a.tab().editor.details;
+    click(&mut a, CompletionDetails);
+    assert_ne!(a.tab().editor.details, before);
+    key(&mut a, F(2));
+    assert_eq!(a.tab().editor.details, before);
+    assert!(a.dialog.is_none() && a.tab().query.session.is_none());
+}
+
+#[test]
+fn inline_preview_only_adds_a_visual_suffix_at_the_end_of_the_line() {
+    let mut a = fixture("SELECT COALE|");
+    paint(&mut a, 80, 24);
+    click(&mut a, CompletionInline);
+    assert_eq!(a.tab().editor.inline_text(), Some("SCE()"));
+    assert_eq!(a.tab().editor.text(), "SELECT COALE");
+    key(&mut a, F(3));
+    assert!(a.tab().editor.inline_text().is_none());
+    let mut b = fixture("SELECT COALE| FROM dbo.Items");
+    key(&mut b, F(3));
+    assert!(b.tab().editor.inline_text().is_none());
 }

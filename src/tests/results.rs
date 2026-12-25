@@ -181,6 +181,7 @@ fn multiple_results_stream_independently_and_warn_on_transaction_close() {
     click(&mut app, ChangeResult(1));
     assert_eq!(app.tab().grid.cols[0].name, "col1");
     assert!(app.tab().grid.rows.is_empty());
+    assert!(paint(&mut app, 80, 24).contains("0 rows"));
     app.active()
         .apply_event(Sql::Rows(vec![vec![Value::Number(29)]]));
     key(&mut app, Char(']'));
@@ -198,6 +199,7 @@ fn multiple_results_stream_independently_and_warn_on_transaction_close() {
     }));
     assert!(paint(&mut app, 80, 24).contains("OPEN TRANSACTION"));
     assert!(app.tab().grid.partial);
+    assert!(paint(&mut app, 80, 24).contains("Row 1 of 1 · Partial"));
     key(&mut app, Char('['));
     key(&mut app, Char('['));
     assert_eq!(app.tab().grid.rows[0][0].raw(), "17");
@@ -206,4 +208,83 @@ fn multiple_results_stream_independently_and_warn_on_transaction_close() {
     assert!(paint(&mut app, 80, 24).contains("Open transaction"));
     key(&mut app, Enter);
     assert!(!app.quit);
+}
+
+#[test]
+fn hybrid_widths_give_spare_space_to_clipped_values_and_keep_manual_choices() {
+    use radverk::grid::{Column, Grid, Value::*};
+    let mut a = App::new();
+    a.focus(Pane::Results);
+    a.active().grid = Grid::new(
+        ["Product", "Units", "Code"]
+            .map(|name| Column::new(name, "", 16))
+            .into(),
+        vec![
+            vec![Text("Mountain-200 Silver, 46".into()), Number(40), Null],
+            vec![Text("Road, 42".into()), Number(25), Text("NULL".into())],
+        ],
+    );
+    let screen = paint(&mut a, 120, 34);
+    assert!(screen.contains("Mountain-200 Silver, 46") && screen.contains("\"NULL\""));
+    assert_eq!(find(&a, Cell(0, 0)).width, 25);
+    assert_eq!(find(&a, Cell(0, 1)).width, 9);
+    assert_eq!(find(&a, Cell(0, 2)).width, 8);
+    let r = find(&a, Divider(0));
+    mouse(&mut a, Mouse::Down(L), r.x, r.y);
+    mouse(&mut a, Mouse::Drag(L), r.x - 10, r.y);
+    mouse(&mut a, Mouse::Up(L), r.x - 10, r.y);
+    a.active().grid.filter = "Silver".into();
+    a.act(Sort(1));
+    let text = paint(&mut a, 160, 46);
+    assert_eq!(find(&a, Cell(0, 0)).width, 15);
+    assert!(text.contains("Moun") && text.contains("…") && text.contains(", 46"));
+    assert_eq!(a.tab().grid.copy().unwrap(), "Mountain-200 Silver, 46");
+    a.act(Clear);
+    a.act(Width(1));
+    paint(&mut a, 80, 24);
+    assert_eq!(find(&a, Cell(0, 0)).width, 16);
+    a.act(Fit(0));
+    assert!(paint(&mut a, 80, 24).contains("Mountain-200 Silver, 46"));
+}
+
+#[test]
+fn earlier_sql_and_messages_keep_grid_range_and_partial_warning() {
+    let mut a = App::new();
+    a.active().editor.insert("-- draft\n");
+    a.focus(Pane::Results);
+    a.active().grid.select(1, 1, false);
+    a.active().grid.select(2, 2, true);
+    a.active().grid.partial = true;
+    let copied = a.tab().grid.copy().unwrap();
+    for (w, h) in [
+        (80, 24),
+        (99, 30),
+        (100, 30),
+        (120, 34),
+        (132, 40),
+        (160, 46),
+    ] {
+        let view = paint(&mut a, w, h);
+        assert!(
+            view.contains("SQL Changed")
+                && view.contains("Row 3 of 100")
+                && view.contains("Partial"),
+            "{view}"
+        );
+        click_choice(&mut a, w, h, "SQL Changed", 'S');
+        assert!(a.tab().grid.messages);
+        let messages = paint(&mut a, w, h);
+        assert!(
+            messages.contains("SELECT TOP (100)")
+                && !messages
+                    .split("Fixture data")
+                    .nth(1)
+                    .unwrap()
+                    .contains("-- draft")
+        );
+        key(&mut a, Char('m'));
+        assert!(!a.tab().grid.messages);
+        assert_eq!(a.tab().grid.copy().unwrap(), copied);
+        assert_eq!(a.tab().grid.anchor, Some((1, 1)));
+    }
 }

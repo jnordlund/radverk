@@ -21,7 +21,7 @@ impl App {
         if self.tab().job.is_some() {
             return;
         }
-        self.active().editor.choices.clear();
+        self.active().editor.cancel_choices();
         let tab = self.tab();
         let sql = tab.editor.sql_input();
         if sql.trim().is_empty() {

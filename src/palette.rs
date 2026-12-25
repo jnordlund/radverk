@@ -1,5 +1,8 @@
 //! Only workspace actions belong here. A palette choice can open a review,
 //! but cannot perform any of the actions inside that review.
+mod search;
+
+use crate::sidebar::Command as Side;
 use crate::{
     app::{
         Action::{self, *},
@@ -13,6 +16,53 @@ use crate::{
 };
 use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
 use radverk::db::metadata::Section;
+pub use search::Location;
+
+// Global shortcuts are valid even during text input. Local keys stay with
+// their pane, where the same key can have several different meanings.
+const GLOBAL_KEYS: &[(crossterm::event::KeyCode, &str, Action)] = &[
+    (F(1), "F1", Layout),
+    (F(3), "F3", Library),
+    (F(5), "F5", Run),
+    (F(6), "F6", Cancel),
+    (F(7), "F7", FormatSql),
+    (F(8), "F8", RunStatement),
+    (F(9), "F9", Estimate),
+    (F(10), "F10", ProfileQuery),
+    (F(11), "F11", RunLarge),
+    (F(12), "F12", Transactions),
+    (Char('e'), "Ctrl+E", Agents),
+    (Char('p'), "Ctrl+P", Palette),
+    (Char('b'), "Ctrl+B", Project),
+    (Char('o'), "Ctrl+O", Open),
+    (Char('s'), "Ctrl+S", Save),
+    (Char('g'), "Ctrl+G", SaveAs),
+    (Char('c'), "Ctrl+C", Copy),
+    (Char('w'), "Ctrl+W", Close),
+];
+
+pub fn global_key(k: KeyEvent, live: bool) -> Option<Action> {
+    if matches!(k.code, Char('s' | 'S')) && k.modifiers == Mods::SHIFT | Mods::CONTROL {
+        return Some(SaveAll);
+    }
+    if k.code == F(7) && k.modifiers == Mods::SHIFT {
+        return Some(ReviewFormat);
+    }
+    if matches!(k.code, Char(_)) && !k.modifiers.contains(Mods::CONTROL) {
+        return None;
+    }
+    GLOBAL_KEYS
+        .iter()
+        .find(|(code, _, a)| *code == k.code && (live || !matches!(a, RunLarge | Transactions)))
+        .map(|(_, _, a)| *a)
+}
+
+pub fn shortcut(action: Action) -> Option<&'static str> {
+    GLOBAL_KEYS
+        .iter()
+        .find(|(_, _, a)| *a == action)
+        .map(|(_, key, _)| *key)
+}
 
 pub const PAGE: usize = 10;
 
@@ -24,47 +74,202 @@ pub struct Entry {
     pub action: Action,
 }
 
+impl Entry {
+    pub fn consequence(&self, live: bool) -> (&'static str, bool) {
+        match self.action {
+            Run | RunStatement | ProfileQuery | RunLarge | QuickQuery(_) if live => (
+                "Runs SQL · May change data. Check the target and selection.",
+                true,
+            ),
+            Run | RunStatement | QuickQuery(_) => ("Simulates SQL using local sample rows.", false),
+            Estimate => (
+                "Requests a plan from SQL Server without running the script.",
+                false,
+            ),
+            Preview(_) | Reload | Page(_) if live => ("Reads rows from SQL Server.", false),
+            CreateDatabase | DeleteDatabase(_) | RenameDatabase(_) | RestoreDatabase
+            | PublishDacpac | ImportBacpac | Designer | NewCsv | Edit | DeleteRow | InsertRow
+            | ImportCsv | ReviewTransaction(_) => {
+                ("May change data · Opens controls for review first.", true)
+            }
+            Sidebar(Side::CloseOthers) => ("Review unpinned tabs before closing.", true),
+            Sidebar(Side::AskAgent) => (
+                "Creates a local question draft. No access is granted.",
+                false,
+            ),
+            Sidebar(Side::Join | Side::NewSelect) => {
+                ("Creates a draft without running SQL.", false)
+            }
+            Cancel => (
+                "Requests cancellation. Changes may already have taken effect.",
+                true,
+            ),
+            Target(_)
+            | Refresh
+            | ListDatabases
+            | Inspect(..)
+            | Sidebar(Side::Test | Side::BrowseDatabases)
+                if live =>
+            {
+                ("May connect to SQL Server and request credentials.", false)
+            }
+            Locate(Location::Saved) => (
+                "Finds this file in the SQL library without executing it.",
+                false,
+            ),
+            Switch(_) | Locate(Location::Tab(_)) => {
+                ("Switches to the open tab and its run target.", false)
+            }
+            Locate(_) => (
+                "Reveals the item without connecting or changing the SQL tab.",
+                false,
+            ),
+            Export => (
+                "Opens export options for the visible result columns.",
+                false,
+            ),
+            Agents => ("Review session access, sharing and SQL proposals.", false),
+            ToggleSidebar => (
+                "Shows or hides the sidebar until you restore the layout.",
+                false,
+            ),
+            Layout => (
+                "Choose a preset, pin the sidebar or adjust panel sizes.",
+                false,
+            ),
+            _ => ("", false),
+        }
+    }
+}
+
 pub struct Panel {
     pub query: String,
     pub selected: usize,
     pub matches: Vec<usize>,
     pub entries: Vec<Entry>,
+    pub context: bool,
+    selection: std::ops::Range<usize>,
+    run_target: usize,
+    run_database: Option<String>,
+    grid_selection: (usize, usize, usize),
+    opener: Option<(Pane, bool)>,
+    commands: usize,
+    search: search::Search,
+    target: usize,
+    table: usize,
+    database: Option<String>,
+    catalog: Option<crate::workspace::Catalog>,
     tab: uuid::Uuid,
+    browsed: Option<uuid::Uuid>,
     revision: u64,
 }
 
 impl Panel {
     pub fn new(app: &App) -> Self {
-        let entries = available(app);
+        Self::open(app, false, None)
+    }
+
+    fn open(app: &App, context: bool, opener: Option<(Pane, bool)>) -> Self {
+        let mut entries = available(app);
+        if context {
+            entries.retain(|e| {
+                !matches!(
+                    e.action,
+                    Focus(_) | QuickQuery(_) | Quit | Close | ResetLayout
+                )
+            });
+            // An action on a browsed tab must never execute the active tab instead.
+            if app.focus == Pane::Queries {
+                entries.retain(|e| {
+                    matches!(
+                        e.action,
+                        Switch(_) | Sidebar(_) | Maximize | Layout | ToggleSidebar | Help
+                    )
+                });
+            }
+        } else {
+            entries.sort_by_key(|e| {
+                // Never promote SQL or destructive commands to the default choice.
+                if e.consequence(app.live()).1
+                    || matches!(e.action, Quit | Close | QuickQuery(_) | Run | RunStatement)
+                {
+                    return usize::MAX;
+                }
+                app.recent_commands
+                    .iter()
+                    .position(|a| *a == e.action)
+                    .unwrap_or(usize::MAX)
+            });
+        }
         Self {
+            context,
+            selection: app.tab().editor.range(),
+            run_target: app.tab().target,
+            run_database: app.tab().query.database.clone(),
+            grid_selection: (
+                app.tab().query.current,
+                app.tab().grid.row,
+                app.tab().grid.col,
+            ),
+            opener,
+            commands: entries.len(),
+            search: search::Search::new(app),
+            target: app.target,
+            table: app.table,
+            database: app
+                .databases
+                .as_ref()
+                .and_then(|d| d.entries.get(app.table))
+                .map(|d| d.name.clone()),
+            catalog: app.sources.get(app.target).map(|s| s.catalog.clone()),
             query: String::new(),
             selected: 0,
             matches: (0..entries.len()).collect(),
             entries,
             tab: app.tab().id,
+            browsed: (app.focus == Pane::Queries).then(|| app.tabs[app.tab_cursor].id),
             revision: app.tab().editor.revision,
         }
     }
 
     fn filter(&mut self) {
         let search = self.query.trim().to_lowercase();
+        self.entries.truncate(self.commands);
         self.matches.clear();
+        let prefix = search.chars().next().filter(|c| ">@#:!~".contains(*c));
+        let search = if prefix.is_some() {
+            search[1..].trim()
+        } else {
+            &search
+        };
+        if !self.context && prefix != Some('>') && (prefix.is_some() || !search.is_empty()) {
+            self.search.update(prefix, search);
+            if prefix.is_some() {
+                self.selected = 0;
+                return;
+            }
+        } else {
+            self.search = search::Search::reset(&self.search);
+        }
         for (i, e) in self.entries.iter().enumerate() {
             let text = format!("{} {} {}", e.label, e.category.label(), e.key).to_lowercase();
-            if search.split_whitespace().all(|word| text.contains(word)) {
+            if matches_words(search, &text) {
                 self.matches.push(i);
             }
         }
         self.matches.sort_by_key(|&i| {
             let e = &self.entries[i];
             (
-                search.is_empty() || !e.key.eq_ignore_ascii_case(&search),
-                !e.label.to_lowercase().starts_with(&search),
+                search.is_empty() || !e.key.eq_ignore_ascii_case(search),
+                !e.label.to_lowercase().starts_with(search),
             )
         });
         self.selected = 0;
     }
 
+    pub fn screen(&self) -> (u64, usize) {
+        (self.search.generation, self.selected)
+    }
     pub fn paste(&mut self, text: &str) {
         let remaining = 128usize.saturating_sub(self.query.chars().count());
         self.query
@@ -106,12 +311,31 @@ impl Panel {
 }
 
 impl App {
+    pub fn find_tabs(&mut self) {
+        let mut p = Panel::new(self);
+        p.query = ":".into();
+        p.filter();
+        self.dialog = Some(Dialog::Palette(Box::new(p)));
+    }
+
+    pub fn open_context_menu(&mut self, opener: Option<(Pane, bool)>) {
+        let panel = Panel::open(self, true, opener);
+        self.dialog = Some(Dialog::Palette(Box::new(panel)));
+        self.invalidate_controls();
+    }
+
     pub fn palette_action(&mut self, action: Action) {
         let Some(Dialog::Palette(panel)) = &mut self.dialog else {
             return;
         };
         match action {
-            Dismiss => self.dialog = None,
+            Dismiss => {
+                if let Some((pane, editing)) = panel.opener {
+                    self.focus = pane;
+                    self.editing = editing;
+                }
+                self.dialog = None;
+            }
             Clear => {
                 panel.query.clear();
                 panel.filter();
@@ -119,12 +343,46 @@ impl App {
             // Keep the original entry ID even when a job finishes between paint and click.
             PickCommand(i) if panel.matches.contains(&i) => {
                 let entry = panel.entries[i].clone();
-                let (id, revision) = (panel.tab, panel.revision);
-                self.dialog = None;
-                if self.tab().id == id
-                    && self.tab().editor.revision == revision
-                    && available(self).contains(&entry)
+                let Some(Dialog::Palette(panel)) = self.dialog.take() else {
+                    unreachable!()
+                };
+                let valid = self.tab().id == panel.tab
+                    && panel.browsed.is_none_or(|id| {
+                        self.tabs.get(self.tab_cursor).is_some_and(|t| t.id == id)
+                    })
+                    && self.tab().editor.revision == panel.revision
+                    && self.tab().target == panel.run_target
+                    && self.tab().query.database == panel.run_database
+                    && self.tab().editor.range() == panel.selection
+                    && (self.focus != Pane::Results
+                        || panel.grid_selection
+                            == (
+                                self.tab().query.current,
+                                self.tab().grid.row,
+                                self.tab().grid.col,
+                            ))
+                    && self.target == panel.target
+                    && self.table == panel.table
+                    && self
+                        .databases
+                        .as_ref()
+                        .and_then(|d| d.entries.get(self.table))
+                        .map(|d| &d.name)
+                        == panel.database.as_ref()
+                    && panel.catalog.as_ref().is_none_or(|catalog| {
+                        self.sources
+                            .get(self.target)
+                            .is_some_and(|s| std::sync::Arc::ptr_eq(catalog, &s.catalog))
+                    });
+                if valid
+                    && let Locate(location) = entry.action
+                    && panel.search.valid(self, &entry)
                 {
+                    self.locate(location, &entry.label);
+                } else if valid && available(self).contains(&entry) {
+                    self.recent_commands.retain(|a| *a != entry.action);
+                    self.recent_commands.insert(0, entry.action);
+                    self.recent_commands.truncate(5);
                     self.act(entry.action);
                 } else {
                     self.notice = "Context changed. Reopen the command palette.".into();
@@ -135,7 +393,42 @@ impl App {
     }
 }
 
-fn available(app: &App) -> Vec<Entry> {
+pub fn matches_words(search: &str, text: &str) -> bool {
+    search.split_whitespace().all(|word| {
+        text.contains(word)
+            || (word.len() >= 3
+                && [
+                    ("execute", "run"),
+                    ("execute", "simulate"),
+                    ("stop", "cancel"),
+                    ("abort", "cancel"),
+                    ("codex", "agent"),
+                    ("claude", "agent"),
+                    ("download", "export"),
+                    ("find", "search"),
+                    ("preferences", "layout"),
+                ]
+                .iter()
+                .any(|(alias, label)| alias.starts_with(word) && text.contains(label)))
+    })
+}
+
+pub fn tips(app: &App) -> Vec<Entry> {
+    let mut entries = available(app);
+    let primary = match app.focus {
+        Pane::Editor => [Cancel, Run, Editor],
+        Pane::Connections => [Target(app.target), New, Profiles],
+        Pane::Objects => [Table(app.table), Preview(app.table), FindObject],
+        Pane::Queries => [Switch(app.tab_cursor), New, Close],
+        Pane::Results => [Cancel, Detail, Filter],
+    };
+    entries.retain(|e| !e.key.is_empty());
+    entries.sort_by_key(|e| primary.iter().position(|a| *a == e.action).unwrap_or(3));
+    entries.truncate(3);
+    entries
+}
+
+pub fn available(app: &App) -> Vec<Entry> {
     let t = app.tab();
     let running = t.query.run.is_some() || t.job.is_some();
     let idle = !running && t.read.is_none() && t.cell.pending.is_none();
@@ -155,10 +448,40 @@ fn available(app: &App) -> Vec<Entry> {
         Pane::Results => commands.results(app, idle),
         Pane::Queries => {}
     }
+    if app.focus == Pane::Queries {
+        let t = &app.tabs[app.tab_cursor];
+        for (key, label, cmd) in [
+            ("i", "Query details", Side::TabInfo),
+            ("/", "Find a query tab", Side::FindTab),
+            ("n", "New query on this connection", Side::NewHere),
+            ("d", "Duplicate SQL", Side::Duplicate),
+            ("r", "Rename tab", Side::Rename),
+            (
+                "p",
+                if t.pinned { "Unpin tab" } else { "Pin tab" },
+                Side::PinTab,
+            ),
+            ("Shift+↑", "Move tab up", Side::MoveTab(-1)),
+            ("Shift+↓", "Move tab down", Side::MoveTab(1)),
+            ("", "Save as…", Side::TabSaveAs),
+            ("", "Save to library", Side::SaveLibrary),
+            ("", "Compare with…", Side::CompareSql),
+            ("", "Close others…", Side::CloseOthers),
+            ("", "Close tabs to the right…", Side::CloseRight),
+            ("", "Close all saved tabs…", Side::CloseSaved),
+        ] {
+            commands.add(General, key, label, Sidebar(cmd));
+        }
+        if app.live() {
+            commands.add(General, "", "Change connection…", Sidebar(Side::Retarget));
+        }
+    }
     commands.global(app, running, idle);
     if let Ok(bindings) = &app.quick {
         for (slot, key) in crate::library::quick::KEYS.into_iter().enumerate() {
-            if let Some(file) = bindings.file(slot) {
+            if bindings.available(slot, app)
+                && let Some(file) = bindings.file(slot)
+            {
                 commands.0.push(Entry {
                     category: Files,
                     key,
@@ -181,16 +504,24 @@ impl Commands {
         label: &'static str,
         action: impl Into<Action>,
     ) {
+        let action = action.into();
         self.0.push(Entry {
             category,
-            key,
+            key: if key.is_empty() {
+                shortcut(action).unwrap_or(key)
+            } else {
+                key
+            },
             label: label.into(),
-            action: action.into(),
+            action,
         });
     }
 
     fn tree(&mut self, app: &App) {
         if app.live() {
+            if app.sources[app.target].retired {
+                return;
+            }
             if app.focus == Pane::Connections && app.connections.group.is_some() {
                 self.add(
                     Connections,
@@ -207,6 +538,46 @@ impl Commands {
                     "Enter",
                     "Connect and show objects",
                     Target(app.target),
+                );
+                self.add(Connections, "n", "New query tab", New);
+                let profile = &app.sources[app.target].profile;
+                self.add(
+                    Connections,
+                    "d",
+                    "Browse databases",
+                    Sidebar(Side::BrowseDatabases),
+                );
+                self.add(Connections, "t", "Test connection", Sidebar(Side::Test));
+                self.add(Connections, "e", "Edit profile", Sidebar(Side::EditProfile));
+                self.add(
+                    Connections,
+                    "F4",
+                    "View certificate",
+                    Sidebar(Side::Certificate),
+                );
+                let (title, action) = if profile.kerberos {
+                    ("Check Kerberos status", Side::Account)
+                } else if profile.entra.is_some() {
+                    ("Sign in again", Side::Account)
+                } else {
+                    ("Change password", Side::Password)
+                };
+                self.add(Connections, "F2", title, Sidebar(action));
+                self.add(
+                    Connections,
+                    "F3",
+                    if app.connections.stars.contains(&profile.id) {
+                        "Remove from favorites"
+                    } else {
+                        "Add to favorites"
+                    },
+                    Sidebar(Side::Star),
+                );
+                self.add(
+                    Connections,
+                    "i",
+                    "Show connection details, run target and result origin",
+                    TargetDetails,
                 );
             }
             if let Some(dbs) = &app.databases {
@@ -263,6 +634,33 @@ impl Commands {
             }
             if let Some(obj) = obj {
                 self.add(Objects, "s", "Script as…", Scripts);
+                self.add(
+                    Objects,
+                    "F4",
+                    "Object details and columns",
+                    Sidebar(Side::Details),
+                );
+                if obj.preview_sql().is_ok() {
+                    self.add(Objects, "", "New SELECT", Sidebar(Side::NewSelect));
+                }
+                self.add(Objects, "", "Insert into editor", Sidebar(Side::InsertName));
+                self.add(Objects, "", "Copy name", Sidebar(Side::CopyName));
+                if obj.kind == radverk::db::Kind::Table {
+                    self.add(Objects, "l", "Relationships", Sidebar(Side::Relationships));
+                    self.add(Objects, "j", "Generate JOIN", Sidebar(Side::Join));
+                }
+                self.add(
+                    Objects,
+                    "",
+                    "Add to favorites",
+                    Sidebar(Side::FavoriteObject),
+                );
+                self.add(
+                    Objects,
+                    "",
+                    "Ask agent · Draft question",
+                    Sidebar(Side::AskAgent),
+                );
                 if app.expanded == Some(i) && obj.columns.len() > app.column_page(i) + 1 {
                     self.add(Objects, "PgDn", "Show more columns", MoreColumns);
                 }
@@ -282,6 +680,7 @@ impl Commands {
     fn editor(&mut self, app: &App) {
         let t = app.tab();
 
+        self.add(Sql, "", "Cycle syntax delay", SyntaxDelay);
         if !app.syntax.errors.is_empty() {
             self.add(Sql, "Alt+N", "Next syntax error", SyntaxStep(true));
             self.add(Sql, "Alt+P", "Previous syntax error", SyntaxStep(false));
@@ -291,10 +690,12 @@ impl Commands {
             self.add(Sql, "Enter", "Start editing SQL", Editor);
         }
         for &(cmd, key, label) in commands::MENU {
-            self.add(Sql, key, label, EditorCommand(cmd));
+            if cmd != commands::Command::Formatter {
+                self.add(Sql, key, label, EditorCommand(cmd));
+            }
         }
         if t.editor.has_selection() && app.clipboard.is_none() {
-            self.add(Sql, "Ctrl+C", "Copy selection", Copy);
+            self.add(Sql, "", "Copy selection", Copy);
         }
         if app.editing {
             self.add(
@@ -450,7 +851,25 @@ impl Commands {
             self.add(Connections, "c", "Connect to SQL Server", Connect);
         }
         self.add(Files, "", "Open offline XEL event file", OpenXel);
-        self.add(General, "F1", "Adjust panel layout", Layout);
+        self.add(
+            General,
+            if app.editing { "" } else { "0" },
+            "Toggle sidebar",
+            ToggleSidebar,
+        );
+        let selected_source = app.live()
+            && app.focus == Pane::Connections
+            && app.connections.group.is_none()
+            && !app.sources[app.target].retired;
+        if !selected_source {
+            self.add(
+                General,
+                "",
+                "Show run target and result origin",
+                TargetDetails,
+            );
+        }
+        self.add(General, "", "Adjust panel layout", Layout);
         self.add(
             General,
             if app.editing { "" } else { "z" },
@@ -463,12 +882,14 @@ impl Commands {
         );
         self.add(General, "", "Reset panel layout", ResetLayout);
         let selected = t.editor.has_selection();
-        self.add(General, "n", "New query tab", New);
+        if !selected_source && app.focus != Pane::Queries {
+            self.add(General, "n", "New query tab", New);
+        }
         if app.opening.is_none() {
             if app.library_root.is_ok() {
                 self.add(
                     Files,
-                    "F3",
+                    if selected_source { "Ctrl+P" } else { "" },
                     if app.live() {
                         "Open SQL library · favorites and snippets"
                     } else {
@@ -477,12 +898,22 @@ impl Commands {
                     Library,
                 );
             }
-            self.add(Files, "Ctrl+B", "SQL project · Open or return", Project);
-            self.add(Files, "Ctrl+O", "Open SQL file or .sqlproj", Open);
+            self.add(Files, "", "SQL project · Open or return", Project);
+            self.add(Files, "", "Open SQL file or .sqlproj", Open);
+            if app.live() {
+                self.add(
+                    Files,
+                    "",
+                    "Restore previous workspace · drafts and missing files",
+                    RestoreWorkspace,
+                );
+            }
+            self.add(Files, "", "Quick Open · recent and pinned files", QuickOpen);
         }
         if t.saving.is_none() {
-            self.add(Files, "Ctrl+S", "Save SQL file", Save);
-            self.add(Files, "Ctrl+G", "Save SQL as a new file", SaveAs);
+            self.add(Files, "", "Save SQL file", Save);
+            self.add(Files, "Ctrl+Shift+S", "Save all edited files", SaveAll);
+            self.add(Files, "", "Save SQL as a new file", SaveAs);
         }
         if t.query.can_monitor() && t.status != "Cancelling" {
             self.add(
@@ -497,12 +928,12 @@ impl Commands {
             );
         }
         if running {
-            self.add(Sql, "F6", "Cancel query", Cancel);
+            self.add(Sql, "", "Cancel query", Cancel);
         }
         if app.live() {
             use radverk::db::execution::Transaction::*;
             self.add(Sql, "", "Toggle SQLCMD mode", ToggleSqlcmd);
-            self.add(Sql, "F12", "Transaction status and controls", Transactions);
+            self.add(Sql, "", "Transaction status and controls", Transactions);
             for &action in t.transaction_state().actions() {
                 let label = match action {
                     Begin => "Begin transaction",
@@ -520,11 +951,11 @@ impl Commands {
                     (false, true) => "Simulate selection",
                     (false, false) => "Simulate SQL script",
                 };
-                self.add(Sql, "F5", run, Run);
+                self.add(Sql, "", run, Run);
                 if !selected && !t.sqlcmd {
                     self.add(
                         Sql,
-                        "F8",
+                        "",
                         if app.live() {
                             "Run current statement"
                         } else {
@@ -534,26 +965,27 @@ impl Commands {
                     );
                 }
                 if app.live() {
-                    self.add(Sql, "F11", "Run large result for export", RunLarge);
-                    self.add(Sql, "F9", "Show estimated execution plan", Estimate);
-                    self.add(
-                        Sql,
-                        "F10",
-                        "Run with actual plan and statistics",
-                        ProfileQuery,
-                    );
+                    self.add(Sql, "", "Run large result for export", RunLarge);
+                    self.add(Sql, "", "Show estimated execution plan", Estimate);
+                    self.add(Sql, "", "Run with actual plan and statistics", ProfileQuery);
                 }
             }
             if !t.sqlcmd {
                 self.add(
                     Sql,
-                    "F7",
+                    "",
                     if selected {
                         "Format selection"
                     } else {
                         "Format SQL script"
                     },
                     FormatSql,
+                );
+                self.add(
+                    Sql,
+                    "Shift+F7",
+                    "Review SQL formatting and styles",
+                    ReviewFormat,
                 );
             }
         }
@@ -570,7 +1002,7 @@ impl Commands {
         self.add(General, "h", "Query history", History);
         self.add(
             General,
-            "Ctrl+E",
+            "",
             "Agents · Pair, share context, activity and SQL proposals",
             Agents,
         );
@@ -594,7 +1026,7 @@ impl Commands {
             tab.cell.pending.is_none() && tab.query.run.is_none() && tab.saving.is_none()
         };
         if closable(t) {
-            self.add(General, "Ctrl+W", "Close current tab", Close);
+            self.add(General, "", "Close current tab", Close);
         }
         if app.exporting.is_none() && app.clipboard.is_none() && app.tabs.iter().all(closable) {
             self.add(General, "q", "Quit Radverk", Quit);

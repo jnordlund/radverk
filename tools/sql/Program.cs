@@ -56,11 +56,11 @@ static int Worker(TSqlParser parser, Stream input, Stream output)
         input.ReadExactly(body);
         var request = JsonSerializer.Deserialize<Request>(body, options);
         if (request is null || request.id <= 0 || request.sql is null ||
-            request.operation is not ("diagnostics" or "format" or "statement") || request.start < 0 ||
+            request.operation is not ("diagnostics" or "format" or "statement" or "styled" or "fix") || request.start < 0 ||
             request.end < request.start || (request.end > 0 && request.end > request.sql.EnumerateRunes().Count()))
             return 1;
 
-        var result = Analyze(parser, request.operation, request.sql, request.start, request.end);
+        var result = Analyze(parser, request.operation, request.sql, request.start, request.end, request.style, request.caret);
         response.SetLength(0);
         JsonSerializer.Serialize(response, new { request.id, result.status, result.data });
         BinaryPrimitives.WriteInt32BigEndian(header, (int)response.Length);
@@ -70,16 +70,16 @@ static int Worker(TSqlParser parser, Stream input, Stream output)
     }
 }
 
-static Result Analyze(TSqlParser parser, string operation, string sql, int first, int last)
+static Result Analyze(TSqlParser parser, string operation, string sql, int first, int last, Style? style = null, int? caret = null)
 {
     try
     {
-        return Run(parser, operation, sql, first, last);
+        return Run(parser, operation, sql, first, last, style, caret);
     }
     catch (InvalidDataException) { return new(3); }
 }
 
-static Result Run(TSqlParser parser, string operation, string sql, int firstPosition, int lastPosition)
+static Result Run(TSqlParser parser, string operation, string sql, int firstPosition, int lastPosition, Style? style, int? caret)
 {
     if (operation == "diagnostics")
     {
@@ -120,18 +120,60 @@ static Result Run(TSqlParser parser, string operation, string sql, int firstPosi
         if (isolated.SingleOrDefault()?.GetType() != statement.GetType()) return new(2);
         return new(0, new { start = Position(sql, start), end = Position(sql, end) });
     }
-    if (operation != "format") return new(1);
+    if (operation == "fix")
+    {
+        // Only offer the deletion of a real separator before FROM at the
+        // reported error. A comment, quoted identifier or literal is opaque.
+        parser.Parse(new StringReader(sql), out var errors);
+        if (!errors.Any(e => e.Offset == first)) return new(6);
+        Token? previous = null;
+        foreach (var t in Tokens(parser, sql))
+        {
+            if (t.TokenType is Kind.SingleLineComment or Kind.MultilineComment) continue;
+            if (t.Offset == first && t.TokenType == Kind.From && previous?.TokenType == Kind.Comma)
+            {
+                parser.Parse(new StringReader(sql.Remove(previous.Offset, 1)), out var remaining);
+                if (remaining.Count == 0) return new(0, new { comma = Position(sql, previous.Offset) });
+            }
+            previous = t;
+        }
+        return new(6);
+    }
+    if (operation == "styled")
+    {
+        if (style is null || style.indent is not (0 or 2 or 4) ||
+            style.width is not (0 or 80 or 100 or 120)) return new(7);
+    }
+    else if (operation != "format" || style != null) return new(1);
     bool selection = first != last;
     int left = selection ? first : 0, right = selection ? last : sql.Length;
+    if (style != null)
+    {
+        if (caret is null or < 0 || caret > sql.EnumerateRunes().Count()) return new(7);
+        first = Offset(sql, caret.Value) - left;
+        if (first < 0 || first > right - left) return new(7);
+    }
     var original = Tokens(parser, sql);
     if (original.Any(t => Inside(t, left) || Inside(t, right))) return new(4);
     var part = sql[left..right];
     var scriptPart = Parse(parser, part);
     if (!scriptPart.Batches.Any(b => b.Statements.Count > 0)) return new(2);
 
-    var generator = new Sql160ScriptGenerator(new SqlScriptGeneratorOptions {
+    var options = new SqlScriptGeneratorOptions {
         PreserveComments = true, AlignClauseBodies = false, MultilineSelectElementsList = false
-    });
+    };
+    if (style != null)
+    {
+        options.IndentationSize = style.indent == 0 ? 4 : style.indent;
+        if (style.indent == 0) options.IndentationMode = IndentationMode.Tabs;
+        options.MultilineSelectElementsList = style.columns;
+        if (style.leading) options.CommaPlacement = CommaPlacement.Leading;
+        options.NewLineBeforeJoinClause = style.join;
+        options.NewLineBeforeOnClause = style.on;
+        options.MultilineWherePredicatesList = style.predicates;
+        options.MultilineHavingPredicatesList = style.predicates;
+    }
+    var generator = new Sql160ScriptGenerator(options);
     var before = Tokens(parser, part);
     // ScriptDom may move a comma ahead of a trailing line comment. Hide
     // just those comments from the layout pass and restore their original
@@ -147,6 +189,8 @@ static Result Run(TSqlParser parser, string operation, string sql, int firstPosi
     }
     if (masked != null) scriptPart = Parse(parser, new string(masked));
     generator.GenerateScript(scriptPart, out string layout);
+    if (style != null && (style.width > 0 || style.align))
+        layout = AdjustLayout(parser, layout, style);
     var after = Tokens(parser, layout);
     // Apply spacing and keyword casing only. ScriptDom may add AS, terminators,
     // explicit defaults, or even rewrite a literal. Never accept those rewrites.
@@ -158,27 +202,81 @@ static Result Run(TSqlParser parser, string operation, string sql, int firstPosi
         bool comment = beforeComma[i];
         while (!comment && j < after.Length && !Same(token, after[j]) && after[j].TokenType is Kind.Semicolon or Kind.As)
             j++;
+        // ScriptDom spells a bare JOIN as INNER JOIN. Keep the original
+        // spelling and use the whitespace before the generated INNER.
+        int gapToken = j;
+        if (!comment && token.TokenType == Kind.Join && j + 1 < after.Length &&
+            after[j].TokenType == Kind.Inner && after[j + 1].TokenType == Kind.Join) j++;
         bool matched = !comment && j < after.Length && Same(token, after[j]);
         if (!matched && !comment && token.TokenType != Kind.Semicolon) return new(4);
         if (i > 0 && (comment || beforeComma[i - 1]))
             output.Append(part[(before[i - 1].Offset + before[i - 1].Text.Length)..token.Offset]);
-        else if (matched && j > 0)
+        else if (matched && gapToken > 0)
         {
-            int gap = after[j - 1].Offset + after[j - 1].Text.Length;
-            output.Append(layout[gap..after[j].Offset].Replace("\r\n", "\n").Replace("\n\n\n", "\n\n"));
+            int gap = after[gapToken - 1].Offset + after[gapToken - 1].Text.Length;
+            output.Append(layout[gap..after[gapToken].Offset].Replace("\r\n", "\n").Replace("\n\n\n", "\n\n"));
         }
         if (first >= token.Offset)
             cursor = output.Length + Math.Min(first - token.Offset, token.Text.Length);
-        output.Append(token.IsKeyword() ? token.Text.ToUpperInvariant() : token.Text);
+        output.Append(!token.IsKeyword() ? token.Text :
+            style?.lower == true ? token.Text.ToLowerInvariant() : token.Text.ToUpperInvariant());
         if (matched) j++;
     }
-    output.Append(part[(before[^1].Offset + before[^1].Text.Length)..]);
+    int suffix = before[^1].Offset + before[^1].Text.Length;
+    if (first >= suffix) cursor = output.Length + first - suffix;
+    output.Append(part[suffix..]);
     string formatted = output.ToString();
     var complete = sql[..left] + formatted + sql[right..];
     var check = Tokens(parser, complete);
     if (original.Length != check.Length || !original.Zip(check, Same).All(equal => equal)) return new(4);
     Parse(parser, formatted);
-    return new(0, new { formatted, cursor = selection ? 0 : Position(formatted, cursor) });
+    int mapped = selection && style == null ? 0 : Position(formatted, cursor);
+    if (style != null) return new(0, new { formatted, cursor = mapped, style });
+    return new(0, new { formatted, cursor = mapped });
+}
+
+// Change only existing horizontal whitespace. Long tokens remain indivisible.
+// Align the first AS or comparison on consecutive lines, within the wrap limit.
+static string AdjustLayout(TSqlParser parser, string layout, Style style)
+{
+    var tokens = Tokens(parser, layout);
+    var padding = new Dictionary<int, int>();
+    if (style.align)
+    {
+        var anchors = tokens.Where(t => t.TokenType == Kind.As || t.Text is "=" or "<" or ">" or "<=" or ">=" or "<>")
+            .GroupBy(t => t.Line).Select(g => g.First()).ToArray();
+        for (int i = 0, end; i < anchors.Length; i = end)
+        {
+            end = i + 1;
+            int column = anchors[i].Column;
+            while (end < anchors.Length && anchors[end].Line == anchors[end - 1].Line + 1 &&
+                (anchors[end].TokenType == Kind.As) == (anchors[i].TokenType == Kind.As))
+                column = Math.Max(column, anchors[end++].Column);
+            for (int j = i; j < end; j++)
+                padding[anchors[j].Offset] = Math.Min(64, column - anchors[j].Column);
+        }
+    }
+    var result = new StringBuilder();
+    int offset = 0, used = 0;
+    foreach (var t in tokens)
+    {
+        string gap = layout[offset..t.Offset];
+        int pad = padding.GetValueOrDefault(t.Offset);
+        if (gap.EndsWith(' ') && !gap.Contains('\n'))
+        {
+            if (style.width > 0 && used + gap.Length + pad + t.Text.Length > style.width)
+                gap = "\n" + (style.indent == 0 ? "\t" : new string(' ', style.indent));
+            else gap += new string(' ', pad);
+        }
+        result.Append(gap).Append(t.Text);
+        foreach (string part in new[] { gap, t.Text })
+        {
+            int line = part.LastIndexOf('\n');
+            used = line == -1 ? used + part.Length : part.Length - line - 1;
+        }
+        offset = t.Offset + t.Text.Length;
+    }
+    return result.Append(layout[offset..]).ToString();
 }
 
 static int Offset(string sql, int position) =>
@@ -202,7 +300,9 @@ static Token[] Tokens(TSqlParser parser, string sql)
     return tokens.Where(t => t.TokenType is not (Kind.WhiteSpace or Kind.EndOfFile)).ToArray();
 }
 
-sealed record Request(long id, string operation, string sql, int start, int end);
+sealed record Request(long id, string operation, string sql, int start, int end, Style? style = null, int? caret = null);
+sealed record Style(bool lower, int indent, bool columns, bool leading, bool join, bool on,
+    bool predicates, int width, bool align);
 sealed record Result(int status, object? data = null);
 
 // A SELECT can still contain a nested write, assign a variable or advance a sequence.

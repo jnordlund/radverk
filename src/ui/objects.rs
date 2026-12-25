@@ -20,8 +20,8 @@ impl Canvas<'_, '_> {
             y += 1;
             if open {
                 let cols = demo::schema(i);
-                for (j, col) in cols.iter().take(space).enumerate() {
-                    if j + 1 == space && cols.len() > space {
+                for (j, col) in cols.iter().enumerate().skip(app.column_offset).take(space) {
+                    if space > 1 && j + 1 == space + app.column_offset && cols.len() > j + 1 {
                         self.put(
                             b.x + 4,
                             y,
@@ -162,7 +162,30 @@ impl Canvas<'_, '_> {
             }
             return;
         }
-        if app.databases.is_none() {
+        if app.databases.is_none()
+            && !source.retired
+            && source.status.to_ascii_lowercase().contains("certificate")
+        {
+            self.button(
+                b.x + 1,
+                b.bottom() - 1,
+                if b.width >= 24 {
+                    " Manage certificate "
+                } else {
+                    " Manage TLS "
+                },
+                ink(GOLD).bold(),
+                Sidebar(crate::sidebar::Command::Certificate),
+            );
+        } else if app.databases.is_none() && source.retry_credentials() {
+            self.button(
+                b.x + 2,
+                b.bottom() - 1,
+                " R Reload schema ",
+                ink(GOLD).bold(),
+                RetrySchema(app.target),
+            );
+        } else if app.databases.is_none() {
             self.button(
                 b.x + 2,
                 b.bottom() - 1,
@@ -174,10 +197,31 @@ impl Canvas<'_, '_> {
             );
         }
         if source.nodes.is_empty() || app.databases.is_some() {
+            let waiting = match &app.databases {
+                Some(list) => list.credential_wait(),
+                None => source.credential_wait(),
+            };
+            let status = if let Some(time) = waiting {
+                format!(
+                    "{}\n{} / 60 s · {}\nYou can keep editing.",
+                    crate::query::WAITING_FOR_KEYCHAIN,
+                    time.as_secs(),
+                    source.profile.name
+                )
+            } else {
+                app.databases
+                    .as_ref()
+                    .map_or(source.status, |d| d.status)
+                    .to_owned()
+            };
             self.f.render_widget(
-                Paragraph::new(app.databases.as_ref().map_or(source.status, |d| d.status))
-                    .wrap(Wrap { trim: true })
-                    .style(ink(DIM)),
+                Paragraph::new(status).wrap(Wrap { trim: true }).style(ink(
+                    if waiting.is_some() || source.retry_credentials() {
+                        GOLD
+                    } else {
+                        DIM
+                    },
+                )),
                 Rect::new(b.x + 2, b.y + 1, b.width - 4, b.height - 2),
             );
             return;
@@ -273,7 +317,7 @@ impl Canvas<'_, '_> {
                     "▸"
                 };
                 let kind = match obj.kind {
-                    Kind::Table => "",
+                    Kind::Table => "T ",
                     Kind::View => "V ",
                     Kind::Procedure => "P ",
                     Kind::Function => "F ",

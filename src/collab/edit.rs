@@ -117,6 +117,7 @@ impl Edit {
         }
         *pending = None;
         tab.editor.insert(sql);
+        tab.agent_revision = Some(tab.editor.revision);
         Ok(json!({"applied":true}))
     }
 }

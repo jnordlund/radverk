@@ -1,8 +1,9 @@
 pub mod commands;
-mod completion;
+pub mod completion;
 mod context;
 mod endings;
 mod parentheses;
+pub mod search;
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
 use edtui::{EditorMode, EditorState, EditorTheme, EditorView, Highlight, Index2, Lines};
 use endings::Endings;
@@ -16,7 +17,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 const INDENT: &str = "    ";
-const KEYWORDS: &[&str] = &[
+pub(crate) const KEYWORDS: &[&str] = &[
     "SELECT",
     "TOP",
     "FROM",
@@ -107,6 +108,16 @@ pub struct Editor {
     pub choices: Vec<completion::Suggestion>,
     replacement: std::ops::Range<usize>,
     pub choice: usize,
+    completion_rev: u64,
+    pub inline_preview: bool,
+    pub details: bool,
+    pub details_scroll: u16,
+    pub automatic: Option<u64>,
+    pub due: Option<std::time::Instant>,
+    pub hint: Option<String>,
+    signature_active: bool,
+    placeholders: VecDeque<std::ops::Range<usize>>,
+    pub generation: u64,
 }
 
 // Keep edits, not snapshots. A snapshot of a large script per keystroke
@@ -117,6 +128,8 @@ const UNDO_BYTES: usize = 64 * 1024 * 1024;
 /// `old` from `start` was replaced by text that now ends at `end`. Reverting
 /// restores the text, cursor and line endings from before the edit.
 struct Step {
+    group: Option<(uuid::Uuid, usize)>,
+    anchor: Option<Index2>,
     start: Index2,
     old: String,
     end: Index2,
@@ -166,6 +179,16 @@ impl Editor {
             choices: vec![],
             replacement: 0..0,
             choice: 0,
+            completion_rev: 0,
+            inline_preview: false,
+            details: false,
+            details_scroll: 0,
+            automatic: Some(0),
+            due: None,
+            hint: None,
+            signature_active: false,
+            placeholders: VecDeque::new(),
+            generation: 0,
         }
     }
     pub fn text(&self) -> String {
@@ -204,7 +227,7 @@ impl Editor {
         self.original == sql && self.redo.is_empty() && self.range() == (0..0) && !self.dirty()
     }
     pub fn has_selection(&self) -> bool {
-        self.anchor.is_some_and(|p| p != self.state.cursor)
+        self.selection_bounds().is_some()
     }
     fn offset(&self, p: Index2) -> usize {
         self.state
@@ -221,6 +244,7 @@ impl Editor {
         start.min(pos)..start.max(pos)
     }
     pub fn select_all(&mut self) {
+        self.cancel_choices();
         self.anchor = Some(Index2::new(0, 0));
         self.state.cursor = index(&self.text());
     }
@@ -247,61 +271,114 @@ impl Editor {
         formatted: &str,
         cursor: usize,
     ) -> radverk::storage::Result<bool> {
+        let selected = self.has_selection();
+        let range = if selected {
+            self.range()
+        } else {
+            0..self.text().chars().count()
+        };
+        self.apply_span(range, formatted, cursor, selected)
+    }
+
+    pub fn caret_offset(&self) -> usize {
+        self.offset(self.state.cursor)
+    }
+
+    pub fn apply_span(
+        &mut self,
+        range: std::ops::Range<usize>,
+        formatted: &str,
+        cursor: usize,
+        selected: bool,
+    ) -> radverk::storage::Result<bool> {
         const INVALID: &str = "Invalid SQL formatting result.";
         if formatted.trim().is_empty() {
             return Err(INVALID.into());
         }
         let mut text = self.text();
-        let selected = self.has_selection();
-        let (start, end) = if selected {
-            let range = self.range();
-            (
-                at_char(&text, range.start).ok_or(INVALID)?,
-                at_char(&text, range.end).ok_or(INVALID)?,
-            )
-        } else {
-            (0, text.len())
-        };
+        if range.is_empty() {
+            return Err(INVALID.into());
+        }
+        let start = at_char(&text, range.start).ok_or(INVALID)?;
+        let end = at_char(&text, range.end).ok_or(INVALID)?;
         if &text[start..end] == formatted {
             return Ok(false);
         }
-        let pos = if selected {
+        let backwards = selected && self.caret_offset() == range.start;
+        let pos = if backwards {
+            start
+        } else if selected {
             start + formatted.len()
         } else {
-            at_char(formatted, cursor).ok_or(INVALID)?
+            start + at_char(formatted, cursor).ok_or(INVALID)?
         };
         self.capture(index(&text[..start]), &text[start..end], formatted);
         self.endings.replace(&text, start..end, formatted);
         text.replace_range(start..end, formatted);
-        self.anchor = selected.then(|| index(&text[..start]));
+        self.anchor = selected.then(|| {
+            index(
+                &text[..if backwards {
+                    start + formatted.len()
+                } else {
+                    start
+                }],
+            )
+        });
         self.set_cursor(index(&text[..pos]), selected);
         self.state.lines = Lines::from(text);
         Ok(true)
     }
 
-    pub fn selection_start(&self) -> Option<(usize, usize)> {
-        if !self.has_selection() {
-            return None;
-        }
-        let anchor = self.anchor?;
-        let start = if self.offset(anchor) < self.offset(self.state.cursor) {
-            anchor
-        } else {
-            self.state.cursor
+    pub fn remove_separator(&mut self, position: usize) -> bool {
+        let text = self.text();
+        let Some(at) = at_char(&text, position) else {
+            return false;
         };
-        Some((start.row + 1, start.col + 1))
+        if text.as_bytes().get(at) != Some(&b',') {
+            return false;
+        }
+        let start = index(&text[..at]);
+        self.capture(start, ",", "");
+        self.splice(start, index(&text[..at + 1]), "");
+        self.set_cursor(start, false);
+        true
     }
-    pub fn selected(&self) -> Option<String> {
+
+    pub fn position(&self) -> [usize; 4] {
+        let (x, y) = self.state.viewport_offset();
+        let pos = self.caret();
+        [pos.row, pos.col, x, y]
+    }
+    pub fn restore_position(&mut self, [row, col, x, y]: [usize; 4]) {
+        if let Some(len) = self.state.lines.iter_row().nth(row).map(|l| l.len()) {
+            self.set_cursor(Index2::new(row, col.min(len)), false);
+            self.state
+                .set_viewport_offset(x.min(col).min(len), y.min(row));
+        }
+    }
+
+    pub fn caret(&self) -> Index2 {
+        self.state.cursor
+    }
+
+    // Ordered, half-open editor positions. Reading the header must not walk the script.
+    pub fn selection_bounds(&self) -> Option<(Index2, Index2)> {
         let a = self.anchor?;
         let b = self.state.cursor;
-        if a == b {
-            return None;
+        match (a.row, a.col).cmp(&(b.row, b.col)) {
+            std::cmp::Ordering::Less => Some((a, b)),
+            std::cmp::Ordering::Greater => Some((b, a)),
+            std::cmp::Ordering::Equal => None,
         }
-        let (start, end) = if (a.row, a.col) < (b.row, b.col) {
-            (a, b)
-        } else {
-            (b, a)
-        };
+    }
+
+    pub fn selection_start(&self) -> Option<(usize, usize)> {
+        let (start, _) = self.selection_bounds()?;
+        Some((start.row + 1, start.col + 1))
+    }
+
+    pub fn selected(&self) -> Option<String> {
+        let (start, end) = self.selection_bounds()?;
         // Slice the selected rows before restoring their original separators.
         Some(self.endings.render(self.between(start, end)?, start.row))
     }
@@ -312,7 +389,13 @@ impl Editor {
             self.anchor = None
         }
         self.state.cursor = cursor;
+        self.cancel_choices();
+    }
+    pub fn cancel_choices(&mut self) {
         self.choices.clear();
+        self.due = None;
+        self.generation = self.generation.wrapping_add(1);
+        self.hint = None;
     }
     pub fn jump_to_syntax(&mut self, error: &crate::syntax::Diagnostic) {
         self.jump_to_location(error.line, error.column);
@@ -387,7 +470,22 @@ impl Editor {
     }
     /// Record an edit before applying it: `old` starting at `start` becomes `new`.
     fn capture(&mut self, start: Index2, old: &str, new: &str) {
+        if let Some(first) = self.placeholders.front() {
+            let at = self.offset(start);
+            let removed = old.chars().count();
+            if at + removed <= first.start {
+                let delta = new.chars().count() as isize - removed as isize;
+                for r in &mut self.placeholders {
+                    *r = r.start.saturating_add_signed(delta)..r.end.saturating_add_signed(delta)
+                }
+            } else {
+                self.placeholders.clear()
+            }
+        }
+        self.cancel_choices();
         self.undo.push_back(Step {
+            group: None,
+            anchor: self.anchor,
             start,
             old: old.into(),
             end: end_of(start, new),
@@ -433,9 +531,13 @@ impl Editor {
         let cursor = self.state.cursor;
         self.splice(step.start, step.end, &step.old);
         self.state.cursor = step.cursor;
-        self.anchor = None;
+        self.anchor = step.anchor;
+        self.cancel_choices();
+        self.placeholders.clear();
         self.revision += 1;
         Some(Step {
+            group: step.group,
+            anchor: None,
             start: step.start,
             end: end_of(step.start, &step.old),
             old: current,
@@ -553,13 +655,16 @@ impl Editor {
     }
     pub fn key(&mut self, key: KeyEvent) {
         let suggesting = !self.choices.is_empty();
+        self.due = None;
         if suggesting {
             match key.code {
                 Down => {
+                    self.details_scroll = 0;
                     self.choice = (self.choice + 1) % self.choices.len();
                     return;
                 }
                 Up => {
+                    self.details_scroll = 0;
                     self.choice = (self.choice + self.choices.len() - 1) % self.choices.len();
                     return;
                 }
@@ -592,15 +697,21 @@ impl Editor {
             }
             Null => self.suggest(),
             Enter => self.newline(),
+            Tab if !self.placeholders.is_empty() => self.next_placeholder(),
             Tab => self.insert(INDENT),
             Char(c) => {
                 self.insert(&c.to_string());
-                if c == '.' || (suggesting && context::word_char(c)) {
+                if suggesting && context::word_char(c) {
                     self.suggest();
-                } else if context::word_char(c) {
-                    self.complete(true);
-                } else if c == ' ' && self.after_join() {
-                    self.suggest();
+                } else if self.automatic.is_some() && self.placeholders.is_empty() {
+                    if c == '.' || c == ' ' && self.after_join() {
+                        self.trigger(false)
+                    } else if context::word_char(c) {
+                        self.trigger(true)
+                    }
+                }
+                if matches!(c, '(' | ',' | ')') || self.signature_active {
+                    self.parameter_hint()
                 }
             }
             Backspace | Delete => {
@@ -628,7 +739,15 @@ impl Editor {
             }
         }
     }
-    pub fn draw(&mut self, f: &mut Frame, area: Rect, active: bool, base: Style, accent: Color) {
+    pub fn draw(
+        &mut self,
+        f: &mut Frame,
+        area: Rect,
+        active: bool,
+        base: Style,
+        accent: Color,
+        hits: &[search::Hit],
+    ) {
         let mut colors = vec![];
         if active
             && !self.has_selection()
@@ -678,6 +797,12 @@ impl Editor {
                 mark.end.saturating_sub(offset).min(line.len()),
                 base.bg(Color::Rgb(45, 82, 117)),
             );
+            for h in hits[hits.partition_point(|h| h.row < r)..]
+                .iter()
+                .take_while(|h| h.row == r)
+            {
+                add(h.col, h.end, base.bg(Color::Rgb(102, 74, 24)));
+            }
             offset += line.len() + 1;
             let mut i = 0;
             while i < line.len() {
@@ -735,6 +860,7 @@ impl Editor {
             .max(1)
             .saturating_sub(top)
             .min(area.height as usize);
+        let selected = self.selection_bounds();
         for y in 0..visible as u16 {
             let number = top + usize::from(y) + 1;
             let gutter = if number <= 9_999 {
@@ -744,14 +870,45 @@ impl Editor {
             } else {
                 format!("…{:04}│", number % 10_000)
             };
-            f.buffer_mut().set_stringn(
-                area.x - 6,
-                area.y + y,
-                gutter,
-                6,
-                base.fg(Color::Rgb(125, 146, 170)),
-            );
+            // The ending caret at column one excludes that line. Keep the
+            // selected line numbers visible even when the text scrolls sideways.
+            let line = number - 1;
+            let style =
+                if selected.is_some_and(|(a, b)| line >= a.row && (line, 0) < (b.row, b.col)) {
+                    base.bg(Color::Rgb(45, 82, 117)).bold()
+                } else if active && line == self.state.cursor.row {
+                    base.fg(accent).bold()
+                } else {
+                    base.fg(Color::Rgb(125, 146, 170))
+                };
+            f.buffer_mut()
+                .set_stringn(area.x - 6, area.y + y, gutter, 6, style);
         }
+    }
+    pub fn inline_text(&self) -> Option<&str> {
+        let p = self.state.cursor;
+        if !self.inline_preview || self.state.lines.len_col(p.row)? != p.col {
+            return None;
+        }
+        let item = self.choices.get(self.choice)?;
+        if item.template {
+            return None;
+        }
+        let prefix = self.replacement.len();
+        // Only suggest a suffix when the typed prefix really matches. Quoting
+        // or rewriting an identifier is shown in the details panel instead.
+        let head = item.text.get(..prefix)?;
+        let line = self.state.lines.iter_row().nth(p.row)?;
+        let n = head.chars().count();
+        let typed = line.get(p.col.checked_sub(n)?..p.col)?;
+        if !head
+            .chars()
+            .zip(typed)
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        {
+            return None;
+        }
+        item.text.get(prefix..)?.lines().next()
     }
     pub fn cursor(&self) -> Option<ratatui::layout::Position> {
         self.state.cursor_screen_position()
@@ -838,7 +995,7 @@ mod tests {
             terminal
                 .draw(|f| {
                     let area = Rect::new(6, 0, 74, 24);
-                    editor.draw(f, area, true, Style::default(), Color::Cyan);
+                    editor.draw(f, area, true, Style::default(), Color::Cyan, &[]);
                 })
                 .unwrap();
         };

@@ -21,11 +21,13 @@ INTERACTIVE_TEST = "tests::connections::interactive_sql"
 ISOLATED_TESTS = (
     "tests::cell::isolated_cell_reload",
     "tests::cell::isolated_cell_workflow",
+    "tests::completion::isolated_completion_metadata",
     "tests::csv_import::isolated_csv",
     "tests::diagnostics::isolated_diagnostics",
     "tests::library::isolated_quick_query",
     "tests::live::isolated_live",
     "tests::paging::isolated_paging",
+    "tests::profiles::isolated_session_editor_settings",
     "tests::paths::isolated_path_paste",
     "tests::relations::isolated_relations",
     "tests::rows::isolated_rows",
@@ -165,6 +167,9 @@ CREATE USER radverk_probe FOR LOGIN radverk_probe;
 GRANT SHOWPLAN TO radverk_probe;
 CREATE TABLE dbo.Probe (id int PRIMARY KEY, value int NOT NULL);
 INSERT dbo.Probe VALUES (1, 0);
+EXEC sys.sp_addextendedproperty @name=N'MS_Description', @value=N'Fixture quantity',
+     @level0type=N'SCHEMA', @level0name=N'dbo', @level1type=N'TABLE', @level1name=N'Probe',
+     @level2type=N'COLUMN', @level2name=N'value';
 GRANT SELECT, UPDATE, DELETE ON dbo.Probe TO radverk_probe;
 CREATE TABLE dbo.LinkRoot (
     tenant int NOT NULL, [co]]de] nvarchar(30) NOT NULL,

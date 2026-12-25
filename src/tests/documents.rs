@@ -1,0 +1,304 @@
+use super::*;
+use crate::{closing::Cmd as X, files::picker::Cmd as C, recovery::Cmd as R};
+use std::fs;
+
+#[test]
+fn picker_batch_pin_preview_and_stale_directory_response() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap();
+    fs::write(path.join("one.sql"), "SELECT 1;").unwrap();
+    fs::write(path.join("two.sql"), "SELECT 2;").unwrap();
+    let mut a = App::new();
+    let count = a.tabs.len();
+    a.act(Open);
+    a.input(Event::Paste(format!("{}/", path.display())));
+    key(&mut a, Enter);
+    settle(&mut a);
+    key(&mut a, Down);
+    settle(&mut a);
+    let screen = paint(&mut a, 80, 24);
+    assert!(
+        screen.contains("UTF-8") && screen.contains("SELECT 1;"),
+        "{screen}"
+    );
+    click(&mut a, C::Pin);
+    key(&mut a, F(8));
+    key(&mut a, Down);
+    key(&mut a, F(8));
+    key(&mut a, Enter);
+    settle(&mut a);
+    assert_eq!(a.tabs.len(), count + 2);
+    assert_eq!(a.tab().editor.text(), "SELECT 2;");
+    a.act(QuickOpen);
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("★"));
+    key(&mut a, Esc);
+    assert!(a.history.is_empty());
+}
+
+#[test]
+fn collision_requires_paint_and_rechecks_disk_before_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("draft.sql");
+    fs::write(&path, "external").unwrap();
+    let mut a = App::new();
+    a.act(New);
+    a.active().editor.insert("SELECT 3;");
+    a.act(SaveAs);
+    a.input(Event::Paste(dir.path().join("draft").display().to_string()));
+    key(&mut a, Enter);
+    settle(&mut a);
+    key(&mut a, Char('y'));
+    settle(&mut a);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+    let screen = paint(&mut a, 80, 24);
+    assert!(
+        screen.contains("external")
+            && screen.contains("SELECT 3;")
+            && screen.contains("draft-2.sql"),
+        "{screen}"
+    );
+    fs::write(&path, "new edit").unwrap();
+    key(&mut a, Char('y'));
+    settle(&mut a);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new edit");
+    assert!(paint(&mut a, 80, 24).contains("new edit"));
+    key(&mut a, Char('n'));
+    settle(&mut a);
+    assert_eq!(
+        fs::read_to_string(path.with_file_name("draft-2.sql")).unwrap(),
+        "SELECT 3;"
+    );
+    assert!(a.history.is_empty());
+}
+
+#[test]
+fn cancel_exit_keeps_edits_jobs_and_transactions_then_wait_rechecks() {
+    let mut a = query_fixture("PROD");
+    a.active().editor.insert("SELECT 1;");
+    a.active().query.transaction = true;
+    a.act(New);
+    let (tx, rx) = std::sync::mpsc::channel();
+    a.active().job = Some(rx);
+    a.act(Quit);
+    let screen = paint(&mut a, 80, 24);
+    assert!(
+        screen.contains("Open transaction") && screen.contains("Wait and exit"),
+        "{screen}"
+    );
+    key(&mut a, Char('w'));
+    key(&mut a, Esc);
+    assert!(!a.quit && a.dialog.is_none() && a.tab().job.is_some());
+    assert!(a.tabs[0].query.transaction && a.tabs[0].editor.dirty());
+    a.act(Quit);
+    a.act(X::Wait);
+    drop(tx);
+    a.tick();
+    a.act(Confirm);
+    assert!(!a.quit && a.tabs.len() == 2);
+    key(&mut a, F(12));
+    assert!(matches!(a.dialog, Some(Dialog::Transactions(_))));
+    assert_eq!(a.current, 0);
+}
+
+#[test]
+fn recovery_keeps_disk_and_draft_separate_and_skips_another_live_session() {
+    use crate::recovery::Store;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("recovery");
+    let file = dir.path().join("test.sql");
+    fs::write(&file, "SELECT 1;").unwrap();
+    let mut a = query_fixture("DEV");
+    let id = a.sources[0].profile.id.clone();
+    let load = || Store::load(root.clone(), [id.clone()].into()).unwrap();
+    a.recovery.store = load();
+    a.open(file.clone());
+    settle(&mut a);
+    a.active().editor.insert("-- draft\r\n");
+    a.recovery_tick(Instant::now() + Duration::from_secs(31));
+    assert!(!root.exists());
+    a.act(RestoreWorkspace);
+    a.act(R::Toggle);
+    settle(&mut a);
+    key(&mut a, Esc);
+    a.recovery_tick(Instant::now() + Duration::from_secs(31));
+    settle(&mut a);
+    assert!(load().copies.is_empty());
+    assert_eq!(root.metadata().unwrap().permissions().mode() & 0o077, 0);
+    drop(a.recovery.store);
+    a.recovery.store = load();
+    assert_eq!(a.recovery.store.copies.len(), 1);
+    fs::write(&file, "SELECT 2;").unwrap();
+    a.act(RestoreWorkspace);
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("B Open both"));
+    click(&mut a, R::Both);
+    assert_eq!(a.tabs[a.current - 1].editor.text(), "SELECT 2;");
+    assert!(a.tab().file.is_none() && a.tab().editor.dirty());
+    assert_eq!(a.tab().editor.file_text(), "-- draft\r\nSELECT 1;");
+    assert!(a.tab().query.session.is_none() && !a.tab().query.transaction && a.history.is_empty());
+    assert_eq!(fs::read_to_string(file).unwrap(), "SELECT 2;");
+    a.act(RestoreWorkspace);
+    a.act(R::Delete);
+    a.act(R::Delete);
+    assert!(paint(&mut a, 80, 24).contains("Confirm deletion"));
+    a.act(R::Delete);
+    settle(&mut a);
+    assert!(load().copies.is_empty());
+}
+
+#[test]
+fn save_all_and_wait_for_exit_never_close_a_new_revision() {
+    let mut a = query_fixture("DEV");
+    let dir = tempfile::tempdir().unwrap();
+    a.tabs.clear();
+    for i in 0..2 {
+        let file = dir.path().join(format!("{i}.sql"));
+        fs::write(&file, "SELECT 1;").unwrap();
+        let mut t = a.file_tab(0, crate::files::load(file).unwrap());
+        t.editor.insert("-- saved\n");
+        a.tabs.push(t);
+    }
+    a.act(Quit);
+    a.act(SaveAll);
+    a.act(X::Wait);
+    a.tabs[1].editor.insert("-- late\n");
+    settle(&mut a);
+    assert!(!a.quit && a.tabs[1].editor.dirty());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("1.sql")).unwrap(),
+        "-- saved\nSELECT 1;"
+    );
+}
+
+#[test]
+fn clicking_above_the_last_visible_tab_does_not_scroll_before_mouse_up() {
+    let mut a = App::new();
+    for _ in 0..10 {
+        a.act(New);
+    }
+    a.focus(Pane::Queries);
+    let i = a.current - 1;
+    paint(&mut a, 120, 34);
+    let hit = find(&a, Switch(i));
+    mouse(&mut a, Mouse::Down(L), hit.x, hit.y);
+    paint(&mut a, 120, 34);
+    mouse(&mut a, Mouse::Up(L), hit.x, hit.y);
+    assert_eq!(a.current, i);
+}
+
+#[test]
+fn failed_save_cancels_wait_and_does_not_reuse_an_old_discard_choice() {
+    let mut a = query_fixture("DEV");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("query.sql");
+    fs::write(&file, "SELECT 1;").unwrap();
+    a.tabs[0] = a.file_tab(0, crate::files::load(file.clone()).unwrap());
+    a.active().editor.insert("-- draft\n");
+    fs::write(&file, "SELECT 2;").unwrap();
+    a.act(Quit);
+    a.act(X::Discard);
+    a.act(SaveAll);
+    a.act(X::Wait);
+    settle(&mut a);
+    a.act(X::Finish);
+    assert!(!a.quit && !a.closing.waiting && a.tab().editor.dirty());
+    assert!(paint(&mut a, 80, 24).contains("Save failed"));
+    assert_eq!(fs::read_to_string(file).unwrap(), "SELECT 2;");
+}
+
+#[test]
+fn save_all_prompts_in_order_and_escape_cancels_the_remaining_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = query_fixture("DEV");
+    for sql in ["SELECT 1;", "SELECT 2;", "SELECT 3;"] {
+        a.act(New);
+        a.active().editor.insert(sql);
+    }
+    a.input(Event::Key(KeyEvent::new(
+        Char('S'),
+        Mods::CONTROL | Mods::SHIFT,
+    )));
+    for i in [1, 2] {
+        assert!(paint(&mut a, 80, 24).contains("Save SQL as"));
+        assert_eq!(a.current, i);
+        a.input(Event::Paste(
+            dir.path().join(i.to_string()).display().to_string(),
+        ));
+        key(&mut a, Enter);
+    }
+    assert_eq!(a.current, 3);
+    key(&mut a, Esc);
+    settle(&mut a);
+    assert!(a.dialog.is_none() && a.tab().editor.dirty());
+    for i in [1, 2] {
+        assert_eq!(
+            fs::read_to_string(dir.path().join(format!("{i}.sql"))).unwrap(),
+            format!("SELECT {i};")
+        );
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn locate_retry_and_skip_handle_missing_files_without_running_sql() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = query_fixture("DEV");
+    let path = dir.path().join("moved.sql");
+    fs::write(&path, "SELECT 91;").unwrap();
+    for cmd in [R::Locate, R::Retry, R::Skip] {
+        a.act(New);
+        a.active().missing_file = Some(if cmd == R::Retry {
+            path.clone()
+        } else {
+            dir.path().join("missing.sql")
+        });
+        a.act(RestoreWorkspace);
+        assert!(paint(&mut a, 80, 24).contains("Locate file"));
+        a.act(cmd);
+        if cmd == R::Locate {
+            a.input(Event::Paste(path.display().to_string()));
+            key(&mut a, Enter);
+        }
+        settle(&mut a);
+        assert!(
+            a.tab().missing_file.is_none(),
+            "{cmd:?} · {} · {}",
+            a.editing,
+            a.notice
+        );
+        assert_eq!(
+            a.tab().editor.text(),
+            if cmd == R::Skip { "" } else { "SELECT 91;" }
+        );
+        assert!(a.history.is_empty() && a.tab().query.session.is_none());
+    }
+}
+
+#[test]
+fn recovery_expires_only_recognized_private_drafts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("recovery");
+    let mut a = query_fixture("DEV");
+    let id = a.sources[0].profile.id.clone();
+    let load = || crate::recovery::Store::load(root.clone(), [id.clone()].into()).unwrap();
+    a.recovery.store = load();
+    a.active().editor.insert("SELECT 1;");
+    a.keep_draft(0);
+    settle(&mut a);
+    let path = load().copies[0].0.clone();
+    let other = path.with_file_name("other.json");
+    fs::copy(&path, &other).unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(8 * 86400);
+    for f in [&path, &other] {
+        fs::File::options()
+            .write(true)
+            .open(f)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    assert!(load().copies.is_empty());
+    assert!(other.exists() && !path.exists());
+}

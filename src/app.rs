@@ -27,9 +27,12 @@ pub(crate) struct OpenedFile {
 }
 
 pub struct App {
+    pub closing: crate::closing::Plan,
+    pub recovery: crate::recovery::Recovery,
+    pub places: files::picker::Places,
     pub agents: crate::collab::Hub,
-    #[cfg(target_os = "linux")]
     pub prompt_passwords: bool,
+    pub styles: crate::sql_tools::styles::Styles,
     pub sql_worker: crate::sql_tools::Worker,
     pub syntax: crate::syntax::Live,
     pub inspector: crate::inspector::Inspector,
@@ -37,6 +40,8 @@ pub struct App {
     pub sources: Vec<Source>,
     pub connections: crate::connections::Connections,
     pub databases: Option<Databases>,
+    pub recent_files: std::collections::BTreeMap<(&'static str, String), std::time::Instant>,
+    pub usage: std::collections::BTreeMap<String, crate::library::quick::Usage>,
     pub quick: radverk::storage::Result<crate::library::quick::Bindings>,
     pub library_root: radverk::storage::Result<PathBuf>,
     pub project: crate::project::Project,
@@ -57,6 +62,8 @@ pub struct App {
     pub notice: String,
     pub clipboard: Option<Job<()>>,
     pub exporting: Option<Job<String>>,
+    pub completion: Option<crate::editor::completion::Request>,
+    pub find_history: Vec<String>,
     pub history: VecDeque<crate::history::Entry>,
     pub history_store: Option<crate::history::Store>,
     pub hits: Vec<(Rect, Action)>,
@@ -66,6 +73,10 @@ pub struct App {
     pub last_click: Option<(Instant, Action, u16, u16)>,
     pub viewport: Rect,
     pub splits: crate::layout::Splits,
+    pub layout: crate::layout::Preferences,
+    pub sidebar_override: Option<bool>,
+    pub recent_commands: Vec<Action>,
+    pub sidebar_return: Option<Pane>,
     pub maximized: bool,
     pub tab_cursor: usize,
 }
@@ -77,9 +88,12 @@ impl App {
         active.grid.select(1, 1, false);
         active.grid.detail = true;
         Self {
+            closing: Default::default(),
+            recovery: Default::default(),
+            places: Default::default(),
             agents: Default::default(),
-            #[cfg(target_os = "linux")]
             prompt_passwords: false,
+            styles: Default::default(),
             sql_worker: Default::default(),
             syntax: Default::default(),
             inspector: Default::default(),
@@ -87,6 +101,8 @@ impl App {
             sources: vec![],
             connections: Default::default(),
             databases: None,
+            recent_files: Default::default(),
+            usage: Default::default(),
             quick: Ok(Default::default()),
             library_root: radverk::storage::Profiles::path().map(|p| p.with_file_name("library")),
             project: Default::default(),
@@ -111,6 +127,8 @@ impl App {
             notice: String::new(),
             clipboard: None,
             exporting: None,
+            completion: None,
+            find_history: vec![],
             history: VecDeque::new(),
             history_store: None,
             hits: vec![],
@@ -120,6 +138,10 @@ impl App {
             last_click: None,
             viewport: Rect::new(0, 0, 80, 21),
             splits: Default::default(),
+            layout: Default::default(),
+            sidebar_override: None,
+            recent_commands: vec![],
+            sidebar_return: None,
             maximized: false,
             tab_cursor: 0,
         }
@@ -134,7 +156,6 @@ impl App {
             }
             return app;
         }
-        #[cfg(target_os = "linux")]
         {
             app.prompt_passwords = true;
         }
@@ -279,14 +300,20 @@ impl App {
     }
 
     pub fn focus(&mut self, pane: Pane) {
+        if pane.in_sidebar() {
+            if self.sidebar_override == Some(false) {
+                self.sidebar_override = None;
+            }
+            self.sidebar_return = None;
+        }
         self.focus = pane;
         self.editing = false;
-        self.active().editor.choices.clear();
+        self.active().editor.cancel_choices();
         if pane == Pane::Queries {
             self.tab_cursor = self.current
         }
     }
-    fn stop_demo(&mut self, index: usize) {
+    pub(crate) fn stop_demo(&mut self, index: usize) {
         let tab = &mut self.tabs[index];
         if tab.job.take().is_some() {
             tab.grid.partial = true;

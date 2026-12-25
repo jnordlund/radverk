@@ -22,18 +22,17 @@ fn masked_import_and_review_cannot_change_the_editor_or_approve_pasted_input() {
     ctrl(&mut app, 'a');
     manager(&mut app);
     paint(&mut app, 80, 24);
-    click(&mut app, ProfileCommand(C::Import));
+    click(&mut app, ProfileCommand(C::Add));
     let input = "Server=localhost,1444;Database=Lab;UID=probe;Password='secret;710';TrustServerCertificate=True";
     app.input(Event::Paste(input.into()));
     let s = paint(&mut app, 80, 24);
     assert!(s.contains("Use Import") && !s.contains("secret;710"));
     app.input(Event::Paste("new710".into()));
-    click(&mut app, ProfileCommand(C::Field(PASSWORD)));
+    key(&mut app, F(8));
     app.input(Event::Paste(input.into()));
     let s = paint(&mut app, 80, 24);
-    assert!(s.contains("••••••••") && !s.contains("secret;710"));
-    ctrl(&mut app, 's');
-    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("••••••••••") && !s.contains("secret;710"));
+    assert!(s.contains("new710") && !panel(&app).busy());
     assert!(
         s.contains("localhost") && s.contains("Skip verification") && !s.contains("secret;710")
     );
@@ -568,7 +567,7 @@ fn password_change_masks_validates_and_cancels_without_running_sql() {
         key(&mut app, Tab);
         app.input(Event::Paste("different".into()));
         let screen = paint(&mut app, 120, 34);
-        assert_eq!(screen.matches("••••••••").count(), 2);
+        assert!(screen.contains("••••••••••••") && screen.contains("Passwords do not match"));
         assert!(!screen.contains("secret") && !screen.contains("different"));
         key(&mut app, Enter);
         assert!(paint(&mut app, 80, 24).contains("Passwords do not match"));
@@ -646,6 +645,19 @@ fn pin_certificate_with_mouse_and_keyboard_and_review_fingerprint() {
     key(&mut app, Char(' '));
     let form = paint(&mut app, 80, 24);
     assert!(form.contains("Pin certificate") && form.contains("server.pem"));
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("TLS · Inspect") && s.contains("Issuer"), "{s}");
+    app.input(Event::Paste("00".repeat(32)));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("Fingerprint mismatch"));
+    ctrl(&mut app, 'u');
+    let expected = radverk::storage::ServerCertificate::from_file(path)
+        .unwrap()
+        .sha256;
+    app.input(Event::Paste(expected.to_uppercase()));
+    key(&mut app, Enter);
     ctrl(&mut app, 's');
     let review = panel(&app).review.as_ref().unwrap();
     let pin = review
@@ -823,9 +835,7 @@ fn first_connection_import_masks_secrets_and_requires_an_explicit_test() {
         "Server=sql.example.test;Database=Sample;UID=reader;Password=secret96".into(),
     ));
     let form = paint(&mut app, 80, 24);
-    assert!(form.contains("ADO.NET string *") && !form.contains("secret96"));
-    click(&mut app, ProfileCommand(C::Save));
-    let form = paint(&mut app, 80, 24);
+    assert!(form.contains("Parsed.") && !form.contains("secret96"));
     assert!(form.contains("sql.example.test") && !form.contains("secret96"));
     ctrl(&mut app, 's');
     assert!(panel(&app).message.contains("Ctrl+T"));
@@ -859,7 +869,7 @@ fn saved_profiles_require_explicit_open_and_keep_the_selected_target() {
         for label in [
             "PROD",
             "lab-00",
-            "127.0.0.1:1433",
+            "SQL password · 127.0.0.1:1433",
             "Sample0",
             "1 / 12",
             "Try the demo",
@@ -975,4 +985,325 @@ fn database_picker_filters_selects_or_cancels_without_approving_the_draft() {
             }
         );
     }
+}
+
+#[test]
+fn draft_password_feedback_counts_only_new_text_and_duplicate_starts_clean() {
+    let mut app = query_fixture("DEV");
+    manager(&mut app);
+    key(&mut app, Char('e'));
+    let id = panel(&app).profiles[0].id.clone();
+    let name = panel(&app).profiles[0].name.clone();
+    app.act(ProfileCommand(C::Field(PASSWORD)));
+    assert!(!paint(&mut app, 80, 24).contains('•'));
+    for (i, c) in "åβ3".chars().enumerate() {
+        key(&mut app, Char(c));
+        assert_eq!(paint(&mut app, 80, 24).matches('•').count(), i + 1);
+    }
+    key(&mut app, Backspace);
+    assert_eq!(paint(&mut app, 80, 24).matches('•').count(), 2);
+    app.input(Event::Paste("ab界".into()));
+    let screen = paint(&mut app, 80, 24);
+    assert_eq!(screen.matches('•').count(), 5);
+    assert!(!screen.contains("ab界"));
+    ctrl(&mut app, 'u');
+    assert!(!paint(&mut app, 80, 24).contains('•'));
+    app.input(Event::Paste("private".into()));
+    key(&mut app, F(8));
+    let f = panel(&app).form.as_ref().unwrap();
+    assert!(f.original.is_none() && f.secret.is_empty());
+    assert_eq!(f.fields[crate::profiles::NAME], format!("{name}-2"));
+    ctrl(&mut app, 's');
+    assert!(panel(&app).error && panel(&app).review.is_none());
+    app.act(ProfileCommand(C::Field(PASSWORD)));
+    app.input(Event::Paste("replacement".into()));
+    ctrl(&mut app, 's');
+    let next = panel(&app).review.as_ref().unwrap().next.as_ref().unwrap();
+    assert_ne!(next.id, id);
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("No permissions carried over") && !s.contains("replacement"));
+}
+
+#[test]
+fn settings_review_shows_before_after_and_cannot_approve_an_unpainted_toggle() {
+    let mut app = query_fixture("PROD");
+    manager(&mut app);
+    key(&mut app, Char('e'));
+    key(&mut app, Char('2'));
+    ctrl(&mut app, 's');
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("fixture → fixture2") && screen.contains("PRODUCTION"));
+    assert!(screen.contains("Agents") && screen.contains("F2 All settings"));
+    click(&mut app, ProfileCommand(C::ReviewSettings));
+    key(&mut app, Char('y'));
+    assert!(!panel(&app).busy());
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Connect 20s") && screen.contains("Query 60s"));
+    key(&mut app, F(2));
+    assert!(!paint(&mut app, 80, 24).contains("Connect 20s"));
+}
+
+#[test]
+fn welcome_search_never_opens_a_hidden_profile_or_pastes_credentials() {
+    let mut app = returning_user();
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("UID=hidden".into()));
+    assert!(!paint(&mut app, 80, 24).contains("hidden"));
+    app.input(Event::Paste("nonsense".into()));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("No matches") && !app.busy() && !app.quit);
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("sample11".into()));
+    assert!(paint(&mut app, 80, 24).contains("1 / 1"));
+    assert_eq!(panel(&app).selected, 11);
+    key(&mut app, Esc);
+    assert!(!app.busy() && app.next_launch.is_none());
+    key(&mut app, Enter);
+    let Some(crate::cli::NextLaunch::Saved(p)) = app.next_launch else {
+        panic!()
+    };
+    assert_eq!(p.name, "lab-11");
+}
+
+#[test]
+fn import_hides_unknown_parameters_and_resolves_collisions_without_a_login() {
+    let mut app = returning_user();
+    key(&mut app, Char('i'));
+    app.input(Event::Paste("lab-00".into()));
+    let ado = "Server=sample;Database=Lab;UID=fixture;Password=secret109";
+    app.input(Event::Paste(format!("{ado};HiddenParam=private-value")));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Unsupported connection option"));
+    for secret in ["HiddenParam", "private-value", "secret109", "UID="] {
+        assert!(!screen.contains(secret));
+    }
+    app.input(Event::Paste(ado.into()));
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("lab-00-2")
+            && screen.contains("Name taken")
+            && !screen.contains("secret109")
+    );
+    assert!(!app.busy() && panel(&app).review.is_none() && !app.live());
+    key(&mut app, Esc);
+    key(&mut app, Char('c'));
+    app.input(Event::Paste("draft".into()));
+    key(&mut app, F(8));
+    key(&mut app, Esc);
+    assert_eq!(
+        panel(&app).form.as_ref().unwrap().fields[crate::profiles::NAME],
+        "draft"
+    );
+    ctrl(&mut app, 'u');
+    key(&mut app, F(8));
+    app.input(Event::Paste(ado.into()));
+    assert_eq!(
+        panel(&app).form.as_ref().unwrap().fields[crate::profiles::NAME],
+        "sample-Lab"
+    );
+}
+
+#[test]
+fn database_picker_searches_hidden_system_names_and_allows_manual_entry() {
+    use crate::profiles::{DATABASE, DatabasePicker};
+    let mut app = first_launch();
+    key(&mut app, Enter);
+    for pick in [true, false] {
+        let Some(Dialog::Profiles(p)) = &mut app.dialog else {
+            panic!()
+        };
+        p.picker = Some(DatabasePicker::new(
+            ["MASTER", "tempdb", "model", "msdb", "Sample"]
+                .map(String::from)
+                .to_vec(),
+            "Sample",
+        ));
+        assert!(paint(&mut app, 80, 24).contains("1 / 1"));
+        key(&mut app, F(4));
+        assert!(paint(&mut app, 80, 24).contains("MASTER"));
+        key(&mut app, F(4));
+        if pick {
+            app.input(Event::Paste("mas".into()));
+            assert!(paint(&mut app, 80, 24).contains("› MASTER"));
+            key(&mut app, Enter);
+        } else {
+            key(&mut app, Esc);
+            ctrl(&mut app, 'u');
+            app.input(Event::Paste("Manual".into()));
+        }
+        assert_eq!(
+            panel(&app).form.as_ref().unwrap().fields[DATABASE],
+            if pick { "MASTER" } else { "Manual" }
+        );
+        assert!(!app.busy() && panel(&app).review.is_none());
+    }
+}
+
+#[test]
+fn advanced_errors_remain_visible_and_group_resets_are_independent() {
+    use crate::profiles::{COLOR, CONNECT, GROUP, READ_ONLY};
+    let mut app = first_launch();
+    key(&mut app, Char('i'));
+    app.input(Event::Paste(
+        "Server=sample;Database=Lab;UID=fixture;Password=secret109;TrustServerCertificate=True"
+            .into(),
+    ));
+    app.act(ProfileCommand(C::Field(GROUP)));
+    app.input(Event::Paste("Team".into()));
+    app.act(ProfileCommand(C::Field(COLOR)));
+    app.input(Event::Paste("invalid".into()));
+    key(&mut app, F(7));
+    ctrl(&mut app, 't');
+    assert!(panel(&app).error && !panel(&app).form.as_ref().unwrap().hide_group);
+    let message = panel(&app).message;
+    key(&mut app, F(7));
+    assert!(paint(&mut app, 80, 24).contains(message));
+    key(&mut app, F(10));
+    let f = panel(&app).form.as_ref().unwrap();
+    assert!(f.fields[GROUP].is_empty() && f.fields[COLOR].is_empty());
+    assert_eq!(f.fields[TRUST], "true");
+    key(&mut app, F(5));
+    app.act(ProfileCommand(C::Field(CONNECT)));
+    key(&mut app, Char('0'));
+    app.act(ProfileCommand(C::Field(READ_ONLY)));
+    key(&mut app, F(5));
+    ctrl(&mut app, 't');
+    assert!(paint(&mut app, 80, 24).contains("65535") && !app.busy());
+    key(&mut app, F(9));
+    let f = panel(&app).form.as_ref().unwrap();
+    assert!(!f.limits_changed() && f.fields[TRUST] == "true");
+    key(&mut app, F(5));
+    key(&mut app, F(6));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Unchecked") && !screen.contains("Trust certificate"));
+    key(&mut app, F(9));
+    assert_eq!(panel(&app).form.as_ref().unwrap().fields[TRUST], "false");
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_session_editor_settings() {
+    use radverk::storage::{Secret, session};
+    let mut app = isolated_sources();
+    let source = &mut app.sources[0];
+    let p = &mut source.profile;
+    #[cfg(target_os = "macos")]
+    {
+        p.session_only = true;
+    }
+    p.server_certificate = Some(
+        radverk::storage::ServerCertificate::from_file(
+            &std::env::var("RADVERK_TEST_CERT").unwrap(),
+        )
+        .unwrap(),
+    );
+    assert!(p.session_password());
+    let account = p.account();
+    let secret = Secret::new(std::env::var("RADVERK_TEST_PASSWORD").unwrap());
+    session::set(&account, &secret).unwrap();
+    p.editor.query_seconds = std::num::NonZeroU16::new(1);
+    source.login = radverk::db::login;
+    app.active().editor = crate::editor::Editor::new("WAITFOR DELAY '00:00:08'; SELECT 2;");
+    key(&mut app, F(5));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert!(
+        app.tab().query.messages.contains("Time limit reached"),
+        "{}",
+        app.tab().query.messages
+    );
+    app.sources[0].profile.editor.read_only = true;
+    app.sources[0].profile.editor.query_seconds = None;
+    app.act(New);
+    app.active().editor = crate::editor::Editor::new("SELECT 17 AS n;");
+    key(&mut app, F(5));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    if radverk::helper::Helper::Sql.executable().is_some() {
+        assert_eq!(app.tab().grid.rows.len(), 1, "{}", app.tab().query.messages);
+    } else {
+        assert!(app.tab().query.messages.contains("Install or update"));
+    }
+    app.active().editor = crate::editor::Editor::new("SELECT 1 INTO #blocked;");
+    key(&mut app, F(5));
+    settle(&mut app);
+    assert!(app.tab().query.messages.contains("No SQL sent"));
+    session::remove(&account).unwrap();
+    assert!(app.sources[0].profile.password().is_err());
+}
+
+#[test]
+fn profile_security_controls_preserve_unsaved_sql_and_never_request_access() {
+    let mut app = query_fixture("DEV");
+    app.active().editor.insert("SELECT 17;");
+    app.act(Focus(Pane::Connections));
+    key(&mut app, F(2));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Change SQL password"), "{screen}");
+    key(&mut app, F(4));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Passwords match") && screen.contains(&"•".repeat(24)));
+    key(&mut app, Esc);
+    let p = &mut app.sources[0].profile;
+    p.host = "sample.database.windows.net".into();
+    p.user = "user@example.test".into();
+    p.entra = Some(radverk::entra::Entra {
+        method: radverk::entra::Method::DeviceCode,
+        tenant: uuid::Uuid::new_v4().to_string(),
+        client_id: None,
+    });
+    key(&mut app, F(2));
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("AzureCloud") && screen.contains("user@example.test"),
+        "{screen}"
+    );
+    key(&mut app, Char('t'));
+    assert!(!app.busy());
+    key(&mut app, Esc);
+    assert_eq!(app.tab().editor.text(), "SELECT 17;");
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
+}
+
+#[test]
+fn imported_certificate_never_reads_or_approves_a_path_during_paste() {
+    let mut app = query_fixture("DEV");
+    manager(&mut app);
+    app.act(ProfileCommand(C::Import));
+    app.input(Event::Paste("Server=sql.example.test;Database=Test;UID=user;Pwd=placeholder;ServerCertificate=/unavailable/test.pem".into()));
+    assert_eq!(
+        panel(&app).form.as_ref().unwrap().fields[crate::profiles::PIN],
+        "/unavailable/test.pem"
+    );
+    ctrl(&mut app, 't');
+    settle(&mut app);
+    assert!(matches!(app.dialog, Some(Dialog::Certificate(_))));
+    assert!(paint(&mut app, 80, 24).contains("Cannot read server certificate"));
+    assert!(app.tab().query.session.is_none());
+}
+
+#[test]
+fn verified_pin_is_bound_to_the_reviewed_target_and_does_not_save_or_test() {
+    use crate::profiles::PIN;
+    let mut app = query_fixture("DEV");
+    manager(&mut app);
+    app.act(ProfileCommand(C::Edit));
+    app.act(ProfileCommand(C::Advanced));
+    app.act(ProfileCommand(C::Field(PIN)));
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/server.pem");
+    app.input(Event::Paste(path.into()));
+    ctrl(&mut app, 'k');
+    settle(&mut app);
+    let digest = radverk::storage::ServerCertificate::from_file(path)
+        .unwrap()
+        .sha256;
+    app.input(Event::Paste(digest));
+    key(&mut app, Enter);
+    assert!(panel(&app).review.is_none() && !app.busy());
+    app.act(ProfileCommand(C::Field(HOST)));
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("different.example.test".into()));
+    ctrl(&mut app, 't');
+    settle(&mut app);
+    assert!(matches!(app.dialog, Some(Dialog::Certificate(_))));
+    assert!(paint(&mut app, 80, 24).contains("different.example.test"));
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
 }

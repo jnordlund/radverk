@@ -47,6 +47,9 @@ mod microsoft {
             environment: Environment::Local,
             id: uuid::Uuid::new_v4().to_string(),
             host: "127.0.0.1".into(),
+            editor: Default::default(),
+            #[cfg(target_os = "macos")]
+            session_only: false,
             #[cfg(target_os = "linux")]
             secret_service: false,
             trust_server_certificate: false,
@@ -936,6 +939,9 @@ mod execution {
             user: "radverk_probe".into(),
             kerberos: false,
             entra: None,
+            editor: Default::default(),
+            #[cfg(target_os = "macos")]
+            session_only: false,
             #[cfg(target_os = "linux")]
             secret_service: false,
             trust_server_certificate: true,

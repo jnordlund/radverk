@@ -85,6 +85,25 @@ fn rejection(error: &Error) -> AppError {
 /// An explicit draft password belongs to the unsaved form. Its caller owns
 /// the replacement too. Otherwise update the credential used by this profile.
 pub fn change(profile: &Profile, draft: Option<&Secret>, new: &Secret) -> Result<()> {
+    let matches = change_server(profile, draft, new)?;
+    if draft.is_none() {
+        store_changed(profile, new)?;
+    }
+    if !matches {
+        return Err("Password changed. Unexpected database after login.".into());
+    }
+    Ok(())
+}
+
+pub fn store_changed(profile: &Profile, new: &Secret) -> Result<()> {
+    profile
+        .replace_password(new)
+        .map_err(|_| SAVE_FAILED.into())
+}
+
+/// LOGIN7 reports both the server change and the initial sign-in. Never retry
+/// this operation just because the local credential store failed.
+pub fn change_server(profile: &Profile, draft: Option<&Secret>, new: &Secret) -> Result<bool> {
     validate_value(new)?;
     let saved;
     let current = match draft {
@@ -115,13 +134,7 @@ pub fn change(profile: &Profile, draft: Option<&Secret>, new: &Secret) -> Result
                 .map_err(|e| rejection(&e))?;
             Ok::<_, AppError>(client.database().eq_ignore_ascii_case(&profile.database))
         })?;
-    if draft.is_none() {
-        profile.replace_password(new).map_err(|_| SAVE_FAILED)?;
-    }
-    if !database_matches {
-        return Err("Password changed. Unexpected database after login.".into());
-    }
-    Ok(())
+    Ok(database_matches)
 }
 
 #[cfg(test)]

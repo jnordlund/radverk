@@ -13,6 +13,25 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 </ol>
 </div>
 
+The top line suggests three actions for the panel you came from. Press `Enter` on a category to show an example and its manual address. Press it again to hide the example. **Agents** and **Troubleshooting** are available offline.
+
+## Search the workspace
+
+Press `Ctrl+P` or click **Commands**. With an empty search, look for actions for the current panel and recent choices from this session. Type part of a name to search across categories. Try `download` for export or `codex` for agent controls.
+
+| Example | What it finds |
+| --- | --- |
+| `>export` | Available commands |
+| `@sales` | Loaded tables, views, procedures and functions |
+| `#ProductID` | Loaded columns and parameters |
+| `:report` | Open SQL tabs |
+| `!prod` | Connections and listed databases |
+| `~customer` | Saved query filenames in the local SQL library |
+
+Try `@accounts` in the demo. Select **dbo.Accounts** and press `Enter` to reveal the table. Right-click it or press uppercase `M` to see actions. Use `↑` or `↓` and `Enter`, or click a command. Press `Esc` to close the menu. If your terminal handles right-click itself, use **Menu** or `M` in navigation mode.
+
+Searching uses loaded metadata and local filenames. It never signs in or runs SQL. Choosing a tab switches the active query. Choosing a saved query shows it in the library. **Run** and **Quick Query** commands can execute SQL and change data. Read the selected command's warning and check its target before pressing `Enter`.
+
 ## Find a shortcut
 
 **All** applies in both the demo and a connected workspace. **Live** requires a SQL Server connection. Keys can have different meanings in different panels and dialogs. In profile, Docker and CSV forms, clicking ◀ or ▶ focuses the field and has the same effect as pressing `←` or `→` on it.
@@ -24,6 +43,10 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | Key | Action | Context |
 | --- | --- | --- |
 | <kbd>1–5</kbd> | Focus a panel in navigation mode | All |
+| <kbd>0</kbd> | Temporarily toggle the sidebar | Navigation |
+| <kbd>M</kbd> | Open the context menu | Navigation |
+| <kbd>1–5</kbd> / <kbd>p</kbd> / <kbd>r</kbd> | Choose a preset, pin the sidebar or reset the layout | F1 Layout |
+| <kbd>Enter</kbd> | Show or hide an example | Help categories |
 | <kbd>Ctrl+P</kbd> | Open command palette | All |
 | <kbd>z</kbd> | Maximize panel or restore split view | All |
 | <kbd>F1</kbd> | Adjust or reset panel layout | All |
@@ -33,6 +56,10 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>n</kbd> | New query tab | All |
 | <kbd>↑ ↓</kbd> | Select a tab in Queries | All |
 | <kbd>Enter</kbd> | Switch to selected query | All |
+| <kbd>/</kbd> / <kbd>i</kbd> | Find a tab or inspect its target | Queries |
+| <kbd>p</kbd> / <kbd>r</kbd> | Pin or unpin a tab, or rename it | Queries |
+| <kbd>Shift+↑</kbd> / <kbd>Shift+↓</kbd> | Move a tab within its pin group | Queries |
+| <kbd>n</kbd> / <kbd>d</kbd> | New query or duplicate on the highlighted tab's connection | Queries |
 | <kbd>Ctrl+W</kbd> | Close current tab | All |
 | <kbd>h</kbd> | Query history | All |
 | <kbd>?</kbd> | Keyboard shortcuts | All |
@@ -48,15 +75,38 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>c</kbd> / <kbd>i</kbd> / <kbd>d</kbd> | [Connect, import an ADO.NET string or try the demo](connections.md#connect-to-sql-server) | Welcome |
 | <kbd>Space</kbd> / <kbd>← →</kbd> | Advance or use the arrows for the previous or next value in fields marked ◀ ▶. | Setup, import and profile forms |
 | <kbd>c</kbd> | Return to connection setup in navigation mode | Demo |
-| <kbd>Ctrl+S</kbd> | Parse the hidden connection string | Import |
+| <kbd>l</kbd> / <kbd>F1</kbd> | Local Docker servers / help | Welcome or saved profile picker |
+| <kbd>/</kbd> / <kbd>Esc</kbd> | Start / leave profile search | Saved profile picker |
+| <kbd>F8</kbd> | Import into a new profile or duplicate an existing profile | Profile form |
+| <kbd>Ctrl+S</kbd> | Parse a manually typed string. Pasted strings parse automatically | Import |
+| <kbd>Esc</kbd> | Cancel the connection test and keep the draft | Testing |
+| <kbd>F4</kbd> / <kbd>F5</kbd> | Toggle system databases / refresh | Database picker |
+| <kbd>F1</kbd> | Help for the current field | Profile form |
+| <kbd>F5</kbd> | Switch between groups and editor limits | Advanced |
+| <kbd>F6</kbd> / <kbd>F7</kbd> | Collapse or expand TLS / group and color | Advanced groups |
+| <kbd>F9</kbd> / <kbd>F10</kbd> | Restore TLS defaults / clear group and color | Advanced groups |
+| <kbd>F9</kbd> | Restore timeout defaults and turn off read-only editor | Advanced limits |
 | <kbd>Ctrl+T</kbd> | Test or retry the connection, or list databases if Database is empty | Setup |
 | <kbd>F3</kbd> | Sign in to list accessible databases | Setup or profile form |
 | <kbd>↑ ↓</kbd> / <kbd>Enter</kbd> / <kbd>Esc</kbd> | Move, choose or cancel. Type to filter and use <kbd>Ctrl+U</kbd> to clear | Database picker |
 | <kbd>F4</kbd> | Show or hide certificate settings, group and color | Setup or profile form |
 | <kbd>Enter</kbd> / <kbd>S</kbd> / <kbd>Esc</kbd> | Retry if offered, review session-only storage on Linux if offered, or go back | [Profile save error](connections.md#if-a-profile-fails-to-save) |
 | <kbd>F2</kbd> | Show or hide [connection failure details](troubleshooting.md#troubleshoot-a-sql-password-connection) without retrying | Setup or Profiles after a failed SQL password test |
+| <kbd>F2</kbd> | Switch between the summary and all settings | Profile review |
 | <kbd>y</kbd> | Save and open the verified profile | Setup review |
 | <kbd>1</kbd> | Focus Connections in navigation mode | All |
+| <kbd>F4</kbd> | [Inspect TLS and rotate a pin](connections.md#rotate-a-pinned-certificate) | Connections |
+| <kbd>Ctrl+K</kbd> | Inspect the certificate file | Profile form |
+| <kbd>F4</kbd> / <kbd>F3</kbd> / <kbd>F2</kbd> | Edit path / compare available fields / show supplied chain | TLS inspection |
+| <kbd>y</kbd> / <kbd>← →</kbd> / <kbd>Enter</kbd> | Copy file fingerprint / review shared pins / apply verified pin to draft | TLS inspection |
+| <kbd>F2</kbd> | [Change password](connections.md#change-an-expired-sql-password), [manage Entra sign-in](connections.md#manage-a-saved-sign-in) or [check Kerberos](connections.md#check-the-local-ticket) | Connections |
+| <kbd>F4</kbd> / <kbd>F2</kbd> | Generate a password / copy the generated password | Change SQL password |
+| <kbd>F5</kbd> / <kbd>F6</kbd> | Verify an uncertain change or retry failed storage / use session storage after a storage failure | Password recovery |
+| <kbd>r</kbd> / <kbd>t</kbd> / <kbd>F2</kbd> | Sign in again or recheck ticket / test database access / details | Entra or Kerberos panel |
+| <kbd>o</kbd> / <kbd>y</kbd> / <kbd>s</kbd> | Open sign-in page / copy active code / sign out of Radverk | Entra panel |
+| <kbd>y</kbd> | Copy the command `klist` | Kerberos panel |
+| <kbd>F3</kbd> | Toggle a profile favorite | Connections or saved profile picker |
+| <kbd>t</kbd> / <kbd>e</kbd> | Test connection or edit the saved profile | Connections |
 | <kbd>↑ ↓</kbd> | Select a profile or group | All |
 | <kbd>PgUp PgDn</kbd> | Move one page in Connections | Live |
 | <kbd>Home End</kbd> | First or last visible tree entry | Live |
@@ -69,6 +119,7 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>Space</kbd> / <kbd>← →</kbd> | Choose SQL password, [Entra](connections.md#sign-in-with-microsoft-entra-id) or [Kerberos](connections.md#sign-in-with-kerberos) | Authentication field |
 | <kbd>Ctrl+T</kbd> / <kbd>t</kbd> | Sign in and test a draft / selected profile | Profiles |
 | <kbd>d</kbd> | [Test once with diagnostics](troubleshooting.md#diagnose-one-operation) | Saved Entra or Kerberos profile |
+| <kbd>o</kbd> / <kbd>y</kbd> | Open the Microsoft page / copy the active device code | Profiles during Entra sign-in |
 | <kbd>Esc</kbd> | Cancel Entra sign-in | Profiles |
 | <kbd>Ctrl+P</kbd> Docker | [Manage local SQL Server containers](connections.md#run-sql-server-locally-with-docker) | All |
 | <kbd>Space</kbd> / <kbd>← →</kbd> | Change image or storage | New Docker container |
@@ -77,7 +128,9 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>s</kbd> / <kbd>t</kbd> | Start / stop container | Docker |
 | <kbd>d</kbd> | Review removal of stopped container | Docker |
 | <kbd>Space</kbd> / <kbd>y</kbd> | Toggle volume deletion / confirm removal | Docker review |
-| <kbd>Enter</kbd> | Connect and show objects | Live |
+| <kbd>Enter</kbd> or double-click | Connect and show objects for the selected profile | Live |
+| <kbd>i</kbd> | [Compare the selected profile, lookup status, active tab and result source](connections.md#start-a-query-on-another-profile) | Live |
+| <kbd>n</kbd> | Open a blank query tab on the selected target | Live |
 | <kbd>Enter</kbd> | Focus demo objects | Demo |
 | <kbd>u</kbd> | Re-enter session password and refresh | Live · Linux · SQL password |
 | <kbd>d</kbd> | Show databases | Live |
@@ -95,7 +148,11 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>/</kbd> | Find objects and columns | Live |
 | <kbd>d</kbd> | Show databases | Live |
 | <kbd>r</kbd> | Refresh objects | Live |
+| <kbd>R</kbd> | Reload the selected profile’s schema after a failed saved login | Live · Navigation |
 | <kbd>PgDn</kbd> | Show more columns | Live |
+| <kbd>F4</kbd> | Inspect the qualified name and fields | Live |
+| <kbd>i</kbd> / <kbd>y</kbd> | Insert a column or copy its qualified name | Object details |
+| <kbd>j</kbd> / <kbd>l</kbd> | Draft a JOIN or follow a foreign key | Live tables |
 | <kbd>k</kbd> | Show keys | Live |
 | <kbd>F3</kbd> | Open favorites | Live |
 | <kbd>i</kbd> | Show indexes | Live |
@@ -145,10 +202,17 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>4</kbd> | Focus SQL editor in navigation mode | All |
 | <kbd>Enter</kbd> | Start editing SQL | All |
 | <kbd>Esc</kbd> | Dismiss suggestions or navigate | All |
-| <kbd>F5</kbd> | Run selection or entire script | Live |
+| <kbd>F5</kbd> | Run the [selection or entire script shown in Query](editor.md#run-your-first-query) | Live |
 | <kbd>F5</kbd> | Simulate execution | Demo |
-| <kbd>F6</kbd> | Cancel query, including a [Keychain wait](editor.md#waiting-for-keychain-on-macos) on macOS | All |
-| <kbd>F7</kbd> | Format selection or entire script | All |
+| <kbd>F6</kbd> | Request cancellation in the active tab, including a [saved password wait](editor.md#waiting-for-a-saved-password) | All |
+| <kbd>F7</kbd> | Format selection or entire script with the default style | All |
+| <kbd>Shift+F7</kbd> | [Review SQL formatting and styles](editor.md#review-and-format-sql) | All |
+| <kbd>R</kbd> / <kbd>Tab</kbd> | Change scope / style | Formatter |
+| <kbd>1</kbd>–<kbd>9</kbd> | Adjust formatting options | Formatter |
+| <kbd>S</kbd> / <kbd>G</kbd> / <kbd>P</kbd> | Save style / set global default / set or clear profile default | Formatter |
+| <kbd>I</kbd> / <kbd>E</kbd> | Import pasted style JSON / export to clipboard | Formatter |
+| <kbd>V</kbd> / <kbd>← →</kbd> | Switch comparison view / pan | SQL review |
+| <kbd>Enter</kbd> / <kbd>Esc</kbd> | Apply verified formatting / cancel | Formatter |
 | <kbd>F8</kbd> | Run current statement | All |
 | <kbd>F9</kbd> | Show estimated execution plan | Live |
 | <kbd>F10</kbd> | Run with actual plan and statistics | Live |
@@ -162,7 +226,19 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>Ctrl+Z</kbd> | Undo | All |
 | <kbd>Ctrl+Y</kbd> | Redo | All |
 | <kbd>F2</kbd> | Editor tools | All |
-| <kbd>Ctrl+F</kbd> | Find and replace | All |
+| <kbd>Ctrl+F</kbd> / <kbd>Ctrl+H</kbd> | [Find or replace](editor.md#find-and-review-replacements) | Query |
+| <kbd>Ctrl+Shift+F</kbd> | Search all open tabs | Where supported |
+| <kbd>F2</kbd> / <kbd>F3</kbd> | Toggle details / inline preview | Suggestions |
+| <kbd>PageUp</kbd> / <kbd>PageDown</kbd> | Scroll details | Suggestions |
+| <kbd>Tab</kbd> | Next template placeholder | Library snippet completion |
+| <kbd>F2</kbd> / <kbd>F10</kbd> | Search scope / connection or database filter | Find |
+| <kbd>F4</kbd> / <kbd>F6</kbd> / <kbd>F7</kbd> | Match case / whole words / regex | Find |
+| <kbd>F8</kbd> / <kbd>F9</kbd> / <kbd>F11</kbd> | Skip comments and strings / identifier type / session searches | Find |
+| <kbd>Enter</kbd> / <kbd>Shift+Enter</kbd> | Next / previous match | Find |
+| <kbd>Ctrl+R</kbd> / <kbd>Ctrl+T</kbd> | Replace selected match / review all | Find |
+| <kbd>Space</kbd> / <kbd>F4</kbd> | Toggle one hit / its entire tab | Replacement review |
+| <kbd>↑ ↓</kbd> / <kbd>← →</kbd> | Select match / read long values | Replacement review |
+| <kbd>Enter</kbd> / <kbd>Esc</kbd> | Apply selected changes / back | Replacement review |
 | <kbd>Ctrl+L</kbd> | Go to line | All |
 | <kbd>Ctrl+K</kbd> | Toggle line comments | All |
 | <kbd>Ctrl+D</kbd> | Duplicate lines | All |
@@ -170,8 +246,14 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>F4</kbd> | Go to first SQL error in Messages | Live |
 | <kbd>Alt+N</kbd> | Next syntax error | All |
 | <kbd>Alt+P</kbd> | Previous syntax error | All |
-| <kbd>Ctrl+P</kbd> | Command palette · Enable or disable live syntax checks | All |
+| <kbd>Ctrl+P</kbd> | Command palette · Enable, disable or delay syntax checks, or show error details | All |
+| <kbd>↑ ↓</kbd> / <kbd>Enter</kbd> | Choose local error / jump to source | Local syntax |
+| <kbd>F</kbd> / <kbd>Ctrl+Z</kbd> | Apply verified Quick Fix / undo in editor | Local syntax |
+| <kbd>C</kbd> / <kbd>A</kbd> | Copy diagnostic / draft an agent question | Local syntax |
 | <kbd>Ctrl+P</kbd> | Command palette · Toggle SQLCMD mode for this tab | Live |
+| <kbd>F2</kbd> / <kbd>F3</kbd> / <kbd>F4</kbd> | [SQLCMD review](editor.md#run-a-sqlcmd-script) · Files, variables or open selected source | Live |
+| <kbd>F6</kbd> / <kbd>F7</kbd> / <kbd>F8</kbd> | SQLCMD review · Compare, reveal or next batch (Shift for previous) | Live |
+| <kbd>Ctrl+O</kbd> | SQLCMD review · Open expanded SQL in an unsaved tab | Live |
 | <kbd>JOIN + Space</kbd> | Suggest joins from foreign keys | All |
 | <kbd>↑ / ↓</kbd> | Browse suggestions or use wheel | All |
 | <kbd>Ctrl+Space</kbd> | Snippets · sel, top100, cnt, cte | All |
@@ -196,7 +278,7 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>v</kbd> | Columns · hide, show or move | All |
 | <kbd>Space</kbd> | Columns · Toggle visibility | All |
 | <kbd>← / →</kbd> | Columns · Move within pin group | All |
-| <kbd>r</kbd> | Columns · Reset order and visibility | All |
+| <kbd>r</kbd> | Columns · Reset widths, order, visibility | All |
 | <kbd>=</kbd> | Sum selected numeric values | All |
 | <kbd>d</kbd> | Compare data across results | All |
 | <kbd>s</kbd> | Sort loaded rows | All |
@@ -207,6 +289,7 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>Enter</kbd> | Toggle row detail | All |
 | <kbd>Esc</kbd> | Close detail or clear filter | All |
 | <kbd>m</kbd> | Toggle messages | All |
+| <kbd>D</kbd> | Copy the current SQL to a new tab after a failed saved login | Live · Navigation |
 | <kbd>[ / ]</kbd> | Previous or next result set | Live |
 | <kbd>[ / ]</kbd> | Preview · Previous or next page | Live |
 | <kbd>l</kbd> | Preview · Open related rows | Live |
@@ -249,7 +332,16 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>Ctrl+O</kbd> | Open a SQL file or .sqlproj, including paths starting with `~/` | All |
 | <kbd>Ctrl+S</kbd> | Save SQL file | All |
 | <kbd>Ctrl+G</kbd> | Save SQL as a new file, including paths starting with `~/` | All |
+| <kbd>Ctrl+Shift+S</kbd> | Save all edited files (also in Ctrl+P) | All |
 | <kbd>Ctrl+U</kbd> | Clear file path | All |
+| <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> | File picker · Complete path or go up | All |
+| <kbd>F2</kbd> / <kbd>F3</kbd> / <kbd>F4</kbd> | File picker · Quick Open, preview or hidden files | All |
+| <kbd>F6</kbd> / <kbd>F7</kbd> | File picker · Toggle pin or create folder | All |
+| <kbd>F8</kbd> / <kbd>F9</kbd> | Open · Mark SQL file / Save as · Use suggested name | All |
+| <kbd>Ctrl+P</kbd> | [Restore previous workspace](editor.md#recover-a-workspace) · Review copies or missing files | Live |
+| <kbd>s</kbd> / <kbd>a</kbd> / <kbd>d</kbd> / <kbd>c</kbd> | [Close review](editor.md#review-a-close-or-exit) · Save, save all, toggle discard or finish | All |
+| <kbd>k</kbd> / <kbd>F12</kbd> | Close review · Keep local draft or review transaction | Live |
+| <kbd>w</kbd> / <kbd>F6</kbd> / <kbd>Esc</kbd> | Close review · Toggle waiting, cancel query or return | All |
 | <kbd>F3</kbd> | Open SQL library | All |
 | <kbd>Tab</kbd> / <kbd>← →</kbd> | SQL project · Scripts or Diagnostics | All |
 | <kbd>Tab</kbd> / <kbd>← →</kbd> | Library · Change section | All |
@@ -257,6 +349,12 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 | <kbd>Ctrl+R</kbd> | Library · Remove favorite | All |
 | <kbd>Ctrl+O</kbd> | Library · Edit snippet as a file | All |
 | <kbd>Ctrl+K</kbd> | Library · Quick Query shortcuts | All |
+| <kbd>M</kbd> / <kbd>F2</kbd> / <kbd>F4</kbd> | Library · Actions, preview or recent files | All |
+| <kbd>F9</kbd> | Library · Add optional diagnostic queries | All |
+| <kbd>F2</kbd> / <kbd>F4</kbd> | Shortcut assignment · Profile scope or always review | All |
+| <kbd>Space</kbd> | [Quick Queries](quick-queries.md) · Preview shortcuts in navigation mode | All |
+| <kbd>/</kbd> / <kbd>O</kbd> / <kbd>F4</kbd> | Quick Queries · Search, open a copy or sort | All |
+| <kbd>Tab</kbd> / <kbd>Ctrl+U</kbd> / <kbd>Enter</kbd> | Quick Query parameters · Next field, clear or review | Live |
 | <kbd>Space then 1–9</kbd> | Run Quick Query in navigation mode | Live |
 
 ### Agents

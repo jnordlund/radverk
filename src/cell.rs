@@ -54,8 +54,7 @@ impl Tab {
             Ok(applied) => {
                 let message = match applied {
                     Applied::Cell(id, row) => {
-                        self.grid.rows[id] = row;
-                        self.grid.refresh();
+                        self.grid.replace_preview_row(id, row);
                         if self.cell.page.filters.is_empty() && self.cell.page.sorts.is_empty() {
                             self.status = "Table preview";
                             self.cell.last_update = Some(Ok("Updated and reloaded one row."));

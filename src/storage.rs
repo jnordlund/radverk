@@ -44,10 +44,11 @@ pub fn lock_replacement(path: &Path, conflict: &'static str) -> Result<fs::File>
 
 mod certificate;
 mod environment;
+pub(crate) mod pending;
 pub use environment::Environment;
 #[cfg(target_os = "linux")]
 mod secret_service;
-pub use certificate::ServerCertificate;
+pub use certificate::{CertificateInfo, ServerCertificate};
 
 mod error;
 pub use error::{Error, IoContext};
@@ -77,9 +78,30 @@ impl From<ProfileColor> for String {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct EditorSettings {
+    pub connect_seconds: Option<std::num::NonZeroU16>,
+    pub query_seconds: Option<std::num::NonZeroU16>,
+    pub read_only: bool,
+}
+impl EditorSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn connect_timeout(self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.connect_seconds.map_or(20, |n| u64::from(n.get())))
+    }
+    pub fn query_timeout(self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.query_seconds.map_or(60, |n| u64::from(n.get())))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
+    #[serde(default, skip_serializing_if = "EditorSettings::is_default")]
+    pub editor: EditorSettings,
     pub id: String,
     pub name: String,
     pub environment: Environment,
@@ -104,6 +126,9 @@ pub struct Profile {
     #[cfg(target_os = "linux")]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub secret_service: bool,
+    #[cfg(target_os = "macos")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_only: bool,
 }
 
 fn fqdn(host: &str) -> bool {
@@ -193,8 +218,18 @@ impl Profile {
         false
     }
 
+    pub fn session_password(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.session_only;
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.uses_password() && !self.uses_secret_service()
+        }
+    }
+
     pub fn same_connection(&self, other: &Self) -> bool {
-        self.environment == other.environment
+        self.editor == other.editor
+            && self.environment == other.environment
             && self.host == other.host
             && self.port == other.port
             && self.instance == other.instance
@@ -204,11 +239,12 @@ impl Profile {
             && self.entra == other.entra
             && self.trust_server_certificate == other.trust_server_certificate
             && self.server_certificate == other.server_certificate
-            && self.uses_secret_service() == other.uses_secret_service()
+            && self.session_password() == other.session_password()
     }
 
     pub fn validate(&self) -> Result<()> {
-        if Uuid::parse_str(&self.id).is_err()
+        if self.session_password() && !self.uses_password()
+            || Uuid::parse_str(&self.id).is_err()
             || self.port == Some(0)
             || self.port.is_some() == self.instance.is_some()
             || self.name.starts_with('-')
@@ -354,23 +390,42 @@ impl Profile {
         if !self.uses_password() {
             return Err("This operation requires a SQL login with a password.".into());
         }
-        #[cfg(not(target_os = "macos"))]
-        let account = self.account();
-        #[cfg(target_os = "linux")]
-        if self.secret_service && !vault::contains(&account) {
-            return secret_service::get_for_operator(self);
+        if let Ok(value) = session::get(&self.recovery_key()) {
+            return Ok(value);
         }
-        #[cfg(target_os = "macos")]
-        return vault::get_for_operator(self);
-        #[cfg(not(target_os = "macos"))]
-        vault::get(&account)
+        if !self.needs_keyring() {
+            return session::get(&self.account());
+        }
+        let profile = self.clone();
+        pending::read(self.account(), move || {
+            #[cfg(target_os = "macos")]
+            return vault::get_for_operator(&profile);
+            #[cfg(target_os = "linux")]
+            return secret_service::get_for_operator(&profile);
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            vault::get(&profile.account())
+        })
+    }
+
+    fn recovery_key(&self) -> String {
+        format!("recovery|{}", self.account())
+    }
+
+    pub fn use_session_recovery(&self, secret: &Secret) -> Result<()> {
+        session::set(&self.recovery_key(), secret)
+    }
+    pub fn needs_keyring(&self) -> bool {
+        self.uses_password()
+            && !self.session_password()
+            && !session::contains(&self.recovery_key())
+            && !(cfg!(target_os = "linux") && session::contains(&self.account()))
     }
     // Agent clients may only use the original saved login. Never consult a
     // temporary workspace override, request an unlock or fall back to a prompt.
     pub(crate) fn saved_password(&self) -> Result<Secret> {
         self.validate()?;
         const UNAVAILABLE: &str = "Saved SQL password unavailable.";
-        if !self.uses_password() {
+        if !self.uses_password() || self.session_password() {
             return Err(UNAVAILABLE.into());
         }
         #[cfg(target_os = "linux")]
@@ -384,6 +439,13 @@ impl Profile {
     }
     // A session override must never overwrite a desktop keyring entry.
     pub(crate) fn replace_password(&self, password: &Secret) -> Result<()> {
+        if session::contains(&self.recovery_key()) {
+            return self.use_session_recovery(password);
+        }
+        #[cfg(target_os = "macos")]
+        if self.session_only {
+            return session::set(&self.account(), password);
+        }
         #[cfg(target_os = "linux")]
         if self.secret_service && !vault::contains(&self.account()) {
             return secret_service::replace(self, password);
@@ -395,6 +457,10 @@ impl Profile {
     }
 
     fn save_password(&self, password: &Secret) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        if self.session_only {
+            return session::set(&self.account(), password);
+        }
         #[cfg(target_os = "linux")]
         if self.secret_service {
             return secret_service::set(&self.account(), password);
@@ -410,6 +476,10 @@ impl Profile {
             return Ok(());
         }
         let account = self.account();
+        #[cfg(target_os = "macos")]
+        if self.session_only {
+            return session::remove(&account);
+        }
         #[cfg(target_os = "linux")]
         if self.secret_service {
             secret_service::remove(self)?;
@@ -425,13 +495,31 @@ impl Profile {
         group: String,
         input: &str,
     ) -> Result<(Self, Secret)> {
-        let (profile, password) = Self::parse_connection(name, environment, group, input)?;
+        let (profile, password) = Self::parse_connection(name, environment, group, input, None)?;
         if password.is_empty() {
             return Err("Missing SQL password.".into());
         }
         Ok((profile, password))
     }
 
+    /// Defer certificate file access and independent verification to the UI worker.
+    pub fn import_draft(
+        name: String,
+        environment: Environment,
+        group: String,
+        input: &str,
+    ) -> Result<(Self, Secret, Option<String>)> {
+        let mut path = None;
+        let (profile, password) =
+            Self::parse_connection(name, environment, group, input, Some(&mut path))?;
+        if password.is_empty() {
+            return Err("Missing SQL password.".into());
+        }
+        if path.is_some() && profile.trust_server_certificate {
+            return Err("Enable certificate verification before pinning.".into());
+        }
+        Ok((profile, password, path))
+    }
     // The Linux CLI imports settings only. A supplied password is discarded.
     #[cfg(target_os = "linux")]
     pub fn import_settings(
@@ -440,7 +528,7 @@ impl Profile {
         group: String,
         input: &str,
     ) -> Result<Self> {
-        Self::parse_connection(name, environment, group, input).map(|(profile, _)| profile)
+        Self::parse_connection(name, environment, group, input, None).map(|(profile, _)| profile)
     }
 
     fn parse_connection(
@@ -448,6 +536,7 @@ impl Profile {
         environment: Environment,
         group: String,
         input: &str,
+        mut deferred_path: Option<&mut Option<String>>,
     ) -> Result<(Self, Secret)> {
         let mut profile = Profile {
             name,
@@ -462,6 +551,9 @@ impl Profile {
             user: String::new(),
             kerberos: false,
             entra: None,
+            editor: Default::default(),
+            #[cfg(target_os = "macos")]
+            session_only: false,
             #[cfg(target_os = "linux")]
             secret_service: false,
             trust_server_certificate: false,
@@ -501,7 +593,13 @@ impl Profile {
                     if profile.server_certificate.is_some() {
                         return Err(INVALID.into());
                     }
-                    profile.server_certificate = Some(ServerCertificate::from_file(&value)?);
+                    if let Some(path) = deferred_path.as_deref_mut() {
+                        if value.is_empty() || path.replace(value.to_string()).is_some() {
+                            return Err(INVALID.into());
+                        }
+                    } else {
+                        profile.server_certificate = Some(ServerCertificate::from_file(&value)?);
+                    }
                     continue;
                 }
                 "trustservercertificate" | "trust server certificate" => {
@@ -723,16 +821,15 @@ impl Profiles {
             }
             next.save_password(secret).map_err(SaveError::Credential)?;
         } else if !old.is_some_and(|p| p.id == next.id && p.same_connection(&next))
-            && !(new_id
-                && (!next.uses_password()
-                    || (cfg!(target_os = "linux") && !next.uses_secret_service())))
+            && !(new_id && (!next.uses_password() || next.session_password()))
         {
-            // Linux CLI profiles can be saved before the first password prompt.
+            // Session profiles can be saved before the first password prompt.
             // Never reuse an existing ID for a different connection.
             return Err(SaveError::Rejected(
                 "Enter a password for a new or changed connection.".into(),
             ));
         }
+        let next_is_session = next.session_password();
         let old = existing.map(|i| self.profiles.remove(i));
         self.profiles.push(next);
         if let Err(error) = self.save() {
@@ -753,7 +850,7 @@ impl Profiles {
         {
             // A locked keyring must not leave the user with a session-only
             // profile and no way to delete the old persistent credential.
-            if old.uses_secret_service() {
+            if old.uses_secret_service() || next_is_session {
                 let next = self.profiles.pop().unwrap();
                 self.profiles.insert(index, old);
                 if self.save().is_err() {
@@ -968,7 +1065,9 @@ pub mod vault {
 }
 
 #[cfg(target_os = "linux")]
-pub mod vault {
+pub use session as vault;
+
+pub mod session {
     use super::*;
     use std::{collections::BTreeMap, sync::Mutex};
 
@@ -1053,6 +1152,36 @@ mod tests {
     }
 
     #[test]
+    fn optional_profile_controls_round_trip_without_changing_legacy_defaults() {
+        let (mut profile, _) =
+            imported("Server=localhost;Database=One;UID=test;Pwd=placeholder").unwrap();
+        let legacy = toml::to_string(&profile).unwrap();
+        assert!(!legacy.contains("editor") && !legacy.contains("session_only"));
+        let decoded: Profile = toml::from_str(&legacy).unwrap();
+        assert_eq!(decoded.session_password(), cfg!(target_os = "linux"));
+        assert_eq!(decoded.editor.connect_timeout().as_secs(), 20);
+        assert_eq!(decoded.editor.query_timeout().as_secs(), 60);
+        profile.editor.read_only = true;
+        profile.editor.query_seconds = std::num::NonZeroU16::new(4);
+        profile.editor.connect_seconds = std::num::NonZeroU16::new(3);
+        #[cfg(target_os = "macos")]
+        {
+            profile.session_only = true;
+        }
+        let text = toml::to_string(&profile).unwrap();
+        assert!(!text.contains("placeholder"));
+        let decoded: Profile = toml::from_str(&text).unwrap();
+        assert!(decoded == profile && decoded.session_password());
+        assert!(!decoded.needs_keyring());
+        assert_eq!(decoded.editor.connect_timeout().as_secs(), 3);
+        assert_eq!(decoded.editor.query_timeout().as_secs(), 4);
+        assert!(
+            toml::from_str::<Profile>(&text.replace("query_seconds = 4", "query_seconds = 0"))
+                .is_err()
+        );
+    }
+
+    #[test]
     fn stored_environments_round_trip_with_exact_uppercase_names() {
         let (mut profile, _) = imported("Server=localhost;Database=One;UID=test;Pwd=test").unwrap();
         for (env, name) in [
@@ -1083,7 +1212,10 @@ mod tests {
             imported("Server=localhost;Database=One;UID=test;Pwd=original").unwrap();
         p.secret_service = true;
         let account = p.account();
+        assert!(p.needs_keyring());
         vault::set(&account, &original).unwrap();
+        assert!(!p.needs_keyring());
+        assert!(p.password().is_ok_and(|value| value == original));
         let new = Secret::new("changed".into());
         p.replace_password(&new).unwrap();
         assert!(vault::get(&account).is_ok_and(|value| value == new));

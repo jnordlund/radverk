@@ -59,6 +59,8 @@ fn isolated_csv() {
     click(&mut app, Confirm);
     app.act(Quit);
     assert!(!app.quit && app.tab().cell.pending.is_some());
+    assert!(matches!(app.dialog, Some(Dialog::Discard(true))));
+    key(&mut app, Esc);
     settle(&mut app);
     assert_eq!(
         app.tab().grid.rows.len(),

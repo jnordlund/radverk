@@ -7,6 +7,7 @@ mod containers;
 mod csv_create;
 mod database;
 mod designer;
+mod documents;
 mod drop_database;
 mod editor;
 mod editor_tools;
@@ -30,7 +31,12 @@ mod project;
 mod results;
 mod review;
 mod schema_compare;
+mod security;
+mod sidebar;
+mod sql_review;
 mod store;
+mod target;
+use target::TargetLine;
 
 use crate::{
     app::{
@@ -75,12 +81,19 @@ const RED: Color = Color::Rgb(255, 123, 128);
 const ROW: Color = Color::Rgb(35, 56, 75);
 const RANGE: Color = Color::Rgb(37, 76, 88);
 
+// Shared workspace roles. Colour always accompanies text or a distinct border.
+const FOCUS: Color = MINT;
+const SHORTCUT: Color = CYAN;
+const CAUTION: Color = GOLD;
+const DANGER: Color = RED;
+const COMPACT_WIDTH: u16 = 100;
+
 fn env_color(env: Environment) -> Color {
     match env {
         Environment::Local => MINT,
         Environment::Dev => CYAN,
-        Environment::Stage => GOLD,
-        Environment::Prod => RED,
+        Environment::Stage => CAUTION,
+        Environment::Prod => DANGER,
     }
 }
 fn ink(c: Color) -> Style {
@@ -148,6 +161,16 @@ impl HitTargets {
 }
 
 impl Canvas<'_, '_> {
+    fn dialog_frame(&mut self, b: Rect, title: &str) {
+        self.f.render_widget(Clear, b);
+        self.f.render_widget(
+            Block::bordered()
+                .style(ink(FG))
+                .border_style(ink(FOCUS))
+                .title(title),
+            b,
+        );
+    }
     fn diagnostic_toggle(&mut self, x: u16, y: u16, enabled: bool, action: Action) {
         let (label, style) = if enabled {
             (" F2  [x] Diagnostics ", selected())
@@ -201,6 +224,9 @@ impl Canvas<'_, '_> {
     }
     fn button(&mut self, x: u16, y: u16, label: &str, style: Style, a: impl Into<Action>) {
         let w = label.width() as u16;
+        if x.saturating_add(w) > self.f.area().right() || y >= self.f.area().bottom() {
+            return;
+        }
         self.put(x, y, w, label, style);
         self.hits.push((Rect::new(x, y, w, 1), a))
     }
@@ -218,9 +244,23 @@ impl Canvas<'_, '_> {
         );
     }
     fn panel(&mut self, r: Rect, pane: Pane, focus: Pane, title: &str) {
-        let color = if pane == focus { MINT } else { EDGE };
-        self.f
-            .render_widget(Block::bordered().style(ink(FG)).border_style(ink(color)), r);
+        let frame = Block::bordered().style(ink(FG));
+        let frame = if pane == focus {
+            frame
+                .border_set(ratatui::symbols::border::Set {
+                    horizontal_top: "━",
+                    horizontal_bottom: "━",
+                    top_left: "┍",
+                    top_right: "┑",
+                    bottom_left: "┕",
+                    bottom_right: "┙",
+                    ..ratatui::symbols::border::PLAIN
+                })
+                .border_style(ink(FOCUS))
+        } else {
+            frame.border_style(ink(EDGE))
+        };
+        self.f.render_widget(frame, r);
         self.hits.push((r, Focus(pane)));
         self.put(
             r.x + 2,
@@ -292,7 +332,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     if !queries.is_empty() {
         canvas.queries(app, queries);
     }
-    if !editor.is_empty() {
+    // Do not echo :setvar literals behind a masked review.
+    let masked = matches!(&app.dialog, Some(Dialog::Approve(p)) if p.script.is_some() && !p.inspector.revealed);
+    if !editor.is_empty() && !masked {
         canvas.editor(app);
     }
     if !results.is_empty() {

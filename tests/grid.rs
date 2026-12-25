@@ -239,3 +239,43 @@ fn detail_formats_json_without_changing_tokens_or_cell_text() {
     let deep = format!("{}0{}", "[".repeat(500), "]".repeat(500));
     assert_eq!(Text(deep.clone()).detail(), deep);
 }
+
+#[test]
+fn automatic_widths_share_only_needed_space_across_streaming_and_resize() {
+    let mut grid = Grid::new(
+        ["A", "B", "N"].map(|s| Column::new(s, "", 16)).into(),
+        vec![vec![Text("x".into()), Null, Number(-1)]],
+    );
+    assert_eq!(grid.layout(90).0, [(0, 5), (1, 6), (2, 5)]);
+    grid.append(vec![vec![
+        Text("山".repeat(17)),
+        Text("b".repeat(40)),
+        Number(7),
+    ]]);
+    assert_eq!(grid.layout(48).0, [(0, 20), (1, 20), (2, 5)]);
+    assert_eq!(grid.layout(110).0, [(0, 36), (1, 42), (2, 5)]);
+    grid.cols[0].set_width(13);
+    grid.toggle_pin(0);
+    grid.filter = "x".into();
+    grid.sort_by(1);
+    grid.append(vec![vec![Text("x".repeat(500)), Null, Number(i64::MIN)]]);
+    assert_eq!(grid.layout(110).0, [(0, 13), (1, 42), (2, 22)]);
+    grid.reset_columns();
+    assert_eq!(grid.layout(160).0, [(0, 60), (1, 42), (2, 22)]);
+    assert!(grid.cols[0].pinned);
+}
+
+#[test]
+fn hybrid_grid_keeps_the_cursor_and_manual_width_across_preview_pages() {
+    let columns = || vec![Column::new("Name", "", 16), Column::new("Id", "", 16)];
+    let mut grid = Grid::new(columns(), vec![vec![Text("a".repeat(80)), Number(1)]]);
+    grid.cols[0].set_width(44);
+    grid.toggle_pin(0);
+    grid.select(0, 1, false);
+    assert_eq!(grid.layout(34), (vec![(1, 6)], 1));
+    let mut next = Grid::new(columns(), vec![vec![Text("short".into()), Number(123456)]]);
+    next.inherit_columns(&grid);
+    assert_eq!(next.layout(80).0, [(0, 44), (1, 8)]);
+    next.replace_preview_row(0, vec![Text("short".into()), Number(2)].into());
+    assert_eq!(next.layout(80).0, [(0, 44), (1, 6)]);
+}

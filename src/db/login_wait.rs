@@ -1,7 +1,10 @@
-//! Waiting for an interactive macOS password lookup must not keep the
+//! Waiting for a desktop credential lookup must not keep the
 //! editor or the object tree busy indefinitely.
 use super::{Config, Profile, Result};
-use crate::storage::Error;
+use crate::storage::{
+    Error,
+    pending::{self, CANCELLED, TIMEOUT},
+};
 use std::{
     sync::{
         Arc,
@@ -13,11 +16,26 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Default)]
-pub struct LoginWait(Arc<AtomicBool>);
+pub struct LoginWait {
+    waiting: Arc<AtomicBool>,
+    started: Arc<std::sync::OnceLock<Instant>>,
+    failed: Arc<AtomicBool>,
+}
 
 impl LoginWait {
     pub fn waiting_for_keychain(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.waiting.load(Ordering::Relaxed)
+    }
+
+    pub fn elapsed(&self) -> Option<Duration> {
+        self.started
+            .get()
+            .filter(|_| self.waiting_for_keychain())
+            .map(Instant::elapsed)
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed.load(Ordering::Relaxed)
     }
 
     pub fn resolve(
@@ -26,11 +44,13 @@ impl LoginWait {
         login: impl FnOnce(&Profile) -> Result<Config> + Send + 'static,
         stop: &CancellationToken,
     ) -> Result<Config> {
-        if !cfg!(target_os = "macos") || !profile.uses_password() {
+        if !profile.needs_keyring() {
             return login(profile);
         }
         let profile = profile.clone();
-        self.wait(stop, Duration::from_secs(60), move || login(&profile))
+        let result = self.wait(stop, pending::LIMIT, move || login(&profile));
+        self.failed.store(result.is_err(), Ordering::Relaxed);
+        result
     }
 
     fn wait<T: Send + 'static>(
@@ -39,20 +59,23 @@ impl LoginWait {
         limit: Duration,
         lookup: impl FnOnce() -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        const CANCELLED: Error = Error::Message("Cancelled while waiting for Keychain.");
-        const TIMEOUT: Error = Error::Timeout("Keychain timed out. Check the macOS prompt.");
         if stop.is_cancelled() {
             return Err(CANCELLED);
         }
-        // Security.framework can keep waiting after cancellation. Only this
+        // The native keyring can keep waiting after cancellation. Only this
         // receiver can proceed to connect. A late reply is dropped without SQL.
         let (tx, rx) = mpsc::sync_channel(1);
         let start = Instant::now();
+        let _ = self.started.set(start);
         let cancelled = stop.clone();
         std::thread::Builder::new()
-            .name("radverk-keychain".into())
+            .name("radverk-login".into())
             .spawn(move || {
                 if !cancelled.is_cancelled() && start.elapsed() < limit {
+                    pending::bind(pending::Request {
+                        stop: cancelled,
+                        deadline: start + limit,
+                    });
                     let _ = tx.send(lookup());
                 }
             })
@@ -69,10 +92,10 @@ impl LoginWait {
             match reply {
                 Ok(result) => break result,
                 Err(RecvTimeoutError::Disconnected) => break Err(Error::WorkerStopped),
-                Err(RecvTimeoutError::Timeout) => self.0.store(true, Ordering::Relaxed),
+                Err(RecvTimeoutError::Timeout) => self.waiting.store(true, Ordering::Relaxed),
             }
         };
-        self.0.store(false, Ordering::Relaxed);
+        self.waiting.store(false, Ordering::Relaxed);
         result
     }
 }

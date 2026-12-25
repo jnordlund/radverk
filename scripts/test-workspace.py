@@ -314,8 +314,10 @@ def check_layout(root, files, port):
         saved = json.loads(path.read_text())
         if phase == "edit":
             layout = saved.pop("layout")
-            if layout != {"maximized": 4, "splits": {"sidebar": 40, "query": 12,
-                                                     "connections": 8, "queries": 8}}:
+            if layout != {"maximized": 4,
+                          "preferences": {"preset": "Auto", "pinned": False, "basis": [120, 31, 31, 31]},
+                          "splits": {"sidebar": 40, "query": 12,
+                                     "connections": 8, "queries": 8}}:
                 raise RuntimeError(f"Unexpected saved layout {layout}")
         if saved != state:
             raise RuntimeError("Layout changed workspace contents")

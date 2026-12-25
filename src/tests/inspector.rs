@@ -29,15 +29,31 @@ fn inspector_reaches_the_end_of_a_large_value_and_discards_stale_rows() {
     app.input(Event::Key(KeyEvent::new(Home, Mods::ALT)));
     assert_eq!(app.tab().grid.scroll, Some(0));
     app.input(Event::Key(KeyEvent::new(End, Mods::ALT)));
-    assert!(paint(&mut app, 80, 24).contains("THE LAST LINE"));
+    // The grid keeps the suffix in view even when the inspector scrolls away.
+    let inspector_end = |app: &mut App| {
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| ui::draw(f, app)).unwrap();
+        let buffer = term.backend().buffer();
+        let contains_end = |area: Rect| {
+            (area.y..area.bottom()).any(|y| {
+                (area.x..area.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .contains("THE LAST LINE")
+            })
+        };
+        assert!(contains_end(find(app, Cell(0, 0))));
+        contains_end(find(app, Inspector))
+    };
+    assert!(inspector_end(&mut app));
     assert!(app.tab().grid.scroll.unwrap() > u16::MAX as usize);
     mouse(&mut app, Mouse::ScrollUp, r.x + 1, r.y + 4);
-    assert!(!paint(&mut app, 80, 24).contains("THE LAST LINE"));
+    assert!(!inspector_end(&mut app));
     click(&mut app, ScrollDetail(isize::MIN));
     paint(&mut app, 80, 24);
     assert_eq!(app.tab().grid.scroll, Some(0));
     click(&mut app, ScrollDetail(isize::MAX));
-    assert!(paint(&mut app, 80, 24).contains("THE LAST LINE"));
+    assert!(inspector_end(&mut app));
     key(&mut app, Esc);
     assert_eq!(app.tab().grid.copy().unwrap(), long);
     assert_eq!(app.tab().grid.row, 0);

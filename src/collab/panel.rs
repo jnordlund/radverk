@@ -476,6 +476,7 @@ impl App {
                 let name = format!("Agent #{} draft", hub.clients[i].number);
                 let mut tab = self.blank(target, &name, "");
                 tab.editor.insert(&sql);
+                tab.agent_revision = Some(tab.editor.revision);
                 self.tabs.push(tab);
                 self.current = self.tabs.len() - 1;
                 self.tab_cursor = self.current;
@@ -734,6 +735,7 @@ impl Hub {
                     true,
                     base,
                     CYAN,
+                    &[],
                 );
                 line(
                     f,

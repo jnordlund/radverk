@@ -1,5 +1,5 @@
 use super::*;
-use crate::layout::Split;
+use crate::layout::{Preset, Split};
 
 impl Modal for kind::Layout {
     type State = crate::layout::Split;
@@ -46,8 +46,40 @@ impl Canvas<'_, '_> {
         };
         self.button(r.x + 2, r.y, label, ink(CYAN), Maximize);
         self.button(r.x + 15, r.y, " F1 Layout ", ink(CYAN), Layout);
+        let menu = !app.maximized && (app.focus != Pane::Editor || app.syntax.current().is_none());
+        if menu {
+            self.button(
+                r.right() - 11,
+                r.y,
+                if app.editing { " Menu " } else { " M Menu " },
+                ink(SHORTCUT),
+                ContextMenu,
+            );
+        }
         if Self::name_in_layout_bar(app) {
-            self.query_name(app, r.x + 28, r.y, r.width - 30);
+            self.query_name(app, r.x + 28, r.y, r.width - 40);
+        }
+        if menu && !app.editing && !Self::name_in_layout_bar(app) {
+            self.button(
+                r.x + 28,
+                r.y,
+                if app.panels[0].is_empty() {
+                    " 0 Show sidebar "
+                } else {
+                    " 0 Hide sidebar "
+                },
+                ink(CYAN),
+                ToggleSidebar,
+            );
+        }
+        if menu && r.width >= 100 && !Self::name_in_layout_bar(app) {
+            self.button(
+                r.right() - 29,
+                r.y,
+                " Ctrl+E Agents ",
+                ink(SHORTCUT),
+                Agents,
+            );
         }
         if app.maximized {
             for pane in Pane::ALL {
@@ -83,22 +115,47 @@ impl Canvas<'_, '_> {
     }
 
     pub(super) fn layout_dialog(&mut self, app: &App, active: Split, r: Rect) {
-        let b = Rect::new((r.width - 68) / 2, (r.height - 16) / 2, 68, 16);
-        self.f.render_widget(Clear, b);
-        self.f.render_widget(
-            Block::bordered()
-                .style(ink(FG))
-                .border_style(ink(MINT))
-                .title(" Panel layout "),
-            b,
-        );
+        let b = Rect::new((r.width - 68) / 2, (r.height - 20) / 2, 68, 20);
+        self.dialog_frame(b, " Panel layout ");
+
         let x = b.x + 3;
-        let y = b.y + 2;
+        let y = b.y + 6;
+        let mut left = x;
+        for (i, preset) in Preset::ALL.into_iter().enumerate() {
+            let label = format!(" {} {preset:?} ", i + 1);
+            let active = preset == app.layout.preset;
+            self.button(
+                left,
+                b.y + 1,
+                &label,
+                if active { selected() } else { ink(CYAN) },
+                SetPreset(preset),
+            );
+            left += label.width() as u16 + 1;
+        }
+        self.button(
+            x,
+            b.y + 3,
+            if app.layout.pinned {
+                " p [x] Pin sidebar "
+            } else {
+                " p [ ] Pin sidebar "
+            },
+            ink(CYAN),
+            PinSidebar,
+        );
+        self.put(
+            x + 21,
+            b.y + 3,
+            41,
+            "0  Toggle in navigation mode",
+            ink(DIM),
+        );
         self.put(
             x,
             y,
             62,
-            "Split view      ↑ ↓ Select    ← → Resize    Drag panel borders",
+            "↑ ↓ Select    ← → Resize    Drag panel borders",
             ink(DIM),
         );
         let panels = app.split_panels();
@@ -136,6 +193,13 @@ impl Canvas<'_, '_> {
         } else {
             "Layout changes apply to this session only."
         };
+        self.put(
+            x,
+            y + 8,
+            62,
+            &format!("Preset · {:?}", app.layout.preset),
+            ink(MINT),
+        );
         self.put(x, y + 9, 62, hint, ink(DIM));
         self.button(x, y + 11, " Esc Close ", ink(CYAN), Dismiss);
         self.button(x + 17, y + 11, " r Reset layout ", ink(CYAN), ResetLayout);

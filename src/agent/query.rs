@@ -107,6 +107,22 @@ async fn check_script(path: &Path, sql: &str) -> Result<()> {
     }
 }
 
+// The editor guard runs on the SQL worker, on the final expanded batch.
+// It does not grant agent access or fall back to a keyword check alone.
+pub(crate) async fn check_editor(sql: &str) -> std::result::Result<(), &'static str> {
+    const DENIED: &str = "Read-only editor. Only a single batch of SELECT statements is allowed.";
+    const MISSING: &str = "Read-only editor. Install or update the Radverk SQL helper.";
+    validate(sql).map_err(|_| DENIED)?;
+    let path = crate::helper::Helper::Sql.executable().ok_or(MISSING)?;
+    check_script(&path, sql).await.map_err(|e| {
+        if e.code == "config_error" {
+            MISSING
+        } else {
+            DENIED
+        }
+    })
+}
+
 // Only the caller's batch can receive authoring guidance. Never interpolate
 // diagnostic text, even for conversion errors that quote an input value.
 fn authoring_error(e: &SqlErrorInfo, lines: usize) -> Option<Error> {

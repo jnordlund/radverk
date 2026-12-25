@@ -90,13 +90,12 @@ macro_rules! dialogs {
 }
 
 dialogs! {
-    Agents, ChangePassword,
-    #[cfg(target_os = "linux")]
+    Sidebar, Agents, ChangePassword, Certificate, Identity,
     Password,
-    Layout, Docker, Profiles, Transactions, Columns, Compare, Summary, Tools, Project,
-    NewCsv, Designer, Schema, Store, Profiler, Sql, Sqlcmd, SqlcmdError, Syntax, Scripts,
+    Layout, TargetDetails, Docker, Profiles, Transactions, Columns, Compare, Summary, Tools, Project,
+    NewCsv, Designer, Schema, Store, Profiler, Sql, SqlReview, Sqlcmd, SqlcmdError, Syntax, Scripts,
     Database, Cell, Insert, Csv, PreparingDelete, RowWrite, Write, Palette, Library,
-    QuickMenu, Plan, Quick, Help, Export, Checking, Overwrite, History, Prod, Approve,
+    QuickMenu, Plan, Quick, Help, Export, Checking, Overwrite, Conflict, Recovery, History, Prod, Approve,
     Filter, Relations, Server, FindDatabase, Objects, Metadata, Path, Discard,
 }
 

@@ -32,6 +32,12 @@ impl App {
                 let hit = self.hit(m.column, m.row).map(|(_, action)| action);
                 match m.kind {
                     MouseEventKind::Down(MouseButton::Left) => hit,
+                    MouseEventKind::Down(MouseButton::Right) => match hit {
+                        Some(LibraryCommand(crate::library::Command::Pick(i))) => {
+                            Some(LibraryCommand(crate::library::Command::Context(i)))
+                        }
+                        _ => None,
+                    },
                     MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
                         let delta = if m.kind == MouseEventKind::ScrollUp {
                             -1
@@ -61,7 +67,7 @@ pub fn paste_text(field: &mut String, text: &str) {
 }
 
 #[derive(Default)]
-pub(crate) struct PathInput {
+pub struct PathInput {
     pub value: String,
     pub rejected: bool,
 }

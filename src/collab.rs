@@ -7,6 +7,10 @@ mod proposal;
 pub(crate) use proposal::clean as valid_proposal_text;
 #[cfg(target_os = "macos")]
 mod rex;
+#[cfg(target_os = "macos")]
+pub(crate) fn rex_available() -> bool {
+    rex::available()
+}
 mod share;
 pub mod wire;
 
@@ -110,6 +114,27 @@ pub struct Hub {
 }
 
 impl Hub {
+    pub fn pause_for_close(&mut self) {
+        self.cancel_edit();
+        #[cfg(target_os = "macos")]
+        for c in &mut self.clients {
+            c.database.invalidate();
+        }
+    }
+    pub fn closing_status(&self) -> String {
+        let running = self
+            .activity
+            .iter()
+            .filter(|o| o.duration.is_none())
+            .count();
+        let pending = self
+            .proposals
+            .iter()
+            .filter(|p| p.state == State::Pending)
+            .count();
+        let drafts = self.clients.iter().filter(|c| c.draft.is_some()).count();
+        format!("Agents paused · {running} running · {pending} proposals · {drafts} drafts")
+    }
     pub fn cancel_edit(&mut self) {
         self.edit = None;
         #[cfg(target_os = "macos")]
@@ -386,6 +411,12 @@ impl Hub {
             let Some(request) = msg["request"].as_str().filter(|s| s.len() <= 64) else {
                 continue;
             };
+            if matches!(app.dialog, Some(crate::app::Dialog::Discard(_))) {
+                self.clients[i]
+                    .peer
+                    .send(json!({"type":"reply","request":request,"error":"busy"}))?;
+                continue;
+            }
             #[cfg(target_os = "macos")]
             if self.start_database(i, &msg, app)? {
                 continue;
@@ -420,6 +451,9 @@ impl Hub {
     fn poll(&mut self, app: &mut App) {
         #[cfg(target_os = "macos")]
         {
+            if matches!(app.dialog, Some(crate::app::Dialog::Discard(_))) {
+                self.pause_for_close();
+            }
             self.poll_rex(app);
             self.poll_access(app);
             self.poll_policy();

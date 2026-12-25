@@ -113,7 +113,9 @@ fn frozen_expansion_is_reviewed_on_dev_and_stale_approvals_are_refused() {
             assert!(app.tab().query.run.is_none() && app.notice.contains("changed"));
         }
     }
-    assert_eq!(app.tab().last_sql, "SELECT 42\n");
+    settle(&mut app);
+    assert!(matches!(&app.dialog,Some(Dialog::SqlcmdError(e)) if e.contains("changed")));
+    assert!(app.tab().last_sql.is_empty() && app.tab().query.run.is_none());
     assert!(app.history.is_empty());
 }
 
@@ -173,9 +175,19 @@ fn isolated_sqlcmd() {
         } else {
             fs::write(&child, "SELECT 42").unwrap();
             click(&mut app, Confirm);
+            settle(&mut app);
+            assert!(paint(&mut app, 80, 24).contains("Included file changed"));
+            assert!(app.tab().query.session.is_none() && app.history.is_empty());
+            key(&mut app, Esc);
+            fs::write(&child, source).unwrap();
+            key(&mut app, F(5));
+            settle(&mut app);
+            paint(&mut app, 120, 40);
+            click(&mut app, Confirm);
         }
     }
     settle_with_timeout(&mut app, Duration::from_secs(20));
+    fs::write(&child, "SELECT 42").unwrap();
     let messages = &app.tab().query.messages;
     assert!(
         messages.contains("nested.sql:2")
@@ -218,4 +230,42 @@ fn long_include_lists_require_visible_sql_and_escape_discards_pending_work() {
     );
     key(&mut app, Esc);
     assert!(app.tab().query.session.is_none());
+}
+
+#[test]
+fn masked_variables_can_be_overridden_without_editing_or_executing_the_source() {
+    let mut app = query_fixture("DEV");
+    let sql = ":setvar Token Hidden123\n:setvar unused 0\nSELECT '$(Token)' AS A;\nGO\nSELECT 2;";
+    app.active().editor = Editor::new(sql);
+    app.act(ToggleSqlcmd);
+    key(&mut app, F(5));
+    settle(&mut app);
+    let before = paint(&mut app, 80, 24);
+    assert!(
+        before.contains("•••") && !before.contains("Hidden123") && !before.contains("y  Run SQL"),
+        "{before}"
+    );
+    key(&mut app, Char('y'));
+    assert!(app.tab().query.session.is_none());
+    key(&mut app, F(3));
+    let vars = paint(&mut app, 80, 24);
+    assert!(vars.contains("unused") && vars.contains("0:3") && !vars.contains("Hidden123"));
+    key(&mut app, Enter);
+    app.input(Event::Paste("Other456".into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(!paint(&mut app, 80, 24).contains("Other456"));
+    key(&mut app, F(7));
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("Other456"));
+    key(&mut app, F(6));
+    settle(&mut app);
+    let diff = paint(&mut app, 80, 24);
+    assert!(diff.contains("$(Token)") && diff.contains("Other456") && !diff.contains("y  Run SQL"));
+    key(&mut app, Esc);
+    settle(&mut app);
+    ctrl(&mut app, 'o');
+    assert_eq!(app.tabs[0].editor.text(), sql);
+    assert!(app.tab().editor.text().contains("Other456") && app.tab().editor.dirty());
+    assert!(app.history.is_empty() && app.tabs.iter().all(|t| t.query.session.is_none()));
 }

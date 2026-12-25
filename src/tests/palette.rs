@@ -22,6 +22,8 @@ fn palette_captures_text_without_editing_or_running() {
         key(&mut app, k);
     }
     assert_eq!(panel(&app).query, "qy5?");
+    assert!(app.tab().query.run.is_none() && app.tab().query.session.is_none());
+    settle(&mut app); // Local filename and metadata search.
     assert!(paint(&mut app, 80, 24).contains("No matching commands"));
     assert!(!app.quit && !app.busy());
     ctrl(&mut app, 'u');
@@ -245,4 +247,151 @@ fn palette_distinguishes_the_active_tab_from_the_selected_object() {
         assert_eq!(has(&app, Inspect(Section::Keys, app.table)), i == 0);
         key(&mut app, Esc);
     }
+}
+
+#[test]
+fn workspace_links_use_loaded_metadata_and_never_request_credentials() {
+    use radverk::db::{Kind, Object};
+    let mut app = query_fixture("PROD");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("queries")).unwrap();
+    std::fs::write(dir.path().join("queries/customer.sql"), "SELECT 99").unwrap();
+    app.library_root = Ok(dir.path().into());
+    let mut second = query_fixture("DEV").sources.remove(0);
+    second.profile.name = "Sales".into();
+    second.install(
+        vec![Object {
+            schema: "Sales".into(),
+            kind: Kind::Table,
+            name: "Products".into(),
+            columns: vec![("ProductID".into(), "int".into())],
+        }]
+        .into(),
+    );
+    app.sources.push(second);
+    for s in &mut app.sources {
+        s.login = |_| panic!("navigation attempted login");
+    }
+    app.active().name = "report.sql".into();
+    let first = app.tab().id;
+    app.act(New);
+    paint(&mut app, 80, 24);
+    for query in ["!sales", "@sales", "#productid", ":report", "~customer"] {
+        app.act(Palette);
+        app.input(Event::Paste(query.into()));
+        settle(&mut app);
+        assert_eq!(panel(&app).matches.len(), 1, "{query}");
+        key(&mut app, Enter);
+        match query {
+            "!sales" => assert_eq!(app.target, 1),
+            "@sales" => assert_eq!(app.sources[1].object(app.table).unwrap().name, "Products"),
+            "#productid" => assert!(paint(&mut app, 80, 24).contains("ProductID")),
+            ":report" => assert_eq!(app.tab().id, first),
+            _ => {
+                settle(&mut app);
+                assert!(
+                    matches!(&app.dialog,Some(Dialog::Library(p)) if p.search=="customer.sql" && p.matches().len()==1)
+                );
+            }
+        }
+        assert_eq!(app.tab().target, 0);
+        assert!(app.tab().query.session.is_none() && app.history.is_empty());
+    }
+}
+
+#[test]
+fn context_menu_preselects_without_switching_and_rechecks_permissions() {
+    use crossterm::event::MouseButton::Right as Secondary;
+    let mut a = query_fixture("PROD");
+    a.sources.push(query_fixture("DEV").sources.remove(0));
+    a.active().editor.insert("SELECT 1");
+    a.act(Editor);
+    paint(&mut a, 120, 34);
+    let r = find(&a, SelectTarget(1));
+    mouse(&mut a, Mouse::Down(Secondary), r.x, r.y);
+    assert!(panel(&a).context && has(&a, Target(1)));
+    assert_eq!((a.target, a.tab().target), (1, 0));
+    assert!(!a.busy() && a.tab().query.session.is_none());
+    key(&mut a, Esc);
+    assert!(a.editing && a.focus == Pane::Editor);
+    key(&mut a, Esc);
+    key(&mut a, Char('M'));
+    assert!(panel(&a).context);
+    a.input(Event::Paste("F5".into()));
+    assert!(paint(&mut a, 80, 24).contains("May change data"));
+    a.active().query.lost = true;
+    key(&mut a, Enter);
+    assert!(a.notice.contains("Context changed") && a.dialog.is_none());
+    key(&mut a, Char('M'));
+    assert!(!has(&a, Run) && !has(&a, DeleteRow));
+    assert!(a.tab().query.session.is_none());
+}
+
+#[test]
+fn command_prefix_recent_actions_aliases_and_replaced_catalog() {
+    let mut a = App::new();
+    a.act(Palette);
+    a.input(Event::Paste(">downl".into()));
+    assert_eq!(panel(&a).entries[panel(&a).matches[0]].action, Export);
+    ctrl(&mut a, 'u');
+    a.input(Event::Paste(">download".into()));
+    assert_eq!(panel(&a).entries[panel(&a).matches[0]].action, Export);
+    ctrl(&mut a, 'u');
+    a.input(Event::Paste(">codex".into()));
+    assert_eq!(panel(&a).entries[panel(&a).matches[0]].action, Agents);
+    ctrl(&mut a, 'u');
+    a.input(Event::Paste(">pin column".into()));
+    key(&mut a, Enter);
+    a.act(Palette);
+    assert_eq!(panel(&a).entries[0].action, Pin);
+    let mut a = query_fixture("DEV");
+    a.sources[0].install(crate::demo::completion_catalog().clone());
+    a.act(Palette);
+    a.input(Event::Paste("@users".into()));
+    settle(&mut a);
+    a.sources[0].install(Default::default());
+    key(&mut a, Enter);
+    assert!(a.notice.contains("Context changed") && !a.busy());
+}
+
+#[test]
+fn moving_the_selection_or_browsing_another_tab_cannot_redirect_run() {
+    let mut a = query_fixture("PROD");
+    a.active().editor = crate::editor::Editor::new("SELECT 1;\nSELECT 2;");
+    a.active().editor.click(0, 0, false);
+    a.active().editor.click(9, 0, true);
+    a.act(Palette);
+    a.input(Event::Paste(">F5".into()));
+    a.active().editor.click(0, 1, false);
+    a.active().editor.click(9, 1, true);
+    key(&mut a, Enter);
+    assert!(a.dialog.is_none() && a.notice.contains("Context changed"));
+    a.act(New);
+    a.active().editor.insert("SELECT 3;");
+    a.focus(Pane::Queries);
+    key(&mut a, Up);
+    key(&mut a, Char('M'));
+    assert!(has(&a, Switch(0)) && !has(&a, Run));
+    assert_eq!(a.current, 1);
+    key(&mut a, Enter);
+    assert_eq!(a.current, 0);
+    assert!(a.tabs.iter().all(|t| t.query.session.is_none()));
+}
+
+#[test]
+fn denied_login_does_not_offer_to_repeat_the_run() {
+    let mut a = query_fixture("DEV");
+    a.sources[0].login = |_| Err("Login denied for test profile".into());
+    a.active().editor.insert("SELECT 1;");
+    key(&mut a, F(5));
+    settle(&mut a);
+    assert!(a.tab().query.messages.contains("No SQL sent"));
+    assert!(a.tab().query.lost);
+    a.focus(Pane::Editor);
+    key(&mut a, Char('M'));
+    assert!(!has(&a, Run));
+    a.input(Event::Paste("F5".into()));
+    assert!(paint(&mut a, 80, 24).contains("Session closed"));
+    key(&mut a, Enter);
+    assert!(a.tab().query.run.is_none() && a.tab().editor.text() == "SELECT 1;");
 }

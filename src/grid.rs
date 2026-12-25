@@ -205,6 +205,8 @@ pub struct Column {
     pub name: String,
     pub kind: String,
     pub width: u16,
+    manual: bool,
+    natural: u16,
     pub pinned: bool,
     pub hidden: bool,
 }
@@ -214,8 +216,43 @@ impl Column {
             name: name.into(),
             kind: kind.into(),
             width,
+            manual: false,
+            natural: Self::header_width(name),
             pinned: false,
             hidden: false,
+        }
+    }
+
+    // Reserve room for the pin and sort direction even before sorting.
+    fn header_width(name: &str) -> u16 {
+        (name.width() + 4).clamp(5, 60) as u16
+    }
+
+    pub fn set_width(&mut self, width: u16) {
+        self.width = width.clamp(5, 60);
+        self.manual = true;
+    }
+
+    fn measure(&mut self, value: &Value) {
+        if self.natural == 60 {
+            return;
+        }
+        let cells = match value {
+            Value::Text(s) if s.len() > 512 => 60,
+            Value::Text(s) if !s.is_empty() && s != "NULL" => s.width(),
+            Value::Number(n) => {
+                n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1 + usize::from(*n < 0)
+            }
+            _ => value.label().width(),
+        };
+        self.natural = self.natural.max((cells + 2).min(60) as u16);
+    }
+
+    fn compact(&self) -> u16 {
+        if self.manual {
+            self.width
+        } else {
+            self.natural.min(16)
         }
     }
 }
@@ -243,13 +280,13 @@ pub struct Grid {
 
 impl Grid {
     pub fn new(cols: Vec<Column>, rows: Vec<Row>) -> Self {
-        Self {
-            visible: (0..rows.len()).collect(),
+        let mut grid = Self {
             order: (0..cols.len()).collect(),
             cols,
-            rows: rows.into_iter().map(Arc::new).collect(),
             ..Self::default()
-        }
+        };
+        grid.append(rows);
+        grid
     }
     pub fn columns(&self) -> Vec<usize> {
         let mut order = self.order.clone();
@@ -265,6 +302,7 @@ impl Grid {
         self.order.clone_from(&old.order);
         for (prev, new) in old.cols.iter().zip(&mut self.cols) {
             new.width = prev.width;
+            new.manual = prev.manual;
             new.pinned = prev.pinned;
             new.hidden = prev.hidden;
         }
@@ -324,6 +362,7 @@ impl Grid {
         self.order = (0..self.cols.len()).collect();
         for c in &mut self.cols {
             c.hidden = false;
+            c.manual = false;
         }
         self.layout_changed();
     }
@@ -401,6 +440,12 @@ impl Grid {
     }
     pub fn append(&mut self, rows: Vec<Row>) {
         let start = self.rows.len();
+        // Measure each incoming batch once, independently of the visible row order.
+        for row in &rows {
+            for (col, value) in self.cols.iter_mut().zip(row) {
+                col.measure(value);
+            }
+        }
         self.rows.extend(rows.into_iter().map(Arc::new));
         if self.sort.is_none() && self.filter.is_empty() {
             self.visible.extend(start..self.rows.len())
@@ -413,15 +458,23 @@ impl Grid {
                 .and_then(|(id, c)| self.visible.iter().position(|&i| i == id).map(|r| (r, c)));
         }
     }
-    pub fn fit(&mut self, c: usize) {
-        let w = self
-            .rows
-            .iter()
-            .map(|r| r[c].label().width())
-            .max()
-            .unwrap_or(0);
-        self.cols[c].width = (w.max(self.cols[c].name.width() + 2) + 2).clamp(5, 42) as u16;
+    pub fn replace_preview_row(&mut self, id: usize, row: Arc<Row>) {
+        self.rows[id] = row;
+        // A preview page has at most 100 rows. The widest cell may have shrunk.
+        for (i, col) in self.cols.iter_mut().enumerate() {
+            col.natural = Column::header_width(&col.name);
+            for row in &self.rows {
+                col.measure(&row[i]);
+            }
+        }
+        self.refresh();
     }
+
+    pub fn fit(&mut self, c: usize) {
+        let col = &mut self.cols[c];
+        col.set_width(col.natural);
+    }
+
     // Reserve room for the cursor even when the pinned columns exceed the viewport.
     pub fn layout(&mut self, width: u16) -> (Vec<(usize, u16)>, usize) {
         let order = self.order();
@@ -429,7 +482,7 @@ impl Grid {
         let (pins, free) = order.split_at(count);
         let mut out = vec![];
         let mut remaining = width;
-        let size = |c: usize| self.cols[c].width + 1;
+        let size = |c: usize| self.cols[c].compact() + 1;
         let reserve = size(self.col).min(width.saturating_sub(6).max(width / 2));
         for &c in pins {
             let w = if c == self.col {
@@ -448,6 +501,9 @@ impl Grid {
             }
         }
         let hidden = count - out.len();
+        if free.iter().map(|&c| usize::from(size(c))).sum::<usize>() <= usize::from(remaining) {
+            self.left = 0;
+        }
         self.left = self.left.min(free.len().saturating_sub(1));
         if let Some(pos) = free.iter().position(|&i| i == self.col) {
             self.left = self.left.min(pos);
@@ -468,6 +524,29 @@ impl Grid {
             let w = size(c).min(remaining);
             out.push((c, w - 1));
             remaining -= w;
+        }
+        // Share spare cells only between clipped automatic columns. Stop once
+        // everything fits, leaving unused space to the right of short results.
+        while remaining > 0 {
+            let before = remaining;
+            for (i, width) in &mut out {
+                let col = &self.cols[*i];
+                if !col.manual && *width < col.natural {
+                    *width += 1;
+                    remaining -= 1;
+                    if remaining == 0 {
+                        break;
+                    }
+                }
+            }
+            if remaining == before {
+                break;
+            }
+        }
+        for &(i, width) in &out {
+            if !self.cols[i].manual {
+                self.cols[i].width = width;
+            }
         }
         (out, hidden)
     }

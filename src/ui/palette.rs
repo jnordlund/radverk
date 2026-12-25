@@ -2,11 +2,11 @@ use super::*;
 use crate::palette::{PAGE, Panel};
 
 impl Modal for kind::Palette {
-    type State = crate::palette::Panel;
-    type Screen = ();
-    const SCREEN: ScreenKey<Self> = |_, _| ();
+    type State = Box<Panel>;
+    type Screen = (u64, usize);
+    const SCREEN: ScreenKey<Self> = |p, _| p.screen();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
-    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.searching(), |p| p.tick());
     const KEY: Key<Self> = |p, k, _| p.key(k);
     const PASTE: Paste<Self> = |p, text| p.paste(&text);
     const WHEEL: Wheel<Self> = |p, d, _, _| {
@@ -20,36 +20,27 @@ impl Modal for kind::Palette {
 impl Canvas<'_, '_> {
     pub(super) fn palette(&mut self, app: &App, panel: &Panel, r: Rect) {
         let w = (r.width - 4).min(92);
-        let h = PAGE as u16 + 9;
+        let h = PAGE as u16 + 10;
         let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
-        self.f.render_widget(Clear, b);
-        self.f.render_widget(
-            Block::bordered()
-                .style(ink(FG))
-                .border_style(ink(MINT))
-                .title(" Command palette "),
+        self.dialog_frame(
             b,
+            if panel.context {
+                " Context menu "
+            } else {
+                " Command palette "
+            },
         );
+
         let x = b.x + 3;
         let y = b.y + 1;
         let width = w - 6;
-        let t = app.tab();
         let context = if app.focus == Pane::Objects && app.databases.is_some() {
             "Databases"
         } else {
             ["Connections", "Objects", "Queries", "SQL editor", "Results"][app.focus.index()]
         };
-        let (target, color) = match app.sources.get(t.target) {
-            Some(s) => {
-                let p = &s.profile;
-                let db = t.query.database.as_ref().unwrap_or(&p.database);
-                (
-                    format!("{} · {} / {db}", p.environment, p.name),
-                    env_color(p.environment),
-                )
-            }
-            None => (format!("{} · Simulated", app.environment(t.target)), MINT),
-        };
+        let line = TargetLine::active(app);
+        let (target, color) = (line.text, line.color);
         self.put(
             x,
             y,
@@ -102,6 +93,22 @@ impl Canvas<'_, '_> {
                 ink(env_color(p.environment)),
             );
         }
+        if app.focus == Pane::Queries && app.tab_cursor != app.current {
+            self.put(
+                x,
+                y + 1,
+                width,
+                &clip(
+                    &format!(
+                        "Selected   {} · {}",
+                        app.tab_label(app.tab_cursor),
+                        app.tab_target(app.tab_cursor)
+                    ),
+                    width,
+                ),
+                ink(SHORTCUT),
+            );
+        }
         let field = format!(
             "Search   {}▏",
             input_tail(&panel.query, (width - 26) as usize)
@@ -115,6 +122,14 @@ impl Canvas<'_, '_> {
             Action::Clear,
         );
 
+        let hint = if panel.truncated() {
+            "More matches available · Refine the search"
+        } else if panel.context {
+            "Actions for this panel · Type to filter"
+        } else {
+            "> Commands  @ Objects  # Columns  : Tabs  ! Sources  ~ Saved"
+        };
+        self.put(x, y + 3, width, hint, ink(DIM));
         let first = panel.selected.saturating_sub(PAGE - 1);
         for (i, &id) in panel.matches.iter().enumerate().skip(first).take(PAGE) {
             let entry = &panel.entries[id];
@@ -129,7 +144,7 @@ impl Canvas<'_, '_> {
             self.item(
                 b,
                 row,
-                &label,
+                &clip(&display_text(&label), w - 17),
                 if active { selected() } else { ink(FG) },
                 PickCommand(id),
             );
@@ -142,12 +157,44 @@ impl Canvas<'_, '_> {
             );
         }
         if panel.matches.is_empty() {
-            self.put(x, y + 4, width, "No matching commands", ink(DIM));
+            self.put(
+                x,
+                y + 4,
+                width,
+                if panel.searching() {
+                    "Searching workspace…"
+                } else if matches!(panel.query.trim_start_matches('>'), "F5" | "f5" | "run") {
+                    if app.tab().query.lost {
+                        "Session closed · Open a new tab."
+                    } else if !app.tab().editor.has_sql_input() {
+                        "No SQL to run · Enter SQL in Query."
+                    } else {
+                        "Run unavailable · Check the active tab and pending work."
+                    }
+                } else {
+                    "No matching commands"
+                },
+                ink(DIM),
+            );
         }
         let bottom = b.bottom() - 2;
         self.button(x, bottom, " Esc Close ", ink(CYAN), Dismiss);
         self.put(x + 14, bottom, 24, "↑ ↓ Move   PgUp PgDn", ink(DIM));
         if let Some(&id) = panel.matches.get(panel.selected) {
+            let entry = &panel.entries[id];
+            let (effect, risk) = entry.consequence(app.live());
+            let description = if effect.is_empty() {
+                format!("{} · {}", entry.category.label(), entry.label)
+            } else {
+                effect.to_owned()
+            };
+            self.put(
+                x,
+                bottom - 2,
+                width,
+                &clip(&display_text(&description), width),
+                ink(if risk { CAUTION } else { DIM }),
+            );
             self.put(
                 b.right() - 30,
                 bottom,

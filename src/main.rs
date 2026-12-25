@@ -4,6 +4,7 @@ mod browse;
 mod cell;
 mod change_password;
 mod cli;
+mod closing;
 mod collab;
 mod columns;
 mod compare;
@@ -24,7 +25,6 @@ mod mcp;
 mod metadata;
 mod object_search;
 mod palette;
-#[cfg(target_os = "linux")]
 mod password;
 mod plan;
 mod profiler;
@@ -32,17 +32,21 @@ mod profiles;
 mod project;
 mod provision;
 mod query;
+mod recovery;
 mod relations;
 mod restore;
 mod rows;
 mod schema_compare;
+mod script_review;
 mod scripting;
+mod sidebar;
 mod sql_tools;
 mod store;
 mod syntax;
 mod transfer;
 mod workspace;
 use radverk::grid;
+mod identity;
 mod input;
 mod inspector;
 mod ui;
@@ -79,8 +83,7 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run() -> io::Result<u8> {
-    #[cfg(target_os = "linux")]
-    let _session = radverk::storage::vault::Session;
+    let _session = radverk::storage::session::Session;
     let args: Vec<_> = std::env::args_os()
         .skip(1)
         .map(|arg| {
@@ -131,7 +134,11 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
 }
 
 fn run_workspace(app: &mut app::App) -> io::Result<()> {
+    app.load_profile_stars();
+    app.init_recovery();
     app.load_shortcuts();
+    app.places = files::picker::Places::read();
+    app.styles = sql_tools::styles::Styles::load();
     ratatui::run(|terminal| -> io::Result<()> {
         let _capture = Capture;
         execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
@@ -153,9 +160,21 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
             } else {
                 timeout
             };
-            let mut dirty = false;
+            let watch_ticket =
+                matches!(&app.dialog,Some(app::Dialog::Identity(p)) if p.ticket.is_some());
+            let timeout = if watch_ticket {
+                timeout.min(Duration::from_secs(15))
+            } else {
+                timeout
+            };
+            let mut dirty = watch_ticket;
+            let expiry = app.sources.iter().filter_map(|s| s.recovered_until).min();
+            let timeout = expiry.map_or(timeout, |until| {
+                timeout.min(until.saturating_duration_since(Instant::now()))
+            });
             // Crossterm's Unix poll backend skips input entirely at zero.
             // Keep keys responsive even when a slow frame ran past the next tick.
+            let timeout = timeout.min(app.recovery.timeout(Instant::now()));
             let timeout = timeout.min(app.syntax.timeout(Instant::now()));
             if event::poll(timeout.max(Duration::from_millis(1)))? {
                 let input = event::read()?;
@@ -168,6 +187,9 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
                 dirty |= app.poll_agents();
                 agent_poll = Instant::now() + Duration::from_millis(100);
             }
+            if app.recovery.timeout(Instant::now()).is_zero() {
+                app.recovery_tick(Instant::now());
+            }
             if app.busy() && Instant::now() >= next {
                 app.tick();
                 next = Instant::now() + Duration::from_millis(20);
@@ -179,12 +201,25 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
             if !app.quit {
                 dirty |= app.poll_syntax(Instant::now());
             }
+            if expiry.is_some_and(|until| Instant::now() >= until) {
+                for source in &mut app.sources {
+                    if source
+                        .recovered_until
+                        .is_some_and(|until| Instant::now() >= until)
+                    {
+                        source.recovered_until = None;
+                        dirty = true;
+                    }
+                }
+            }
             if dirty && !app.quit {
                 terminal.draw(|f| ui::draw(f, app))?;
             }
         }
         Ok(())
     })?;
+    let cleanup = app.recovery.finish();
+    let places = app.places.persist();
     let history = app
         .history_store
         .as_ref()
@@ -192,7 +227,10 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
         .transpose();
     if let Some(workspace) = &app.workspace {
         workspace.save(app)?;
+        let _ = workspace.remember();
     }
+    cleanup?;
+    places?;
     history?;
     Ok(())
 }

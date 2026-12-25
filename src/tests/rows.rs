@@ -126,6 +126,8 @@ fn isolated_rows() {
         click(&mut app, Confirm);
         app.act(Quit);
         assert!(!app.quit && app.tab().cell.pending.is_some());
+        assert!(matches!(app.dialog, Some(Dialog::Discard(true))));
+        key(&mut app, Esc);
         wait(&mut app, "insert");
         assert!(app.notice.contains("Inserted one row"), "{}", app.notice);
     }

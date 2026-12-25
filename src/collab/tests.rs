@@ -697,3 +697,19 @@ fn expired_mcp_request_cannot_spend_a_current_edit_id() {
     assert_eq!(reply["error"], "cancelled");
     assert!(app.agents.edit.is_none());
 }
+
+#[test]
+fn exit_review_pauses_requests_and_escape_resumes_the_same_peer() {
+    let mut app = App::new();
+    let peer = pair(&mut app, "pause");
+    let draft = json!({"type":"draft","sql":"SELECT 1;"});
+    app.act(Action::Quit);
+    assert!(matches!(app.dialog, Some(Dialog::Discard(true))));
+    assert_eq!(request(&mut app, &peer, draft.clone())["error"], "busy");
+    key(&mut app, Esc);
+    assert_eq!(
+        request(&mut app, &peer, draft)["data"],
+        json!({"pending":true})
+    );
+    assert!(!app.quit && app.history.is_empty());
+}

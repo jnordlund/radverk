@@ -98,7 +98,7 @@ impl Canvas<'_, '_> {
         let bottom = b.bottom() - 2;
         let col = &grid.cols[panel.column];
         let hint = if panel.message.is_empty() {
-            "Move within pinned or unpinned columns. Reset keeps pins."
+            "Reset restores automatic widths, order and visibility. Pins stay."
         } else {
             panel.message
         };

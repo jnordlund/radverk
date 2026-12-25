@@ -130,6 +130,17 @@ impl App {
         }
     }
 
+    pub fn copy_secret(&mut self, secret: radverk::storage::Secret) {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(start(move || Clipboard::Secret(secret).copy()));
+        }
+    }
+    pub fn copy_name(&mut self, name: String) {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(start(move || Clipboard::Sql(name).copy()));
+        }
+    }
+
     pub fn copy(&mut self) {
         if self.clipboard.is_some() {
             return;

@@ -9,18 +9,59 @@ impl Canvas<'_, '_> {
             area.y += 1;
             area.height -= 1;
         }
-        app.page = (area.height - 2) as usize;
         let live = app.live();
         let environment = app.environment(app.tab().target);
-        let source = app.sources.get(app.tab().target).map(|s| {
-            let p = &s.profile;
-            format!(
-                "{} · {} / {}",
-                p.environment,
-                p.endpoint(),
-                app.tab().query.database.as_ref().unwrap_or(&p.database)
-            )
+        let origin = TargetLine::result(app);
+        let source = live.then(|| {
+            origin
+                .as_ref()
+                .map_or_else(|| TargetLine::active(app).text, |line| line.text.clone())
         });
+        if let Some(line) = origin {
+            let tab = app.tab();
+            let grid = &tab.grid;
+            let mut status = if tab.query.has_output() && tab.query.sets.is_empty() {
+                String::new()
+            } else if grid.visible.is_empty() {
+                "0 rows".to_owned()
+            } else {
+                format!("Row {} of {}", grid.row + 1, grid.visible.len())
+            };
+            if grid.partial {
+                status.push_str(" · Partial");
+            }
+            let size = status.width() as u16;
+            self.put(
+                area.right() - size - 1,
+                area.y,
+                size,
+                &status,
+                ink(if grid.partial { CAUTION } else { FG }).bold(),
+            );
+            let mut x = area.x + 1;
+            let mut text = line.text.as_str();
+            if let Some(rest) = text.strip_prefix(TargetLine::CHANGED) {
+                self.button(
+                    x,
+                    area.y,
+                    TargetLine::CHANGED,
+                    ink(CAUTION).bold(),
+                    if grid.messages { Results } else { Messages },
+                );
+                x += TargetLine::CHANGED.width() as u16;
+                text = rest;
+            }
+            self.button(
+                x,
+                area.y,
+                &clip(text, area.right() - x - size - 3),
+                ink(line.color).bold(),
+                TargetDetails,
+            );
+            area.y += 1;
+            area.height -= 1;
+        }
+        app.page = (area.height - 2) as usize;
         let t = &mut app.tabs[app.current];
         let stats = t.query.stats.is_some();
         let editable = t.editable().is_ok();
@@ -114,12 +155,30 @@ impl Canvas<'_, '_> {
         self.put(sx, r.y, r.width - 28, &format!(" {status} "), ink(GOLD));
         if t.status == crate::query::WAITING_FOR_KEYCHAIN {
             self.f.render_widget(
-                Paragraph::new("Waiting for Keychain · Check the macOS prompt.\nNo SQL sent. F6 cancels this request.")
-                    .style(ink(GOLD))
-                    .wrap(Wrap { trim: true }),
+                Paragraph::new(format!(
+                    "{} · {} / 60 s · {}\nNo SQL sent. Approval continues this run. F6 cancels.",
+                    crate::query::WAITING_FOR_KEYCHAIN,
+                    t.query
+                        .run
+                        .as_ref()
+                        .and_then(|run| run.credential_wait())
+                        .map_or(0, |time| time.as_secs()),
+                    clip(&app.sources[t.target].profile.name, 20)
+                ))
+                .style(ink(GOLD))
+                .wrap(Wrap { trim: true }),
                 area,
             );
             return;
+        }
+        if t.query.credential_failed && !app.sources[t.target].retired {
+            self.button(
+                r.x + 2,
+                r.bottom() - 1,
+                " D Copy SQL to new tab ",
+                ink(GOLD).bold(),
+                CopyStoppedSql(t.id),
+            );
         }
         if t.query.sets.len() > 1 {
             let x = r.right() - 29;

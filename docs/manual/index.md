@@ -16,7 +16,7 @@ The highlighted row opens in **Row detail**. Press `Enter` again to return to th
 
 ## Find your way around
 
-Press `Esc` to leave text input. In navigation mode, press a number or click a panel. The green border follows focus.
+Press `Esc` to leave text input. In navigation mode, press a number or click a panel. Look for the heavier green lines above and below the focused panel.
 
 | Key | Panel | What to do here |
 | --- | --- | --- |
@@ -26,7 +26,9 @@ Press `Esc` to leave text input. In navigation mode, press a number or click a p
 | `4` | [Query](editor.md) | Press `Enter` to edit SQL. Run it with `F5`. |
 | `5` | [Results](results.md) | Filter, inspect and export rows or read messages. |
 
-Press `z` to maximize a panel and again to restore the split. Use `F1` to adjust the layout. In a narrow terminal, use **Panels** to bring back the sidebar. When the sidebar is hidden during a live connection, look beside **F1 Layout** for the active script name. Syntax errors take priority there while you edit.
+Press `z` to maximize a panel and again to restore the split. Press `0` to toggle the sidebar or `F1` to [choose a layout](getting-started.md#arrange-the-workspace). When the sidebar is hidden during a live connection, look beside **F1 Layout** for the active script name. Syntax errors take priority there while you edit.
+
+Right-click a row or press uppercase `M` for its actions. Use `Ctrl+P` to [search the workspace](shortcuts.md#search-the-workspace).
 
 [Run your first query](editor.md#run-your-first-query) once you have [connected to a test database](connections.md).
 

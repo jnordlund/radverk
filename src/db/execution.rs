@@ -1,4 +1,5 @@
 //! A tab owns one worker. Each submission has a separate bounded reply channel.
+use super::parameters::Parameter;
 use super::{LoginWait, batches, config, value};
 use crate::{
     grid::{Column, Row, Value},
@@ -10,6 +11,10 @@ use mssql_tds::{
     connection_provider::tds_connection_provider::TdsConnectionProvider,
     core::{CancelHandle, TdsResult},
     error::Error,
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 use std::{sync::mpsc as std_channel, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
@@ -106,6 +111,11 @@ impl std::fmt::Debug for Origin {
 }
 
 impl Origin {
+    /// Profile captured by the executing session, independent of the current UI selection.
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
     pub fn new(profile: &Profile, database: &str) -> Self {
         Self {
             profile: profile.clone(),
@@ -175,14 +185,25 @@ impl Report {
 }
 
 pub struct Run {
+    batch: Arc<AtomicUsize>,
     login: LoginWait,
     session: uuid::Uuid,
     pub events: mpsc::Receiver<Event>,
     stop: CancellationToken,
 }
 impl Run {
+    pub fn batch(&self) -> usize {
+        self.batch.load(Ordering::Relaxed)
+    }
     pub fn waiting_for_keychain(&self) -> bool {
         self.login.waiting_for_keychain()
+    }
+
+    pub fn credential_wait(&self) -> Option<Duration> {
+        self.login.elapsed()
+    }
+    pub fn credential_failed(&self) -> bool {
+        self.login.failed()
     }
 
     pub fn monitor(&self, profile: Profile, login: super::Login) -> super::live::Monitor {
@@ -237,6 +258,8 @@ ELSE
 }
 
 struct Request {
+    batch: Arc<AtomicUsize>,
+    params: Vec<Parameter>,
     login: LoginWait,
     limit: RowLimit,
     mode: Mode,
@@ -248,6 +271,7 @@ struct Request {
 }
 
 pub struct Session {
+    principal: std::sync::Arc<std::sync::OnceLock<String>>,
     tx: std_channel::Sender<Request>,
     id: uuid::Uuid,
 }
@@ -265,6 +289,9 @@ pub(crate) async fn connect_once(
 }
 
 impl Session {
+    pub fn ticket_at_login(&self) -> Option<&str> {
+        self.principal.get().map(String::as_str)
+    }
     pub fn id(&self) -> uuid::Uuid {
         self.id
     }
@@ -283,6 +310,8 @@ impl Session {
     ) -> Self {
         let (tx, rx) = std_channel::channel::<Request>();
         let id = uuid::Uuid::new_v4();
+        let principal = std::sync::Arc::new(std::sync::OnceLock::new());
+        let observed = principal.clone();
         std::thread::spawn(move || {
             let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -294,7 +323,22 @@ impl Session {
             let mut client = None;
             for request in rx {
                 let mut report = Report::new(profile.database.clone());
+                if profile.editor.read_only && let Err(reason) = runtime.block_on(async {
+                    tokio::select! {
+                        biased;
+                        _ = request.stop.cancelled() => Err("Cancelled before checking SQL."),
+                        result = timeout(request.deadline, crate::agent::query::check_editor(&request.sql)) =>
+                            result.unwrap_or(Err("Read-only editor validation timed out.")),
+                    }
+                }) {
+                    report.outcome = if request.stop.is_cancelled() { Outcome::Cancelled } else { Outcome::Failed };
+                    report.log(reason);
+                    report.log("No SQL sent.");
+                    let _ = request.tx.blocking_send(Event::Finished(report));
+                    continue;
+                }
                 if let Some(get) = login.take() {
+                    let identity = profile.kerberos.then(super::kerberos::ticket).flatten();
                     let config = request.login.resolve(&profile, get, &request.stop);
                     let connected = config.and_then(|mut cfg| {
                         // The driver client ID differs from dm_exec_requests.connection_id.
@@ -305,7 +349,7 @@ impl Session {
                             tokio::select! {
                                 biased;
                                 _ = request.stop.cancelled() => Err("Cancelled before sending SQL.".into()),
-                                result = timeout(Duration::from_secs(20), connect) =>
+                                result = timeout(profile.editor.connect_timeout(), connect) =>
                                     result.map_err(|_| "Connection timed out.")?
                                         .map_err(|e| {
                                             if profile.uses_password() && let Some(message) = super::password::reason(&e) {
@@ -324,7 +368,12 @@ impl Session {
                             let _ = request.tx.blocking_send(Event::Finished(report));
                             break;
                         }
-                        Ok(db) => client = Some(db),
+                        Ok(db) => {
+                            if let Some(ticket) = identity {
+                                let _ = observed.set(ticket.principal);
+                            }
+                            client = Some(db)
+                        }
                         Err(e) => {
                             report.login_failed = true;
                             report.outcome = if request.stop.is_cancelled() {
@@ -360,7 +409,7 @@ impl Session {
                 }
             }
         });
-        Self { tx, id }
+        Self { tx, id, principal }
     }
 
     pub fn submit(&self, sql: String, first_line: usize, deadline: Duration) -> Result<Run> {
@@ -374,7 +423,15 @@ impl Session {
         deadline: Duration,
         limit: RowLimit,
     ) -> Result<Run> {
-        self.enqueue(Mode::Run, sql, first_line, deadline, limit)
+        self.enqueue(Mode::Run, sql, first_line, deadline, limit, vec![])
+    }
+    pub fn submit_bound(
+        &self,
+        sql: String,
+        params: Vec<Parameter>,
+        deadline: Duration,
+    ) -> Result<Run> {
+        self.enqueue(Mode::Run, sql, 1, deadline, RowLimit::Standard, params)
     }
 
     // Never share SHOWPLAN or STATISTICS settings with the editor connection.
@@ -389,12 +446,14 @@ impl Session {
         if mode == Mode::Run {
             return Err("Choose a diagnostic mode.".into());
         }
+        let deadline = profile.editor.query_timeout();
         Self::with_config(profile, login).enqueue(
             mode,
             sql,
             first_line,
-            Duration::from_secs(60),
+            deadline,
             RowLimit::Standard,
+            vec![],
         )
     }
 
@@ -405,12 +464,16 @@ impl Session {
         first_line: usize,
         deadline: Duration,
         limit: RowLimit,
+        params: Vec<Parameter>,
     ) -> Result<Run> {
+        let batch = Arc::new(AtomicUsize::new(0));
         let (tx, events) = mpsc::channel(8);
         let stop = CancellationToken::new();
         let login = LoginWait::default();
         self.tx
             .send(Request {
+                params,
+                batch: batch.clone(),
                 login: login.clone(),
                 limit,
                 mode,
@@ -422,6 +485,7 @@ impl Session {
             })
             .map_err(|_| "Session closed. Open a new tab.")?;
         Ok(Run {
+            batch,
             login,
             session: self.id,
             events,
@@ -561,6 +625,7 @@ async fn script(
             return Ok(false);
         }
         let started = std::time::Instant::now();
+        req.batch.store(n + 1, Ordering::Relaxed);
         let first = budget.results;
         let result = batch(db, req, sql, handle, report, &mut budget).await;
         if req.mode == Mode::Profile {
@@ -629,9 +694,17 @@ async fn batch(
     report: &mut Report,
     budget: &mut Budget,
 ) -> std::result::Result<bool, Error> {
-    let mut result = db
-        .execute(sql.into(), ExecuteOptions::new().cancel(handle))
-        .await?;
+    let options = ExecuteOptions::new().cancel(handle);
+    let mut result = if req.params.is_empty() {
+        db.execute(sql.into(), options).await?
+    } else {
+        db.execute_sp_executesql(
+            sql.into(),
+            req.params.iter().map(Parameter::rpc).collect(),
+            options,
+        )
+        .await?
+    };
     loop {
         match result {
             StatementResult::End => return Ok(true),
@@ -716,14 +789,14 @@ async fn rows(
                 }
             ));
             for col in &mut cols {
-                col.width = match col.name.as_str() {
+                col.set_width(match col.name.as_str() {
                     "StmtText" => 26,
                     "PhysicalOp" => 17,
                     "Rows" => 8,
                     "EstimateRows" => 14,
                     "TotalSubtreeCost" => 18,
                     _ => continue,
-                };
+                });
                 col.pinned = col.name != "TotalSubtreeCost";
             }
         }
@@ -798,4 +871,41 @@ async fn rows(
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod editor_guard_tests {
+    use super::*;
+    #[test]
+    fn read_only_editor_rejects_writes_before_login_in_every_mode() {
+        let (mut p, _) = Profile::import(
+            "lab".into(),
+            crate::storage::Environment::Dev,
+            String::new(),
+            "Server=localhost;Database=Lab;UID=fixture;Pwd=placeholder",
+        )
+        .unwrap();
+        p.editor.read_only = true;
+        for mode in [Mode::Run, Mode::Estimate, Mode::Profile] {
+            let session = Session::with_config(p.clone(), |_| panic!("unexpected login"));
+            let mut run = session
+                .enqueue(
+                    mode,
+                    "SELECT 1; DELETE FROM t".into(),
+                    1,
+                    Duration::from_secs(5),
+                    RowLimit::Standard,
+                    vec![],
+                )
+                .unwrap();
+            let Some(Event::Finished(report)) = run.events.blocking_recv() else {
+                panic!()
+            };
+            assert_eq!(report.outcome, Outcome::Failed);
+            assert!(
+                report.messages.contains("Read-only editor")
+                    && report.messages.contains("No SQL sent")
+            );
+        }
+    }
 }

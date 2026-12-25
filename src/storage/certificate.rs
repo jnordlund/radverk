@@ -72,7 +72,62 @@ fn read_der(path: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+pub struct CertificateInfo {
+    pub pin: ServerCertificate,
+    pub subject: String,
+    pub issuer: String,
+    pub names: String,
+    pub validity: String,
+    pub days: i64,
+}
+
 impl ServerCertificate {
+    pub fn inspect(path: &str) -> Result<CertificateInfo> {
+        let path = crate::expand_home(path.into())?;
+        let path = path.to_str().ok_or(READ)?;
+        let der = read_der(path)?;
+        let (_, cert) = parse_x509_certificate(&der).map_err(|_| INVALID)?;
+        let validity = cert.validity();
+        let names = cert
+            .subject_alternative_name()
+            .map_err(|_| INVALID)?
+            .map(|ext| {
+                ext.value
+                    .general_names
+                    .iter()
+                    .filter_map(|name| match name {
+                        x509_parser::extensions::GeneralName::DNSName(name) => Some(*name),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let now = chrono::Utc::now().timestamp();
+        Ok(CertificateInfo {
+            pin: Self {
+                path: path.into(),
+                sha256: format!("{:x}", Sha256::digest(&der)),
+            },
+            subject: cert.subject().to_string(),
+            issuer: cert.issuer().to_string(),
+            validity: format!(
+                "{} – {} UTC",
+                validity.not_before.to_datetime().date(),
+                validity.not_after.to_datetime().date()
+            ),
+            days: (validity.not_after.timestamp() - now) / 86400,
+            names,
+        })
+    }
+
+    pub fn verify_file(&self) -> Result<()> {
+        if Self::from_file(&self.path)? != *self {
+            return Err("Certificate file changed. Inspect it and verify SHA-256 again.".into());
+        }
+        Ok(())
+    }
+
     pub fn from_file(path: &str) -> Result<Self> {
         let path = crate::expand_home(path.into())?;
         let path = path.to_str().ok_or(READ)?;
@@ -144,6 +199,17 @@ mod tests {
 
     const CERT: &[u8] = include_bytes!("../../tests/fixtures/server.pem");
 
+    #[test]
+    fn replacement_after_review_is_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("leaf.pem");
+        fs::write(&file, CERT).unwrap();
+        let info = ServerCertificate::inspect(file.to_str().unwrap()).unwrap();
+        assert!(!info.subject.is_empty() && !info.issuer.is_empty());
+        info.pin.verify_file().unwrap();
+        fs::write(&file, b"broken replacement").unwrap();
+        assert!(info.pin.verify_file().is_err() && info.pin.snapshot().is_err());
+    }
     #[test]
     fn rotation_requires_an_existing_pin_and_an_independent_digest() {
         let path = std::path::absolute("tests/fixtures/server.pem").unwrap();

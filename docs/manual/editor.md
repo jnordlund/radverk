@@ -17,6 +17,19 @@ In demo mode, Results always contains sample rows. On a live connection, `SELECT
 
 ## Run your first query
 
+Check the environment and database beside **Run F5**. The server endpoint and profile appear alongside them or on a second line when space is tight. **PROD** appears in red. Selecting another profile in Connections leaves the current SQL tab on its original target. Use `n` in navigation mode to create a query for the selected profile.
+
+If a long name is clipped, click the environment beside Run or the source name in Results. You can also press `Ctrl+P`, type `>target` and press `Enter`. Compare the full run target, result origin and selected connection without opening a connection. Use the arrow keys to scroll and `Esc` to close.
+
+Before pressing `F5`, check the line below **Query**.
+
+- **Script** means the entire script will run. **Ln** and **Col** show the cursor position.
+- **Selection** means only the highlighted text will run. The line numbers highlight the selected rows, even when you scroll sideways. For example, `Selection 2:1–4:1` starts at line 2, column 1 and stops just before the first character on line 4. Click **Run selection F5** or press `F5`. Narrow panels may show **Sel F5**.
+
+During execution, **Cancel F6** replaces Run. The line below **Query** shows the submitted scope and elapsed time for this tab. Changing the selection leaves the running query alone. **Changed** means the editor has a different revision. Open **Messages** to check the submitted SQL.
+
+Click **Cancel F6** or press `F6` in the running tab to request cancellation. **Cancelling** means the request is pending. Wait for the outcome and check **Messages** and **F12 TX** before deciding what to do next. Earlier writes may still take effect.
+
 [Connect to a test database](connections.md). Press `Esc`, then `n` to open a new tab. Click in **Query**, paste this SQL and press `F5`. Check **Results** for the database name and server time.
 
 ```sql
@@ -28,28 +41,53 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 | `F5` | Run the selected SQL, or the whole script if nothing is selected |
 | `u` in Results | Toggle live query statistics while running |
 | `F6` | Request cancellation. Earlier writes may still take effect |
-| `F7` | Format the selection or the whole script |
+| `F7` | Format the selection or the whole script with your default style |
+| `Shift+F7` | Review formatting, change scope or customize a style |
 | `F8` | Run just the statement at the cursor |
 | `Ctrl+Space` | Suggest tables, columns and SQL snippets |
 | `Ctrl+O` / `Ctrl+S` | Open or save a SQL file |
 
 **Check the active tab before running SQL.** Your login determines what you can change. On a `PROD` profile, Radverk asks you to confirm every custom query, including `SELECT`. The built-in table preview runs immediately.
 
-### Waiting for Keychain on macOS
+<a id="waiting-for-keychain-on-macos"></a>
 
-When **Waiting for Keychain** appears in **Results**, Radverk is waiting for the saved SQL login. No SQL from this request has been sent. Unlock your Mac and check for a macOS prompt for Radverk and `radverk.sql-login`. Only approve the request if you recognize it. The **Objects** panel can also be waiting for its own login.
+### Waiting for a saved password
 
-Press `F6` to cancel the query while it waits. Radverk stops waiting after 60 seconds. A system prompt may remain open, but a late reply cannot start the cancelled or timed-out request. Your SQL stays in the editor. If **Messages** reports a closed session, open a new tab to reconnect and review the SQL before running it again.
+**Waiting for Keychain** on macOS or **Waiting for Secret Service** on Linux means the editor is still signing in. **Results** shows the profile and elapsed time out of 60 seconds. No SQL from this run has been sent. You can keep editing or switch tabs. Approval during the wait continues the run you requested, using the SQL you submitted.
+
+- On macOS, check the system prompt for Radverk and `radverk.sql-login`. Only approve a request you recognize. On Linux, check that your desktop keyring is unlocked.
+- To stop the run, click **Cancel F6** or press `F6` in its tab. A system prompt may remain open. A late reply cannot start a cancelled or timed-out run.
+- To try again after a failed sign-in, click **Copy SQL to new tab** in **Results** or press `D` in navigation mode. This copies the current editor contents, including edits made while waiting, into an unsaved tab for the same target. Review the target and SQL before pressing `F5`.
+- If **Objects** also needs a retry, choose **Reload schema** or press `R` in navigation mode. This reloads only the selected profile’s schema. A brief **Connected · Schema loaded** confirms recovery.
+
+## Organize query tabs
+
+Press `Esc` and then `3` to browse **Queries**. The arrows move the highlight. Click a tab or press `Enter` to activate it. Press `i` to inspect the highlighted tab's target and file, or `/` to search by tab name, filename, server or database.
+
+Try this in the demo. Highlight a tab, press `r`, type `Sales` and press `Enter`. Press `p` to pin it above ordinary tabs. Drag a tab or use `Shift+↑` and `Shift+↓` to reorder tabs within the same pin group. Renaming changes only the display name. Submit an empty name to restore the original label. Names and pins last for the current session.
+
+**●** marks the active tab, **◆** a pin, **\*** unsaved text, **◌** a pending job, **!** an error and **TX** an open transaction. **AI** identifies the revision supplied by an agent.
+
+Right-click a tab or press `M` for more actions. Use `n` to start a blank query on that tab's connection or `d` to duplicate its SQL. **Change connection** asks you to review the destination and opens an unsaved copy there. The original session, results and transaction stay together. None of these actions runs SQL.
+
+**Compare with** shows differing lines by line number, up to 1,000 output lines. Use **Save as** or **Save to library** to keep a copy. **Close others**, **Close tabs to the right** and **Close all saved tabs** skip pinned tabs. The last command selects clean file-backed tabs. [Review a close](#review-a-close-or-exit) if work needs attention.
 
 ## Open and save SQL files
 
-1. Press `Ctrl+O`, type `~/queries/report.sql` and press `Enter`. The path starts in your home folder. Spaces are part of the name, so leave out quotes.
-2. Press `Ctrl+S` to save. For a new tab, enter a path in an existing folder.
-3. Press `Ctrl+G` to save under a new name, such as `~/queries/report copy.sql`. The tab now uses the new file. If another program changed the original, use this command to keep both versions.
+Press `Ctrl+O`, type a path such as `~/queries/report.sql` and press `Enter`. Leave spaces unquoted. The host at the top is the computer running Radverk, including over SSH or in Rex. Relative paths start in the displayed folder. Radverk remembers the last folder per profile, along with recent file paths and pins for this host.
 
-When you paste a path in **Open** or **Save As**, Radverk keeps spaces and Unicode characters. If the paste contains a tab, line break or other control character, **Paste rejected** appears and the field stays unchanged. Edit the path to continue, or press `Ctrl+U` to clear it and paste a new path.
+To browse, type part of a name, then click a row or use `↑` and `↓`. Press `Enter` to open the selection. Use `Tab` to complete a path, click a folder in the path above the list or press `Shift+Tab` to go up. End a typed folder path with `/`. Press `F4` to show hidden files or `F7` to create a folder.
 
-If two Radverk sessions save different edits to the same file at once, one writer gets a conflict. The editor keeps its unsaved text. Press `Ctrl+G` to save a separate copy before comparing the versions.
+- Press `F6` to pin or unpin the selected file or folder. With no selection, it toggles the current folder. **★** marks pins and **●** marks open files.
+- Choose **Quick Open** in `Ctrl+P` or press `F2` in the picker. Search pinned, recent and open paths by name or by part of a path. Press `F2` again to browse the folder.
+- Press `F3` to hide or show the preview. It samples up to 256 KiB and displays the opening lines, byte size, line count, encoding check and modification time. A **+** indicates a partial count. For a SQL project the preview counts Build entries in the sample.
+- To try multi-select, highlight a SQL file and press `F8`. Mark a second file and press `Enter`. Each marked file opens in a tab. Mark up to 32 files and press `F8` again to remove a mark.
+
+Use `Ctrl+S` to save and `Ctrl+G` for **Save as**. Press `F9` to start with the suggested filename. Radverk adds `.sql` when you omit the extension. `Ctrl+Shift+S` saves edited files and asks for a path for each unnamed tab in turn. Press `Esc` to skip the remaining prompts. If your terminal sends the same key for both save shortcuts, use **Save all edited files** in `Ctrl+P`.
+
+When you paste a path, Radverk keeps spaces and Unicode characters. A tab, line break or other control character triggers **Paste rejected**. Edit the path or press `Ctrl+U` to clear it and paste again.
+
+If the destination exists or an external edit conflicts with your save, compare **− Disk** with **+ Editor**. Press `n` to save under the suggested free name, `Ctrl+G` to choose another path or `Esc` to keep editing. Press `y` only if you intend to replace the disk version. Radverk checks it again before writing. If a background save fails, return to that tab and use `Ctrl+S` to review it.
 
 If two open files have the same name, **Queries** and the editor show enough of each path to tell them apart, such as `finance/report.sql` and `support/report.sql`. Press `3` in navigation mode and use `↑` or `↓`, then `Enter`, or click a tab. Press `z` in **Queries** to see more of a long path.
 
@@ -59,9 +97,37 @@ Radverk preserves LF and CRLF line endings when you save, run or copy SQL, even 
 
 `Enter` uses the first line ending in the file when you opened it. New files and files without a line break use LF.
 
+## Recover a workspace
+
+When you reopen a profile, Radverk restores its layout, tabs, active tab, targets and file references. It restores the cursor and scroll position where possible. Restoring opens no transactions or agent connections, restores no results and never runs the SQL.
+
+Choose **Restore previous workspace** in `Ctrl+P` on a live profile. Press `w` to reopen previous files alongside your current tabs. For a missing file, select its row and use `l` to locate it, `r` to retry or `s` to skip the file and keep a blank tab.
+
+**Automatic SQL copies are off by default.** Press `t` in the recovery panel to toggle them for the active tab’s profile. While enabled, Radverk copies unsaved SQL every 30 seconds. Copies contain plain text, including any secrets in the script. They are stored under `recovery` in the configuration directory with access restricted to your user. Normal exit removes this session's automatic copies. Use **Keep local draft** during close to keep a copy explicitly, even with automatic copies off.
+
+After an unexpected exit, review available copies by time, target and file. Press `o` for an unsaved draft or `b` to open both the draft and the current disk file. Saving the draft requires a path. To remove a stored copy, press `d`, check the selection and press `d` again. On startup, Radverk removes inactive copies older than seven days for loaded profiles.
+
+## Review a close or exit
+
+Press `Ctrl+W` to close the active tab or `Esc` then `q` to quit. When there is work to review, select each tab with the arrows or mouse. Use `PgUp` and `PgDn` to inspect changes. **Esc** returns to the workspace and cancels any pending exit. Saves and cancellation requests you already sent still take effect.
+
+- Press `s` to save, `a` to save all affected files, `d` to mark or unmark a discard, or `k` to keep a local draft on a live profile. If asked for a path, finish saving and start the close again.
+- Press `c` to finish your choices. **y** discards all remaining unsaved changes in the review. Check the list first.
+- Press `w` to wait for active jobs and finish once all choices are resolved. Press it again to stop waiting. `F6` requests cancellation of the selected query. Wait for confirmation.
+- For each **TX**, review the recent SQL submissions and available row counts. This summary can be truncated and cannot confirm which statements completed inside a batch. Press `F12` to choose **Commit** or **Rollback** for that tab, confirm separately, then start the close again.
+- Agent requests pause during review. Press `e` to leave the review and [inspect pending drafts](agent-tui.md). Open a draft and save it from its tab. Quitting disconnects the agents and leaves their terminals running.
+
 ## Complete and edit SQL
 
-Press `Ctrl+Space` after a table alias and a dot to see column suggestions. Move with `↑` and `↓` and accept with `Tab`. After `JOIN`, type a space for suggestions based on foreign keys. Use `Esc` to dismiss the list and again to return to navigation.
+Type a table alias followed by a dot, or press `Ctrl+Space` to open suggestions. Use `↑`, `↓` or the mouse wheel. Press `Tab` or click a row to insert it. `Esc` dismisses suggestions. A second `Esc` returns to navigation.
+
+- Press `F2` for details and use `PageUp` and `PageDown` for long entries. `F3` previews a matching suffix at the end of the line. The preview stays outside the document until you accept it.
+- Try `sod` for `SalesOrderDetail`. Direct matches come first. In a table position, look for an **AS** alternative with a short alias. After an alias and a dot, choose **All columns** to insert an explicit list.
+- Column details use cached types, length, nullability, key flags and available SQL Server column descriptions. Function details show signatures. For supported built-in functions the argument hint follows the cursor as you type.
+- Type a space after `JOIN` to see declared relationships. Check the full **ON** predicate, including all parts of a composite key. Options marked **via** insert two joins through an intermediate table. Check the join types before running the query.
+- Simple CTEs, derived tables and temporary table definitions can supply names from the open script. These local suggestions are approximate. Refresh the connection to update the cached schema. Requesting suggestions never runs your SQL.
+
+With the list closed, open **Editor tools** (`F2`) and choose **Auto suggestions** to cycle between immediate, 150 ms, 350 ms and off for this tab. Manual completion remains available.
 
 ### Expand a snippet
 
@@ -78,6 +144,21 @@ Try this in the demo with **Query** in editing mode. `Ctrl+A` selects all text i
 
 Type a table name to complete the statement. Inserting a snippet leaves execution up to you.
 
+For your own templates, save a SQL snippet in the library. Type the start of its file name and press `Ctrl+Space`. Choose **Library snippet**. For example, `SELECT ${1:column} FROM ${2:table}` selects `column` first. Type its replacement, then press `Tab` to select `table`. Placeholders follow document order. Press `Esc` to end navigation. Manual completion loads up to 32 matching snippets of at most 32 KiB each.
+
+### Find and review replacements
+
+1. Press `Ctrl+F` in Query. A single-line selection fills **Find**. Open replacement with `Ctrl+H` or use `Tab` to change fields. `Ctrl+U` clears the current field.
+2. Use `F2` to switch between the current tab, all open tabs and the original selection. `Ctrl+Shift+F` opens all tabs directly in terminals that distinguish it from `Ctrl+F`. Use `F10` to restrict all-tab searches to the starting connection or its database.
+3. Press `F4` to change case sensitivity, `F6` for whole words and `F7` for regular expressions. `F8` skips comments and string literals. `F9` cycles through table, column and alias names. These filters use SQL tokens and can misclassify complex expressions. Inspect the matches before applying changes.
+4. Use `Enter` and `Shift+Enter` to visit matches. `F11` cycles through the last 20 searches in this session. `Ctrl+R` replaces a selected match immediately. Otherwise it selects the next match.
+5. Press `Ctrl+T` to **review** all changes. Use `↑` and `↓` to inspect the red and green text, and `←` and `→` to read long values. Press `Space` or click a row to toggle that match. `F4` toggles its whole tab. Check the profile and database for each affected tab.
+6. Press `Enter` to apply the selected changes or `Esc` to go back. A changed document or target requires a fresh review. Changes stay in the editors. Nothing runs or saves automatically.
+
+Try this in two scratch tabs. Enter `SELECT x11, x12` in one and `SELECT x13` in the other. Search all tabs for `x(1[1-3])` with regex enabled and enter `item$1` as the replacement. Review, exclude the first hit and apply. Close Find with `Esc`, then use `Ctrl+Z` in an affected tab to undo both edits together. `Ctrl+Y` redoes them. Keep all affected tabs open and undo newer edits first.
+
+Search works one line at a time. Regex replacements accept capture groups such as `$1` and `${name}`. A zero-length match or more than 10,000 hits requires a narrower search.
+
 ### Edit and save
 
 Use `Ctrl+F` to find and replace, `Ctrl+K` to comment lines and `Ctrl+Z` to undo. Undo keeps the last 100 edits. After very large replacements, Radverk drops the oldest edits to keep the history within 64 MiB. Press `Ctrl+S` to save or `Ctrl+G` to save a copy. Use `h` in navigation mode to reopen a statement from history for review.
@@ -90,11 +171,33 @@ On a live connection, use `F12` to begin a transaction in the active tab. Run st
 
 With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. For a source build, build the helper from the same checkout.
 
-- Look for a red **!** in the gutter and an underline at the reported column. Focus **Query** to see the error count, line and column. Click **Syntax** for the full ScriptDom message.
-- Click **!** to jump to a line's first error. Use `Alt+N` and `Alt+P` or the **›** and **‹** buttons to move through errors. Server errors remain in **Messages** with their own `F4` shortcut.
-- Choose **Disable live syntax checks** in `Ctrl+P` to turn checks off for this session. Click **Syntax off** to resume. If **Syntax unavailable** appears, editing still works. Install or update the helper and toggle checks off and on to retry.
+A red **!** marks the line and an underline marks the reported column. The tab badge shows the number of local errors for the last checked revision, up to 100. Move the cursor to a marked position to see its message. Server errors stay in **Messages**, where `F4` jumps to the first reported line.
 
-`F7` keeps consecutive `--` and `/* … */` comments before a comma in their original order. It preserves line endings inside string literals. If Radverk cannot verify the formatted SQL, the original text stays in the editor.
+1. Click **!** to jump to the first error on a line. Use `Alt+N` and `Alt+P` or **›** and **‹** to move through errors.
+2. Click **Syntax** or choose **Show syntax error details** in `Ctrl+P`. Choose an error with the mouse or `↑` and `↓`. Press `Enter` to jump to the line and column, `C` to copy the diagnostic, or `Esc` to close the list.
+3. When **Quick Fix** appears, compare the red and green lines. Press `F` or click the button to apply that one edit. The helper currently offers to remove an extra comma before `FROM` only if the entire corrected script parses. A changed document, selection or target invalidates the review. Radverk checks the new revision again.
+4. For help, **Ask agent** (`A`) prepares a question in a separate tab. The message may contain SQL fragments. Review it before using `Ctrl+E` and the usual [agent permissions](agent-permissions.md). Creating the draft grants no access and sends nothing.
+
+The footer shows when Radverk is checking, paused or unavailable. Checks pause in SQLCMD mode and above 1 MiB. In `Ctrl+P`, choose **Cycle syntax delay** to switch between 400, 800, 1500 and 200 ms, or **Disable live syntax checks** to stop checking for this session. Click **Syntax off** to resume. After installing or updating a missing helper, toggle checks off and on to retry.
+
+## Review and format SQL
+
+Press `F7` to format the selection or, with no selection, the whole document. For a preview use `Shift+F7`, **F2 → Review SQL formatting and styles** or the same command in `Ctrl+P`. The current SQL helper is required for previews, custom styles and Quick Fix. Older helpers can still provide basic formatting with **Standard**.
+
+- Use `R` to cycle through the selection, current statement and document. **Statement** uses the cursor and the same top-level boundaries as `F8`. Formatting never runs the statement.
+- Press `Tab` to try **Standard**, **Compact**, **Expanded** and saved styles. Click options or press `1`–`9` in the formatter to change keyword case, indentation, SELECT lists, commas, JOIN, ON, AND/OR, wrapping and alignment. The preview refreshes after each change. Wrapping targets 80, 100 or 120 characters and keeps tokens intact. Alignment groups consecutive lines with aliases or comparisons. The layout depends on the statement.
+- Use `V` to switch between color-coded changes and side-by-side text. Scroll with the wheel or `PgUp` and `PgDn`. Pan with `←` and `→`. A **⇥** represents a tab.
+- Choose **Apply** or press `Enter` after reviewing the result. `Esc` leaves the SQL unchanged. `Ctrl+Z` in the editor undoes the entire edit. Neither formatting nor Quick Fix saves the SQL file or executes it.
+
+The helper checks tokens across the entire document, including comments and string values, and parses the formatted fragment again. It preserves consecutive comments before a comma and line endings inside literals. A selection that cuts through a token or a result the helper cannot verify leaves the original SQL intact.
+
+### Save and share a style
+
+After a verified preview, press `S` to save a new name. Press `G` to make the named style the global default for `F7`. On a connection, `P` sets a profile override. Select that style and press **Clear profile** to return to the global default. Radverk stores these preferences in `formatter.json` beside its configuration. Explicitly saved preferences survive closing the preview.
+
+Press `E` to copy just the style settings as JSON. To try a teammate's style, press `I`, paste the JSON and press `Enter`. Inspect the result before saving it under a new name. The export excludes SQL, style names and connection details.
+
+**Try it in the offline demo.** Open a new query and enter `select  42, from dbo.T;`. Click **Syntax**, review the comma removal and press `F`. Open `Shift+F7`, compare both views and apply. Press `Ctrl+Z` twice to return to the original text.
 
 Radverk starts one local helper on first use and reuses it for live checks, `F7` and `F8` until you quit. SQL travels through private pipes. Each request and reply can contain up to 8 MiB of encoded JSON. If the helper stops responding for 10 seconds, Radverk stops it and leaves the SQL unchanged.
 
@@ -111,7 +214,21 @@ GO
 :r "./Seed Data/Customers.sql"
 ```
 
-Press `F5` to review the selected text or the whole script. Check the connection, starting database, included files and expanded SQL before pressing `y`. Every environment requires confirmation. `Esc` cancels. The reviewed text is frozen, so edits to included files take effect on the next run. A SQL Server error can leave earlier batches committed.
+Press `F5` to review the selected text or the whole script. Check the connection, starting database, included files and expanded SQL before pressing `y`. Every environment requires confirmation. `Esc` cancels. After confirmation Radverk rechecks every included path and file against the reviewed copy. A changed or unavailable include stops the run before submission. Press `Esc`, then `F5` to review again. A SQL Server error can leave earlier batches committed.
+
+The review shows expanded SQL with source file and line numbers. An asterisk marks a substitution. File 0 is the editor. During execution, the status shows the current batch.
+
+| Review key | Action |
+| --- | --- |
+| `F2` | Browse nested includes. Choose an included file and press `F4` to open the reviewed source as an unsaved copy. |
+| `F3` | Inspect definitions, uses and unused variables. Page through uses with `←` and `→`. Press `Enter`, type a temporary value and press `Enter` again to expand the script. This overrides all definitions of that name for this run. |
+| `F6` | Compare substituted lines with the source or return to expanded SQL. |
+| `F7` | Reveal or mask values. Reveal masked SQL and return to the expanded view before approving. |
+| `F8` / `Shift+F8` | Move to the next or previous batch. |
+| `Ctrl+O` | Open the visible, unmasked expansion in a new unsaved tab. This ends the review. |
+| `Esc` | Leave a detail view or cancel review. |
+
+Masking covers text substitutions and sensitive names such as `Token` or `Password`. Ordinary numeric substitutions remain visible. Original files, literal SQL, expanded copies and server responses can contain sensitive data. Treat them accordingly. Preflight checks SQLCMD expansion. SQL Server can still report SQL errors at execution time.
 
 - **Variables** use textual substitution, including inside SQL literals. Quote values with spaces and double embedded double quotes. Names are case-insensitive. Use `:setvar Region` to remove a variable. Only definitions within the current run or selection apply. Included files share definitions in script order. Radverk never imports environment variables.
 - **Files** must be regular UTF-8 files. Each `:r` path is relative to the file containing it. An unsaved tab uses the directory where Radverk started. Put paths with spaces in double quotes. Only run trusted scripts. Includes can read local files and SQL can change databases.

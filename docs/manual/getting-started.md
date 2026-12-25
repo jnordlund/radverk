@@ -30,11 +30,11 @@ For builds that include `radverk.lua`, you can [connect a local agent in Rex on 
 
 ## Start the demo
 
-Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, **Connect to SQL Server** is highlighted. Press `↓` twice, then `Enter` to try the demo. You can also press `c` to connect, `i` to import a connection string or `d` to start the demo directly.
+Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, **Connect to SQL Server** is highlighted. Press `↓` twice, then `Enter` to try the demo. You can also press `c` to connect, `i` to import a connection string or `d` to start the demo directly. Press `l` to manage local SQL Server containers in Docker or `F1` for help.
 
-To connect, fill in the fields marked `*`. You can type a database name or press `F3` to [choose one after entering your login details](connections.md#connect-to-sql-server). Press `F4` for certificate settings, group and color. For an ADO.NET string, paste it into the hidden field and press `Ctrl+S` to parse it. Check the target, press `Ctrl+T` to test, then `y` to **Save and open**.
+To connect, fill in the fields marked `*`. You can type a database name or press `F3` to [choose one after entering your login details](connections.md#connect-to-sql-server). Press `F4` for certificate settings, group and color. For an ADO.NET string, use `i` or press `F8` in the new profile form. Pasting the string fills the fields immediately without connecting. Check the target, press `Ctrl+T` to test, then `y` to **Save and open**.
 
-With saved profiles, `radverk` shows **Open a saved profile**. Use `↑` and `↓` or click a row to check the environment, server and database. Press `Enter` or click **Open** to connect. Highlighting a row never starts sign-in. You can also add a profile (`a`), import one (`i`) or try the demo (`d`). To open `lab` directly, run `radverk lab`.
+With saved profiles, `radverk` shows **Open a saved profile**. Press `/` to search, then type a name, server, group, database or environment. Press `Esc` to leave search. Use `↑` and `↓` or click a row to check the environment, server and database. Press `Enter` or click **Open** to connect. Highlighting a row never starts sign-in. You can also add a profile (`a`), import one (`i`) or try the demo (`d`). To open `lab` directly, run `radverk lab`.
 
 In the demo, click **Connect** or press `c` in navigation mode to choose a saved profile or set up a new one. Save or close edited tabs, finish running tasks and disconnect agents first. Radverk restores the selected profile’s workspace or starts a blank query. Demo tabs and history stay behind.
 
@@ -43,6 +43,24 @@ Double-click a table in **Objects** to open a tab with its SQL and up to 100 row
 The demo uses sample rows even if you change the SQL. Profile changes and connection tests are real.
 
 When you see **SIMULATED**, try the [five-panel tour](index.md). To work with real data, [create a profile](connections.md) and [run a query](editor.md).
+
+## Arrange the workspace
+
+In the demo, press `Esc` to leave text input, then `2` to focus Objects. Select a table with the arrow keys. Press `0` twice to hide the sidebar and return to the same selection. While editing SQL, digits always enter text.
+
+Open **F1 Layout**. Click a preset or press its number.
+
+| Key | Preset | Behaviour |
+| --- | --- | --- |
+| `1` | Auto | Below 100 columns, give Query and Results the full width until you focus a sidebar panel. |
+| `2` | Classic | Keep all five panels visible. |
+| `3` | Editor | Give more height to Query. |
+| `4` | Results | Give more height to Results. |
+| `5` | Compact | Show the sidebar on demand at any width. |
+
+Press `p` for **Pin sidebar** to keep it visible even in Compact. Close the dialog with `Esc`. The `0` shortcut temporarily overrides visibility and leaves the pin intact. Press `1`, `2` or `3` to bring a sidebar panel into focus.
+
+Drag a border or choose a divider in **F1 Layout** with `↑` and `↓`, then resize with `←` and `→`. A saved workspace remembers the preset, pin and adjusted proportions on normal exit. The demo keeps them for the current session. Choosing a preset resets the Query height. Press `r` inside the dialog to reset the entire layout.
 
 ## Switch between query tabs
 

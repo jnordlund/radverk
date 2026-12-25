@@ -2,7 +2,6 @@ use super::*;
 use crate::{library, sql_tools};
 use radverk::storage::Profile;
 
-#[cfg(target_os = "linux")]
 impl Modal for kind::Password {
     type State = crate::password::Prompt;
     type Screen = ();
@@ -14,6 +13,65 @@ impl Modal for kind::Password {
     const SUBMIT: fn(&mut App, Self::State) = App::accept_password;
     const DRAW: Draw<Self> = |p, ui, app, r| {
         let message = Message::password(p, &app.sources[p.target].profile);
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}
+
+impl Modal for kind::TargetDetails {
+    type State = ();
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
+    const PASTE: Paste<Self> = |_, _| {};
+    const DRAW: Draw<Self> = |_, ui, app, r| {
+        let target = TargetLine::active(app);
+        let source =
+            TargetLine::result(app).map_or_else(|| "No recorded result".into(), |s| s.text);
+        let mut body = format!("Active SQL tab\n{}\n\nResults\n{source}", target.text);
+        if let Some(selected) = app.sources.get(app.target) {
+            let p = &selected.profile;
+            body.push_str(&format!(
+                "\n\nSelected connection for new tabs\n{}\n{}\nObjects · {} · {}",
+                TargetLine::new(p, &p.database).text,
+                crate::profiles::authentication(p),
+                selected.schema_check().label(),
+                selected.status
+            ));
+        }
+        if let Some(s) = app.sources.get(app.target) {
+            let p = &s.profile;
+            let tls = if p.server_certificate.is_some() {
+                "Pinned leaf"
+            } else if p.trust_server_certificate {
+                "Certificate unchecked"
+            } else {
+                "System verification"
+            };
+            body.push_str(&format!("\nTLS · {tls} · F4 View certificate"));
+            if p.kerberos {
+                body.push_str("\nKerberos · F2 Check local ticket and account");
+            }
+            if p.entra.is_some() {
+                body.push_str(if radverk::entra::signed_in(p) {
+                    "\nEntra · Signed in"
+                } else {
+                    "\nEntra · Sign-in needed · F2 in Connections"
+                });
+            }
+        }
+        let sharing = app
+            .sharing_label()
+            .unwrap_or_else(|| "Check session access with Ctrl+E".into());
+        body.push_str(&format!("\n\nAgents · {}", display_text(&sharing)));
+        let message = Message::new(
+            " Run target and result origin ",
+            body,
+            " Enter Close ",
+            target.color,
+        )
+        .with_buttons(Buttons::Close);
         ui.message(r, &mut app.dialog_scroll, message);
     };
 }
@@ -132,10 +190,22 @@ impl Modal for kind::Quick {
     type Screen = ();
     const SCREEN: ScreenKey<Self> = |_, _| ();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
-    const JOBS: Jobs<Self::State> = Jobs::Workspace(|_| true, App::poll_quick);
-    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
-    const PASTE: Paste<Self> = |_, _| {};
+    const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.busy(), App::poll_quick);
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, s| p.paste(&s);
+    const ACTION: Actions<Self::State> = Actions::Local(|p, a| {
+        if let QuickField(i) = a
+            && i < p.fields.len()
+        {
+            p.cursor = i;
+        }
+        ModalOutcome::prompt(a)
+    });
+    const SUBMIT: fn(&mut App, Self::State) = |app, p| app.prepare_quick(*p);
     const DRAW: Draw<Self> = |p, ui, app, r| {
+        if !p.busy() {
+            return ui.parameters(p, r);
+        }
         let message = Message::quick(p);
         ui.message(r, &mut app.dialog_scroll, message);
     };
@@ -172,7 +242,6 @@ impl Modal for kind::FindDatabase {
 }
 
 impl Message {
-    #[cfg(target_os = "linux")]
     pub(super) fn password(p: &crate::password::Prompt, profile: &Profile) -> Self {
         Self::new(
             " SQL password · This session only ",
@@ -265,7 +334,7 @@ impl Message {
 
     pub(super) fn sqlcmd() -> Self {
         Self::new(
-            " SQLCMD ",
+            " Checking SQL ",
             "Reading scripts… No SQL sent.".into(),
             " Enter Cancel ",
             CYAN,
@@ -274,7 +343,11 @@ impl Message {
 
     pub(super) fn sqlcmd_error(error: &str) -> Self {
         Self::new(
-            " SQLCMD · No SQL sent ",
+            if error.starts_with("Quick Query") {
+                " Quick Query · No SQL sent "
+            } else {
+                " SQLCMD · No SQL sent "
+            },
             display_text(error),
             " Enter Close ",
             RED,

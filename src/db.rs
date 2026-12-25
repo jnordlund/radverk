@@ -5,11 +5,12 @@ pub mod connection_test;
 pub mod designer;
 pub mod edit;
 pub mod execution;
-mod kerberos;
+pub mod kerberos;
 pub mod live;
 mod login_wait;
 pub use login_wait::LoginWait;
 pub mod metadata;
+pub mod parameters;
 pub mod password;
 pub mod plan;
 pub mod profiler;
@@ -60,11 +61,14 @@ impl Object {
     pub fn label(&self) -> String {
         format!("{}.{}", self.schema, self.name)
     }
+    pub fn quoted_name(&self) -> String {
+        format!("{}.{}", quote(&self.schema), quote(&self.name))
+    }
     fn qualified_name(&self) -> Result<String> {
         if !matches!(self.kind, Kind::Table | Kind::View) {
             return Err("Only tables and views support previews.".into());
         }
-        Ok(format!("{}.{}", quote(&self.schema), quote(&self.name)))
+        Ok(self.quoted_name())
     }
     pub fn preview_sql(&self) -> Result<String> {
         Ok(format!(
@@ -162,7 +166,8 @@ SELECT o.object_id, s.name, o.name, m.name, t.name, RTRIM(o.type),
        k.pk, k.uq, CAST(CASE WHEN EXISTS (
            SELECT 1 FROM sys.foreign_key_columns f
            WHERE f.parent_object_id=o.object_id AND f.parent_column_id=m.col
-       ) THEN 1 ELSE 0 END AS bit), m.output_param, m.is_nullable, m.max_length, m.precision, m.scale
+       ) THEN 1 ELSE 0 END AS bit), m.output_param, m.is_nullable, m.max_length, m.precision, m.scale,
+       TRY_CONVERT(nvarchar(512), ep.value)
 FROM sys.objects o JOIN sys.schemas s ON o.schema_id=s.schema_id
 OUTER APPLY (
     SELECT c.column_id AS col, c.name, c.user_type_id, CAST(0 AS bit) AS output_param, c.is_nullable,
@@ -174,6 +179,8 @@ OUTER APPLY (
     FROM sys.parameters p WHERE p.object_id=o.object_id AND o.type NOT IN ('U','V')
 ) m
 LEFT JOIN sys.types t ON m.user_type_id=t.user_type_id
+LEFT JOIN sys.extended_properties ep ON ep.class=1 AND ep.major_id=o.object_id
+    AND ep.minor_id=m.col AND ep.name=N'MS_Description' AND m.col>0
 LEFT JOIN (
     SELECT i.object_id, ic.column_id, MAX(CONVERT(int,i.is_primary_key)) pk,
            MAX(CONVERT(int,i.is_unique_constraint)) uq
@@ -275,9 +282,10 @@ pub(crate) async fn catalog_with_details(
     mut details: Option<&mut schema::Details>,
 ) -> Result<schema::Catalog> {
     let mut stream = client.simple_query_compat(CATALOG).into_row_stream();
-    let mut objects = Vec::new();
+    let mut objects: Vec<Object> = Vec::new();
     let mut last = None;
     let mut skipped = None;
+    let mut descriptions = std::collections::HashMap::new();
     while let Some(row) = stream.try_next().await.map_err(|_| METADATA)? {
         let text = |i: usize| row.get::<&str, _>(i).map(str::to_owned).ok_or(METADATA);
         let id = row.get::<i32, _>(0).ok_or(METADATA)?;
@@ -292,7 +300,11 @@ pub(crate) async fn catalog_with_details(
         }) {
             skipped = Some(id);
             if last == Some(id) {
-                objects.pop();
+                if let Some(o) = objects.pop() {
+                    for col in 0..o.columns.len() {
+                        descriptions.remove(&(objects.len(), col));
+                    }
+                }
                 if let Some(details) = &mut details {
                     details.object_ids.pop();
                     details.fields.pop();
@@ -325,6 +337,14 @@ pub(crate) async fn catalog_with_details(
             continue;
         }
         let name = text(3)?;
+        if details.is_none()
+            && let Some(desc) = row.get::<&str, _>(14).filter(|s| !s.trim().is_empty())
+        {
+            descriptions.insert(
+                (objects.len() - 1, objects.last().unwrap().columns.len()),
+                desc.split_whitespace().collect::<Vec<_>>().join(" "),
+            );
+        }
         let field = schema::Field {
             ty: text(4).ok(),
             primary_key: row.get::<i32, _>(6) == Some(1),
@@ -349,6 +369,7 @@ pub(crate) async fn catalog_with_details(
     Ok(schema::Catalog {
         objects,
         omitted_identifiers: skipped.is_some(),
+        descriptions,
         ..Default::default()
     })
 }
@@ -547,7 +568,7 @@ pub fn read_cancellable<T>(
         profile,
         login,
         stop,
-        Duration::from_secs(20),
+        profile.editor.connect_timeout(),
         "SQL read timed out. Connection discarded.",
         action,
     )
@@ -555,13 +576,18 @@ pub fn read_cancellable<T>(
 
 pub fn test_profile(profile: &Profile, password: &Secret) -> Result<()> {
     if profile.uses_password() {
-        return connection_test::run(config(profile, password)?, &profile.database)
-            .map_err(|failure| failure.reason);
+        return connection_test::run_cancellable(
+            config(profile, password)?,
+            &profile.database,
+            CancellationToken::new(),
+            profile.editor.connect_timeout(),
+        )
+        .map_err(|failure| failure.reason);
     }
     with_connection(
         profile,
         login,
-        Duration::from_secs(20),
+        profile.editor.connect_timeout(),
         "Connection test timed out.",
         async |_| Ok(()),
     )

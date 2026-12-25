@@ -1,5 +1,15 @@
 # Results
 
+## Check where the rows came from
+
+**From** identifies the recorded environment, database and server. Click the source to see the full details. **Row 3 of 100** means the cursor is on the third row of the current result set or preview page. The count follows your local filter. **Partial** warns that loading stopped before all rows arrived.
+
+**SQL Changed** means the rows belong to an earlier revision of the SQL. Click **SQL Changed** to see the submitted SQL in **Messages**, then click **Results** to return. Your draft, selected cells and column widths stay in place.
+
+Try this in the demo. Change the sample's `TOP (100)` to `TOP (3)` and press `Esc` without running it. Press `5` to focus **Results**, then `Shift+↓` to select two cells. Press `m` to check that **Messages** still shows `TOP (100)`. Press `m` again to return to the same selection. The demo always uses sample rows.
+
+A batch can change databases or reference several sources. **Mixed** shows the recorded database context of the selected result set or the starting context for messages. It cannot identify every table the batch read. Treat **Source unconfirmed** or **Unknown database** as a reason to check the script and connection before using the output.
+
 ## Filter loaded rows
 
 This demo narrows 100 sample rows to the 17 containing Stockholm. It filters the rows already in memory.
@@ -19,6 +29,12 @@ A filter searches hidden columns too. **hidden match** means that at least one r
 Local sorting compares numeric values across types in a `sql_variant` column. Local text and GUID order can differ from SQL Server collation and GUID ordering. Use `ORDER BY` in a query or `o` in a live preview for server order.
 
 Press `Esc` to clear the filter. With **Results** focused, `s` sorts loaded rows. In a live table preview, `f` filters and `o` sorts on the server. Click ◀ or ▶ to change the comparison or sort direction. You can also use `←` and `→` or `Shift+Tab` and `Tab`. Use `↑` and `↓` to select an existing rule. Review the rules before applying them. Use `[` and `]` to change pages, or to switch result sets after running a script.
+
+## Adjust column widths
+
+Columns start compact. As you widen the terminal, columns with clipped values share the extra space until they fit or reach 60 character cells. Long text shows both ends around an ellipsis. Press `Enter` for the whole value. Copying and exporting use the full value.
+
+Drag a column divider or press `-` or `+` to set a width. Double-click the divider or press `a` to fit the loaded values. Both methods set a manual width that survives sorting, filtering, resizing and paging through the same preview. To restore automatic sizing, press `v` then `r`. This also restores the original column order and shows hidden columns. Pinned columns stay pinned.
 
 ## Inspect and copy
 
@@ -55,7 +71,7 @@ In the demo, close **Row detail** with `Esc`. With **Results** focused, `v` open
 </ol>
 </div>
 
-To restore the column, open **Columns** again and toggle its checkbox. Press `r` in that dialog to reset both visibility and order.
+To restore just that column, open **Columns** again and toggle its checkbox. Press `r` in that dialog to reset visibility, order and widths together.
 
 ## Follow a relationship
 

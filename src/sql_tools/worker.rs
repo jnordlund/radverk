@@ -19,6 +19,8 @@ const DEADLINE: Duration = Duration::from_secs(10);
 #[serde(rename_all = "lowercase")]
 pub enum Operation {
     Diagnostics,
+    Styled,
+    Fix,
     Format,
     Statement,
 }
@@ -27,9 +29,13 @@ pub enum Operation {
 struct Request {
     id: u64,
     operation: Operation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    style: Option<super::styles::Style>,
     sql: String,
     start: usize,
     end: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caret: Option<usize>,
     #[serde(skip)]
     reply: oneshot::Sender<Result<Output>>,
 }
@@ -71,6 +77,24 @@ impl Drop for Running {
 
 impl Worker {
     pub fn submit(&mut self, operation: Operation, sql: String, range: Range<usize>) -> Job {
+        self.request(operation, sql, range, None)
+    }
+    pub fn styled(
+        &mut self,
+        sql: String,
+        range: Range<usize>,
+        caret: usize,
+        style: super::styles::Style,
+    ) -> Job {
+        self.request(Operation::Styled, sql, range, Some((style, caret)))
+    }
+    fn request(
+        &mut self,
+        operation: Operation,
+        sql: String,
+        range: Range<usize>,
+        settings: Option<(super::styles::Style, usize)>,
+    ) -> Job {
         let (reply, job) = oneshot::channel();
         if sql.len() > MAX_FRAME {
             let _ = reply.send(Err(TOO_LARGE.into()));
@@ -82,6 +106,8 @@ impl Worker {
         let request = Request {
             id: 0,
             operation,
+            style: settings.map(|x| x.0),
+            caret: settings.map(|x| x.1),
             sql,
             start: range.start,
             end: range.end,
@@ -212,13 +238,23 @@ async fn serve(
         };
         let result = timeout(deadline, exchange(process, frame, id, request.operation)).await;
         let answer = match result {
+            Ok(Ok(Ok(Output::Styled { style, .. }))) if Some(style) != request.style => {
+                Err(SETUP.into())
+            }
             Ok(Ok(response)) => response,
             // A partial write or unread response poisons this stream. Don't
             // replay the request. The next explicit attempt gets a fresh pipe.
             _ => {
                 let _ = process.child.kill().await;
                 *child = None;
-                Err(FAILED.into())
+                Err(
+                    if matches!(request.operation, Operation::Styled | Operation::Fix) {
+                        SETUP
+                    } else {
+                        FAILED
+                    }
+                    .into(),
+                )
             }
         };
         let _ = request.reply.send(answer);
@@ -248,11 +284,17 @@ async fn exchange(
     }
     Ok(match (response.status, response.data, op) {
         (0, Some(data @ Output::Diagnostics(_)), Operation::Diagnostics)
+        | (0, Some(data @ Output::Styled { .. }), Operation::Styled)
+        | (0, Some(data @ Output::Fix { .. }), Operation::Fix)
         | (0, Some(data @ Output::Statement { .. }), Operation::Statement)
         | (0, Some(data @ Output::Format { .. }), Operation::Format) => Ok(data),
         (2, None, _) => Err("No SQL statement here.".into()),
         (3, None, _) => Err("Cannot parse SQL. Check the syntax.".into()),
-        (4, None, Operation::Format) => Err("Cannot format safely. SQL unchanged.".into()),
+        (6, None, Operation::Fix) => Err("No verified Quick Fix for this error.".into()),
+        (7, None, Operation::Styled) => Err(SETUP.into()),
+        (4, None, Operation::Format | Operation::Styled) => {
+            Err("Cannot format safely. SQL unchanged.".into())
+        }
         (5, None, Operation::Statement) => Err("Nested SQL. Select text and use F5.".into()),
         _ => return Err(ErrorKind::InvalidData.into()),
     })

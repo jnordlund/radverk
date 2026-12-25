@@ -61,6 +61,9 @@ fn edits_to_the_target_or_identity_invalidate_grants() {
         |p| p.port = Some(1444),
         |p| p.user = "other".into(),
         |p| p.database = "master".into(),
+        |p| p.editor.read_only = true,
+        #[cfg(target_os = "macos")]
+        |p| p.session_only = true,
         |p| p.trust_server_certificate = true,
         |p| {
             p.server_certificate = Some(crate::storage::ServerCertificate {
@@ -136,11 +139,15 @@ fn restricted_targets_cannot_be_granted_read_even_via_a_hand_edited_file() {
     assert_eq!(effective(&path, &p).unwrap_err().code, "config_error");
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn agents_cannot_reuse_session_only_passwords() {
-    use crate::storage::vault;
+    use crate::storage::session as vault;
     let p = fixture();
+    #[cfg(target_os = "macos")]
+    let p = Profile {
+        session_only: true,
+        ..p
+    };
     let secret = Secret::new("temporary".into());
     vault::set(&p.account(), &secret).unwrap();
     assert!(p.password().is_ok());

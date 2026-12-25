@@ -126,6 +126,14 @@ fn classify(error: &SecurityError) -> Failure {
 
 pub(super) fn tds_error(kerberos: bool, error: &Error, default: &'static str) -> &'static str {
     match error {
+        Error::SqlServerError { diagnostics }
+            if diagnostics
+                .errors
+                .iter()
+                .any(|e| matches!(e.number, 4060 | 916)) =>
+        {
+            return "Cannot open the selected database. Check the name and database access.";
+        }
         Error::CertificateMismatch => {
             return "Server certificate does not match the profile pin. Verify the server and certificate.";
         }
@@ -360,6 +368,123 @@ kerberos=true
                 &Diagnostics::default()
             ),
             Err(TICKET.into())
+        );
+    }
+}
+
+/// A best-effort observation of the local cache, never proof of a server identity.
+#[derive(Clone)]
+pub struct Ticket {
+    pub principal: String,
+    pub expires: Option<chrono::DateTime<chrono::Local>>,
+}
+
+pub fn local_status(diag: &Diagnostics) -> Result<Option<Ticket>> {
+    check(diag)?;
+    Ok(ticket())
+}
+
+fn parse_ticket(text: &str) -> Option<Ticket> {
+    let principal = text
+        .lines()
+        .find_map(|s| {
+            let s = s.trim();
+            s.strip_prefix("Default principal:")
+                .or_else(|| s.strip_prefix("Principal:"))
+        })?
+        .trim();
+    let (_, realm) = principal.rsplit_once('@')?;
+    if realm.is_empty() || principal.len() > 512 || principal.contains(char::is_control) {
+        return None;
+    }
+    let service = format!("krbtgt/{realm}@{realm}");
+    let expires = text.lines().find_map(|line| {
+        use chrono::{Local, NaiveDateTime};
+        let dates = line
+            .strip_suffix(&service)?
+            .split_whitespace()
+            .collect::<Vec<_>>();
+        let half = dates.len() / 2;
+        if half < 2 {
+            return None;
+        }
+        let end = dates[half..].join(" ");
+        [
+            "%m/%d/%y %H:%M:%S",
+            "%m/%d/%Y %H:%M:%S",
+            "%b %e %H:%M:%S %Y",
+            "%b %e %Y %H:%M:%S",
+        ]
+        .iter()
+        .find_map(|fmt| {
+            NaiveDateTime::parse_from_str(&end, fmt)
+                .ok()?
+                .and_local_timezone(Local)
+                .single()
+        })
+    });
+    Some(Ticket {
+        principal: principal.into(),
+        expires,
+    })
+}
+
+pub(super) fn ticket() -> Option<Ticket> {
+    use std::io::Read;
+    let executable = if cfg!(target_os = "macos") {
+        "/usr/bin/klist"
+    } else {
+        "klist"
+    };
+    let mut child = Command::new(executable)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let mut text = String::new();
+        if stdout.take(65536).read_to_string(&mut text).is_ok() {
+            let _ = tx.send(text);
+        }
+    });
+    let text = rx.recv_timeout(Duration::from_secs(2)).ok();
+    let limit = Instant::now() + Duration::from_millis(200);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return parse_ticket(&text?),
+            Ok(None) if text.is_some() && Instant::now() < limit => {
+                thread::sleep(Duration::from_millis(10))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod ticket_tests {
+    use super::*;
+    #[test]
+    fn only_the_current_realms_tgt_sets_expiry() {
+        let linux=parse_ticket("Default principal: user@TEST\n01/01/26 01:00:00  01/01/26 02:00:00  MSSQLSvc/test@TEST\n01/01/26 01:00:00  01/01/26 03:00:00  krbtgt/TEST@TEST").unwrap();
+        assert_eq!(linux.expires.unwrap().format("%H").to_string(), "03");
+        let mac = parse_ticket(
+            "   Principal: user@TEST\nDec  2 09:00:00 2026  Dec  2 15:00:00 2026 krbtgt/TEST@TEST",
+        )
+        .unwrap();
+        assert!(mac.expires.is_some());
+        assert!(
+            parse_ticket("Principal: user@TEST\nunknown date krbtgt/TEST@TEST")
+                .unwrap()
+                .expires
+                .is_none()
         );
     }
 }
