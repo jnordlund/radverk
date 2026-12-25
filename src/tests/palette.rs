@@ -490,3 +490,28 @@ fn jobs_keep_attention_rows_and_only_copy_the_local_report() {
     key(&mut app, Esc);
     assert!(app.focus == focus);
 }
+
+#[test]
+fn appearance_preview_restores_every_workspace_role_on_escape() {
+    use crate::settings::{Command as C, Item};
+    let mut app = App::new();
+    let before = paint(&mut app, 80, 24);
+    app.act(Settings);
+    for item in [Item::Accent, Item::Contrast, Item::Corners] {
+        app.act(Preference(C::Select(item)));
+        key(&mut app, Enter);
+        assert!(app.appearance(item));
+    }
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("Rounded") && screen.contains("Blue") && screen.contains("High"),
+        "{screen}"
+    );
+    key(&mut app, Esc);
+    assert!(
+        !app.appearance(Item::Accent)
+            && !app.appearance(Item::Contrast)
+            && !app.appearance(Item::Corners)
+    );
+    assert_eq!(before, paint(&mut app, 80, 24));
+}

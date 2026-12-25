@@ -226,7 +226,7 @@ Select the transaction warning or query notification delay. Press `Enter` to cyc
 
 Use `x` to export the selected draft layer to a new JSON file. Use `i` to replace the selected layer in the draft and review before applying. Exports contain only interface preferences. They omit profile IDs, credentials, permissions, SQL and history. Unknown fields and future versions are rejected.
 
-Select **Appearance · theme** and press `Enter` to preview Light or Dark across the workspace, including dialogs. Check the effective layer if another choice takes precedence. Press `Esc` to discard the preview. Select **Keys · Layout / Project** to swap `F1` and `Ctrl+B` as a pair. This keeps both actions reachable. Use `t` to inspect a key before applying the draft.
+Under **Appearance**, choose square or rounded frames, mint or blue panel focus and normal or high contrast. High contrast strengthens text and borders while retaining environment labels and warning colors. These choices follow the same layer and preview rules as the theme. Select **Appearance · theme** and press `Enter` to preview Light or Dark across the workspace, including dialogs. Check the effective layer if another choice takes precedence. Press `Esc` to discard the preview. Select **Keys · Layout / Project** to swap `F1` and `Ctrl+B` as a pair. This keeps both actions reachable. Use `t` to inspect a key before applying the draft.
 
 ## About and updates
 

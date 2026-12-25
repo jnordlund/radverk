@@ -35,6 +35,12 @@ pub struct Values {
     light_theme: Option<u32>,
     #[serde(deserialize_with = "binary_option")]
     swap_navigation: Option<u32>,
+    #[serde(deserialize_with = "binary_option")]
+    contrast: Option<u32>,
+    #[serde(deserialize_with = "binary_option")]
+    rounded: Option<u32>,
+    #[serde(deserialize_with = "binary_option")]
+    blue_focus: Option<u32>,
 }
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -60,21 +66,35 @@ pub enum Item {
     Notify,
     Theme,
     Bindings,
+    Contrast,
+    Corners,
+    Accent,
 }
 impl Item {
-    pub const ALL: &[Self] = &[Self::Warn, Self::Notify, Self::Theme, Self::Bindings];
+    pub const ALL: &[Self] = &[
+        Self::Warn,
+        Self::Notify,
+        Self::Theme,
+        Self::Bindings,
+        Self::Accent,
+        Self::Corners,
+        Self::Contrast,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Warn => "Transactions · warn after",
             Self::Notify => "Queries · notify after",
             Self::Theme => "Appearance · theme",
+            Self::Accent => "Appearance · focus",
+            Self::Corners => "Appearance · frames",
+            Self::Contrast => "Appearance · contrast",
             Self::Bindings => "Keys · Layout / Project",
         }
     }
     fn default_value(self) -> u32 {
         match self {
             Self::Warn => 300,
-            Self::Notify | Self::Theme | Self::Bindings => 0,
+            _ => 0,
         }
     }
     fn field(self, v: &mut Values) -> &mut Option<u32> {
@@ -82,6 +102,9 @@ impl Item {
             Self::Warn => &mut v.warn_seconds,
             Self::Notify => &mut v.notify_seconds,
             Self::Theme => &mut v.light_theme,
+            Self::Accent => &mut v.blue_focus,
+            Self::Corners => &mut v.rounded,
+            Self::Contrast => &mut v.contrast,
             Self::Bindings => &mut v.swap_navigation,
         }
     }
@@ -99,7 +122,7 @@ impl Item {
         .ok()
     }
     fn next(self, value: u32) -> u32 {
-        if matches!(self, Self::Theme | Self::Bindings) {
+        if !matches!(self, Self::Warn | Self::Notify) {
             return u32::from(value == 0);
         }
         [0, 5, 15, 30, 60, 120, 300, 600, 1800]
@@ -108,6 +131,15 @@ impl Item {
             .unwrap_or(0)
     }
     pub fn label(self, value: u32) -> String {
+        if self == Self::Accent {
+            return if value == 0 { "Mint" } else { "Blue" }.into();
+        }
+        if self == Self::Corners {
+            return if value == 0 { "Square" } else { "Rounded" }.into();
+        }
+        if self == Self::Contrast {
+            return if value == 0 { "Normal" } else { "High" }.into();
+        }
         if self == Self::Theme {
             return if value == 0 { "Dark" } else { "Light" }.into();
         }
@@ -369,10 +401,13 @@ impl App {
         self.settings.navigation(self.settings_id(), a)
     }
     pub fn light_theme(&self) -> bool {
+        self.appearance(Item::Theme)
+    }
+    pub fn appearance(&self, item: Item) -> bool {
         if let Some(Dialog::Settings(p)) = &self.dialog {
-            return p.draft.effective(&p.id, Item::Theme).0 == 1;
+            return p.draft.effective(&p.id, item).0 == 1;
         }
-        self.settings.effective(self.settings_id(), Item::Theme).0 == 1
+        self.settings.effective(self.settings_id(), item).0 == 1
     }
     pub fn load_settings(&mut self) {
         match load() {
