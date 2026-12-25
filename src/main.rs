@@ -19,6 +19,7 @@ mod editor;
 mod files;
 mod help;
 mod history;
+mod jobs;
 mod layout;
 mod library;
 mod mcp;

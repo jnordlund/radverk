@@ -139,3 +139,16 @@ See [Agent troubleshooting](agent-troubleshooting.md) for client setup, saved cr
 ## Still stuck?
 
 [Open an issue](https://github.com/jnordlund/radverk/issues) with your version, operating system, terminal, steps and expected result. Reproduce with synthetic data. Remove credentials, private hostnames and query results before sharing logs.
+
+## Jobs and notifications
+
+Open **Jobs and notifications** in `Ctrl+P`. Choose a running tab, minimized transfer, project or pending agent review. Press `Enter` or click the row to return to its source. Use `m` to mark the session's query notifications as read. This leaves jobs and outstanding decisions in place. The latest 50 query completions are kept in memory. A closed tab cannot redirect you to a different query.
+
+Press `d` for **Doctor**. Review the exact report before pressing `y` to copy. The report uses fixed labels, version and platform information and local presence checks. It excludes paths, SQL, query results, profiles, credentials and error text. Nothing is submitted. The same checks work outside the interface.
+
+```sh
+radverk doctor
+radverk doctor --json
+```
+
+A detected helper or clipboard tool may still need configuration. These checks do not run the tools, open a keyring, log in or test a server. Use `radverk --profile doctor` for a profile named `doctor`.

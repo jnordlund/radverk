@@ -929,6 +929,12 @@ impl Commands {
             "Settings · preferences and notifications",
             Settings,
         );
+        self.add(
+            General,
+            "",
+            "Jobs and notifications · Doctor diagnostics",
+            JobsPanel,
+        );
         self.add(General, "", "Adjust panel layout", Layout);
         self.add(
             General,

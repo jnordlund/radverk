@@ -44,6 +44,8 @@ impl App {
     fn workspace_action(&mut self, action: Action) {
         match action {
             Focus(pane) => self.focus(pane),
+            JobsPanel => self.dialog = Some(Dialog::Jobs(Default::default())),
+            JobCommand(_) => {}
             Settings => self.open_settings(),
             Preference(_) => {}
             Layout | Maximize | ResetLayout | ToggleSidebar | PinSidebar | SetPreset(_) => {

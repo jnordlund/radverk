@@ -3,12 +3,12 @@ use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
-pub(super) const VERSION: &str = match option_env!("RADVERK_LINUX_VERSION") {
+pub(crate) const VERSION: &str = match option_env!("RADVERK_LINUX_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
 #[cfg(not(target_os = "linux"))]
-pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Parser)]
 #[command(name = "radverk", version = VERSION, disable_help_subcommand = true,
@@ -47,6 +47,11 @@ pub(super) struct LaunchArgs {
 
 #[derive(Subcommand)]
 pub(super) enum Action {
+    /// Check local tools without connecting or reading credentials
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
     /// Manage saved connections and agent access
     #[command(subcommand)]
     Profile(ProfileCommand),

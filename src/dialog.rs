@@ -92,7 +92,7 @@ macro_rules! dialogs {
 dialogs! {
     Sidebar, Agents, ChangePassword, Certificate, Identity,
     Password,
-    Settings,Layout, TargetDetails, Docker, Profiles, Transactions, Columns, Compare, Summary, Tools, Project,
+    Jobs,Settings,Layout, TargetDetails, Docker, Profiles, Transactions, Columns, Compare, Summary, Tools, Project,
     NewCsv, Designer, Schema, Store, Profiler, Sql, SqlReview, Sqlcmd, SqlcmdError, Syntax, Scripts,
     Database, Cell, Insert, Csv, PreparingDelete, RowWrite, Write, Palette, Library,
     QuickMenu, Plan, Quick, Help, Export, Checking, Overwrite, Conflict, Recovery, History, Prod, Approve,

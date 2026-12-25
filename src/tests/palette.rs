@@ -461,3 +461,32 @@ fn settings_preview_esc_restores_theme_and_key_test_cannot_run() {
     ctrl(&mut app, 'b');
     assert!(matches!(app.dialog, Some(Dialog::Layout(_))));
 }
+
+#[test]
+fn jobs_keep_attention_rows_and_only_copy_the_local_report() {
+    use crate::jobs::Command as C;
+    let mut app = App::new();
+    let focus = app.focus;
+    app.active().save_error = Some("private-save-diagnostic".into());
+    app.inbox
+        .finished(app.tab().id, "sensitive SQL literal", 123);
+    app.act(JobsPanel);
+    paint(&mut app, 80, 24);
+    click(&mut app, JobCommand(C::Read));
+    assert_eq!(app.inbox.unread, 0);
+    assert!(paint(&mut app, 80, 24).contains("Save failed"));
+    click(&mut app, JobCommand(C::Doctor));
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    let Some(Dialog::Jobs(panel)) = &app.dialog else {
+        panic!()
+    };
+    let text = panel.preview.as_ref().unwrap();
+    assert!(!text.contains("private") && !text.contains("sensitive") && !text.contains('/'));
+    for line in text.lines() {
+        assert!(screen.contains(line))
+    }
+    key(&mut app, Esc);
+    key(&mut app, Esc);
+    assert!(app.focus == focus);
+}

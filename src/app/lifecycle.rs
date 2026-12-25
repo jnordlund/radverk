@@ -128,6 +128,7 @@ impl App {
                 stats.poll();
             }
             if running && !tab.query_running() {
+                self.inbox.finished(tab.id, tab.status, tab.ms);
                 if tab.query.outcome.is_some() && {
                     let seconds = self.settings.seconds(
                         self.sources.get(tab.target).map_or("", |s| &s.profile.id),
