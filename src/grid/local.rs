@@ -154,3 +154,111 @@ impl Grid {
             || Predicate::parse(text, self.cols.len()).is_some()
     }
 }
+
+#[derive(Clone, PartialEq, Default)]
+pub struct LocalOrder {
+    pub text: String,
+    pub keys: Vec<(usize, bool)>,
+}
+impl Grid {
+    pub fn local_order(&self) -> LocalOrder {
+        LocalOrder {
+            text: self.filter.clone(),
+            keys: self
+                .sort
+                .into_iter()
+                .chain(self.secondary.iter().copied())
+                .collect(),
+        }
+    }
+    pub fn remember_order(&mut self) {
+        let snapshot = self.local_order();
+        if self.recent_filters.front() != Some(&snapshot) {
+            self.recent_filters.push_front(snapshot);
+            self.recent_filters.truncate(12);
+        }
+    }
+    pub fn apply_order(&mut self, order: LocalOrder) {
+        self.filter = order.text;
+        self.sort = order.keys.first().copied();
+        self.secondary = order.keys.into_iter().skip(1).collect();
+        self.refresh();
+    }
+
+    /// A draft for the clipboard only. Never reinterpret operators or aliases
+    /// as raw SQL. SQL Server conversions and collation can differ locally.
+    pub fn order_sql(&self, order: &LocalOrder) -> Result<String, &'static str> {
+        use crate::db::quote;
+        let mut names = std::collections::HashSet::new();
+        if self
+            .cols
+            .iter()
+            .any(|c| c.name.trim().is_empty() || !names.insert(c.name.to_lowercase()))
+        {
+            return Err("Use unique column names before copying SQL.");
+        }
+        let literal = |s: &str| format!("N'{}'", s.replace('\'', "''"));
+        let mut out = String::new();
+        if let Some(pred) = Predicate::parse(&order.text, self.cols.len()) {
+            let mut groups = Vec::new();
+            for group in pred.0 {
+                let mut terms = Vec::new();
+                for term in group {
+                    let col = quote(&self.cols[term.col].name);
+                    let v = literal(&term.value);
+                    terms.push(match term.op.as_str() {
+                        "null" => format!("{col} IS NULL"),
+                        "contains" => format!("CHARINDEX({v}, CONVERT(nvarchar(max), {col})) > 0"),
+                        "starts" => format!("CHARINDEX({v}, CONVERT(nvarchar(max), {col})) = 1"),
+                        "between" => {
+                            let (a, b) = term.value.split_once(',').unwrap();
+                            format!(
+                                "{col} BETWEEN {} AND {}",
+                                literal(a.trim()),
+                                literal(b.trim())
+                            )
+                        }
+                        "in" => format!(
+                            "{col} IN ({})",
+                            term.value
+                                .split(',')
+                                .map(|s| literal(s.trim()))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        "=" | "!=" | ">" | "<" => format!("{col} {} {v}", term.op),
+                        _ => return Err("Unsupported operator."),
+                    });
+                }
+                groups.push(format!("({})", terms.join(" AND ")));
+            }
+            out = format!("WHERE {}", groups.join(" OR "));
+        } else if !order.text.is_empty() {
+            return Err("Use column rules to copy SQL, not a free-text search.");
+        }
+        if !order.keys.is_empty() {
+            if !out.is_empty() {
+                out.push('\n')
+            }
+            out.push_str("ORDER BY ");
+            out.push_str(
+                &order
+                    .keys
+                    .iter()
+                    .map(|&(i, d)| {
+                        format!(
+                            "{} {}",
+                            quote(&self.cols[i].name),
+                            if d { "DESC" } else { "ASC" }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+        }
+        if out.is_empty() {
+            return Err("No local rules or sort keys.");
+        }
+        Ok(out)
+    }
+}

@@ -90,26 +90,49 @@ impl Modal for kind::Write {
 }
 
 impl Modal for kind::Filter {
-    type State = String;
-    type Screen = ();
-    const SCREEN: ScreenKey<Self> = |_, _| ();
+    type State = crate::columns::FilterPanel;
+    type Screen = bool;
+    const SCREEN: ScreenKey<Self> = |p, _| p.name.is_some();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Idle;
-    const KEY: Key<Self> = |p, k, scroll| input::text_key(k, scroll, || Some(p));
-    const PASTE: Paste<Self> = |p, text| input::paste_text(p, &text);
-    const SUBMIT: fn(&mut App, Self::State) = |app, text| {
-        let grid = &mut app.active().grid;
-        if !grid.valid_filter(&text) {
-            app.notice =
-                "Invalid local filter. Use :1 contains text or :: for a literal colon.".into();
-            app.dialog = Some(Dialog::Filter(text));
-            return;
+    const KEY: Key<Self> = |p, k, scroll| {
+        if let crossterm::event::KeyCode::F(n @ 2..=6) = k.code {
+            return Some(LocalFilter(n));
         }
-        grid.filter = text;
-        grid.refresh();
+        input::text_key(k, scroll, || Some(p.input()))
     };
+    const PASTE: Paste<Self> = |p, s| input::paste_text(p.input(), &s);
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::local_filter_action);
     const DRAW: Draw<Self> = |p, ui, app, r| {
-        let message = Message::filter(p);
+        let mut message = Message::filter(&p.order.text);
+        let keys = p
+            .order
+            .keys
+            .iter()
+            .map(|(i, d)| format!("{}{}", i + 1, if *d { "↓" } else { "↑" }))
+            .collect::<Vec<_>>()
+            .join(" ");
+        message
+            .body
+            .push_str(&format!("\nSort · {keys}\n{}", p.status));
+        if let Some(name) = &p.name {
+            message.title = " Save filter in this result ";
+            message.body = format!("Name    {name}▏\n{}\n\n{}", p.status, p.order.text);
+            message.action = " Enter Save ";
+        } else {
+            for (i, text) in ["F2 Save", "F3 Load", "F4 Recent", "F5 Undo", "F6 Copy SQL"]
+                .into_iter()
+                .enumerate()
+            {
+                ui.button(
+                    (r.width - 68) / 2 + 14 * i as u16,
+                    r.bottom() - 1,
+                    text,
+                    ink(CYAN),
+                    LocalFilter(i as u8 + 2),
+                )
+            }
+        }
         ui.message(r, &mut app.dialog_scroll, message);
     };
 }

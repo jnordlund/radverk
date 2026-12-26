@@ -1,5 +1,5 @@
 mod local;
-pub use local::Layout;
+pub use local::{Layout, LocalOrder};
 use std::{cmp::Ordering, sync::Arc};
 use unicode_width::UnicodeWidthStr;
 
@@ -281,6 +281,8 @@ pub struct Grid {
     pub hide_empty: bool,
     pub layouts: std::collections::BTreeMap<String, Layout>,
     pub filter: String,
+    pub filters: std::collections::BTreeMap<String, LocalOrder>,
+    pub recent_filters: std::collections::VecDeque<LocalOrder>,
     pub hidden_match: bool,
     pub detail: bool,
     pub scroll: Option<usize>,

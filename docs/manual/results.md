@@ -38,6 +38,12 @@ Use the original column number in **v Columns**. Moving or hiding a column prese
 - Use spaces around `&&` and `||`. AND groups are evaluated before OR. Use `:!` for case-sensitive terms and `::` to search for text starting with a colon. Local conditions never become server SQL.
 - Click a column header or press `s` for one sort key. Shift-click another header or press `S` to add a key. Repeat to reverse that key. The arrows show direction and priority. A plain click starts a new sort.
 
+### Reuse local filters
+
+Open `/` in Results. Use `F2` to name the draft and its current sort keys, then press `Enter` to save. `F3` cycles saved combinations and `F4` cycles the last 12 local views. Press `Enter` to apply or `Esc` to cancel. `F5` immediately undoes the last applied local change. Up to 32 named filters stay in memory with this result. A new result starts with an empty list.
+
+Right-click a cell to draft an exact match, exclusion, substring or comparison. Review the rule before applying it. Values that contain rule separators or control characters cannot be used directly. `F6` copies a SQL draft for column rules and sort keys. Free-text searches cannot be converted. Review data types, string comparisons and database collation before using it. None of these actions sends a query.
+
 ## Adjust column widths
 
 Columns start compact. As you widen the terminal, columns with clipped values share the extra space until they fit or reach 60 character cells. Long text shows both ends around an ellipsis. Press `Enter` for the whole value. Copying and exporting use the full value.

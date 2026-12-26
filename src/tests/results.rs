@@ -534,3 +534,45 @@ fn dragging_a_column_in_its_pin_group_supports_undo() {
     key(&mut app, Char('u'));
     assert_eq!(app.tab().grid.order(), [0, 1, 2, 3]);
 }
+
+#[test]
+fn named_filter_replays_sort_and_undo_without_running_sql() {
+    use radverk::grid::Value::*;
+    let mut a = App::new();
+    a.focus(Pane::Results);
+    a.active().grid = super::compare::grid(
+        &["I]d", "City"],
+        vec![
+            vec![Number(1), Text("O'Neil".into())],
+            vec![Number(2), Null],
+        ],
+    );
+    a.act(Sort(0));
+    a.act(AddSort(1));
+    key(&mut a, Char('/'));
+    a.input(Event::Paste(":!2 = O'Neil".into()));
+    paint(&mut a, 80, 24);
+    click(&mut a, LocalFilter(2));
+    a.input(Event::Paste("Example".into()));
+    key(&mut a, Enter);
+    key(&mut a, Esc);
+    assert_eq!(a.tab().grid.visible.len(), 2);
+    a.act(Sort(1));
+    key(&mut a, Char('/'));
+    key(&mut a, F(3));
+    key(&mut a, Enter);
+    let g = &a.tab().grid;
+    assert_eq!(g.visible, [0]);
+    assert_eq!(
+        g.order_sql(&g.local_order()).unwrap(),
+        "WHERE ([City] = N'O''Neil')\nORDER BY [I]]d] ASC, [City] ASC"
+    );
+    key(&mut a, Char('/'));
+    key(&mut a, F(5));
+    assert_eq!(a.tab().grid.visible.len(), 2);
+    assert_eq!(a.tab().grid.sort, Some((1, false)));
+    a.act(FilterValue("="));
+    assert!(matches!(a.dialog, Some(Dialog::Filter(_))));
+    key(&mut a, Esc);
+    assert!(a.history.is_empty() && !a.busy());
+}

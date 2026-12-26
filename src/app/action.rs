@@ -160,6 +160,8 @@ pub enum Action {
     RuleCommand(crate::browse::Command),
     Page(bool),
     Filter,
+    LocalFilter(u8),
+    FilterValue(&'static str),
     Clear,
     Messages,
     Results,

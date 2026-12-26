@@ -405,3 +405,132 @@ pub fn recall(tab: &mut crate::app::Tab, sources: &[crate::workspace::Source], d
         }
     }
 }
+
+pub struct FilterPanel {
+    pub order: crate::grid::LocalOrder,
+    pub name: Option<String>,
+    pub status: String,
+    pub next: usize,
+    pub history: usize,
+}
+impl FilterPanel {
+    pub fn new(g: &crate::grid::Grid) -> Self {
+        Self {
+            order: g.local_order(),
+            name: None,
+            status: String::new(),
+            next: 0,
+            history: 0,
+        }
+    }
+    pub fn input(&mut self) -> &mut String {
+        self.name.as_mut().unwrap_or(&mut self.order.text)
+    }
+}
+impl App {
+    pub fn filter_value(&mut self, op: &str) {
+        let g = &self.tab().grid;
+        let Some(&row) = g.visible.get(g.row) else {
+            return;
+        };
+        let v = &g.rows[row][g.col];
+        let value = v.raw();
+        let col = g.col + 1;
+        let mut draft = FilterPanel::new(g);
+        draft.order.text = if matches!(v, crate::grid::Value::Null) && op == "=" {
+            format!(":{col} null")
+        } else if matches!(v, crate::grid::Value::Null)
+            || value.contains(char::is_control)
+            || value.trim() != value
+            || value.len() > 8192
+            || value.contains(" && ")
+            || value.contains(" || ")
+        {
+            self.notice = "This value cannot be represented by one local rule.".into();
+            return;
+        } else {
+            format!(":!{col} {op} {value}")
+        };
+        self.dialog = Some(Dialog::Filter(draft));
+    }
+    pub fn local_filter_action(&mut self, action: Action) {
+        let Some(Dialog::Filter(p)) = &mut self.dialog else {
+            return;
+        };
+        let g = &mut self.tabs[self.current].grid;
+        if let Some(name) = &p.name {
+            match action {
+                Dismiss => p.name = None,
+                Confirm => {
+                    let name = name.trim().to_owned();
+                    if name.is_empty()
+                        || name.len() > 64
+                        || g.filters.len() >= 32
+                        || g.filters.contains_key(&name)
+                    {
+                        p.status = "Use a new name (1–64 bytes, 32 per result).".into();
+                        return;
+                    }
+                    g.filters.insert(name.clone(), p.order.clone());
+                    p.name = None;
+                    p.status = format!("Saved {name}");
+                    p.next = 0;
+                }
+                _ => {}
+            }
+            return;
+        }
+        match action {
+            LocalFilter(2) | Confirm if !g.valid_filter(&p.order.text) => {
+                p.status =
+                    "Invalid local filter. Use :1 contains text or :: for a literal colon.".into()
+            }
+            LocalFilter(2) => {
+                p.name = Some(String::new());
+                p.status.clear()
+            }
+            LocalFilter(3) => {
+                if let Some((name, v)) = g.filters.iter().nth(p.next) {
+                    p.order = v.clone();
+                    p.status = format!("Loaded {name} · Enter applies");
+                    p.next = (p.next + 1) % g.filters.len();
+                } else {
+                    p.status = "No saved filters in this result.".into()
+                }
+            }
+            LocalFilter(4) => {
+                if let Some(v) = g.recent_filters.get(p.history) {
+                    p.order = v.clone();
+                    p.status = format!("Recent {} · Enter applies", p.history + 1);
+                    p.history = (p.history + 1) % g.recent_filters.len();
+                } else {
+                    p.status = "No earlier local view.".into()
+                }
+            }
+            LocalFilter(5) => {
+                if let Some(v) = g.recent_filters.pop_front() {
+                    g.apply_order(v);
+                    self.dialog = None
+                } else {
+                    p.status = "No earlier local view.".into()
+                }
+            }
+            LocalFilter(6) => match g.order_sql(&p.order) {
+                Ok(sql) => {
+                    self.dialog = None;
+                    self.copy_name(sql)
+                }
+                Err(e) => p.status = e.into(),
+            },
+            Confirm => {
+                let order = std::mem::take(&mut p.order);
+                if order != g.local_order() {
+                    g.remember_order();
+                    g.apply_order(order)
+                }
+                self.dialog = None
+            }
+            _ => self.prompt_action(action),
+        }
+    }
+}

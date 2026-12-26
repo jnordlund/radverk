@@ -214,9 +214,14 @@ impl App {
             Page(_) | ServerFilter | ServerSort => self.browse(action),
             Filter => {
                 self.focus(Pane::Results);
-                self.dialog = Some(Dialog::Filter(self.tab().grid.filter.clone()));
+                self.dialog = Some(Dialog::Filter(crate::columns::FilterPanel::new(
+                    &self.tab().grid,
+                )));
             }
+            LocalFilter(_) => {}
+            FilterValue(op) => self.filter_value(op),
             Clear => {
+                self.active().grid.remember_order();
                 let grid = &mut self.active().grid;
                 grid.filter.clear();
                 grid.refresh();
@@ -259,6 +264,7 @@ impl App {
                 g.scroll = None;
             }
             Sort(i) | AddSort(i) => {
+                self.active().grid.remember_order();
                 if action == Sort(i) {
                     self.active().grid.sort_by(i)
                 } else {

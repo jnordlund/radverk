@@ -853,6 +853,17 @@ impl Commands {
             if !g.rows.is_empty() {
                 self.add(Grid, "/", "Filter loaded rows", Filter);
                 self.add(Grid, "s", "Sort loaded rows", Sort(g.col));
+                if !g.visible.is_empty() {
+                    for (label, op) in [
+                        ("Filter by this value", "="),
+                        ("Exclude this value", "!="),
+                        ("Contains this value", "contains"),
+                        ("Greater than this value", ">"),
+                        ("Less than this value", "<"),
+                    ] {
+                        self.add(Grid, "", label, FilterValue(op));
+                    }
+                }
             }
             if t.can_arrange() {
                 self.add(Grid, "v", "Columns · hide, show or move", Columns);
