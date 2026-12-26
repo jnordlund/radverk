@@ -57,7 +57,7 @@ struct Snapshot {
     at: Instant,
     text: String,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    access: Option<rex::ErrorAccess>,
+    access: Option<rex::SnapshotAccess>,
 }
 
 impl Snapshot {

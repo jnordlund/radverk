@@ -3,7 +3,7 @@
 mod access;
 pub(super) mod bridge;
 mod workspace;
-pub(super) use access::{Access, ErrorAccess, PolicyRefresh, Scope};
+pub(super) use access::{Access, PolicyRefresh, Scope, SnapshotAccess};
 mod database;
 mod delivery;
 pub(super) use database::Permissions;

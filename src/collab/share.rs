@@ -27,7 +27,7 @@ pub struct Preview {
     recipient: String,
     restricted: bool,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    access: Option<super::rex::ErrorAccess>,
+    access: Option<super::rex::SnapshotAccess>,
     parts: [Option<String>; 9],
     raw_sql: Option<String>,
     raw_history: Option<String>,
@@ -68,6 +68,19 @@ impl Preview {
         preview.included[2] = true;
         preview.rebuild();
         preview
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) fn operator(
+        client: &super::Client,
+        report: &str,
+        sources: &[crate::workspace::Source],
+        tab: &crate::app::Tab,
+    ) -> Option<Self> {
+        let access = client.database.operator_access(sources, tab)?;
+        let mut preview = Self::pair(&client.label(), report.to_owned());
+        preview.access = Some(access);
+        Some(preview)
     }
 
     pub(super) fn error(
@@ -122,7 +135,12 @@ impl Preview {
         let mut snapshot = super::Snapshot::new(std::time::Instant::now(), text);
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(access) = &self.access {
-            if client.database.error_access(sources, tab).as_ref() != Some(access) {
+            let current = if access.operator {
+                client.database.operator_access(sources, tab)
+            } else {
+                client.database.error_access(sources, tab)
+            };
+            if current.as_ref() != Some(access) {
                 return None;
             }
             let mut required = access.clone();
@@ -131,6 +149,17 @@ impl Preview {
             snapshot.access = Some(required);
         }
         Some(snapshot)
+    }
+
+    fn operator_summary(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.access.as_ref().is_some_and(|a| a.operator)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            false
+        }
     }
 
     fn empty(recipient: &str) -> Self {
@@ -255,7 +284,11 @@ impl Preview {
         if self.restricted && self.included[2] {
             line(
                 2,
-                "[x]  Selected plans A and B · structural summaries",
+                if self.operator_summary() {
+                    "[x]  Selected operator only"
+                } else {
+                    "[x]  Selected plans A and B · structural summaries"
+                },
                 accent,
             );
             line(3, "No SQL, paths, object names or parameter values", fg);

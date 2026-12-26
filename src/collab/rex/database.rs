@@ -354,7 +354,7 @@ impl Hub {
         if name == "context"
             && let Some(access) = client.shared.as_ref().and_then(|s| s.access.as_ref())
         {
-            let Some(check) = client.database.check_error(access, sources, app.tab()) else {
+            let Some(check) = client.database.check_snapshot(access, sources, app.tab()) else {
                 client.shared = None;
                 client
                     .peer

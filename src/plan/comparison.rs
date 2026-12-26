@@ -406,25 +406,7 @@ impl Comparison {
                 if stmt.partial { " (partial)" } else { "" }
             );
             for (j, op) in stmt.operators.iter().enumerate() {
-                let name = match op.name.as_str() {
-                    "Index Seek"
-                    | "Index Scan"
-                    | "Clustered Index Seek"
-                    | "Clustered Index Scan"
-                    | "Nested Loops"
-                    | "Merge Join"
-                    | "Hash Match"
-                    | "Table Scan"
-                    | "Sort"
-                    | "Top"
-                    | "Filter"
-                    | "Compute Scalar"
-                    | "Key Lookup"
-                    | "Parallelism"
-                    | "Stream Aggregate"
-                    | "Constant Scan" => &op.name,
-                    _ => "Other",
-                };
+                let name = super::category(&op.name);
                 let metric = |v: Option<f64>| v.map_or_else(|| "-".into(), |x| format!("{x}"));
                 let _ = writeln!(
                     out,

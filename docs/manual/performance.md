@@ -129,3 +129,7 @@ Radverk requests removal of each session it creates. If **Cleanup unconfirmed** 
 ### Read a local XEL file
 
 Press `Ctrl+P`, search for `xel` and choose **Open offline XEL event file**. This works in the demo with the matching [BACPAC helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac). The reader uses Microsoft XELite locally without a SQL connection. Select a file up to 64 MiB or enter `multi:a.xel|b.xel` for up to eight files of that size each. Radverk merges the first 1,000 events per file in descending UTC order, keeping equal timestamps. If loading stops early, only fully read files appear. Check the completed file count and **Partial** label before exporting. Available fields depend on the source events and actions. Use the same filters and JSON export, or `F6` to cancel loading.
+
+### Share one operator
+
+In a captured plan tree, select the operator and press `a` or click **Share operator**. Choose a Rex session with **Read execution plan summaries** for the run target. Press Enter to review and Ctrl+S to share for up to five minutes. The summary contains only the category, estimated and actual rows, local cost and any partial flag. SQL, object names, predicates and neighboring nodes stay local. Esc cancels. Revoke in Sessions to stop further reads. This action does not change any existing plan permissions.

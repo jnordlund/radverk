@@ -1106,3 +1106,29 @@ fn plan_pair_requires_preview_and_only_reaches_one_rex_session() {
     key(&mut app, Char('r'));
     assert_eq!(other.call(&mut app, "context")["error"], "not_shared");
 }
+
+#[test]
+fn selected_operator_requires_plan_access_through_delivery() {
+    let mut app = App::new();
+    let mut agent = Agent::connect(&mut app);
+    let mut other = Agent::connect(&mut app);
+    app.share_plan("Selected operator: Sort".into(), true);
+    key(&mut app, Enter);
+    assert!(crate::tests::paint(&mut app, 80, 24).contains("Plan access required"));
+    let scope = Scope::current(&app.sources, app.tab()).unwrap();
+    app.agents.clients[0].database.apply(Grant {
+        scope,
+        bits: PLAN,
+        mask: true,
+    });
+    key(&mut app, Enter);
+    assert!(crate::tests::paint(&mut app, 80, 24).contains("Selected operator only"));
+    app.input(Event::Key(KeyEvent::new(Char('s'), KeyModifiers::CONTROL)));
+    assert_eq!(other.call(&mut app, "context")["error"], "not_shared");
+    assert_eq!(
+        agent.call(&mut app, "context")["data"]["text"],
+        "Selected operator: Sort"
+    );
+    app.agents.clients[0].database.revoke();
+    assert_eq!(agent.call(&mut app, "context")["error"], "not_shared");
+}

@@ -546,3 +546,22 @@ fn parameter_only_differences_are_local_and_follow_the_selected_side() {
     }
     assert!(app.history.is_empty() && app.tab().query.run.is_none());
 }
+
+#[test]
+fn operator_share_uses_only_the_visible_selection() {
+    let mut app = fixture();
+    app.act(PlanTree);
+    settle(&mut app);
+    key(&mut app, Home);
+    key(&mut app, Down);
+    key(&mut app, Down);
+    let text = panel(&app).operator_report().unwrap();
+    assert!(
+        text.contains("Index Seek") && text.contains("Actual rows: 10"),
+        "{text}"
+    );
+    assert!(!text.contains("Orders") && !text.contains("Nested Loops") && !text.contains("700"));
+    assert!(paint(&mut app, 80, 24).contains("Share operator"));
+    click(&mut app, PlanCommand(C::ShareOperator));
+    assert!(paint(&mut app, 80, 24).contains("Connect an active Rex agent"));
+}

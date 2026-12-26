@@ -57,6 +57,7 @@ pub enum Command {
     Swap,
     Import,
     SharePair,
+    ShareOperator,
     CopyPair,
     Hottest,
     Back,
@@ -82,6 +83,7 @@ pub struct Panel {
     pub page: usize,
     pub detail: Option<Document>,
     pub scroll: usize,
+    pub share_notice: &'static str,
     pub message: &'static str,
     loading: Option<Job<Vec<Statement>>>,
     preparing: Option<Job<Document>>,
@@ -89,7 +91,45 @@ pub struct Panel {
     resume: Option<Position>,
 }
 
+fn category(name: &str) -> &str {
+    match name {
+        "Index Seek"
+        | "Index Scan"
+        | "Clustered Index Seek"
+        | "Clustered Index Scan"
+        | "Nested Loops"
+        | "Merge Join"
+        | "Hash Match"
+        | "Table Scan"
+        | "Sort"
+        | "Top"
+        | "Filter"
+        | "Compute Scalar"
+        | "Key Lookup"
+        | "Parallelism"
+        | "Stream Aggregate"
+        | "Constant Scan" => name,
+        _ => "Other",
+    }
+}
 impl Panel {
+    pub fn operator_report(&self) -> Option<String> {
+        if self.comparison.is_some() || self.detail.is_some() || self.busy() {
+            return None;
+        }
+        let stmt = self.statements.get(self.current)?;
+        let op = stmt.operators.get(*self.visible.get(self.selected)?)?;
+        let metric = |v: Option<f64>| v.map_or_else(|| "unknown".into(), |n| n.to_string());
+        Some(format!(
+            "Selected operator{}: {}\nEstimated rows: {}\nActual rows: {}\nLocal cost: {}",
+            if stmt.partial { " (partial)" } else { "" },
+            category(&op.name),
+            metric(op.estimate),
+            metric(op.actual),
+            metric(op.cost)
+        ))
+    }
+
     pub fn offline() -> Self {
         Self {
             comparison: Some(Comparison::default()),
@@ -189,6 +229,7 @@ impl Panel {
             Enter => C::Details,
             Char('c') => C::Compare,
             Char('i') => C::Import,
+            Char('a') if self.comparison.is_none() => C::ShareOperator,
             Char('a') => C::SharePair,
             Char('m') => C::CopyPair,
             Char('s') => C::Swap,

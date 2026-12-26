@@ -77,10 +77,11 @@ impl Scope {
     }
 }
 
-// A reviewed error may require fewer rights than the recipient's full grant.
+// A reviewed snapshot may require fewer rights than the recipient's full grant.
 // Keep the original target through confirmation and transport.
 #[derive(Clone, PartialEq, Eq)]
-pub(in crate::collab) struct ErrorAccess {
+pub(in crate::collab) struct SnapshotAccess {
+    pub(in crate::collab) operator: bool,
     scope: Scope,
     pub(in crate::collab) sql: bool,
     pub(in crate::collab) mask: bool,
@@ -91,28 +92,52 @@ impl super::Permissions {
         &self,
         sources: &[Source],
         tab: &Tab,
-    ) -> Option<ErrorAccess> {
+    ) -> Option<SnapshotAccess> {
         let scope = Scope::current(sources, tab)?;
         let grant = self.for_scope(&scope)?;
         if !grant.allows(MESSAGES) || !super::workspace::matches_run(tab, grant, "messages") {
             return None;
         }
-        Some(ErrorAccess {
+        Some(SnapshotAccess {
+            operator: false,
             scope,
             sql: grant.allows(SQL),
             mask: grant.mask,
         })
     }
 
-    pub(super) fn check_error(
+    pub(in crate::collab) fn operator_access(
         &self,
-        access: &ErrorAccess,
+        sources: &[Source],
+        tab: &Tab,
+    ) -> Option<SnapshotAccess> {
+        let scope = Scope::current(sources, tab)?;
+        let grant = self.for_scope(&scope)?;
+        (grant.allows(PLAN) && super::workspace::matches_run(tab, grant, "plan")).then_some(
+            SnapshotAccess {
+                operator: true,
+                scope,
+                sql: false,
+                mask: true,
+            },
+        )
+    }
+
+    pub(super) fn check_snapshot(
+        &self,
+        access: &SnapshotAccess,
         sources: &[Source],
         tab: &Tab,
     ) -> Option<(Grant, u16)> {
         let scope = Scope::current(sources, tab)?;
         let grant = self.for_scope(&scope)?;
-        let required = if access.sql { MESSAGES | SQL } else { MESSAGES };
+        let required = if access.operator {
+            PLAN
+        } else if access.sql {
+            MESSAGES | SQL
+        } else {
+            MESSAGES
+        };
         (access.scope == scope
             && grant.allows(required)
             && (!access.sql || access.mask || !grant.mask))

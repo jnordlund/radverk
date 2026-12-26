@@ -56,6 +56,7 @@ pub(super) struct Panel {
     editor: Option<Editor>,
     sharing: Option<(usize, share::Preview)>,
     pair: Option<String>,
+    single_operator: bool,
     choosing_recipient: bool,
     pub message: String,
     pub(super) hits: Vec<(Rect, PanelHit)>,
@@ -108,6 +109,7 @@ impl Panel {
     pub(super) fn page(&mut self, page: Page, len: usize) {
         self.hits.clear();
         self.page = page;
+        self.single_operator = false;
         self.technical = None;
         self.choosing_recipient = false;
         self.pair = None;
@@ -137,12 +139,18 @@ impl App {
     }
 
     pub(crate) fn share_pair(&mut self, report: String) {
+        self.share_plan(report, false)
+    }
+    pub(crate) fn share_plan(&mut self, report: String, single_operator: bool) {
         let hub = &mut self.agents;
         let Some(i) = hub.clients.iter().position(Client::accepts_pair) else {
-            if let Some(crate::app::Dialog::Plan(p)) = &mut self.dialog
-                && let Some(c) = &mut p.comparison
-            {
-                c.notice = "Connect an active Rex agent first. Nothing shared.";
+            if let Some(crate::app::Dialog::Plan(p)) = &mut self.dialog {
+                let message = "Connect an active Rex agent first. Nothing shared.";
+                if let Some(c) = &mut p.comparison {
+                    c.notice = message;
+                } else {
+                    p.share_notice = message;
+                }
             }
             return;
         };
@@ -150,6 +158,7 @@ impl App {
         hub.panel.cursor = i;
         hub.panel.choosing_recipient = true;
         hub.panel.pair = Some(report);
+        hub.panel.single_operator = single_operator;
         hub.panel.message.clear();
         self.dialog = Some(crate::app::Dialog::Agents(()));
     }
@@ -483,6 +492,25 @@ impl App {
                     };
                     if panel.pair.is_some() && !c.accepts_pair() {
                         panel.message = "Select an active Rex agent.".into();
+                        return;
+                    }
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    if panel.single_operator
+                        && let Some(report) = &panel.pair
+                    {
+                        let Some(preview) = share::Preview::operator(
+                            c,
+                            report,
+                            &self.sources,
+                            &self.tabs[self.current],
+                        ) else {
+                            panel.message =
+                                "Plan access required for this run. Nothing shared.".into();
+                            return;
+                        };
+                        panel.sharing = Some((c.number, preview));
+                        panel.pair = None;
+                        panel.choosing_recipient = false;
                         return;
                     }
                     if let Some(report) = panel.pair.take() {
@@ -1066,7 +1094,12 @@ impl Hub {
             self.clients.len()
         );
         let tabs = if panel.pair.is_some() {
-            "Share plans · Select a Rex session".to_owned()
+            if panel.single_operator {
+                "Share operator · Select a Rex session"
+            } else {
+                "Share plans · Select a Rex session"
+            }
+            .to_owned()
         } else if panel.choosing_recipient {
             "Ask agent · Select a session to review the error".to_string()
         } else {
@@ -1102,7 +1135,11 @@ impl Hub {
                 },
                 if panel.choosing_recipient {
                     if panel.pair.is_some() {
-                        "↑ ↓ Select   Enter Review plans   Esc Cancel"
+                        if panel.single_operator {
+                            "↑ ↓ Select   Enter Review operator   Esc Cancel"
+                        } else {
+                            "↑ ↓ Select   Enter Review plans   Esc Cancel"
+                        }
                     } else {
                         "↑ ↓ Select   Enter Review error   Esc Cancel"
                     }

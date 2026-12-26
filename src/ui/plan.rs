@@ -44,6 +44,15 @@ impl Modal for kind::Plan {
     };
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(PlanCommand(crate::plan::Command::Move(d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let PlanCommand(C::ShareOperator) = action
+            && let Some(Dialog::Plan(p)) = &app.dialog
+            && p.comparison.is_none()
+        {
+            if let Some(report) = p.operator_report() {
+                app.share_plan(report, true);
+            }
+            return;
+        }
         if let PlanCommand(cmd @ (C::SharePair | C::CopyPair)) = action
             && let Some(Dialog::Plan(p)) = &mut app.dialog
             && let Some(c) = &mut p.comparison
@@ -199,6 +208,13 @@ impl Canvas<'_, '_> {
             ink(CYAN),
             PlanCommand(C::Hottest),
         );
+        self.button(
+            x + 18,
+            y + 2,
+            " a Share operator ",
+            ink(CYAN),
+            PlanCommand(C::ShareOperator),
+        );
         let name_width = width - 33;
         self.put(
             x,
@@ -295,7 +311,17 @@ impl Canvas<'_, '_> {
             panel.selected + 1,
             panel.visible.len()
         );
-        self.put(x, bottom - 4, width, &info, ink(DIM));
+        self.put(
+            x,
+            bottom - 4,
+            width,
+            if panel.share_notice.is_empty() {
+                &info
+            } else {
+                panel.share_notice
+            },
+            ink(DIM),
+        );
         self.put(
             x,
             bottom - 2,
