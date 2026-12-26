@@ -371,6 +371,8 @@ Radverk stores profiles in `config.toml`. Passwords stay in macOS Keychain, Linu
 
 On a normal quit, terminal hangup (SIGHUP) or SIGTERM, Radverk tries to save the workspace and completed entries in enabled local history before restoring the terminal. The workspace stores file references, not unsaved SQL. A forced kill (SIGKILL) cannot save state. Check the server before retrying interrupted writes.
 
+Sessions using local history for the same profile merge completed entries on exit, newest first, up to 100 entries and 8 MiB of SQL. Clearing history removes the entries loaded by that session. Another session can still save its own new queries. Workspace and recent-file conflicts are handled separately.
+
 ### Choose a settings directory
 
 Radverk uses the first applicable directory for profiles, workspaces, the SQL library and agent settings.

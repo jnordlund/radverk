@@ -9,6 +9,7 @@ use std::{
     fs,
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -23,6 +24,8 @@ pub struct Store {
     path: PathBuf,
     profile: Option<String>,
     previous: Option<Vec<u8>>,
+    environment: Option<radverk::storage::Environment>,
+    pub(super) cleared: bool,
     pub(super) changed: bool,
 }
 
@@ -59,42 +62,49 @@ impl Store {
             path,
             profile,
             previous,
+            environment: app.sources.get(target).map(|s| s.profile.environment),
+            cleared: false,
             changed: false,
         };
         if let Some(data) = &store.previous {
-            let mut entries: VecDeque<Entry> = serde_json::from_slice(data).map_err(|_| READ)?;
-            if entries.len() > COUNT || entries.iter().map(|e| e.sql.len()).sum::<usize>() > LIMIT {
-                return Err(READ.into());
-            }
-            for entry in &mut entries {
-                if !store.includes(entry)
-                    || entry.elapsed_ms.is_none()
-                    || entry.started().is_empty()
-                    || entry.outcome.len() > 64
-                    || entry.outcome.chars().any(char::is_control)
-                {
-                    return Err(READ.into());
-                }
-                entry.target = if let Some(source) = app.sources.get(target) {
-                    let db = entry.database.as_deref().ok_or(READ)?;
-                    if entry.environment != source.profile.environment
-                        || db.trim().is_empty()
-                        || db.chars().any(char::is_control)
-                    {
-                        return Err(READ.into());
-                    }
-                    target
-                } else {
-                    if entry.database.is_some() {
-                        return Err(READ.into());
-                    }
-                    demo::target(entry.environment)
-                };
-            }
-            app.history = entries;
+            app.history = store.decode(data, target)?;
         }
         app.history_store = Some(store);
         Ok(())
+    }
+
+    fn decode(&self, data: &[u8], target: usize) -> Result<VecDeque<Entry>> {
+        let mut entries: VecDeque<Entry> = serde_json::from_slice(data).map_err(|_| READ)?;
+        if entries.len() > COUNT || entries.iter().map(|e| e.sql.len()).sum::<usize>() > LIMIT {
+            return Err(READ.into());
+        }
+        for entry in &mut entries {
+            if !self.includes(entry)
+                || entry.elapsed_ms.is_none()
+                || entry.started().is_empty()
+                || entry.outcome.len() > 64
+                || entry.outcome.chars().any(char::is_control)
+            {
+                return Err(READ.into());
+            }
+            entry.restored = true;
+            entry.target = if let Some(environment) = self.environment {
+                let db = entry.database.as_deref().ok_or(READ)?;
+                if entry.environment != environment
+                    || db.trim().is_empty()
+                    || db.chars().any(char::is_control)
+                {
+                    return Err(READ.into());
+                }
+                target
+            } else {
+                if entry.database.is_some() {
+                    return Err(READ.into());
+                }
+                demo::target(entry.environment)
+            };
+        }
+        Ok(entries)
     }
 
     pub fn includes(&self, entry: &Entry) -> bool {
@@ -112,16 +122,12 @@ impl Store {
         if !self.changed {
             return Ok(());
         }
-        let saved: Vec<_> = entries
+        let mut saved: Vec<_> = entries
             .iter()
-            .filter(|e| self.includes(e) && e.elapsed_ms.is_some())
+            .filter(|e| !e.restored && self.includes(e) && e.elapsed_ms.is_some())
             .collect();
-        if saved.is_empty() && self.previous.is_none() {
+        if saved.is_empty() && !self.cleared {
             return Ok(());
-        }
-        let bytes = serde_json::to_vec(&saved).map_err(|_| WRITE)?;
-        if bytes.len() as u64 > MAX_FILE {
-            return Err(WRITE.into());
         }
         let dir = self.path.parent().ok_or(WRITE)?;
         fs::create_dir_all(dir).io_context(WRITE)?;
@@ -130,9 +136,53 @@ impl Store {
             .append(true)
             .open(self.path.with_extension("lock"))
             .io_context(WRITE)?;
-        lock.try_lock().io_context(CHANGED)?;
-        if read(&self.path)? != self.previous {
-            return Err(CHANGED.into());
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => return Err(radverk::storage::Error::io(CHANGED, e.into())),
+            }
+        }
+        // The current file is authoritative for entries loaded at startup.
+        // Never replay those entries after a concurrent clear.
+        let mut current = match read(&self.path)? {
+            Some(data) => self.decode(&data, 0)?,
+            None => VecDeque::new(),
+        };
+        if self.cleared
+            && let Some(data) = &self.previous
+        {
+            // Clear only the entries this session could see. Preserve work
+            // submitted in another session since we opened the file.
+            let old = self.decode(data, 0)?;
+            current.retain(|entry| {
+                !old.iter().any(|e| {
+                    e.started_ms == entry.started_ms
+                        && e.environment == entry.environment
+                        && e.database == entry.database
+                        && e.sql == entry.sql
+                        && e.elapsed_ms == entry.elapsed_ms
+                        && e.outcome == entry.outcome
+                })
+            });
+        }
+        saved.extend(&current);
+        saved.sort_by_key(|e| std::cmp::Reverse(e.started_ms));
+        saved.truncate(COUNT);
+        let mut size = 0;
+        let keep = saved
+            .iter()
+            .take_while(|e| {
+                size += e.sql.len();
+                size <= LIMIT
+            })
+            .count();
+        let bytes = serde_json::to_vec(&saved[..keep]).map_err(|_| WRITE)?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(WRITE.into());
         }
         let mut next = tempfile::NamedTempFile::new_in(dir).io_context(WRITE)?;
         next.write_all(&bytes).io_context(WRITE)?;

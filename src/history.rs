@@ -53,6 +53,8 @@ pub struct Entry {
     target: usize,
     #[serde(skip)]
     running: Option<Uuid>,
+    #[serde(skip)]
+    restored: bool,
 }
 
 impl Entry {
@@ -135,6 +137,7 @@ impl App {
             elapsed_ms: (!running).then_some(tab.ms as u64),
             outcome: if running { "Running" } else { tab.status }.into(),
             running: running.then_some(tab.id),
+            restored: false,
         };
         if let Some(store) = &mut self.history_store
             && store.includes(&entry)
@@ -179,6 +182,7 @@ impl App {
             Confirm if panel.clearing => {
                 self.history.clear();
                 if let Some(store) = &mut self.history_store {
+                    store.cleared = true;
                     store.changed = true;
                 }
                 self.dialog = None;

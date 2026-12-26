@@ -198,11 +198,15 @@ fn local_history_preserves_corrupt_files_and_concurrent_changes() {
     submit(&mut a, "SELECT 1");
     submit(&mut b, "SELECT 2");
     a.history_store.as_ref().unwrap().save(&a.history).unwrap();
-    assert!(b.history_store.as_ref().unwrap().save(&b.history).is_err());
+    b.history_store.as_ref().unwrap().save(&b.history).unwrap();
     let mut c = App::new();
     Store::open(dir.path(), &mut c, 0).unwrap();
-    assert_eq!(c.history[0].sql, "SELECT 1");
+    assert_eq!(c.history.len(), 2);
+    assert_eq!(c.history[0].sql, "SELECT 2");
+    assert_eq!(c.history[1].sql, "SELECT 1");
+    submit(&mut c, "SELECT 3");
     fs::write(&path, "oops").unwrap();
+    assert!(c.history_store.as_ref().unwrap().save(&c.history).is_err());
     let mut d = App::new();
     assert!(Store::open(dir.path(), &mut d, 0).is_err());
     assert!(d.history_store.is_none());
@@ -325,4 +329,105 @@ fn comparing_history_keeps_the_editor_and_never_submits() {
     assert!(paint(&mut app, 80, 24).contains("Mark A"));
     assert_eq!(app.tabs.len(), 1);
     assert!(!app.busy());
+}
+
+#[test]
+fn shared_history_merges_new_entries_only_and_respects_clears() {
+    for clear_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            let mut app = App::new();
+            Store::open(dir.path(), &mut app, 0).unwrap();
+            app
+        };
+        let save = |app: &App| {
+            app.history_store
+                .as_ref()
+                .unwrap()
+                .save(&app.history)
+                .unwrap()
+        };
+        let mut seed = open();
+        submit(&mut seed, "old");
+        save(&seed);
+        let mut a = open();
+        let mut b = open();
+        submit(&mut a, "A");
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        submit(&mut b, "B");
+        save(&b);
+        save(&a);
+        let mut clear = open();
+        assert_eq!(
+            clear
+                .history
+                .iter()
+                .map(|e| e.sql.as_str())
+                .collect::<Vec<_>>(),
+            ["B", "A", "old"]
+        );
+        let mut other = open();
+        submit(&mut other, "new");
+        clear.act(History);
+        ctrl(&mut clear, 'x');
+        key(&mut clear, Char('y'));
+        if clear_first {
+            save(&clear);
+            save(&other);
+        } else {
+            save(&other);
+            save(&clear);
+        }
+        let result = open();
+        assert_eq!(result.history.len(), 1);
+        assert_eq!(result.history[0].sql, "new");
+    }
+}
+
+#[test]
+fn shared_history_limits_apply_after_concurrent_saves() {
+    for size in [8, 100_000] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = App::new();
+        let mut b = App::new();
+        Store::open(dir.path(), &mut a, 0).unwrap();
+        Store::open(dir.path(), &mut b, 0).unwrap();
+        for app in [&mut a, &mut b] {
+            for _ in 0..60 {
+                submit(app, &"x".repeat(size));
+            }
+            app.history_store
+                .as_ref()
+                .unwrap()
+                .save(&app.history)
+                .unwrap();
+        }
+        let mut c = App::new();
+        Store::open(dir.path(), &mut c, 0).unwrap();
+        assert_eq!(c.history.len(), 100.min(8 * 1024 * 1024 / size));
+    }
+}
+
+#[test]
+fn simultaneous_history_saves_keep_both_submissions() {
+    let dir = tempfile::tempdir().unwrap();
+    let ready = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for sql in ["SELECT 1", "SELECT 2"] {
+            let mut app = App::new();
+            Store::open(dir.path(), &mut app, 0).unwrap();
+            submit(&mut app, sql);
+            let store = app.history_store.take().unwrap();
+            let history = std::mem::take(&mut app.history);
+            let ready = &ready;
+            scope.spawn(move || {
+                ready.wait();
+                store.save(&history).unwrap();
+            });
+        }
+    });
+    let mut result = App::new();
+    Store::open(dir.path(), &mut result, 0).unwrap();
+    assert_eq!(result.history.len(), 2);
+    assert_ne!(result.history[0].sql, result.history[1].sql);
 }
