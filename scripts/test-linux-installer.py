@@ -12,7 +12,7 @@ from unittest.mock import patch
 import zipfile
 
 from homebrew import HELPERS
-from install_archive import DOCUMENTS, package_binary
+from install_archive import DOCUMENTS, REX_PLUGIN, package_binary
 
 builder = runpy.run_path(str(Path(__file__).with_name("package-linux.py")))
 hosts = {t.arch: t for t in builder["TARGETS"]}
@@ -77,7 +77,7 @@ class InstallerTests(unittest.TestCase):
         version = builder["release_version"]("1.2.3", "v1.2.3-linux.3")
         self.binary.write_text(f"#!/bin/sh\necho 'radverk {version}'\n")
         self.binary.chmod(0o755)
-        docs = [self.root / name for name in (*DOCUMENTS, *HELPERS)]
+        docs = [self.root / name for name in (*DOCUMENTS, *HELPERS, REX_PLUGIN)]
         for doc in docs:
             doc.write_text("test")
         host = hosts[self.arch]
@@ -153,6 +153,8 @@ esac
         self.assertIn(hosts[self.arch].runtime_sha256, script)
         self.assertNotRegex(script, r"@[A-Z0-9_]+@")
         recipe = self.recipe.read_text()
+        self.assertIn(REX_PLUGIN, self.package.files)
+        self.assertIn("/usr/share/radverk/rex/radverk.lua", recipe)
         self.assertIn("pkgver=1.2.3linux3", recipe)
         self.assertIn(f"arch=('{self.arch}')", recipe)
         self.assertIn(f'source=("{self.package.name}")', recipe)

@@ -1,6 +1,8 @@
 //! Typed MCP bindings. Requests become the same operations as the CLI, without
 //! invoking a shell, parsing flags or permitting file and grant management.
 mod pairing;
+#[cfg(target_os = "linux")]
+pub(crate) mod rex;
 mod transport;
 
 use crate::agent_cli::{self, Command, Input, Operation, Session};
@@ -16,7 +18,31 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 pub fn serve() -> std::io::Result<()> {
-    transport::serve()
+    transport::serve(Backend::Standard(Server::default()))
+}
+
+enum Backend {
+    Standard(Server),
+    #[cfg(target_os = "linux")]
+    Rex(rex::Target),
+}
+
+impl Backend {
+    fn tools(&self) -> Value {
+        match self {
+            Self::Standard(_) => tools(),
+            #[cfg(target_os = "linux")]
+            Self::Rex(_) => rex::tools(),
+        }
+    }
+
+    fn call(&self, name: &str, args: Value, stop: CancellationToken) -> Option<Value> {
+        match self {
+            Self::Standard(server) => call(name, args, stop, server),
+            #[cfg(target_os = "linux")]
+            Self::Rex(target) => target.call(name, args, stop),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -489,8 +515,12 @@ fn call(name: &str, arguments: Value, stop: CancellationToken, server: &Server) 
     let result = tool.invoke(arguments, stop, server);
     let is_error = result.is_err();
     let structured = result.unwrap_or_else(agent_cli::error_response);
+    Some(tool_reply(structured, is_error))
+}
+
+fn tool_reply(structured: Value, is_error: bool) -> Value {
     let mut reply =
         json!({"content":[{"type":"text","text":structured.to_string()}],"isError":is_error});
     reply["structuredContent"] = structured;
-    Some(reply)
+    reply
 }

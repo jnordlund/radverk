@@ -6,12 +6,14 @@ mod panel;
 pub(crate) use panel::PanelScreen;
 mod proposal;
 pub(crate) use proposal::clean as valid_proposal_text;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod rex;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn rex_available() -> bool {
     rex::available()
 }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) use rex::bridge::run as rex_bridge;
 mod share;
 pub mod wire;
 
@@ -47,17 +49,17 @@ struct Draft {
     sql: String,
     // MCP drafts are intentionally untargeted. A Rex approval belongs to
     // the profile and database in the active tab when the draft arrived.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     scope: Option<rex::Scope>,
 }
 
 struct Client {
     paused: bool,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     resuming: Option<crate::workspace::Job<bool>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     rex: Option<rex::Candidate>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     database: rex::Permissions,
     number: usize,
     origin: String,
@@ -70,14 +72,14 @@ struct Client {
 
 impl Client {
     fn transport(&self) -> &'static str {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.rex.is_some() {
             return "Rex Block API";
         }
         "MCP"
     }
     fn label(&self) -> String {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.rex.is_some() {
             return format!("#{} {}", self.number, self.origin);
         }
@@ -114,11 +116,11 @@ fn clock() -> String {
 
 #[derive(Default)]
 pub struct Hub {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     rex: rex::Picker,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     access: Option<rex::Access>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     policy_refresh: rex::PolicyRefresh,
     invite: Option<(Instant, Listener)>,
     serial: usize,
@@ -140,7 +142,7 @@ impl Hub {
     }
     pub fn pause_for_close(&mut self) {
         self.cancel_edit();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         for c in &mut self.clients {
             c.database.invalidate();
         }
@@ -161,7 +163,7 @@ impl Hub {
     }
     pub fn cancel_edit(&mut self) {
         self.edit = None;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         for client in &mut self.clients {
             client.database.cancel_edit();
         }
@@ -176,7 +178,7 @@ impl Hub {
     }
 
     pub fn active(&self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.rex.busy() {
             return true;
         }
@@ -220,11 +222,11 @@ impl Hub {
                 proposal.finish(State::Expired);
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.access.as_ref().is_some_and(|a| a.client == number) {
             self.access = None;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if !self.clients.iter().any(|c| c.rex.is_some()) {
             self.rex.release();
         }
@@ -271,7 +273,7 @@ impl Hub {
             return;
         }
         let Some(tool) = msg["tool"].as_str().filter(|name| {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if rex::tracked_method(name)
                 && self
                     .clients
@@ -353,7 +355,7 @@ impl Hub {
                 }
                 let text = selected_sql(editor)?;
                 let mut data = json!({"text":text});
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 if client.rex.is_some() {
                     data["masked"] = false.into();
                 }
@@ -366,7 +368,7 @@ impl Hub {
             }
             Some("replace") => {
                 Edit::replace(&mut self.edit, client.number, msg, sources, tab, || {
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
                     if client.rex.is_some() {
                         return client.database.valid(msg).then_some(()).ok_or("cancelled");
                     }
@@ -379,7 +381,7 @@ impl Hub {
                 })
             }
             Some("draft") => {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 let scope = if client.rex.is_some() {
                     Some(
                         client
@@ -399,7 +401,7 @@ impl Hub {
                 }
                 client.draft = Some(Draft {
                     sql: sql.to_owned(),
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
                     scope,
                 });
                 Ok(json!({"pending":true}))
@@ -416,7 +418,7 @@ impl Hub {
     }
 
     fn read_client(&mut self, i: usize, app: &mut App) -> std::io::Result<()> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         self.finish_database(i, app)?;
         let sources = &app.sources;
         for _ in 0..16 {
@@ -442,7 +444,7 @@ impl Hub {
                     .send(json!({"type":"reply","request":request,"error":"busy"}))?;
                 continue;
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if self.start_database(i, &msg, app)? {
                 continue;
             }
@@ -464,11 +466,11 @@ impl Hub {
         self.serial += 1;
         self.clients.push(Client {
             paused: false,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             resuming: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             rex: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             database: rex::Permissions::default(),
             number: self.serial,
             origin,
@@ -481,7 +483,7 @@ impl Hub {
     }
 
     fn poll(&mut self, app: &mut App) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             if matches!(app.dialog, Some(crate::app::Dialog::Discard(_))) {
                 self.pause_for_close();
@@ -557,7 +559,7 @@ impl App {
         if let Some(name) = hub.live_recipient() {
             return Some(format!("LIVE selection → {name}"));
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(indicator) = hub.sharing_rex(&self.sources, self.tab()) {
             return Some(indicator.label);
         }

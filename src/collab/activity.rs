@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub(super) enum Detail {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Query { sql: String, rows: Option<u64> },
     Edit {
         tab: Uuid,
@@ -59,7 +59,7 @@ impl Detail {
     }
     pub(super) fn sql(&self) -> &str {
         match self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Query { sql, .. } => sql,
             Self::Edit { after, .. } => after,
         }
@@ -69,7 +69,7 @@ impl Detail {
 impl Operation {
     pub(super) fn body(&self) -> String {
         match &self.detail {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Some(Detail::Query { sql, rows }) if self.duration.is_some() => format!(
                 "SQL · {} rows · local session only\n\n{sql}",
                 rows.map_or("—".into(), |n| n.to_string())

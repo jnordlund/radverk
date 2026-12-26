@@ -82,7 +82,7 @@ def package_binary(temp, binary, version, host, documents, paths):
     with tarfile.open(archive, "w:gz") as package:
         for path in files:
             package.add(path, arcname=path.name, filter=anonymous)
-    result = Package.read(archive, build_paths=paths, plugin=host.endswith("-apple-darwin"))
+    result = Package.read(archive, build_paths=paths, plugin=True)
     for path in files:
         if result.files[path.name] != sha256(path.read_bytes()):
             raise RuntimeError(f"Archive mismatch for {path.name}")

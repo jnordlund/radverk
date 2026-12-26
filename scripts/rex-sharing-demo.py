@@ -17,8 +17,8 @@ def main():
     parser.add_argument("--server", help="explicit local Rex unix:// endpoint for isolated tests")
     args = parser.parse_args()
     anchor = os.environ.get("REX_BLOCK")
-    if sys.platform != "darwin" or not anchor:
-        parser.error("Run inside a local Rex terminal on macOS.")
+    if sys.platform not in ("darwin", "linux") or not anchor:
+        parser.error("Run inside a local Rex terminal on macOS or Linux.")
     rex_bin = Path(os.environ.get("REX_BIN_DIR", "/nonexistent")) / "rex"
     if not rex_bin.is_absolute() or not rex_bin.is_file():
         parser.error("Use a local Rex terminal with REX_BIN_DIR set.")

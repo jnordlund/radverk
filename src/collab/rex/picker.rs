@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use tokio::sync::{
@@ -56,19 +56,28 @@ fn executable(name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+pub(super) fn agent_binary(path: &Path) -> Option<&'static str> {
+    match path.file_name()?.to_str()? {
+        "codex" => Some("codex"),
+        "claude" => Some("claude"),
+        _ if path.parent()?.ends_with("claude/versions") => Some("claude"),
+        _ => None,
+    }
+}
+
 fn identify(terminal: Terminal) -> Option<Candidate> {
     if !block_id(&terminal.block) {
         return None;
     }
-    let binary = terminal.path.file_name()?.to_str()?;
+    // A block label, process title or executable basename alone is insufficient.
+    // Native Claude installations link "claude" to a versioned executable.
+    let binary = agent_binary(&terminal.path)?;
     let name = match binary {
         "codex" => "Codex",
         "claude" => "Claude Code",
         _ => return None,
     };
-    // A block label, process title or executable basename alone is insufficient.
-    let path = executable(binary)?;
-    if fs::canonicalize(path).ok()? != terminal.path {
+    if fs::canonicalize(executable(binary)?).ok()? != terminal.path {
         return None;
     }
     let (process, _) = Process::lookup(terminal.pid)?;
@@ -169,7 +178,11 @@ impl Rex {
             return Err(FAILED);
         }
         let info: Value = serde_json::from_slice(&identity.stdout).map_err(|_| FAILED)?;
-        let profile = codex::Profile::new(info["endpoint"].as_str().ok_or(FAILED)?)?;
+        let profile = codex::Profile::new(
+            info["endpoint"].as_str().ok_or(FAILED)?,
+            &self.binary,
+            &api.block,
+        )?;
         let mut home = std::ffi::OsString::from("CODEX_HOME=");
         home.push(&profile.home);
         let output = self
@@ -195,7 +208,9 @@ impl Rex {
                 "--no-daemon",
                 "--profile",
                 &profile.name,
+                #[cfg(target_os = "macos")]
                 "--enable",
+                #[cfg(target_os = "macos")]
                 "network_proxy",
                 "--strict-config",
             ])
@@ -260,11 +275,14 @@ impl Rex {
             .unwrap()
             .write_all(json!({"key":key,"id":id}).to_string().as_bytes());
         let output = child.wait_with_output().map_err(|_| FAILED)?;
-        if sent.is_err()
-            || !output.status.success()
-            || serde_json::from_slice::<Value>(&output.stdout).map_err(|_| FAILED)?["attached"]
-                != true
-        {
+        if sent.is_err() || !output.status.success() {
+            return Err(FAILED);
+        }
+        let reply: Value = serde_json::from_slice(&output.stdout).map_err(|_| FAILED)?;
+        if reply["error"] == "bridge_unavailable" {
+            return Err("Rex bridge unavailable. Check the plugin and Radverk executable.");
+        }
+        if reply["attached"] != true {
             return Err(FAILED);
         }
         Ok(Bridge {

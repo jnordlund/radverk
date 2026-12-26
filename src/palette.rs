@@ -1088,7 +1088,7 @@ impl Commands {
             "Agents · Pair, share context, activity and SQL proposals",
             Agents,
         );
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if app.sharing_label().is_some() {
             self.add(General, "", "Manage agent access", ManageAgent);
         }

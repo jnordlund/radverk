@@ -1,6 +1,7 @@
-//! Transport for the macOS Rex block. The plugin authenticates each short-lived
+//! Transport for the local Rex block. The plugin authenticates each short-lived
 //! Rex CLI process. Route calls to the closest approved process in its ancestry.
 mod access;
+pub(super) mod bridge;
 mod workspace;
 pub(super) use access::{Access, PolicyRefresh, Scope};
 mod database;
@@ -34,6 +35,10 @@ pub(super) struct Process {
     start: (u64, u64),
 }
 
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(target_os = "macos")]
 impl Process {
     fn lookup(pid: u32) -> Option<(Self, u32)> {
         let pid = i32::try_from(pid).ok().filter(|n| *n > 1)?;
@@ -81,10 +86,18 @@ impl Process {
         let path = bytes.get(..usize::try_from(len).ok()?)?;
         (!path.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(path)))
     }
+}
 
+impl Process {
     fn alive(self) -> bool {
         Self::lookup(self.pid).is_some_and(|(current, _)| current == self)
     }
+}
+
+const REQUEST_BYTES: u64 = 512 * 1024;
+
+fn directory(id: &str) -> PathBuf {
+    PathBuf::from(format!("/tmp/radverk-rex-{id}"))
 }
 
 struct Endpoint(PathBuf);
@@ -140,7 +153,7 @@ fn digest(key: &str) -> String {
 }
 
 fn start(id: &str, hash: String) -> io::Result<(mpsc::Sender<Route>, Endpoint)> {
-    let dir = PathBuf::from(format!("/private/tmp/radverk-rex-{id}"));
+    let dir = directory(id);
     fs::DirBuilder::new().mode(0o700).create(&dir)?;
     let endpoint = Endpoint(dir);
     let socket = StdListener::bind(endpoint.0.join("s"))?;
@@ -245,7 +258,7 @@ async fn write(mut stream: UnixStream, reply: Value) {
 
 async fn read(stream: &mut UnixStream) -> io::Result<Value> {
     let mut bytes = vec![];
-    BufReader::new(stream.take(512 * 1024))
+    BufReader::new(stream.take(REQUEST_BYTES))
         .read_until(b'\n', &mut bytes)
         .await?;
     if bytes.last() != Some(&b'\n') {
@@ -276,7 +289,7 @@ fn route_request<'a>(
         }
         // A nested agent needs its own review. Never fall back to a parent
         // agent's rights after disconnecting or while awaiting approval.
-        if matches!(path.file_name()?.to_str(), Some("codex" | "claude")) {
+        if picker::agent_binary(&path).is_some() {
             return None;
         }
         pid = parent;
@@ -309,7 +322,7 @@ mod tests {
 
     #[tokio::test]
     async fn private_link_authenticates_and_forwards_only_the_current_reply() {
-        let dir = tempfile::Builder::new().tempdir_in("/private/tmp").unwrap();
+        let dir = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
         let path = dir.path().join("s");
         let socket = UnixListener::bind(&path).unwrap();
         let (tx, rx) = mpsc::channel(8);

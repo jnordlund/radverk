@@ -42,6 +42,12 @@ pub(super) enum Command {
     Status(Target),
     /// Remove one unmodified managed copy (default: ~/.agents/skills/radverk)
     Remove(Target),
+    /// Write the matching Rex Lua plugin to stdout without changing Rex settings
+    RexPlugin {
+        /// Use this executable's absolute path instead of the Rex server's PATH
+        #[arg(long)]
+        pin_executable: bool,
+    },
     /// Write the bundled SKILL.md to stdout
     Print {
         #[arg(long)]
@@ -177,6 +183,24 @@ fn print_document(text: &str, json: bool) -> io::Result<u8> {
 
 pub(super) fn run(command: Command) -> io::Result<u8> {
     let target = match &command {
+        Command::RexPlugin { pin_executable } => {
+            let plugin = include_str!("../../scripts/rex/radverk.lua");
+            if !pin_executable {
+                return print_document(plugin, false);
+            }
+            let path = env::current_exe()?;
+            let path = path
+                .to_str()
+                .filter(|s| !s.contains(char::is_control))
+                .ok_or_else(|| io::Error::other("Expected a printable UTF-8 executable path."))?;
+            let escaped = path.replace('\\', "\\\\").replace('"', "\\\"");
+            let plugin = plugin.replacen(
+                r#"local executable = "radverk""#,
+                &format!(r#"local executable = "{escaped}""#),
+                1,
+            );
+            return print_document(&plugin, false);
+        }
         Command::Print { json } => return print_document(INSTRUCTIONS, *json),
         Command::Guide { blocks, json } => {
             return print_document(if *blocks { REX_GUIDE } else { MCP_CLI_GUIDE }, *json);

@@ -1,3 +1,12 @@
+# Radverk 0.8.1
+
+## Optional Rex Blocks on Linux
+
+- Share a SQL selection with a local Codex or Claude Code process in Rex Server 1.1.0-preview.4. Review drafts or approve an edit you can undo with **Ctrl+Z**. The edit stays unsaved and never runs automatically.
+- Choose **New Codex** in Radverk on Linux to open a dedicated pane. Radverk starts its own MCP server for that block. The Codex shell stays read-only with networking disabled. Claude Code calls the block directly through Rex.
+- Radverk now includes the local bridge on Linux and macOS. [Enable or update the matching Lua plugin](docs/manual/agent-tui.md#set-up-the-plugin). Linux archives include `radverk.lua`. Run `radverk skill rex-plugin` to print the plugin from your executable without changing Rex settings.
+- On Ubuntu x86-64, Codex CLI 0.180.0 and Claude Code 2.1.358 each read a synthetic selection, applied an edit and lost access after revocation. The [macOS verification limits from 0.8.0](#verification-limits-on-macos) remain open.
+
 # Radverk 0.8.0
 
 ## Optional Rex Blocks on macOS

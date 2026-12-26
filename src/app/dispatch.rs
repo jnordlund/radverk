@@ -55,7 +55,7 @@ impl App {
             }
             Agents => self.open_agents(),
             AgentInbox => self.open_inbox(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             ManageAgent => self.manage_rex(),
             TargetDetails => self.dialog = Some(Dialog::TargetDetails(())),
             DatabaseBlocked(reason) => self.notice = reason.into(),

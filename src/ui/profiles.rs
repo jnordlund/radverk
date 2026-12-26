@@ -315,7 +315,7 @@ impl Canvas<'_, '_> {
                 "Getting started · radverk.dev/docs/getting-started/",
                 ink(DIM),
             );
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if crate::collab::rex_available() {
                 self.put(
                     x,

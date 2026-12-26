@@ -44,15 +44,25 @@ On [Preview 4](https://www.superlogical.com/rex/changelog?platform=server), a bi
 
 Viewer actions and key bindings do not grant sharing permission. Keep sensitive methods off shortcuts. Calls without an identifiable local Unix peer or outside the approved agent process tree should return `forbidden`. If a shortcut unexpectedly reads or edits the workspace, disconnect the agent and stop the test.
 
+## Rex on Linux
+
+Check `rex server status` in both panes. With a custom socket, set `REX_SERVER` to the same local `unix:///absolute/path` endpoint before starting each program. Selecting a server with `rex -S` outside the panes may leave the processes inside them using the default endpoint.
+
+If the agent is missing, verify that its native executable is on Radverk’s PATH and visible through `/proc` for the same user. If the bridge is unavailable, check that Rex Server can find the matching `radverk` on its PATH, or [generate a plugin with `--pin-executable`](agent-tui.md#set-up-the-plugin) and reload it. If the link drops, check that both programs see the same `/tmp`. A service with a private temporary directory may isolate the socket. Keep isolation in place and use [MCP pairing](agent-tui.md#pair-through-mcp) when the local Rex setup is unavailable.
+
 ## Codex cannot reach the Rex server
 
-If `rex block inspect` fails with `Operation not permitted` while connecting to the Unix socket, stop. The request has not reached Radverk. **Allow all** in Radverk cannot fix a blocked socket. Check the actual server with `rex whoami` in the operator pane. Use [New Codex](agent-tui.md#start-a-dedicated-codex-pane) on a dedicated local Rex server and review both prompts.
+If `rex block inspect` fails with `Operation not permitted`, the shell could not connect to the Unix socket. **Allow all** in Radverk cannot fix this. Leave the sandbox and managed policies in place.
 
-If the pane closes immediately, check `codex --version`, its startup diagnostics and whether the Codex configuration directory is writable by you alone. The tested CLI supports named profile files and the network proxy. A socket entry alone with networking off did not work in 0.180.0. Enabling unrestricted networking, allowing every socket or disabling the sandbox is unnecessary. If a managed policy prevents the connection, leave it in place.
+**Linux.** A blocked shell socket is expected with the tested Codex CLI 0.180.0. Choose [New Codex](agent-tui.md#start-a-dedicated-codex-pane) and review both prompts. In that pane check `/mcp` for `radverk_rex`. Ask Codex to call its `guide` tool directly. If the block was removed or replaced, close that dedicated pane and start a fresh one. Its tools are bound to the original block ID.
+
+**macOS.** Check the server with `rex whoami` in the operator pane. Use **New Codex** on a dedicated local server. The tested profile needs the network proxy for Unix socket access.
+
+If the pane closes immediately, check `codex --version` and its startup diagnostics. Check `ls -ld "${CODEX_HOME:-$HOME/.codex}"` in your own shell. Radverk needs an existing directory owned by you with group and other write permissions off. A private directory with mode `0700` works. Radverk leaves those permissions unchanged.
 
 ## Pairing or sharing fails
 
-For [Rex block calls](agent-tui.md#call-the-block), match the full block ID in **Agents → Sessions**. When reconnecting an existing pane, its `RADVERK_BLOCK` may still point to the old block. Use the current ID explicitly. Use **4 Rex** and **n** if Codex uses a shared daemon or cannot find the Rex command. A separate shell or a remote connection receives `forbidden`. If Lua reports that the stream is not attached, use `rex do -s "$REX_BLOCK"`. For `disconnected`, check whether the agent exited or the plugin restarted. Press **4** in Agents to refresh local panes and reconnect the intended process. If the pane or block changed while reviewing access, check the PID and pane ID again. Resolve duplicate labels before connecting.
+For [Rex block calls](agent-tui.md#call-the-block), match the full block ID in **Agents → Sessions**. For direct connections from an existing pane, its `RADVERK_BLOCK` may still point to the old block. Use the current ID explicitly. Use **4 Rex** and **n** if Codex uses a shared daemon or cannot find the Rex command. A separate shell or a remote connection receives `forbidden`. If Lua reports that the stream is not attached, use `rex do -s "$REX_BLOCK"`. For `disconnected`, check whether the agent exited or the plugin restarted. Press **4** in Agents to refresh local panes and reconnect the intended process. If the pane or block changed while reviewing access, check the PID and pane ID again. Resolve duplicate labels before connecting.
 
 For `busy`, wait for the other call on this session to finish. For `timeout`, `cancelled` or a lost connection, check [Activity and the editor](agent-tui.md#stop-a-rex-request). A missing reply does not tell you whether an edit took effect. Never replay the operation automatically. If you still need an edit, verify the current text and request a fresh edit ID.
 

@@ -24,7 +24,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let dir = tempfile::tempdir_in("/private/tmp").unwrap();
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
         let socket = UnixListener::bind(dir.path().join("s")).unwrap();
         let (sender, queue) = tokio::sync::mpsc::channel(2);
         let me = Process::lookup(std::process::id()).unwrap().0;
@@ -72,33 +72,24 @@ impl Fixture {
         }
     }
 
-    // Use the plugin's actual client in a separate process. A concurrent
-    // spawn in this test binary can briefly hold a local socket open even
-    // after drop. Reap nc before polling the UI or transport again.
+    // Shut down both halves before polling the UI again. This also closes
+    // the connection if a concurrent fork briefly inherited the descriptor.
     async fn disconnect_replacement(&mut self, read: Value, session: bool) {
-        use std::{
-            io::Write,
-            process::{Command, Stdio},
-        };
         assert!(read["edit_id"].is_string());
-        let msg = json!({"key":"fixture", "pid":self.pid, "type":"replace",
-                         "edit_id":read["edit_id"], "sql":"SELECT Region"});
-        let mut nc = Command::new("/usr/bin/nc")
-            .arg("-U")
-            .arg(self.dir.path().join("s"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        writeln!(nc.stdin.take().unwrap(), "{msg}").unwrap();
-        self.wait_routed().await;
+        let stream = self
+            .routed(json!({"type":"replace", "edit_id":read["edit_id"],
+                                       "sql":"SELECT Region"}))
+            .await;
         if session {
             self.app.poll_agents();
             let op = self.app.agents.activity.last().unwrap();
             assert!(op.tool == "replace" && op.duration.is_none());
         }
-        nc.kill().unwrap();
-        nc.wait().unwrap();
+        stream
+            .into_std()
+            .unwrap()
+            .shutdown(std::net::Shutdown::Both)
+            .unwrap();
         self.app.poll_agents();
         if session {
             self.enqueue();

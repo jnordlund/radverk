@@ -17,9 +17,9 @@ use unicode_width::UnicodeWidthStr;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub(super) enum Page {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Rex,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Codex,
     #[default]
     Sessions,
@@ -29,7 +29,7 @@ pub(super) enum Page {
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct PanelScreen {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     access: Option<usize>,
     confirm_live: Option<usize>,
     confirm_edit: Option<usize>,
@@ -131,7 +131,7 @@ impl App {
 
     pub(crate) fn open_agents(&mut self) {
         self.dialog = Some(crate::app::Dialog::Agents(()));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if rex::available()
             && self.agents.clients.is_empty()
             && self.agents.invite.is_none()
@@ -142,7 +142,7 @@ impl App {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn start_rex_demo(&mut self) {
         if std::env::var("RADVERK_REX_DEMO").as_deref() == Ok("1") && rex::available() {
             self.dialog = Some(crate::app::Dialog::Agents(()));
@@ -150,7 +150,7 @@ impl App {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn manage_rex(&mut self) {
         self.open_agents();
         let hub = &mut self.agents;
@@ -171,7 +171,7 @@ impl App {
     }
 
     pub fn agent_input(&mut self, event: Event) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(a) = self.agents.access.as_mut() {
             if a.input(event) {
                 self.agents.cancel_access();
@@ -196,13 +196,13 @@ impl App {
                     PanelHit::Key(key) => key,
                     PanelHit::Row(i) => {
                         panel.cursor = i;
-                        #[cfg(target_os = "macos")]
+                        #[cfg(any(target_os = "macos", target_os = "linux"))]
                         if panel.page == Page::Rex {
                             Enter
                         } else {
                             return;
                         }
-                        #[cfg(not(target_os = "macos"))]
+                        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
                         return;
                     }
                 };
@@ -231,13 +231,13 @@ impl App {
             return;
         }
         let hub = &mut self.agents;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let rex_live = hub
             .clients
             .iter()
             .find(|c| c.database.has_sql())
             .map(|c| c.number);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let rex_live: Option<usize> = None;
         let panel = &mut hub.panel;
         if let Some(edit) = &panel.confirm_edit {
@@ -367,7 +367,7 @@ impl App {
             }
             return;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if hub.rex.busy() {
             if k.code == Esc {
                 hub.rex.cancel();
@@ -375,7 +375,7 @@ impl App {
             }
             return;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if panel.page == Page::Codex {
             if k.kind == KeyEventKind::Press && k.modifiers.is_empty() {
                 match k.code {
@@ -400,7 +400,7 @@ impl App {
             .map(|(i, _)| i)
             .collect();
         let len = match panel.page {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Page::Rex | Page::Codex => hub.rex.agents.len(),
             Page::Sessions => hub.clients.len(),
             Page::Activity => activity.len(),
@@ -432,7 +432,7 @@ impl App {
             if k.code == Char('P') && (k.modifiers - KeyModifiers::SHIFT).is_empty() {
                 let c = &mut hub.clients[i];
                 if c.paused {
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
                     if c.rex.is_some() {
                         hub.resume_rex(i);
                         return;
@@ -447,7 +447,7 @@ impl App {
                     if hub.edit.as_ref().is_some_and(|e| e.client == c.number) {
                         hub.edit = None;
                     }
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
                     c.database.invalidate();
                     panel.message = "Workspace paused · Existing copies cannot be recalled.".into();
                 }
@@ -468,17 +468,17 @@ impl App {
                 hub.invite = None;
                 self.dialog = None;
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Char('4') if rex::available() => {
                 hub.invite = None;
                 panel.page(Page::Rex, 0);
                 hub.rex.refresh();
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Enter if panel.page == Page::Rex => {
                 hub.choose_rex(Some(i), &self.sources, &self.tabs[self.current])
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Char('n') if panel.page == Page::Rex => {
                 panel.message.clear();
                 panel.page(Page::Codex, 0);
@@ -514,7 +514,7 @@ impl App {
             Char('l')
                 if panel.page == Page::Sessions && i < len && !hub.clients[i].origin.is_empty() =>
             {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 if hub.clients[i].rex.is_some() {
                     hub.begin_access(i, &self.sources, &self.tabs[self.current], false);
                     return;
@@ -545,7 +545,7 @@ impl App {
                         "Choose a tab on its original profile and database first.".into();
                     return;
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 if let Some(scope) = hub.clients[i].draft.as_ref().and_then(|d| d.scope.as_ref())
                     && hub.clients[i]
                         .database
@@ -571,7 +571,7 @@ impl App {
                 self.focus(crate::app::Pane::Editor);
                 self.notice = "Untrusted draft · Check SQL and target before running".into();
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Enter if panel.page == Page::Sessions && i < len && hub.clients[i].rex.is_some() => {
                 hub.begin_access(i, &self.sources, &self.tabs[self.current], false);
             }
@@ -587,7 +587,7 @@ impl App {
                     hub.live = None;
                 }
                 hub.clients[i].shared = None;
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 if hub.clients[i].rex.is_some() {
                     hub.clients[i].resuming = None;
                     hub.clients[i].database.revoke();
@@ -612,7 +612,7 @@ impl App {
             Char('c') if panel.page == Page::Activity && i < len => {
                 let op = &mut hub.activity[activity[i]];
                 if let Some(client) = hub.clients.iter().find(|c| c.number == op.client) {
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
                     if client.rex.is_some() {
                         if client.database.cancel(&op.id) {
                             op.status = "cancel requested".into();
@@ -662,7 +662,7 @@ fn line(f: &mut Frame, y: u16, text: &str, color: Color) {
 }
 
 fn session_labels() -> (&'static str, &'static str) {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if rex::available() {
         return (
             "   4 Rex",
@@ -675,7 +675,7 @@ fn session_labels() -> (&'static str, &'static str) {
 impl Hub {
     pub(crate) fn screen(&self) -> PanelScreen {
         PanelScreen {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             access: self.access.as_ref().map(|a| a.client),
             confirm_live: self.panel.confirm_live,
             confirm_edit: self.panel.confirm_edit.as_ref().map(|e| e.client),
@@ -689,7 +689,7 @@ impl Hub {
 
     pub fn draw(&mut self, f: &mut Frame, area: Rect) {
         self.panel.hits.clear();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(access) = self.access.as_mut() {
             access.draw(f, area);
             return;
@@ -760,40 +760,72 @@ impl Hub {
             }
             return;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if panel.page == Page::Codex {
-            line(f, 2, "Start Codex with access to this Rex server?", GOLD);
-            line(
-                f,
-                4,
-                "Codex can control other panes on this server. Use a dedicated",
-                FG,
-            );
-            line(
-                f,
-                5,
-                "server if it contains sessions you do not want to share.",
-                FG,
-            );
-            line(
-                f,
-                7,
-                "Temporary profile in CODEX_HOME: read-only files, local proxy,",
-                FG,
-            );
-            line(
-                f,
-                8,
-                "one Rex socket, no allowed domains. Radverk MCP stays off.",
-                FG,
-            );
-            line(
-                f,
-                10,
-                "SQL access is reviewed next. Revoking it leaves Rex access",
-                FG,
-            );
-            line(f, 11, "in place until you close the Codex pane.", FG);
+            #[cfg(target_os = "macos")]
+            {
+                line(f, 2, "Start Codex with access to this Rex server?", GOLD);
+                line(
+                    f,
+                    4,
+                    "Codex can control other panes on this server. Use a dedicated",
+                    FG,
+                );
+                line(
+                    f,
+                    5,
+                    "server if it contains sessions you do not want to share.",
+                    FG,
+                );
+                line(
+                    f,
+                    7,
+                    "Temporary profile in CODEX_HOME: read-only files, local proxy,",
+                    FG,
+                );
+                line(
+                    f,
+                    8,
+                    "one Rex socket, no allowed domains. Radverk MCP stays off.",
+                    FG,
+                );
+                line(
+                    f,
+                    10,
+                    "SQL access is reviewed next. Revoking it leaves Rex access",
+                    FG,
+                );
+                line(f, 11, "in place until you close the Codex pane.", FG);
+            }
+            #[cfg(target_os = "linux")]
+            {
+                line(f, 2, "Start Codex with access to this Radverk block?", GOLD);
+                line(
+                    f,
+                    4,
+                    "A temporary profile starts the radverk_rex MCP server.",
+                    FG,
+                );
+                line(
+                    f,
+                    5,
+                    "It can call only this block. The ordinary Radverk MCP is off.",
+                    FG,
+                );
+                line(
+                    f,
+                    7,
+                    "Codex shell commands stay read-only with no network access.",
+                    FG,
+                );
+                line(f, 8, "Review SQL access separately on the next screen.", FG);
+                line(
+                    f,
+                    10,
+                    "Disconnect to stop sharing. Close the pane when finished.",
+                    FG,
+                );
+            }
             let keys = "y Start Codex   Esc Cancel";
             line(f, bottom - 3, keys, CYAN);
             panel.shortcuts(bottom - 3, keys, area.width);
@@ -948,7 +980,7 @@ impl Hub {
                 .collect();
         }
         let (heading, keys, empty, rows) = match panel.page {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Page::Rex | Page::Codex => (
                 "Rex · Choose an agent to review access",
                 "↑ ↓ Select   Enter Agent access   n New Codex   4 Refresh   1 Sessions",
@@ -986,7 +1018,7 @@ impl Hub {
                         } else {
                             ""
                         };
-                        #[cfg(target_os = "macos")]
+                        #[cfg(any(target_os = "macos", target_os = "linux"))]
                         let draft = match c.draft.as_ref().and_then(|d| d.scope.as_ref()) {
                             Some(scope) => format!("{draft} · {}", scope.description()),
                             None => draft.to_owned(),
@@ -999,7 +1031,7 @@ impl Hub {
                                     ""
                                 };
                                 let label = format!("{status}{}   {}", c.started, c.label());
-                                #[cfg(target_os = "macos")]
+                                #[cfg(any(target_os = "macos", target_os = "linux"))]
                                 let label = label + &c.database.label();
                                 label
                             },
@@ -1052,7 +1084,7 @@ impl Hub {
                     })
                     .chain(self.clients.iter().filter(|c| c.draft.is_some()).map(|c| {
                         let target = "Choose the destination tab before opening".to_string();
-                        #[cfg(target_os = "macos")]
+                        #[cfg(any(target_os = "macos", target_os = "linux"))]
                         let target = c
                             .draft
                             .as_ref()
@@ -1076,7 +1108,7 @@ impl Hub {
         }
         line(f, bottom - 3, keys, CYAN);
         panel.shortcuts(bottom - 3, keys, area.width);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if panel.page == Page::Sessions && !rex_tab.is_empty() {
             panel
                 .hits
@@ -1096,7 +1128,7 @@ impl Hub {
                 GOLD,
             );
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if panel.page == Page::Rex {
             line(
                 f,
@@ -1109,7 +1141,7 @@ impl Hub {
                 CYAN,
             );
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if panel.page == Page::Sessions
             && let Some((label, block)) = self.rex.destination()
             && self.invite.is_none()

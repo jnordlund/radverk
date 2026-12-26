@@ -11,7 +11,8 @@ import tarfile
 import tempfile
 
 from homebrew import build_helpers
-from install_archive import check_cli, check_skills, output, package_binary, package_environment, remap_paths, sha256
+from install_archive import (REX_PLUGIN, check_cli, check_skills, output, package_binary,
+                             package_environment, remap_paths, sha256)
 from linux_targets import TARGETS
 from notices import ROOT, write_notices
 
@@ -126,6 +127,7 @@ def main():
         # Ship just our two assemblies. The online installer fetches the pinned
         # Microsoft runtime and SqlPackage directly, as the Homebrew formula does.
         helpers = build_helpers(temp)
+        docs.append(ROOT / "scripts/rex" / REX_PLUGIN)
         package = package_binary(temp, binary, version, host.triple, [*docs, *helpers], paths)
         package.unpack(temp / "unpacked")
         home = temp / "home"
@@ -137,6 +139,9 @@ def main():
         subprocess.run(["sh"], input=installer.read_bytes(), env=env, check=True)
         if (home / ".local/bin/radverk").read_bytes() != binary.read_bytes():
             raise RuntimeError("Installer changed the packaged binary")
+        plugin = subprocess.check_output([home / ".local/bin/radverk", "skill", "rex-plugin"], env=env)
+        if plugin != (temp / "unpacked" / REX_PLUGIN).read_bytes():
+            raise RuntimeError("Installer and archive Rex plugins differ")
         if args.test_tools:
             subprocess.run(["sh", installer, "--with-tools", "--replace"], env=env, check=True)
             tools = home / ".local/libexec/radverk"

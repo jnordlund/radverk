@@ -393,7 +393,7 @@ These keys apply in the focused Radverk terminal. The [optional Rex plugin](agen
 | Key | Action | Context |
 | --- | --- | --- |
 | <kbd>Ctrl+E</kbd> | Open Agents or the Rex picker | All |
-| <kbd>4</kbd> | Rex · Refresh local agents and check pane and PID. Enter reviews access. **n** reviews Rex server access for [New Codex](agent-tui.md#start-a-dedicated-codex-pane). **y** starts the pane. **Esc** cancels. Review SQL access separately | Agents on macOS |
+| <kbd>4</kbd> | Rex · Refresh local agents and check pane and PID. Enter reviews access. **n** reviews [New Codex](agent-tui.md#start-a-dedicated-codex-pane) with block tools on Linux or Rex socket access on macOS. **y** starts the pane. **Esc** cancels. Review SQL access separately | Agents in local Rex on macOS and Linux |
 | <kbd>Enter</kbd> | Sessions · Review [Rex agent access](agent-tui.md#approve-database-access-in-rex) | Rex |
 | <kbd>T</kbd> / <kbd>M</kbd> / <kbd>O</kbd> / <kbd>A</kbd> | Drafts / schema and drafts / read only / allow all | Agent access |
 | <kbd>V</kbd> / <kbd>N</kbd> | Review permissions / select none | Agent access |

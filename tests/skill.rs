@@ -325,3 +325,11 @@ fn linked_references_are_never_replaced_or_removed() {
         assert!(path.is_symlink() && outside.exists());
     }
 }
+
+#[test]
+fn rex_plugin_matches_the_build_and_leaves_configuration_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = run(dir.path(), &["rex-plugin"], 0);
+    assert_eq!(plugin, include_str!("../scripts/rex/radverk.lua"));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}

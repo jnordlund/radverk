@@ -10,9 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod watch;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use watch::EditWatch;
 
 const CONFIG: Error = Error::new("config_error", "Cannot read or save agent permissions.");

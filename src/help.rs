@@ -104,7 +104,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Agents, "A / M / N", "Access · All, metadata or none"),
     entry(Agents, "", "Share only the SQL and results needed"),
     entry(Agents, "", "Review proposed edits before applying"),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     entry(Agents, "", "Rex · Check pane and PID before sharing"),
     entry(
         Troubleshooting,

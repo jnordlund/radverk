@@ -41,7 +41,7 @@ pub struct Entry {
     profile: Option<String>,
     // The local history file stores only a profile ID. Do not silently
     // attribute restored SQL to a replacement with a reused ID.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[serde(skip)]
     pub(crate) fingerprint: Option<String>,
     pub environment: Environment,
@@ -122,7 +122,7 @@ impl App {
         let entry = Entry {
             sql: tab.last_sql.clone(),
             profile: p.map(|p| p.id.clone()),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             fingerprint: p.and_then(|p| radverk::agent::policy::target(p).ok()),
             environment: self.environment(tab.target),
             target: tab.target,

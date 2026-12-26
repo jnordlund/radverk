@@ -26,7 +26,7 @@ If you installed a preview, run the same command to switch to stable. Your profi
 
 On Linux, Radverk uses `$XDG_CONFIG_HOME/radverk` when `XDG_CONFIG_HOME` is an absolute path. The default is `~/.config/radverk`. An explicit `RADVERK_CONFIG_DIR` takes precedence. [Keep or move existing settings](connections.md#choose-a-settings-directory).
 
-For builds that include `radverk.lua`, you can [connect a local agent in Rex on macOS](agent-tui.md#set-up-the-plugin). You can also [install the agent skill](agent-skill.md) on either platform. Both steps are optional.
+For builds that include `radverk.lua`, you can [connect a local agent in Rex on macOS or Linux](agent-tui.md#set-up-the-plugin). You can also [install the agent skill](agent-skill.md) on either platform. Both steps are optional.
 
 ## Start the demo
 

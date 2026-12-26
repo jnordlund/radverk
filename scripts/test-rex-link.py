@@ -1,8 +1,10 @@
-"""Offline macOS contract test. No Rex server, agent, profile or database needed."""
+"""Offline Rex contract test. No Rex server, agent, profile or database needed."""
 from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import shutil
+import socket
 import socketserver
 import subprocess
 import sys
@@ -96,7 +98,10 @@ class Host(socketserver.UnixStreamServer):
             assert args[1:3] == ["-b", self.anchor]
             assert f"RADVERK_BLOCK={api}" in args and "--no-daemon" in args
             assert "-c" not in args and "--strict-config" in args
-            assert args[args.index("--enable") + 1] == "network_proxy"
+            if sys.platform == "darwin":
+                assert args[args.index("--enable") + 1] == "network_proxy"
+            else:
+                assert "--enable" not in args
             assert f"REX_SERVER=unix://{self.server_address}" in args
             name = args[args.index("--profile") + 1]
             assert name.startswith("radverk-rex-")
@@ -179,6 +184,10 @@ def check_contract():
         local attach = api.methods.attach.run
         assert(attach(first, {}, ctx).error == "invalid_input")
         assert(attach(first, {id=1, key=link.key}, ctx).error == "invalid_input")
+        assert(attach(first, link, ctx).error == "bridge_unavailable")
+        assert(not next(first.cache) and not pulse)
+        rex.exec = function() return {ok=true, stdout="fixture"} end
+        rex.json.decode = function() return {connected=true} end
         assert(attach(first, link, ctx).attached)
         assert(attach(first, link, ctx).error == "forbidden")
         local guide = api.methods.guide.run
@@ -219,6 +228,75 @@ def check_contract():
 NULL = object()
 
 
+def check_bridge(binary, root):
+    # The pinned plugin must work with spaces and Lua punctuation in the path.
+    folder = root / 'Rex "build" \\ test'
+    folder.mkdir()
+    copy = folder / "radverk"
+    shutil.copy2(binary, copy)
+    pinned = subprocess.check_output([copy, "skill", "rex-plugin", "--pin-executable"], text=True)
+    lua = LuaRuntime()
+    lua.execute("""
+        rex = { block_type=function(spec) api=spec end, after=function() end,
+                exec=function(cmd) launched=cmd return {ok=true,stdout="ok"} end,
+                json={encode=function() return "{}" end, decode=function() return {connected=true} end} }
+    """)
+    lua.execute(pinned)
+    lua.execute("""
+        local ctx = {principal={kind="peer", transport="unix", pid=42}}
+        local args = {id=string.rep("a",32), key=string.rep("b",64), executable="/wrong"}
+        assert(api.methods.attach.run({cache={}}, args, ctx).attached)
+    """)
+    assert Path(lua.globals().launched[1]) == copy.resolve()
+
+    link = uuid.uuid4().hex
+    directory = Path("/tmp") / ("radverk-rex-" + link)
+    request = b'{"type":"pulse","key":"synthetic"}\n'
+
+    def reject(arg, data=request):
+        result = subprocess.run([binary, "rex-bridge", arg], input=data, capture_output=True, timeout=3)
+        assert result.returncode and not result.stdout and b"synthetic" not in result.stderr
+
+    reject("../../invalid")
+    reject(link)
+    endpoint = directory / "s"
+    with ExitStack() as cleanup:
+        directory.mkdir(mode=0o700)
+        cleanup.callback(directory.rmdir)
+        cleanup.callback(endpoint.unlink, missing_ok=True)
+        endpoint.touch()
+        reject(link)
+        endpoint.unlink()
+        endpoint.symlink_to(root / "absent")
+        reject(link)
+        endpoint.unlink()
+        listener = cleanup.enter_context(socket.socket(socket.AF_UNIX))
+        listener.bind(str(endpoint))
+        listener.listen()
+        listener.settimeout(3)
+        directory.chmod(0o755)
+        reject(link)
+        directory.chmod(0o700)
+        for data in (b"", request[:-1], request * 2, b"x" * (512 * 1024) + b"\n"):
+            reject(link, data)
+        # Killing the actual bridge must close its reply channel immediately.
+        with subprocess.Popen([binary, "rex-bridge", link], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as child:
+            try:
+                child.stdin.write(request)
+                child.stdin.close()
+                with listener.accept()[0] as peer:
+                    peer.settimeout(3)
+                    assert peer.recv(len(request), socket.MSG_WAITALL) == request
+                    child.kill()
+                    child.wait(timeout=3)
+                    assert peer.recv(1) == b""
+                    assert child.stdout.read() == b""
+            finally:
+                child.kill()
+    print("PASS  Pinned bridge, private socket, bounded input and process cancellation")
+
+
 def plugin(link, pid):
     lua = LuaRuntime()
     rex = lua.globals()
@@ -229,15 +307,13 @@ def plugin(link, pid):
     """)
     lua.execute((ROOT / "scripts/rex/radverk.lua").read_text())
     def exchange(command, options):
-        assert list(command.values())[:2] == ["/usr/bin/nc", "-U"]
-        assert command[3] == "/private/tmp/radverk-rex-" + link["id"] + "/s"
+        assert [command[i] for i in (1, 2, 3)] == ["radverk", "rex-bridge", link["id"]]
         message = json.loads(options.stdin)
         name = message["type"]
         expected = 3 if name == "pulse" else 6
         if name in DATABASE:
             assert message["args"] == database_args(name) and "sql" not in message
         assert options.timeout == expected and len(command) == 3
-        # macOS nc half-closes its socket when stdin ends, before the reply.
         result = subprocess.run([command[i] for i in (1, 2, 3)], input=options.stdin,
                                 capture_output=True, text=True, timeout=expected)
         return lua.table(ok=result.returncode == 0, stdout=result.stdout)
@@ -302,12 +378,18 @@ def test(binary, root, stack):
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     stack.callback(server.shutdown)
+    (root / "radverk").symlink_to(binary)
     (root / "rex").write_text(CLI)
     (root / "rex").chmod(0o700)
     for name in ("codex", "claude"):
         subprocess.run(["cc", "-x", "c", "-", "-o", root / name], check=True,
                        input=b"#include <unistd.h>\nint main(void) { sleep(90); }")
 
+    # Native Claude installations expose a symlink to a versioned binary.
+    version = root / "share/claude/versions/1.2.3"
+    version.parent.mkdir(parents=True)
+    (root / "claude").rename(version)
+    (root / "claude").symlink_to(version)
     processes = {}
 
     def pane(name):
@@ -315,7 +397,7 @@ def test(binary, root, stack):
         processes[process.pid] = process
         stack.enter_context(process)
         stack.callback(process.terminate)
-        return dict(block("same"), fg=dict(pid=process.pid, path=str(root / name)))
+        return dict(block("same"), fg=dict(pid=process.pid, path=str((root / name).resolve())))
 
     anchor, other = block("local"), block("radverk", SHARE)
     server.anchor = anchor["block_id"]
@@ -553,8 +635,14 @@ def test(binary, root, stack):
 
 
 if __name__ == "__main__":
-    if not __debug__ or sys.platform != "darwin" or len(sys.argv) != 2:
-        sys.exit("Run with Python assertions enabled on macOS and pass the binary path")
+    if not __debug__ or sys.platform not in ("darwin", "linux") or len(sys.argv) != 2:
+        sys.exit("Run with Python assertions enabled on macOS or Linux and pass the binary path")
     check_contract()
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:
+        check_bridge(Path(sys.argv[1]).resolve(strict=True), Path(folder))
+    if sys.platform == "linux":
+        from rex_mcp_fixture import check
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:
+            check(Path(sys.argv[1]).resolve(strict=True), Path(folder), METHODS)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder, ExitStack() as stack:
         test(Path(sys.argv[1]).resolve(strict=True), Path(folder), stack)

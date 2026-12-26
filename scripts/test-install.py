@@ -401,8 +401,7 @@ def main():
         binary = prefix / "bin/radverk"
         check_cli(binary, version, home)
         documents = write_notices(metadata, messages, temp)
-        if host.endswith("-apple-darwin"):
-            documents.append(ROOT / "scripts/rex" / REX_PLUGIN)
+        documents.append(ROOT / "scripts/rex" / REX_PLUGIN)
         if args.archive or args.homebrew:
             documents.extend(build_helpers(temp / "helpers"))
         package = package_binary(temp, binary, version, host, documents, paths)
