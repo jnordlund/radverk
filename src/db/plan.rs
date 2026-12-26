@@ -27,6 +27,13 @@ pub struct Operator {
     pub skew: bool,
 }
 
+impl Operator {
+    /// Local inspection only. May include literals and object names.
+    pub fn argument(&self) -> &str {
+        &self.argument
+    }
+}
+
 pub struct Statement {
     pub result: usize,
     pub partial: bool,

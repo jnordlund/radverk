@@ -178,6 +178,7 @@ impl Comparison {
                     "{} · {}\n{}\n{}",
                     op.name, op.logical, op.object, source.statement.sql
                 );
+                text.push_str(op.argument());
                 for (name, compiled, runtime) in &source.params {
                     let _ = writeln!(text, "{name} compiled {compiled} runtime {runtime}");
                 }
@@ -324,6 +325,10 @@ impl Comparison {
 }
 
 impl Comparison {
+    pub fn includes_file(&self) -> bool {
+        self.pair.iter().any(|&i| self.choices[i].tab.is_none())
+    }
+
     pub fn warning(&self) -> &'static str {
         let [a, b] = self.pair.map(|i| &self.choices[i]);
         if a.statement.sql != b.statement.sql {
@@ -410,16 +415,19 @@ fn report_contains_only_selected_structures() {
                 "PhysicalOp".into(),
                 "StmtText".into(),
                 "EstimateRows".into(),
+                "Argument".into(),
             ],
             rows: vec![Arc::new(vec![
                 radverk::grid::Value::Text(name.into()),
                 radverk::grid::Value::Text("secret SQL".into()),
                 radverk::grid::Value::Number(12),
+                radverk::grid::Value::Text("Predicate secret literal".into()),
             ])],
         }
         .statements()
         .remove(0);
         op.operators[0].object = "secret table".into();
+        assert!(op.operators[0].argument().contains("secret literal"));
         Arc::new(Choice {
             label: "secret path".into(),
             statement: op,

@@ -195,7 +195,11 @@ impl Canvas<'_, '_> {
                 x,
                 y + 4,
                 w,
-                "No operator differences in captured data.",
+                if c.includes_file() {
+                    "No differences in imported fields. Check seek predicates in XML."
+                } else {
+                    "No operator differences in captured data."
+                },
                 ink(MINT).bold(),
             );
             return;

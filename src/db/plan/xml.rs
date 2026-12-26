@@ -61,6 +61,32 @@ fn number(node: Node, key: &str) -> Option<f64> {
         .ok()
         .filter(|v| v.is_finite() && *v >= 0.)
 }
+// Only read predicates on this physical operator. Descending through a child
+// RelOp would also attribute the child's changes to every ancestor.
+fn predicates(op: Node) -> String {
+    use std::fmt::Write;
+    let mut text = String::new();
+    for clause in op.children().flat_map(|node| node.children()) {
+        let kind = clause.tag_name().name();
+        if !matches!(
+            kind,
+            "Predicate" | "ProbeResidual" | "Residual" | "PassThru"
+        ) {
+            continue;
+        }
+        for scalar in clause
+            .children()
+            .filter(|n| n.has_tag_name("ScalarOperator"))
+        {
+            if let Some(value) = scalar.attribute("ScalarString") {
+                // Keep literal whitespace and escape control characters and delimiters.
+                let _ = writeln!(text, "{kind} {value:?}");
+            }
+        }
+    }
+    text
+}
+
 fn parse(xml: &str) -> Result<Vec<Imported>> {
     let doc = Document::parse_with_options(
         xml,
@@ -142,7 +168,7 @@ fn parse(xml: &str) -> Result<Vec<Imported>> {
                 name: n.attribute("PhysicalOp").ok_or(INVALID)?.into(),
                 logical: n.attribute("LogicalOp").unwrap_or_default().into(),
                 object,
-                argument: String::new(),
+                argument: predicates(n),
                 executes: total("ActualExecutions"),
                 estimate,
                 actual: total("ActualRows"),
@@ -213,5 +239,33 @@ mod tests {
         );
         assert!(parse(&format!("<!DOCTYPE ShowPlanXML [<!ENTITY x 'test'>]>{s}")).is_err());
         assert!(parse("<ShowPlanXML/>").is_err());
+    }
+
+    #[test]
+    fn predicate_changes_belong_only_to_their_operator() {
+        let read = |value: &str| {
+            let xml = format!(
+                r#"<ShowPlanXML xmlns="urn:sql"><QueryPlan>
+            <RelOp PhysicalOp="Filter"><Filter>
+                <Predicate><ScalarOperator ScalarString="parent"/></Predicate>
+                <RelOp PhysicalOp="Table Scan"><TableScan>
+                    <Predicate><ScalarOperator ScalarString="[x]=(&apos;{value}&apos;)"/></Predicate>
+                    <Residual><ScalarOperator ScalarString="other"/></Residual>
+                </TableScan></RelOp>
+            </Filter></RelOp>
+        </QueryPlan></ShowPlanXML>"#
+            );
+            parse(&xml).unwrap().remove(0).statement
+        };
+        let a = read("a b");
+        assert!(crate::db::plan::diff::compare(&a, &read("a b")).is_empty());
+        let b = read("a  b");
+        let changes = crate::db::plan::diff::compare(&a, &b);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            (changes[0].left, changes[0].right, changes[0].reason),
+            (Some(1), Some(1), "Arguments")
+        );
+        assert!(b.operators[1].argument.contains("other"));
     }
 }
