@@ -90,7 +90,7 @@ impl Canvas<'_, '_> {
                 "Permanently delete one row. Enter or Esc cancels.",
                 " y  Delete ",
             ),
-            Change::Insert(_) => (
+            Change::Insert { .. } => (
                 " Confirm row insertion ",
                 "Insert one row. Enter or Esc cancels.",
                 " y  Insert ",

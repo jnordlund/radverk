@@ -33,7 +33,7 @@ These keys apply inside the named view. See [Work with results](results.md) for 
 | Row detail | `G` finds a field, `P` pins and `Z` expands. `N`, `Y` and `B` copy name, value or both. `J`, `C` and `I` copy a row as JSON, CSV or an INSERT template. |
 | Columns | `F4` remembers the layout and `F5` forgets it. |
 | Filter loaded rows | `F2` saves, `F3` loads, `F4` recalls history, `F5` undoes and `F6` copies a SQL draft. |
-| Editable table | `D` duplicates a row. In the draft, `F2` toggles a bit and `F3` resets all. In review, `F6` opens a SQL template. |
+| Editable table | `D` duplicates a row. In the draft, `F2` toggles a bit and `F3` resets all. In review, `F6` copies a SQL template to **Row SQL**. Insert and update drafts stay open. |
 | [Related rows](results.md#follow-a-relationship) | `p` or `F3` previews, `F4` counts, `F5` drafts a JOIN and `F6` copies SQL with values. `F7` / `F8` select a step, `F9` opens it and `F10` drafts a JOIN along the path. |
 
 ## Search the workspace

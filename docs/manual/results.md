@@ -154,7 +154,9 @@ In **Compare Data** (`d`), press `a` or `b` to return to the corresponding origi
 
 Double-click an editable cell to open its draft. Read-only cells still open row detail. Press `D` to start an insert from the selected row when inserts are allowed. Only visible, supported input fields are copied. Provide any required key yourself. Generated columns stay under SQL Server control.
 
-In an edit or insert draft, `F2` toggles a bit value. `F3` resets the whole draft to the original row or insert defaults. Press `Esc` twice to discard changed input. During review of a single update, insert or delete, `F6` opens the SQL template in a new unsaved tab. Parameters have no values in this copy. No statement is submitted. Return to the preview and review again to apply a change with `y`.
+In an edit or insert draft, `F2` toggles a bit value. `F3` resets the whole draft to the original row or insert defaults.
+
+During review of an update or insert, press `F6` or click **SQL template** to copy the statement to a new unsaved **Row SQL** tab in the background. Radverk returns to the same field with your draft intact. Press `Enter` to review again before confirming with `y`, or press `Esc` twice to discard changed input. You can then switch to **Row SQL**. For a delete, `F6` switches directly to the new tab and cancels the delete review. Templates contain placeholders without parameter values. Creating one never runs SQL or saves a file.
 
 In a complete table preview press `e` on an editable value. Use `Ctrl+U` to clear it or `Ctrl+N` to toggle NULL. Press `Tab` or `Shift+Tab` to validate and move between visible editable fields. Use `Ctrl+Z` to restore the current field. The other changes stay in the draft.
 

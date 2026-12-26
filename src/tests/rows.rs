@@ -149,15 +149,20 @@ fn isolated_rows() {
     settle(&mut app);
     assert!(paint(&mut app, 80, 24).contains("F6 SQL template"));
     key(&mut app, F(6));
-    assert_ne!(app.current, source);
-    let script = app.tab().editor.text();
+    assert_eq!(app.current, source);
+    assert!(paint(&mut app, 80, 24).contains("First"));
+    let template = app.tabs.last().unwrap();
+    let script = template.editor.text();
     assert!(
         script.contains("INSERT INTO [dbo].[RowItems]")
             && !script.contains("First")
             && script.contains("@P1")
     );
-    assert!(app.tab().last_sql.is_empty() && app.tab().file.is_none() && !app.busy());
-    app.act(Switch(source));
+    assert!(template.last_sql.is_empty() && template.file.is_none() && !app.busy());
+    key(&mut app, Esc);
+    assert!(paint(&mut app, 80, 24).contains("Unsaved changes"));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none());
     app.focus(Pane::Results);
     assert_eq!(app.tab().grid.rows.len(), 2);
     app.act(Sort(0));
@@ -201,4 +206,78 @@ fn isolated_rows() {
     assert_eq!(app.tab().grid.rows[0][1].raw(), "First");
     assert_eq!(app.tab().editor.text(), sql);
     assert!(app.history.is_empty());
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_row_templates() {
+    let mut app = isolated_app();
+    app.act(Target(1));
+    settle(&mut app);
+    for insert in [false, true] {
+        let i = app.sources[1].fixture_row(if insert { "rowitems" } else { "plain" });
+        app.act(Preview(i));
+        settle(&mut app);
+        app.focus(Pane::Results);
+        let source = app.current;
+        let count = app.tabs.len();
+        if insert {
+            app.act(InsertRow);
+        } else {
+            app.active().grid.select(0, 1, false);
+            key(&mut app, Char('e'));
+            ctrl(&mut app, 'u');
+        }
+        app.input(Event::Paste("pending41".into()));
+        key(&mut app, Tab);
+        ctrl(&mut app, 'u');
+        app.input(Event::Paste("2345".into()));
+        key(&mut app, Enter);
+        settle(&mut app);
+        let review = paint(&mut app, 120, 34);
+        assert!(
+            review.contains("pending41") && review.contains("2345"),
+            "{review}"
+        );
+        app.sources[1].profile.database = "changed".into();
+        key(&mut app, F(6));
+        assert_eq!(app.tabs.len(), count);
+        assert!(app.notice.contains("No template created"));
+        app.sources[1].profile.database = "radverk_test".into();
+        assert!(paint(&mut app, 120, 34).contains("pending41"));
+        if insert {
+            click(&mut app, RowTemplate);
+        } else {
+            key(&mut app, F(6));
+        }
+        assert_eq!(app.current, source);
+        assert_eq!(app.tabs.len(), count + 1);
+        let template = app.tabs.last().unwrap();
+        let sql = template.editor.text();
+        assert_eq!(template.target, app.tab().target);
+        assert!(template.file.is_none() && template.editor.dirty());
+        assert!(template.last_sql.is_empty() && template.query.session.is_none());
+        assert!(sql.contains("@P1") && !sql.contains("pending41") && !sql.contains("2345"));
+        assert!(!app.busy() && app.tab().cell.pending.is_none());
+        let form = paint(&mut app, 80, 24);
+        assert!(form.contains("2345"), "{form}");
+        if insert {
+            assert!(matches!(&app.dialog, Some(Dialog::Insert(p)) if p.index == 1));
+        } else {
+            assert!(matches!(&app.dialog, Some(Dialog::Cell(p)) if p.label.contains("qty")));
+        }
+        key(&mut app, Esc);
+        assert!(paint(&mut app, 80, 24).contains("Unsaved changes"));
+        key(&mut app, Enter);
+        settle(&mut app);
+        let again = paint(&mut app, 120, 34);
+        assert!(
+            again.contains("pending41") && again.contains("2345"),
+            "{again}"
+        );
+        app.sources[1].profile.database = "changed".into();
+        key(&mut app, Char('y'));
+        assert!(app.notice.contains("Nothing sent") && !app.busy());
+        app.sources[1].profile.database = "radverk_test".into();
+    }
 }

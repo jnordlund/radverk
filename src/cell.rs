@@ -396,22 +396,25 @@ impl App {
         })
     }
 
-    pub fn write_cell(&mut self, review: Review) {
-        let Review { draft, plan } = review;
+    pub(crate) fn cell_review_current(&self, review: &Review) -> bool {
+        let draft = &review.draft;
         let tab = self.tab();
         let grid = &tab.grid;
-        if !tab
-            .editable()
+        tab.editable()
             .is_ok_and(|table| Arc::ptr_eq(table, &draft.table))
-            || grid.col != draft.origin
-            || grid.visible.get(grid.row) != Some(&draft.id)
-            || !Arc::ptr_eq(&grid.rows[draft.id], &draft.row)
-            || self.sources[tab.target].profile != draft.profile
-        {
+            && grid.col == draft.origin
+            && grid.visible.get(grid.row) == Some(&draft.id)
+            && Arc::ptr_eq(&grid.rows[draft.id], &draft.row)
+            && self.sources[tab.target].profile == draft.profile
+    }
+
+    pub fn write_cell(&mut self, review: Review) {
+        if !self.cell_review_current(&review) {
             self.notice = "Target or cell changed. Nothing sent.".into();
             return;
         }
-        let login = self.sources[tab.target].login;
+        let Review { draft, plan } = review;
+        let login = self.sources[self.tab().target].login;
         let tab = self.active();
         tab.start = std::time::Instant::now();
         tab.ms = 0;

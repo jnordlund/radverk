@@ -209,7 +209,11 @@ impl CsvForm {
 }
 
 pub enum Change {
-    Insert(RowPlan),
+    Insert {
+        plan: RowPlan,
+        fields: Vec<InputColumn>,
+        index: usize,
+    },
     Delete(RowPlan, Arc<Row>),
     Import(CsvPlan),
 }
@@ -223,7 +227,7 @@ pub struct Review {
 impl Review {
     fn new(target: Target, change: Change) -> Self {
         let text = match &change {
-            Change::Insert(p) | Change::Delete(p, _) => p.review(),
+            Change::Insert { plan: p, .. } | Change::Delete(p, _) => p.review(),
             Change::Import(p) => p.review(),
         };
         let body = ReviewBody::new(&target.label(), text);
@@ -400,7 +404,11 @@ impl App {
             Ok(plan) => {
                 self.dialog = Some(Dialog::RowWrite(Box::new(Review::new(
                     form.target,
-                    Change::Insert(plan),
+                    Change::Insert {
+                        plan,
+                        fields: form.fields,
+                        index: form.index,
+                    },
                 ))))
             }
             Err((index, e)) => {
@@ -471,31 +479,40 @@ impl App {
         }
     }
 
-    pub fn write_row(&mut self, review: Review) {
-        let Review { target, change, .. } = review;
+    fn row_review_current(&self, review: &Review) -> bool {
         let tab = self.tab();
-        let source = &self.sources[tab.target];
-        if source.profile != target.profile
-            || !tab
+        self.sources[tab.target].profile == review.target.profile
+            && tab
                 .write_table()
-                .is_ok_and(|t| Arc::ptr_eq(t, &target.table))
-            || matches!(&change, Change::Delete(_,row) if !self.selected_row().is_ok_and(|now| Arc::ptr_eq(now, row)))
-        {
+                .is_ok_and(|t| Arc::ptr_eq(t, &review.target.table))
+            && match &review.change {
+                Change::Delete(_, row) => {
+                    self.selected_row().is_ok_and(|now| Arc::ptr_eq(now, row))
+                }
+                _ => true,
+            }
+    }
+
+    pub fn write_row(&mut self, review: Review) {
+        if !self.row_review_current(&review) {
             self.notice = "Target or row changed. Nothing sent.".into();
             return;
         }
-        let login = source.login;
+        let Review { target, change, .. } = review;
+        let login = self.sources[self.tab().target].login;
         let tab = self.active();
         tab.start = Instant::now();
         tab.ms = 0;
         tab.status = match change {
-            Change::Insert(_) => "Inserting…",
+            Change::Insert { .. } => "Inserting…",
             Change::Delete(..) => "Deleting…",
             Change::Import(_) => "Importing CSV…",
         };
         tab.cell.last_update = None;
         tab.cell.pending = Some(start(move || match change {
-            Change::Insert(plan) => plan.save(&target.profile, login).map(|_| Applied::Inserted),
+            Change::Insert { plan, .. } => {
+                plan.save(&target.profile, login).map(|_| Applied::Inserted)
+            }
             Change::Delete(plan, _) => plan.save(&target.profile, login).map(|_| Applied::Deleted),
             Change::Import(plan) => plan.save(&target.profile, login).map(|_| Applied::Imported),
         }));
@@ -518,19 +535,49 @@ impl App {
         if action != Action::RowTemplate {
             return self.prompt_action(action);
         }
-        let sql = match &self.dialog {
-            Some(Dialog::Write(r)) => r.plan.template(),
-            Some(Dialog::RowWrite(r)) => match &r.change {
-                Change::Insert(p) | Change::Delete(p, _) => p.template(),
-                Change::Import(_) => return,
+        let template =
+            |sql: &str| format!("-- Review only. Parameter values are not included.\n{sql}");
+        // Return to the original form, dropping the approval and the write plan.
+        // Only a new review can submit these values.
+        let (script, draft) = match self.dialog.take() {
+            Some(Dialog::Write(r)) if self.cell_review_current(&r) => {
+                (template(r.plan.template()), Some(Dialog::Cell(r.draft)))
+            }
+            Some(Dialog::RowWrite(r)) if self.row_review_current(&r) => match r.change {
+                Change::Insert {
+                    plan,
+                    fields,
+                    index,
+                } => (
+                    template(plan.template()),
+                    Some(Dialog::Insert(Box::new(Form {
+                        target: r.target,
+                        fields,
+                        index,
+                        error: "",
+                    }))),
+                ),
+                Change::Delete(plan, _) => (template(plan.template()), None),
+                Change::Import(_) => {
+                    self.dialog = Some(Dialog::RowWrite(r));
+                    return;
+                }
             },
-            _ => return,
+            other => {
+                self.dialog = other;
+                self.notice = "Target or row changed. No template created.".into();
+                return;
+            }
         };
-        let script = format!("-- Review only. Parameter values are not included.\n{sql}");
         let mut tab = self.blank(self.tab().target, "Row SQL", &script);
         tab.editor.original.clear();
-        self.dialog = None;
         self.tabs.push(tab);
+        self.dialog_scroll = 0;
+        self.dialog = draft;
+        if self.dialog.is_some() {
+            self.notice = "Template copied to Row SQL · Draft kept".into();
+            return;
+        }
         self.current = self.tabs.len() - 1;
         self.tab_cursor = self.current;
         self.focus(Pane::Editor);

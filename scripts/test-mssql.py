@@ -37,6 +37,7 @@ ISOLATED_TESTS = (
     "tests::paths::isolated_path_paste",
     "tests::relations::isolated_relations",
     "tests::rows::isolated_rows",
+    "tests::rows::isolated_row_templates",
     "tests::sqlcmd::isolated_sqlcmd",
     "tests::transactions::isolated_lost_commit",
     "tests::store::isolated_store",
