@@ -48,7 +48,7 @@ strsim = "0.11"
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

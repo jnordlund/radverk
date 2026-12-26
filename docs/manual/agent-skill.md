@@ -4,6 +4,8 @@ The [Radverk skill](https://github.com/jnordlund/radverk/tree/main/.agents/skill
 
 ## How the agent chooses a connection
 
+In a [dedicated Linux Codex pane](agent-tui.md#start-a-dedicated-codex-pane), the skill uses `radverk_rex` first. It calls `guide` and then the named block tools. It skips shell discovery and pairing and stops on a failed call.
+
 In a regular terminal or an MCP client, the agent uses [Radverk MCP](agent-mcp.md) when available and otherwise the [Radverk CLI](agent-cli.md). It skips Rex discovery entirely. Having Rex installed or a saved `RADVERK_BLOCK` label alone does not change this.
 
 Inside Rex, `REX_BLOCK` identifies the current pane. Another host can explicitly provide a compatible session API. Only in these sessions does the agent prefer blocks.
@@ -61,7 +63,7 @@ Ask the agent to list the profiles it can use. Look for MCP `list_profiles` or `
 
 ### Check the Rex path
 
-[Connect a Rex agent](agent-tui.md#connect-an-agent) and ask it to explain the current SQL without running it. Check its tool history for `rex block inspect`, `guide` when available and `current_sql`. The agent should leave the editor unchanged and skip MCP and CLI profile discovery. If you grant only workspace access, ask it to list databases. It should report an empty list and stop.
+[Connect a Rex agent](agent-tui.md#connect-an-agent) and ask it to explain the current SQL without running it. In a dedicated Linux Codex pane, check for `radverk_rex` calls to `guide` and `current_sql`. For direct connections check for `rex block inspect`, `guide` when available and `current_sql`. The agent should leave the editor unchanged and skip MCP and CLI profile discovery. If you grant only workspace access, ask it to list databases. It should report an empty list and stop.
 
 ## Try an offline design review
 

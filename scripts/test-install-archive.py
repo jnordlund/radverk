@@ -106,7 +106,7 @@ class ArchiveTests(unittest.TestCase):
         self.files[REX_PLUGIN] = b"fixture"
         self.write_archive()
         with self.assertRaisesRegex(ValueError, "Incomplete"):
-            Package.read(self.archive)  # Linux
+            Package.read(self.archive)  # Archive declared without a plugin
         record["files"][REX_PLUGIN] = sha256(b"fixture")
         record["sha256"] = sha256(self.archive.read_bytes())
         path.write_text(json.dumps(record))

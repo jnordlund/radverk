@@ -33,6 +33,49 @@ impl EditWatch {
     }
 
     fn register(paths: &[PathBuf; 2], files: [File; 2]) -> Result<Self> {
+        let queue = Self::watch(&files)?;
+        // An atomic replacement before registration would leave us watching
+        // a stale descriptor while the policy check opens the new file.
+        for (path, file) in paths.iter().zip(&files) {
+            let current = fs::symlink_metadata(path).map_err(|_| CONFIG)?;
+            let watched = file.metadata().map_err(|_| CONFIG)?;
+            if !current.is_file()
+                || (current.dev(), current.ino()) != (watched.dev(), watched.ino())
+            {
+                return Err(CONFIG);
+            }
+        }
+        Ok(Self {
+            queue,
+            _files: files,
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn watch(files: &[File; 2]) -> Result<OwnedFd> {
+        // SAFETY: only documented flags. Own the returned descriptor on success.
+        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        if fd < 0 {
+            return Err(CONFIG);
+        }
+        // SAFETY: fd is a fresh, valid descriptor.
+        let queue = unsafe { OwnedFd::from_raw_fd(fd) };
+        let mask = libc::IN_MODIFY | libc::IN_ATTRIB | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
+        for file in files {
+            // Follow our open descriptor so the watch and inode check refer to
+            // the same file even during an atomic policy replacement.
+            let name = std::ffi::CString::new(format!("/proc/self/fd/{}", file.as_raw_fd()))
+                .map_err(|_| CONFIG)?;
+            // SAFETY: both descriptors and the terminated path are live.
+            if unsafe { libc::inotify_add_watch(fd, name.as_ptr(), mask) } < 0 {
+                return Err(CONFIG);
+            }
+        }
+        Ok(queue)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn watch(files: &[File; 2]) -> Result<OwnedFd> {
         // SAFETY: kqueue takes no arguments and returns a fresh descriptor on success.
         let fd = unsafe { libc::kqueue() };
         if fd < 0 {
@@ -67,21 +110,7 @@ impl EditWatch {
         if result != 0 {
             return Err(CONFIG);
         }
-        // An atomic replacement before registration would leave us watching
-        // a stale descriptor while the policy check opens the new file.
-        for (path, file) in paths.iter().zip(&files) {
-            let current = fs::symlink_metadata(path).map_err(|_| CONFIG)?;
-            let watched = file.metadata().map_err(|_| CONFIG)?;
-            if !current.is_file()
-                || (current.dev(), current.ino()) != (watched.dev(), watched.ino())
-            {
-                return Err(CONFIG);
-            }
-        }
-        Ok(Self {
-            queue,
-            _files: files,
-        })
+        Ok(queue)
     }
 
     pub fn unchanged(&self) -> bool {
@@ -109,5 +138,28 @@ fn replacing_a_file_before_registration_invalidates_the_watch() {
             .persist(path)
             .unwrap();
         assert!(EditWatch::register(&paths, files).is_err());
+    }
+}
+
+#[test]
+fn writing_or_replacing_either_policy_file_invalidates_the_watch() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = [dir.path().join("config.toml"), dir.path().join(GRANTS)];
+    for path in &paths {
+        fs::write(path, b"").unwrap();
+    }
+    for path in &paths {
+        let watch = || EditWatch::register(&paths, EditWatch::open(&paths).unwrap()).unwrap();
+        let before_write = watch();
+        assert!(before_write.unchanged());
+        fs::write(path, b"revoked").unwrap();
+        assert!(!before_write.unchanged());
+        let before_replace = watch();
+        assert!(before_replace.unchanged());
+        tempfile::NamedTempFile::new_in(dir.path())
+            .unwrap()
+            .persist(path)
+            .unwrap();
+        assert!(!before_replace.unchanged());
     }
 }

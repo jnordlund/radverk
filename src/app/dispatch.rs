@@ -44,7 +44,7 @@ impl App {
             Focus(pane) => self.focus(pane),
             Layout | Maximize | ResetLayout => self.layout_action(action),
             Agents => self.open_agents(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             ManageAgent => self.manage_rex(),
             Palette => self.dialog = Some(Dialog::Palette(crate::palette::Panel::new(self))),
             Help => self.dialog = Some(Dialog::Help(crate::help::Panel::new(self))),

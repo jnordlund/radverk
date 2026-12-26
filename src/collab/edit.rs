@@ -30,7 +30,7 @@ impl Edit {
         Self::capture(client, sources, tab, false)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn whole(client: usize, sources: &[Source], tab: &Tab) -> Option<Self> {
         Self::capture(client, sources, tab, true)
     }

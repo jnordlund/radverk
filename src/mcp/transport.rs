@@ -55,14 +55,13 @@ enum Phase {
     Ready,
 }
 
-#[derive(Default)]
 struct Session {
     phase: Phase,
     active: Vec<(Value, CancellationToken)>,
-    server: Arc<super::Server>,
+    server: Arc<super::Backend>,
 }
 
-pub(super) fn serve() -> io::Result<()> {
+pub(super) fn serve(server: super::Backend) -> io::Result<()> {
     // This is a dedicated subprocess. A driver panic could include SQL or data.
     panic::set_hook(Box::new(|_| {
         let _ = writeln!(io::stderr(), "MCP server encountered an internal error.");
@@ -74,7 +73,11 @@ pub(super) fn serve() -> io::Result<()> {
         let _ = input.send(Event::Closed(status));
     })?;
 
-    let mut session = Session::default();
+    let mut session = Session {
+        phase: Phase::New,
+        active: Vec::new(),
+        server: Arc::new(server),
+    };
     let result = session.run(&tx, &rx);
     // Allow time for SQL cancellation and connection disposal. A stalled
     // external credential store must not indefinitely delay process exit.
@@ -168,15 +171,29 @@ impl Session {
                     Some("2025-06-18") => "2025-06-18",
                     _ => LATEST,
                 };
-                json!({
+                let (name, instructions) = match &*self.server {
+                    super::Backend::Standard(_) => ("radverk", None::<&str>),
+                    #[cfg(target_os = "linux")]
+                    super::Backend::Rex(_) => (
+                        "radverk_rex",
+                        Some(
+                            "Call guide first. Use only these tools for the connected Radverk block. Stop on errors or missing access. Never retry through the shell or another server.",
+                        ),
+                    ),
+                };
+                let mut reply = json!({
                     "protocolVersion": version,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "radverk", "version": env!("CARGO_PKG_VERSION")}
-                })
+                    "serverInfo": {"name": name, "version": env!("CARGO_PKG_VERSION")}
+                });
+                if let Some(text) = instructions {
+                    reply["instructions"] = json!(text);
+                }
+                reply
             }
             "initialize" => return Some(error(id, -32600, "Already initialized")),
             _ if self.phase != Phase::Ready => return Some(error(id, -32002, "Not initialized")),
-            "tools/list" => json!({"tools": super::tools()}),
+            "tools/list" => json!({"tools": self.server.tools()}),
             "tools/call" => return self.start(id, params, tx.clone()),
             _ => return Some(error(id, -32601, "Method not found")),
         };
@@ -220,9 +237,7 @@ impl Session {
         let key = id.clone();
         let token = stop.child_token();
         let worker = thread::Builder::new().spawn(move || {
-            let result = panic::catch_unwind(AssertUnwindSafe(|| {
-                super::call(&name, args, token, &server)
-            }));
+            let result = panic::catch_unwind(AssertUnwindSafe(|| server.call(&name, args, token)));
             drop(server);
             let reply = match result {
                 Ok(Some(value)) => success(&key, value),

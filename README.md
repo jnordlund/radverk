@@ -28,10 +28,10 @@ On first launch, press `d` to explore sample data or `c` to [connect to SQL Serv
 
 [Installation guide](https://radverk.dev/docs/getting-started/) · [CLI and MCP for AI agents](https://radverk.dev/docs/agents/) · [Radverk skill](https://radverk.dev/docs/agent-skill/) · [Review database design with metadata](https://radverk.dev/docs/agents/#review-database-design) · [Contributing](CONTRIBUTING.md)
 
-## Optional Rex Blocks on macOS
+## Optional Rex Blocks on macOS and Linux
 
-Radverk 0.8.0 pairs a Radverk pane with a local Codex or Claude Code process through Rex Server 1.1.0-preview.4. The Apple Silicon archive and Homebrew formula include `radverk.lua`. [Enable the plugin and try the demo](docs/manual/agent-tui.md#set-up-the-plugin), then press **Ctrl+E** to manage sharing.
+Pair a Radverk pane with a local Codex or Claude Code process through Rex Server 1.1.0-preview.4. Rex Blocks requires Radverk 0.8.0 or later on Apple Silicon and 0.8.1 or later on Linux. With 0.8.1 or later, run `radverk skill rex-plugin` to print the matching Lua plugin. [Enable the plugin and try the demo](docs/manual/agent-tui.md#set-up-the-plugin), then press **Ctrl+E** to manage sharing.
 
-Choose what the agent may read or edit for each target. Editor changes stay unsaved and never run automatically. Review shared results carefully because grid cells are unmasked. The TUI, CLI and MCP work without Rex on macOS and Linux.
+On Linux, choose **New Codex** to use the built-in `radverk_rex` MCP server while keeping the shell sandbox enabled. Choose what the agent may read or edit for each target. Editor changes stay unsaved and never run automatically. Review shared results carefully because grid cells are unmasked. The TUI, CLI and MCP work without Rex on macOS and Linux.
 
 [Releases](https://github.com/jnordlund/radverk/releases) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Third-party licenses](licenses)

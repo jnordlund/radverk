@@ -95,6 +95,8 @@ fn run() -> io::Result<u8> {
     let launch = match cli::parse(&args)? {
         cli::Mode::Launch(launch) => launch,
         cli::Mode::Exit(code) => return Ok(code),
+        #[cfg(target_os = "linux")]
+        cli::Mode::RexMcp(target) => return mcp::rex::serve(target).map(|()| 0),
         cli::Mode::Mcp => return mcp::serve().map(|()| 0),
     };
     let local = launch.local_history.then_some(launch.target);
@@ -113,7 +115,7 @@ fn run() -> io::Result<u8> {
         let root = radverk::storage::Profiles::path()?.with_file_name("history");
         history::Store::open(&root, &mut app, target)?;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     app.start_rex_demo();
     run_ui(app).map(|()| 0)
 }

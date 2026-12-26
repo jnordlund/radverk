@@ -1,5 +1,8 @@
 -- Rex Server 1.1 previews. No default key bindings. Never put credentials, arguments or replies in
 -- self.state (persisted by Rex). Each block belongs to one workspace only.
+-- Set at installation time, never from block arguments or persisted state.
+local executable = "radverk"
+
 local function local_peer(ctx)
     local p = type(ctx) == "table" and ctx.principal
     if type(p) == "table" and p.kind == "peer" and p.transport == "unix" and type(p.pid) == "number"
@@ -19,10 +22,10 @@ end
 local function exchange(link, message)
     message.key = link.key
     -- Every method has the same five-second budget in Radverk. Leave
-    -- one second for starting nc and returning a terminal error.
-    local result = rex.exec({"/usr/bin/nc", "-U", link.socket},
-                            {stdin = rex.json.encode(message) .. "\n", timeout = message.type == "pulse" and 3 or 6})
-    if result and result.ok then
+    -- one second for starting the bridge and returning a terminal error.
+    local started, result = pcall(rex.exec, {executable, "rex-bridge", link.id},
+                                       {stdin = rex.json.encode(message) .. "\n", timeout = message.type == "pulse" and 3 or 6})
+    if started and result and result.ok then
         local ok, reply = pcall(rex.json.decode, result.stdout)
         if ok and type(reply) == "table" then return restore(reply) end
     end
@@ -36,7 +39,8 @@ local function attach(self, args, ctx)
        #args.id ~= 32 or not args.id:match("^%x+$") then
         return {error = "invalid_input"}
     end
-    local link = {key = args.key, socket = "/private/tmp/radverk-rex-" .. args.id .. "/s"}
+    local link = {key = args.key, id = args.id}
+    if not exchange(link, {type = "pulse"}).connected then return {error = "bridge_unavailable"} end
     self.cache.link = link
     local function pulse()
         if not rex.block(self.id) then return end

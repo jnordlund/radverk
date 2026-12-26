@@ -17,6 +17,7 @@ on:
       - .agents/skills/radverk/**
       - src/cli/skill.rs
       - scripts/package-linux.py
+      - scripts/rex/radverk.lua
       - scripts/draft_linux.py
       - scripts/linux_attestation.py
       - scripts/linux_targets.py

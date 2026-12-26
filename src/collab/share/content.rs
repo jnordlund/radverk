@@ -351,7 +351,7 @@ pub(in crate::collab) fn messages(app: &App) -> Option<String> {
 
 // Automatic reads must not mix a completed run with unbound diagnostics
 // from the global syntax checker or a separate preview/update operation.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::collab) fn run_messages(tab: &Tab) -> Option<String> {
     let mut out = String::new();
     append_run(&mut out, tab);
@@ -385,7 +385,7 @@ pub(in crate::collab) fn history(app: &App) -> Option<(String, String)> {
     history_entries(app.history.iter().filter(|e| e.matches_tab(app)))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::collab) fn session_history(app: &App) -> Option<(String, String)> {
     let fingerprint = if app.live() {
         Some(radverk::agent::policy::target(&app.sources.get(app.tab().target)?.profile).ok()?)

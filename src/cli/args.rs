@@ -55,6 +55,12 @@ pub(super) enum Action {
     Skill(super::skill::Command),
     /// Run the MCP server over standard input and output
     Mcp,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[command(hide = true)]
+    RexBridge { id: String },
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    RexMcp(crate::mcp::rex::Target),
     #[command(flatten)]
     Database(Database),
 }

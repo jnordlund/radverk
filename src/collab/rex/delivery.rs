@@ -83,8 +83,8 @@ struct Call {
 }
 
 impl Call {
-    // macOS nc shuts down its write half after reading stdin. EOF therefore
-    // does not imply cancellation. A zero-byte send checks the reply half
+    // Older plugin clients may half-close after sending the request.
+    // A zero-byte send checks the reply half
     // synchronously, including just before a local edit, without exporting data.
     fn connected(&self) -> bool {
         // SAFETY: stream owns the fd throughout this nonblocking call. No

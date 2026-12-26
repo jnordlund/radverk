@@ -9,7 +9,7 @@ use radverk::{
     entra::{Entra, Method, SignIn},
     storage::{Environment, Profile, Profiles, Result, Secret},
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use skill::REX_GUIDE;
 use std::{
     io::{self, IsTerminal, Write},
@@ -85,6 +85,8 @@ pub enum Mode {
     Launch(Launch),
     Exit(u8),
     Mcp,
+    #[cfg(target_os = "linux")]
+    RexMcp(crate::mcp::rex::Target),
 }
 
 fn usage(command: &str, message: &str) -> io::Error {
@@ -155,6 +157,12 @@ pub fn parse(args: &[String]) -> io::Result<Mode> {
     };
     let agent = match cli.command {
         Some(Action::Skill(cmd)) => return skill::run(cmd).map(Mode::Exit),
+        #[cfg(target_os = "linux")]
+        Some(Action::RexMcp(target)) => return Ok(Mode::RexMcp(target)),
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        Some(Action::RexBridge { id }) => {
+            return crate::collab::rex_bridge(&id).map(|()| Mode::Exit(0));
+        }
         Some(Action::Mcp) => return Ok(Mode::Mcp),
         Some(Action::Database(ref db)) => Agent::Database(db),
         Some(Action::Profile(ProfileCommand::List { json: true })) => Agent::List,

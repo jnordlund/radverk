@@ -19,6 +19,7 @@ sha256sums=('@SHA256@')
 
 package() {
     install -Dm755 radverk "$pkgdir/usr/bin/radverk"
+    install -Dm644 radverk.lua "$pkgdir/usr/share/radverk/rex/radverk.lua"
     install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" \
         LICENSE THIRD-PARTY-NOTICES.txt COPYRIGHT-library.html
 }

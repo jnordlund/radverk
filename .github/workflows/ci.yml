@@ -50,7 +50,7 @@ jobs:
       - name: Install Linux build and keyring dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libssl-dev dbus-daemon gnome-keyring
+          sudo apt-get install -y pkg-config libssl-dev dbus-daemon gnome-keyring python3-venv
       - name: Prepare stable Rust
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -59,6 +59,12 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo test --locked --test secret_service -- --ignored
+      - name: Check local Rex sharing with synthetic agent processes
+        run: |
+          cargo build --locked
+          python3 -m venv target/pty-env
+          target/pty-env/bin/python -m pip install pexpect==4.9.0 pyte==0.8.2 lupa==2.9
+          target/pty-env/bin/python -B scripts/test-rex-link.py target/debug/radverk
       - run: python3 scripts/test-linux-installer.py
       - run: python3 scripts/test-linux-pages.py
       - run: python3 scripts/test-linux-draft.py
