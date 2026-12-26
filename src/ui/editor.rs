@@ -67,7 +67,9 @@ impl Canvas<'_, '_> {
             } else {
                 ""
             };
-            let agent = if tab.agent_revision == Some(tab.editor.revision) {
+            let agent = if tab.agent_edits_locked {
+                "AI×"
+            } else if tab.agent_revision == Some(tab.editor.revision) {
                 "AI"
             } else {
                 ""

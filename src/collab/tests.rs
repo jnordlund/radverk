@@ -811,3 +811,27 @@ fn an_mcp_label_cannot_claim_rex_transport() {
     assert!(paint(&mut app).contains("#1 MCP · Rex Codex"));
     assert_eq!(app.agents.transport(1), "MCP");
 }
+
+#[test]
+fn locked_tab_cancels_one_shot_edits_and_rejects_reapproval() {
+    let mut app = App::new();
+    let peer = pair(&mut app, "one");
+    app.active().editor = Editor::new("SELECT old");
+    app.active().editor.select_all();
+    let id = allow_edit(&mut app, &peer);
+    let lock = Action::EditorCommand(crate::editor::commands::Command::AgentLock);
+    app.act(lock);
+    assert!(app.agents.edit.is_none());
+    app.act(Action::Agents);
+    key(&mut app, Char('e'));
+    assert!(paint(&mut app).contains("Agent edits locked"));
+    key(&mut app, Esc);
+    app.act(lock);
+    let change = json!({"type":"replace","edit_id":id,"sql":"SELECT stale"});
+    assert_eq!(
+        request(&mut app, &peer, change)["error"],
+        "edit_unavailable"
+    );
+    assert_eq!(app.tab().editor.text(), "SELECT old");
+    assert_ne!(allow_edit(&mut app, &peer), id);
+}

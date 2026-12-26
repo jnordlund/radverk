@@ -68,7 +68,9 @@ Press `Esc` and then `3` to browse **Queries**. The arrows move the highlight. C
 
 Try this in the demo. Highlight a tab, press `r`, type `Sales` and press `Enter`. Press `p` to pin it above ordinary tabs. Drag a tab or use `Shift+↑` and `Shift+↓` to reorder tabs within the same pin group. Renaming changes only the display name. Submit an empty name to restore the original label. Names and pins last for the current session.
 
-**●** marks the active tab, **◆** a pin, **\*** unsaved text, **◌** a pending job, **!** an error and **TX** an open transaction. **AI** identifies the revision supplied by an agent.
+**●** marks the active tab, **◆** a pin, **\*** unsaved text, **◌** a pending job, **!** an error and **TX** an open transaction. **AI** identifies the revision supplied by an agent. **AI×** marks a tab locked against agent edits.
+
+To keep editing locally while an agent works in other tabs, close suggestions and press `F2`, then choose **Lock agent edits for this tab**. You can also find it in `Ctrl+P`. The lock blocks direct replacements through Rex and MCP and cancels outstanding edit IDs. Existing read access stays active. Drafts still open separately. Use **Unlock agent edits for this tab** to resume under existing permissions. The agent must read again. The lock lasts until you unlock or close the tab and is not restored on restart.
 
 Right-click a tab or press `M` for more actions. Use `n` to start a blank query on that tab's connection or `d` to duplicate its SQL. **Change connection** asks you to review the destination and opens an unsaved copy there. The original session, results and transaction stay together. None of these actions runs SQL.
 

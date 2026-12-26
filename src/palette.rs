@@ -745,7 +745,7 @@ impl Commands {
         }
         for &(cmd, key, label) in commands::MENU {
             if cmd != commands::Command::Formatter {
-                self.add(Sql, key, label, EditorCommand(cmd));
+                self.add(Sql, key, cmd.menu_label(label, t), EditorCommand(cmd));
             }
         }
         if t.editor.has_selection() && app.clipboard.is_none() {

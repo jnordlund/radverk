@@ -480,3 +480,23 @@ fn messages_reject_another_document_even_at_the_same_revision() {
     assert_eq!(app.tab().editor.range(), before);
     assert!(app.notice.contains("changed"));
 }
+
+#[test]
+fn agent_lock_keeps_local_edits_and_is_reversible_from_the_palette() {
+    let mut app = with_text("SELECT old");
+    key(&mut app, F(2));
+    assert!(paint(&mut app, 80, 24).contains("Lock agent edits for this tab"));
+    click(&mut app, EditorCommand(Cmd::AgentLock));
+    app.active().editor.select_all();
+    app.input(Event::Paste("SELECT local".into()));
+    assert_eq!(app.tab().editor.text(), "SELECT local");
+    ctrl(&mut app, 'z');
+    assert_eq!(app.tab().editor.text(), "SELECT old");
+    assert!(app.tab().agent_edits_locked);
+    ctrl(&mut app, 'p');
+    app.input(Event::Paste("unlock agent edits".into()));
+    assert!(paint(&mut app, 80, 24).contains("Unlock agent edits"));
+    key(&mut app, Enter);
+    assert!(!app.tab().agent_edits_locked);
+    assert!(!app.tab().editor.dirty() && app.history.is_empty());
+}

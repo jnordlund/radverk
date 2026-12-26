@@ -826,3 +826,63 @@ fn activity_retains_only_the_applied_editor_change() {
     key(&mut app, Char('u'));
     assert_eq!(app.tab().editor.text(), "SELECT City");
 }
+
+#[test]
+fn tab_lock_blocks_even_allow_all_and_undo_stays_in_the_other_document() {
+    let mut app = App::new();
+    let mut agent = allow_all(&mut app);
+    let history = app.history.len();
+    let locked = app.current;
+    app.active().editor = Editor::new("SELECT City");
+    app.active().editor.select_all();
+    let old = agent.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    assert!(old.is_string());
+    app.act(Action::Editor);
+    key(&mut app, F(2));
+    for _ in 0..3 {
+        key(&mut app, Up);
+    }
+    key(&mut app, Enter);
+    assert!(app.tab().agent_edits_locked);
+    assert!(app.sharing_label().unwrap().contains("Edits locked"));
+    for method in ["current_sql", "selection"] {
+        let data = agent.call(&mut app, method);
+        assert_eq!(data["data"]["text"], "SELECT City");
+        assert!(data["data"].get("edit_id").is_none());
+    }
+    assert_eq!(
+        agent.replace(&mut app, &old, "SELECT blocked")["error"],
+        "edit_unavailable"
+    );
+    app.act(Action::New);
+    app.active().editor = Editor::new("SELECT Other");
+    let id = agent.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    assert!(id.is_string());
+    assert_eq!(
+        agent.replace(&mut app, &id, "SELECT Region")["data"]["applied"],
+        true
+    );
+    assert_eq!(app.tab().editor.text(), "SELECT Region");
+    app.act(Action::Editor);
+    app.input(Event::Key(KeyEvent::new(Char('z'), KeyModifiers::CONTROL)));
+    assert_eq!(app.tab().editor.text(), "SELECT Other");
+    assert!(!app.tab().editor.dirty());
+    app.act(Action::Switch(locked));
+    assert_eq!(app.tab().editor.text(), "SELECT City");
+    assert!(app.tab().agent_edits_locked && !app.tab().editor.dirty());
+    app.act(Action::EditorCommand(
+        crate::editor::commands::Command::AgentLock,
+    ));
+    assert_eq!(
+        agent.replace(&mut app, &old, "SELECT stale")["error"],
+        "edit_unavailable"
+    );
+    let new = agent.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    assert!(new.is_string() && new != old);
+    assert_eq!(history, app.history.len());
+    assert!(
+        app.tabs
+            .iter()
+            .all(|t| t.query.run.is_none() && t.saving.is_none())
+    );
+}

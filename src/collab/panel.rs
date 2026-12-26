@@ -499,7 +499,10 @@ impl App {
                 if panel.page == Page::Sessions && i < len && !hub.clients[i].origin.is_empty() =>
             {
                 let number = hub.clients[i].number;
-                if hub.live.or(rex_live).is_some_and(|id| id != number) {
+                if self.tabs[self.current].agent_edits_locked {
+                    panel.message =
+                        "Agent edits locked for this tab. Unlock in Editor tools.".into();
+                } else if hub.live.or(rex_live).is_some_and(|id| id != number) {
                     panel.message = "Revoke the other live session first.".into();
                 } else {
                     panel.confirm_edit = Edit::new(number, &self.sources, &self.tabs[self.current]);

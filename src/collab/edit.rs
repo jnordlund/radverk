@@ -61,7 +61,8 @@ impl Edit {
     }
 
     pub fn current(&self, sources: &[Source], tab: &Tab) -> bool {
-        self.created.elapsed() < SHARE
+        !tab.agent_edits_locked
+            && self.created.elapsed() < SHARE
             && self.tab == tab.id
             && self.target == tab.target
             && self.database == tab.query.database

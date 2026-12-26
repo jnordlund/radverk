@@ -46,7 +46,7 @@ impl Canvas<'_, '_> {
             app.panels[4]
         };
         let (title, height) = match panel.mode {
-            Menu => (" Editor tools ", 11),
+            Menu => (" Editor tools ", MENU.len() as u16 + 3),
             Find => (" Find and replace ", 11),
             _ => (" Go to line ", 7),
         };
@@ -85,7 +85,7 @@ impl Canvas<'_, '_> {
                     timing = format!("{label} · {} · Cycle", app.tab().editor.timing());
                     &timing
                 } else {
-                    label
+                    command.menu_label(label, app.tab())
                 };
                 self.put(x + 12, y, 45, label, style);
                 self.hits.push((line, EditorCommand(command)));

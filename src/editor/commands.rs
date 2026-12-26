@@ -9,6 +9,7 @@ use crossterm::event::{
 pub enum Command {
     Menu,
     Timing,
+    AgentLock,
     Formatter,
     Find,
     Line,
@@ -50,11 +51,20 @@ pub const MENU: &[(Command, &str, &str)] = &[
     (Duplicate, "Ctrl+D", "Duplicate lines"),
     (Timing, "", "Auto suggestions"),
     (Formatter, "Shift+F7", "Review SQL formatting and styles"),
+    (AgentLock, "", "Lock agent edits for this tab"),
     (MoveUp, "Alt+↑", "Move lines up"),
     (MoveDown, "Alt+↓", "Move lines down"),
 ];
 
 impl Command {
+    pub fn menu_label(self, label: &'static str, tab: &crate::app::Tab) -> &'static str {
+        if self == AgentLock && tab.agent_edits_locked {
+            "Unlock agent edits for this tab"
+        } else {
+            label
+        }
+    }
+
     pub fn shortcut(k: KeyEvent) -> Option<Self> {
         Some(match (k.modifiers, k.code) {
             (Mods::NONE, F(2)) => Menu,
@@ -179,6 +189,18 @@ impl crate::app::App {
             Formatter => {
                 self.dialog = None;
                 self.open_sql_review(false);
+            }
+            AgentLock => {
+                self.dialog = None;
+                self.agents.cancel_edit();
+                let tab = self.active();
+                tab.agent_edits_locked = !tab.agent_edits_locked;
+                self.notice = if tab.agent_edits_locked {
+                    "Agent edits locked for this tab · Read access unchanged"
+                } else {
+                    "Agent edits unlocked for this tab · Existing permissions apply"
+                }
+                .into();
             }
             Timing => {
                 self.dialog = None;

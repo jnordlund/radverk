@@ -270,7 +270,9 @@ impl Hub {
                 )
             })?;
         let name = client.rex.as_ref()?.name;
-        let access = if current {
+        let access = if current && tab.agent_edits_locked && grant.allows(EDIT) {
+            "Edits locked · SQL shared"
+        } else if current {
             grant.label()
         } else {
             "Other target"

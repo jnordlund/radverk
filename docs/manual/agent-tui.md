@@ -116,7 +116,7 @@ rex do -s "$REX_BLOCK" -e 'local db=assert(rex.block("radverk")); return assert(
 | Block method | What it returns or changes |
 | --- | --- |
 | `guide` | The running Radverk version and its [Rex instructions](agent-skill.md#how-the-agent-chooses-a-connection). Requires a connected agent. Reads no workspace or database content. |
-| `current_sql`, `selection` | Current editor or selected text, with a `masked` flag. An empty selection returns an empty string. With edit access, an idle editor also returns a single-use `edit_id` for the requested range. |
+| `current_sql`, `selection` | Current editor or selected text, with a `masked` flag. An empty selection returns an empty string. With edit access, an idle, unlocked editor also returns a single-use `edit_id` for the requested range. |
 | `results` | Up to 100 rows in grid order, visible columns only. Check `partial`, `simulated` and `editor_changed`. |
 | `messages`, `history` | Diagnostics from the last run or up to five recent submissions for the target, newest first. |
 | `connection`, `plan` | Current profile, environment, database and transaction status, or a plan summary. |
@@ -228,7 +228,7 @@ The MCP response contains the exact selection in `data.text`, including lines ou
 
 ## Edit SQL for a Rex session
 
-Choose **Allow all** in **Agent access**, or select **E** for editing and SQL access. Press **Enter** once. The footer shows **EDIT SQL**. The agent can change unsaved SQL in any active tab on this approved profile and database. Click the indicator and clear **E** to stop editing while keeping reads. Press **Enter** to apply.
+Choose **Allow all** in **Agent access**, or select **E** for editing and SQL access. Press **Enter** once. The footer shows **EDIT SQL**. The agent can change unsaved SQL in an active, unlocked tab on this approved profile and database. To prevent replacements in just one tab, choose **Lock agent edits for this tab** in `F2` or `Ctrl+P`. Reads remain available under the existing permissions. Unlocking requires a fresh read before replacement. Click the indicator and clear **E** to stop editing while keeping reads. Press **Enter** to apply.
 
 Try this in a blank demo tab. Ask “Write a query for City from Places directly in this editor.” Then ask “Add Region and sort by City.” Both changes appear in the same editor without an intermediate draft or confirmation. In edit mode, **Ctrl+Z** undoes one change at a time. Review the SQL before saving or running it.
 
