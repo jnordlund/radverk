@@ -686,6 +686,7 @@ impl App {
         self.settings.effective(self.settings_id(), item).0 == 1
     }
     pub fn load_settings(&mut self) {
+        self.formats.presets.load();
         match load() {
             Ok(saved) => self.settings.saved = saved,
             Err(e) => self.notice = e.message().into(),
@@ -857,6 +858,71 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// Local choices never travel with portable settings. Refuse stale overwrites
+/// instead of silently dropping a second instance's changes.
+pub struct Local<T> {
+    file: &'static str,
+    pub data: T,
+    saving: Option<Job<T>>,
+    pub status: &'static str,
+}
+impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + Send + 'static>
+    Local<T>
+{
+    pub fn new(file: &'static str) -> Self {
+        Self {
+            file,
+            data: T::default(),
+            saving: None,
+            status: "",
+        }
+    }
+    fn read(file: &str) -> Result<T> {
+        let path = Profiles::path()?.with_file_name(file);
+        if path.try_exists().io_context(IO)? {
+            read(&path)
+        } else {
+            Ok(T::default())
+        }
+    }
+    pub fn load(&mut self) {
+        match Self::read(self.file) {
+            Ok(v) => self.data = v,
+            Err(e) => self.status = e.message(),
+        }
+    }
+    pub fn busy(&self) -> bool {
+        self.saving.is_some()
+    }
+    pub fn save(&mut self, data: T) {
+        if self.busy() {
+            return;
+        }
+        let old = self.data.clone();
+        let file = self.file;
+        self.status = "Saving…";
+        self.saving = Some(start(move || {
+            let _guard = Profiles::lock()?;
+            if Self::read(file)? != old {
+                return Err("Settings changed on disk. Restart before saving.".into());
+            }
+            write(&Profiles::path()?.with_file_name(file), &data, true)?;
+            Ok(data)
+        }));
+    }
+    pub fn tick(&mut self) {
+        if let Some(result) = poll(&mut self.saving) {
+            self.status = match result {
+                Ok(data) => {
+                    self.data = data;
+                    "Saved"
+                }
+                Err(e) => e.message(),
+            }
         }
     }
 }

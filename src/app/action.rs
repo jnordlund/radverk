@@ -187,6 +187,7 @@ pub enum Action {
     Copy,
     Export,
     ToggleExportScope,
+    ExportOption(u8),
 
     Edit,
     InsertRow,

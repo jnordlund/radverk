@@ -97,6 +97,12 @@ In a live table preview, press `l` and choose a relationship to open matching ro
 - **Edit a cell** — Open a table preview from **Objects** and press `e` on an eligible cell. Review the row and proposed change before confirming. Results from your own SQL are read-only in the grid.
 - **Export rows** — In **Results**, press `x` and enter `~/report.csv`, `~/report.json` or `~/report.xlsx`. The file includes visible columns and filtered rows in their current order. A preview exports only the current page. In CSV files, text and column names that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'` so spreadsheets treat them as text, not formulas. Numbers are unchanged. Use JSON or Excel to keep text exactly. If the file changed or another Radverk session is replacing it, review the destination and export again or choose a new path.
 
+Press `x` and `Enter` to use the suggested dated CSV name in your home folder, or type another path. The estimate samples up to 16 rows and 128 columns. Actual sizes vary with quoting, JSON keys and workbook compression. A partial result stays partial.
+
+- `F3` cycles comma, semicolon and tab. `F4` toggles headers and `F5` toggles the UTF-8 byte order mark for CSV. `F6` switches between indented and compact JSON. Excel freezes the header, adds an autofilter for non-empty results and samples column widths.
+- `F7` selects one of three local profiles. `F8` replaces that profile with the current CSV and JSON options. `F9` loads it. Profiles store no paths, selections, SQL or values. The path extension selects the file type.
+- While writing, press `Esc` in the workspace to request cancellation. Radverk checks between rows and before publishing the temporary file. An already completed export stays on disk.
+
 If an export path contains a tab, line break or other control character, Radverk rejects the entire paste and keeps the previous path. Edit the path or press `Ctrl+U` to clear it before trying again.
 
 If the file already exists, press `y` to replace it or `Enter` to keep it. If another program creates the file while the export runs, Radverk keeps that file and reports the conflict. For **Permission denied**, choose a writable folder. For **File or directory not found**, create the destination folder first.

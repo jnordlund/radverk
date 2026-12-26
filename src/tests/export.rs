@@ -209,3 +209,51 @@ fn export_selection_keeps_partial_warning_and_spreadsheet_protection() {
         "\"Note\"\r\n\"'=SUM(1)\"\r\n"
     );
 }
+
+#[test]
+fn format_choices_keep_values_inert_and_cancellation_preserves_the_original() {
+    use radverk::{
+        export::{Destination, Progress, View},
+        grid::Value::Text,
+    };
+    let mut app = App::new();
+    app.active().grid = super::compare::grid(
+        &["One", "Two"],
+        vec![vec![Text("+1".into()), Text("x;y".into())]],
+    );
+    app.act(Export);
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("Estimated data") && s.contains("F8 Save"), "{s}");
+    click(&mut app, ExportOption(3));
+    key(&mut app, F(4));
+    key(&mut app, F(5));
+    key(&mut app, F(6));
+    let choices = app.formats.options;
+    app.formats.presets.data[1] = Some(choices);
+    key(&mut app, F(7));
+    key(&mut app, F(3));
+    key(&mut app, F(9));
+    assert!(app.formats.options == choices);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file.csv");
+    app.input(Event::Paste(path.display().to_string()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let csv = "\u{feff}\"'+1\";\"x;y\"\r\n";
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), csv);
+    let save = |p, progress| {
+        Destination::check(p)
+            .unwrap()
+            .save_with(View::all(&app.tab().grid), choices, progress)
+    };
+    let cancel = Progress::default();
+    cancel.cancel();
+    assert!(save(path.clone(), cancel).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), csv);
+    let json = dir.path().join("file.json");
+    save(json.clone(), Progress::default()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(json).unwrap(),
+        r#"[{"One":"+1","Two":"x;y"}]"#
+    );
+}

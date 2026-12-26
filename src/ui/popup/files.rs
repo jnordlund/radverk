@@ -9,13 +9,17 @@ impl Modal for kind::Export {
     const KEY: Key<Self> = |p, k, s| {
         if k.code == crossterm::event::KeyCode::F(2) {
             Some(ToggleExportScope)
+        } else if let crossterm::event::KeyCode::F(n @ 3..=9) = k.code {
+            Some(ExportOption(n))
         } else {
             p.key(k, s)
         }
     };
     const PASTE: Paste<Self> = input::PathInput::paste;
     const ACTION: Actions<Self::State> = Actions::Workspace(|app, a| {
-        if a == ToggleExportScope {
+        if let ExportOption(n) = a {
+            app.format_option(n)
+        } else if a == ToggleExportScope {
             if !app.tab().grid.visible.is_empty() {
                 app.export_selection ^= true;
             }
@@ -26,6 +30,22 @@ impl Modal for kind::Export {
     const SUBMIT: fn(&mut App, Self::State) = |app, p| app.check_export(p.value);
     const DRAW: Draw<Self> = |p, ui, app, r| {
         let message = Message::export(app, p);
+        let mut x = (r.width - 76) / 2;
+        for (n, title) in [
+            "F3 Sep",
+            "F4 Header",
+            "F5 BOM",
+            "F6 JSON",
+            "F7 Slot",
+            "F8 Save",
+            "F9 Load",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.button(x, r.y, title, ink(CYAN), ExportOption(3 + n as u8));
+            x += title.len() as u16 + 2;
+        }
         ui.message(r, &mut app.dialog_scroll, message);
         if !app.tab().grid.visible.is_empty() {
             ui.button(
@@ -86,9 +106,10 @@ impl Message {
         Self::new(
             " Export result ",
             format!(
-                "{}\n\nPath    {}▏\n\nUse .csv, .json or .xlsx. ~/ starts in your home folder.",
+                "{}\n\n{}\n\nPath    {}▏\nUse .csv, .json or .xlsx. Empty path uses the suggestion.",
                 app.export_scope(),
-                path.value
+                app.export_options(),
+                if path.value.is_empty(){&app.formats.suggestion}else{&path.value}
             ),
             " Enter  Export ",
             if app.tab().grid.partial { GOLD } else { CYAN },

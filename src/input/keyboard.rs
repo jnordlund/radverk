@@ -5,6 +5,10 @@ use radverk::db::metadata::Section;
 
 impl App {
     pub(super) fn workspace_key(&mut self, k: KeyEvent) {
+        if k.code == Esc && self.exporting.is_some() && self.formats.running {
+            self.formats.progress.cancel();
+            return;
+        }
         if let Some(action) = self.extra_key(k) {
             if k.kind == KeyEventKind::Press {
                 self.act(action)

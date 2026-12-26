@@ -24,6 +24,7 @@ impl App {
             || self.opening.is_some()
             || self.connections.saving_stars.is_some()
             || self.clipboard.is_some()
+            || self.formats.presets.busy()
             || self.exporting.is_some()
     }
 
