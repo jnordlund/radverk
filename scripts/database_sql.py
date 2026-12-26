@@ -693,18 +693,30 @@ WHERE database_name='rv_source' AND is_copy_only=1 AND has_backup_checksums=1)<>
 UPDATE rv_source.dbo.Sample SET city=N'Umeå' WHERE id=12;""")
         print("PASS  Cancel review, verified copy-only backup and refused existing file", flush=True)
 
-        def review(name, checksums="Checksums"):
+        def inspect(name):
             t.expect("o Restore", absent=("Enter  Close",))
             t.click("o Restore")
             t.expect("Restore database", "Server file", "Enter  Inspect")
             t.paste(file)
             t.send("\t" + name + "\r")
+
+        def review(name, checksums="Checksums"):
+            inspect(name)
             t.expect("Confirm database restore", "rv_source", checksums, name, "y  Restore", timeout=15)
 
-        review("rv_source")
+        inspect("rv_source")
+        t.expect("Database already exists. Choose a new name.", "Enter  Inspect",
+                 absent=("Confirm database restore", "y  Restore"))
+        t.send("\x1b")
+        # A name can also become unavailable after the local check and inspection.
+        review("rv_restore_claimed")
+        sql("CREATE DATABASE rv_restore_claimed;")
         t.send("y")
-        t.expect("Database already exists")
+        t.expect("Database already exists", "Enter  Close", absent=("Restoring database",))
         t.send("\r")
+        sql("""IF DB_ID('rv_restore_claimed') IS NULL OR EXISTS (SELECT 1 FROM rv_restore_claimed.sys.tables)
+    THROW 51028, 'Restore changed a claimed destination', 1;""")
+        print("PASS  Restore refused both a listed name and a target claimed after review", flush=True)
         t.resize(80, 24)
         review("rv_copy")
         t.send("\r")
