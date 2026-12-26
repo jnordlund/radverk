@@ -5906,8 +5906,10 @@ impl TdsClient {
         loop {
             loop_count += 1;
 
-            // Warn when approaching iteration limit to help diagnose issues
+            // Radverk: let the caller poll its deadline and cancellation even
+            // when the next packet is already buffered.
             if loop_count.is_multiple_of(1000) {
+                tokio::task::yield_now().await;
                 debug!(
                     loop_count,
                     "High iteration count in advance_to_result_boundary"
@@ -6063,8 +6065,11 @@ impl TdsClient {
                         "More result sets available (has_more=true), continuing to look for ColMetadata"
                     );
 
-                    // Prevent infinite loops from malicious inputs sending endless Done tokens with has_more=true
-                    if loop_count > 10000 {
+                    // NOCOUNT loops can send several DONE tokens per iteration
+                    // without returning a result. Keep a finite backstop even
+                    // with a cancellation handle, and the original limit without.
+                    let limit = if self.cancel_handle.is_some() { 10_000_000 } else { 10_000 };
+                    if loop_count > limit {
                         error!(
                             loop_count,
                             "Excessive iterations in advance_to_result_boundary - possible malicious input or protocol violation"

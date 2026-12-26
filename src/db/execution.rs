@@ -572,6 +572,14 @@ async fn execute(db: &mut TdsClient, request: &Request, report: &mut Report) {
             });
         }
         Some(Err(Error::SqlServerError { .. })) => report.outcome = Outcome::Failed,
+        Some(Err(Error::UsageError(reason)))
+            if reason == "Too many Done tokens with has_more=true without ColMetadata" =>
+        {
+            report
+                .messages
+                .insert_str(0, &format!("SQL driver · {reason}\n"));
+            report.disconnected();
+        }
         _ => report.disconnected(),
     }
     if report.outcome != Outcome::Disconnected && (db.is_connection_dead() || db.has_open_batch()) {

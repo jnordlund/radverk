@@ -30,6 +30,8 @@ A possible `UPDATE` or `DELETE` without `WHERE` brings up a review even outside 
 
 During execution, **Cancel F6** replaces Run. The line below **Query** shows the submitted scope and elapsed time for this tab. Changing the selection leaves the running query alone. **Changed** means the editor has a different revision. Open **Messages** to check the submitted SQL. The running line shows the connection phase, batch number and incoming result set as space permits. Batch messages include elapsed time, the result count and bytes retained under the result budget. Set `RADVERK_NOTIFY_SECONDS` to a positive number before launch for an in-app notice when a run takes at least that many seconds. Notifications are off by default.
 
+Long loops with `SET NOCOUNT ON` can run without visible row counts. Use a final `SELECT` to check the result. If the driver reports a response limit or the session is lost, check committed changes on the server before retrying. Radverk never replays the batch automatically.
+
 Click **Cancel F6** or press `F6` in the running tab to request cancellation. **Cancelling** means the request is pending. Wait for the outcome and check **Messages** and **F12 TX** before deciding what to do next. Earlier writes may still take effect.
 
 [Connect to a test database](connections.md). Press `Esc`, then `n` to open a new tab. Click in **Query**, paste this SQL and press `F5`. Check **Results** for the database name and server time.

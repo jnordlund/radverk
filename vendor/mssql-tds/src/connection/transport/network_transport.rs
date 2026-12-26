@@ -83,6 +83,16 @@ pub(crate) struct AttentionSettlement {
 
 impl AttentionSettlement {
     fn push(&mut self, token: Tokens) {
+        // Radverk: replay observes DONE for reset acknowledgement only.
+        // One per uninterrupted run of plain DONE_MORE is sufficient. Keep
+        // all state changes, errors, counts and the terminal DONE_ATTN.
+        let plain_more = |t: &Tokens| matches!(t,
+            Tokens::Done(d) | Tokens::DoneInProc(d) | Tokens::DoneProc(d)
+                if (d.status.bits() & !DoneStatus::IN_XACT.bits()) == DoneStatus::MORE.bits()
+        );
+        if plain_more(&token) && self.tokens.last().is_some_and(plain_more) {
+            return;
+        }
         if self.tokens.len() < MAX_ATTENTION_SETTLEMENT_TOKENS {
             self.tokens.push(token);
         } else {

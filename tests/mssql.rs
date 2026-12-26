@@ -952,10 +952,67 @@ mod execution {
         })
     }
 
-    async fn collect(mut run: Run) -> (Vec<Vec<String>>, Report) {
+    async fn collect(run: Run) -> (Vec<Vec<String>>, Report) {
+        collect_with_limit(run, SECONDS).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn nocount_loops_keep_the_session_and_allow_cancellation() {
+        let db = session();
+        let limit = Duration::from_secs(90);
+        for (table, body) in [
+            (
+                "#sink",
+                "BEGIN TRAN; CREATE TABLE #sink(id int); CREATE TABLE #copy(id int); DECLARE @i int=0; WHILE @i<100000 BEGIN INSERT #sink VALUES(@i); SET @i+=1; END;",
+            ),
+            (
+                "#copy",
+                "DECLARE @j int; DECLARE c CURSOR LOCAL FAST_FORWARD FOR SELECT id FROM #sink;
+             OPEN c; FETCH NEXT FROM c INTO @j;
+             WHILE @@FETCH_STATUS=0 BEGIN INSERT #copy VALUES(@j); FETCH NEXT FROM c INTO @j; END;
+             CLOSE c; DEALLOCATE c;",
+            ),
+        ] {
+            let sql = format!("SET NOCOUNT ON; {body} SELECT COUNT(*) FROM {table}");
+            let (sets, r) = collect_with_limit(db.submit(sql, 1, limit).unwrap(), limit).await;
+            assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+            assert!(r.transaction);
+            assert_eq!(sets, vec![vec!["100000"]]);
+        }
+        let (_, r) = collect(db.submit("ROLLBACK;".into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+        assert!(!r.transaction);
+        for cancel in [true, false] {
+            let sql = "SET NOCOUNT ON; DECLARE @i bigint=0; WHILE 1=1 SET @i+=1;";
+            let wait = Duration::from_millis(300);
+            let run = db
+                .submit(sql.into(), 1, if cancel { SECONDS } else { wait })
+                .unwrap();
+            if cancel {
+                sleep(wait).await;
+                run.cancel();
+            }
+            let (_, r) = collect(run).await;
+            assert_eq!(
+                r.outcome,
+                if cancel {
+                    Outcome::Cancelled
+                } else {
+                    Outcome::TimedOut
+                },
+                "{r:?}"
+            );
+            let (sets, r) = collect(db.submit("SELECT 1".into(), 1, SECONDS).unwrap()).await;
+            assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+            assert_eq!(sets, vec![vec!["1"]]);
+        }
+    }
+
+    async fn collect_with_limit(mut run: Run, limit: Duration) -> (Vec<Vec<String>>, Report) {
         let mut sets: Vec<Vec<String>> = vec![];
         loop {
-            match timeout(SECONDS, run.events.recv()).await.unwrap().unwrap() {
+            match timeout(limit, run.events.recv()).await.unwrap().unwrap() {
                 Event::Columns(_) => sets.push(vec![]),
                 Event::Rows(rows) => sets
                     .last_mut()

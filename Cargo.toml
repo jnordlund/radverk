@@ -64,3 +64,5 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # Keep terminal escape sequences intact across short Unix reads (see vendor/crossterm).
 [patch.crates-io]
 crossterm = { path = "vendor/crossterm" }
+# Allow long, cancellable NOCOUNT batches (see vendor/mssql-tds/RADVERK.md).
+mssql-tds = { path = "vendor/mssql-tds" }
