@@ -954,3 +954,61 @@ fn editing_one_word_preserves_file_endings_and_undo() {
         }
     }
 }
+
+#[test]
+fn masking_only_rejects_question_marks_that_could_stand_for_hidden_text() {
+    // Hidden text was read, but the replacement contains no placeholder.
+    let mut app = App::new();
+    let mut agent = allow_all(&mut app);
+    app.active().editor = Editor::new("SELECT City FROM Places WHERE Id = 42;");
+    let read = agent.call(&mut app, "current_sql");
+    let reply = agent.replace(
+        &mut app,
+        &read["data"]["edit_id"],
+        "SELECT Region FROM Places;",
+    );
+    assert_eq!(reply["data"]["applied"], true);
+    // Nothing was hidden, so a question mark is ordinary text.
+    app.active().editor = Editor::new("SELECT City FROM Places;");
+    let read = agent.call(&mut app, "current_sql");
+    let reply = agent.replace(&mut app, &read["data"]["edit_id"], "SELECT 'Why?';");
+    assert_eq!(reply["data"]["applied"], true);
+}
+
+#[test]
+fn a_live_selection_blocks_editor_sql_for_other_sessions_only() {
+    let mut app = App::new();
+    let _agents = [Agent::connect(&mut app), Agent::connect(&mut app)];
+    let live = app.agents.clients[0].number;
+    app.agents.live = Some(live);
+    for (i, sql, after) in [(1, false, Some(live)), (0, true, None)] {
+        app.act(Action::Agents);
+        app.agents
+            .begin_access(i, &app.sources, &app.tabs[app.current], false);
+        settle(&mut app);
+        key(&mut app, Char('a'));
+        let grant = &app.agents.access.as_ref().unwrap().grant;
+        assert_eq!(grant.bits & (SQL | EDIT | SELECTION) != 0, sql);
+        assert!(grant.allows(RESULTS));
+        key(&mut app, Enter);
+        // A session grant replaces that recipient's own live selection.
+        assert_eq!(app.agents.live, after);
+    }
+}
+
+#[test]
+fn removing_all_access_also_withdraws_the_shared_snapshot() {
+    let mut app = App::new();
+    let _agent = allow_all(&mut app);
+    for (choice, kept) in [('a', true), ('N', false)] {
+        app.agents.clients[0].shared = Some((Instant::now(), "snapshot".into()));
+        app.act(Action::Agents);
+        app.agents
+            .begin_access(0, &app.sources, &app.tabs[app.current], false);
+        settle(&mut app);
+        key(&mut app, Char(choice));
+        key(&mut app, Enter);
+        assert!(app.agents.access.is_none());
+        assert_eq!(app.agents.clients[0].shared.is_some(), kept, "{choice}");
+    }
+}
