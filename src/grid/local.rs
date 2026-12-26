@@ -96,7 +96,8 @@ impl Predicate {
             .any(|g| g.iter().all(|term| term.matches(row)))
     }
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Layout {
     order: Vec<usize>,
     widths: Vec<(u16, bool, bool, bool)>,
@@ -115,7 +116,18 @@ impl Grid {
         }
     }
     pub fn restore_layout(&mut self, layout: Layout) {
-        if layout.widths.len() != self.cols.len() {
+        let n = self.cols.len();
+        let mut ids = layout.order.clone();
+        ids.sort_unstable();
+        if layout.widths.len() != n
+            || ids.into_iter().ne(0..n)
+            || layout.col >= n
+            || layout.widths[layout.col].3
+            || layout
+                .widths
+                .iter()
+                .any(|(w, _, _, _)| !(1..=60).contains(w))
+        {
             return;
         }
         self.order = layout.order;

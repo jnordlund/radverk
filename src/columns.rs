@@ -10,6 +10,9 @@ pub const PAGE: usize = 10;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Select(usize),
+    DropAt(usize, usize),
+    Remember,
+    Forget,
     Step(isize),
     Toggle(usize),
     Move(bool),
@@ -100,6 +103,8 @@ impl Panel {
             Char('o') => Command::Only,
             F(2) => Command::View,
             F(3) => Command::FitAll,
+            F(4) => Command::Remember,
+            F(5) => Command::Forget,
             Char('r') => Command::Reset,
             _ => return None,
         };
@@ -109,6 +114,25 @@ impl Panel {
 
 impl App {
     pub fn column_action(&mut self, action: Action) {
+        if matches!(action, ColumnCommand(Command::Remember | Command::Forget))
+            && let Some(Dialog::Columns(panel)) = &mut self.dialog
+            && panel.field.is_none()
+        {
+            let t = &self.tabs[self.current];
+            let Some(key) = scope(t, &self.sources, &t.grid, t.query.current) else {
+                panel.message = "Open a table preview or saved query first.";
+                return;
+            };
+            let mut data = self.result_layouts.data.clone();
+            if action == ColumnCommand(Command::Remember) {
+                data.insert(key, t.grid.layout_snapshot());
+            } else {
+                data.remove(&key);
+            }
+            self.result_layouts.save(data);
+            panel.message = "";
+            return;
+        }
         let Some(Dialog::Columns(panel)) = &mut self.dialog else {
             return;
         };
@@ -126,7 +150,9 @@ impl App {
         }
         if matches!(
             action,
-            ColumnCommand(Move(_) | Pin | Reset | Toggle(_) | Only | Fit | FitAll | Header)
+            ColumnCommand(
+                Move(_) | DropAt(..) | Pin | Reset | Toggle(_) | Only | Fit | FitAll | Header
+            )
         ) {
             panel.undo = Some(snapshot());
         }
@@ -268,6 +294,20 @@ impl App {
                     let pos = order.iter().position(|&c| c == panel.column).unwrap();
                     panel.column = order[pos.saturating_add_signed(d).min(order.len() - 1)];
                 }
+                DropAt(from, to) if from == panel.column && to < g.cols.len() => {
+                    if g.cols[from].pinned != g.cols[to].pinned {
+                        panel.message = "Drag within the same pin group.";
+                    } else {
+                        let order = g.columns();
+                        let a = order.iter().position(|&i| i == from).unwrap();
+                        let b = order.iter().position(|&i| i == to).unwrap();
+                        for _ in 0..a.abs_diff(b) {
+                            if g.move_column(from, a < b).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
                 Command::Move(right) => {
                     if let Err(e) = g.move_column(panel.column, right) {
                         panel.message = e.message();
@@ -298,6 +338,70 @@ impl App {
             {
                 p.column = *i;
             }
+        }
+    }
+}
+
+pub type Layouts = std::collections::BTreeMap<String, crate::grid::Layout>;
+/// Persist only presentation indices, scoped to a target, object or saved
+/// document, result number and the exact ordered schema. Never store SQL.
+pub(crate) fn scope(
+    t: &crate::app::Tab,
+    sources: &[crate::workspace::Source],
+    grid: &crate::grid::Grid,
+    set: usize,
+) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    let mut field = |s: &[u8]| {
+        hash.update((s.len() as u64).to_le_bytes());
+        hash.update(s)
+    };
+    if let Some(source) = sources.get(t.target) {
+        let p = &source.profile;
+        for s in [
+            &p.id,
+            &p.host,
+            t.query.database.as_ref().unwrap_or(&p.database),
+        ] {
+            field(s.as_bytes())
+        }
+        field(&p.port.unwrap_or_default().to_le_bytes());
+        field(p.instance.as_deref().unwrap_or("").as_bytes());
+    } else {
+        field(b"demo");
+        field(&(t.target as u64).to_le_bytes());
+    }
+    if t.preview
+        && let Some(obj) = &t.cell.object
+    {
+        field(b"table");
+        field(obj.schema.as_bytes());
+        field(obj.name.as_bytes());
+    } else {
+        field(b"file");
+        field(t.document_path()?.as_os_str().as_encoded_bytes());
+    }
+    field(&(set as u64).to_le_bytes());
+    for c in &grid.cols {
+        field(c.name.as_bytes());
+        field(c.kind.as_bytes());
+    }
+    Some(format!("{:x}", hash.finalize()))
+}
+
+pub fn recall(tab: &mut crate::app::Tab, sources: &[crate::workspace::Source], data: &Layouts) {
+    if let Some(key) = scope(tab, sources, &tab.grid, tab.query.current)
+        && let Some(layout) = data.get(&key)
+    {
+        tab.grid.restore_layout(layout.clone())
+    }
+    for i in 0..tab.query.sets.len() {
+        if i != tab.query.current
+            && let Some(key) = scope(tab, sources, &tab.query.sets[i], i)
+            && let Some(layout) = data.get(&key)
+        {
+            tab.query.sets[i].restore_layout(layout.clone());
         }
     }
 }

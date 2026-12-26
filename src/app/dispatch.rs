@@ -235,6 +235,19 @@ impl App {
             Columns => self.notice = "Select a finished result grid first.".into(),
             CompareData => self.open_comparison(),
             Sum => self.sum_selection(),
+            HideCurrent if self.tab().can_arrange() => {
+                let g = &mut self.active().grid;
+                if let Err(e) = g.toggle_column(g.col) {
+                    self.notice = e.into()
+                }
+            }
+            CopyColumn | HideCurrent => {
+                if action == CopyColumn
+                    && let Some(c) = self.tab().grid.cols.get(self.tab().grid.col)
+                {
+                    self.copy_name(c.name.clone())
+                }
+            }
             FieldTool(cmd) => self.field_tool(cmd),
             RawDetail | HideEmpty => {
                 let g = &mut self.active().grid;

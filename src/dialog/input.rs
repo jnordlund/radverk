@@ -31,7 +31,23 @@ impl App {
             Event::Mouse(m) => {
                 let hit = self.hit(m.column, m.row).map(|(_, action)| action);
                 match m.kind {
-                    MouseEventKind::Down(MouseButton::Left) => hit,
+                    MouseEventKind::Down(MouseButton::Left) => {
+                        self.drag = hit.and_then(|a| {
+                            matches!(a, ColumnCommand(crate::columns::Command::Select(_)))
+                                .then_some((a, m.column, m.row, 0))
+                        });
+                        hit
+                    }
+                    MouseEventKind::Up(MouseButton::Left) => {
+                        use crate::columns::Command as C;
+                        match (self.drag.take(), hit) {
+                            (
+                                Some((ColumnCommand(C::Select(a)), _, _, _)),
+                                Some(ColumnCommand(C::Select(b))),
+                            ) if a != b => Some(ColumnCommand(C::DropAt(a, b))),
+                            _ => None,
+                        }
+                    }
                     MouseEventKind::Down(MouseButton::Right) => match hit {
                         Some(ProfileCommand(crate::profiles::Command::Select(i))) => {
                             Some(ProfileCommand(crate::profiles::Command::Menu(i)))

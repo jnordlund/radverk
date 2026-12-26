@@ -856,6 +856,8 @@ impl Commands {
             }
             if t.can_arrange() {
                 self.add(Grid, "v", "Columns · hide, show or move", Columns);
+                self.add(Grid, "", "Hide current column", HideCurrent);
+                self.add(Grid, "", "Copy column name", CopyColumn);
                 if t.comparable() {
                     self.add(Grid, "d", "Compare data across results", CompareData);
                 }

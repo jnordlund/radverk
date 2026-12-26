@@ -87,6 +87,10 @@ In the demo, close **Row detail** with `Esc`. With **Results** focused, `v` open
 </ol>
 </div>
 
+Drag a column name onto another in the same pin group to move it. Use the arrow keys for the same change and `u` to undo. A warning appears when pins take up more than half the terminal. Right-click a grid header for **Hide current column**, **Copy column name**, pinning, fitting, sorting and **Columns**.
+
+In **Columns**, press `s` to name a layout for the current result and `l` to load it. `F4` remembers the current arrangement across restarts for this table or saved query file. It applies on completion when the profile, server, database, object or path, result number and ordered column names and types match. `F5` forgets the saved choice without changing this grid. The local file stores a fingerprint and presentation settings, not query text or values. Hidden columns remain excluded from export.
+
 To restore just that column, open **Columns** again and toggle its checkbox. Press `r` in that dialog to reset visibility, order and widths together. Pinned columns stay pinned. Use `p` to unpin them.
 
 ## Follow a relationship

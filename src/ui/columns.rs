@@ -15,11 +15,12 @@ impl Modal for kind::Columns {
     };
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(ColumnCommand(C::Step(d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(App::column_action);
-    const DRAW: Draw<Self> = |p, ui, app, r| ui.columns(&app.tab().grid, p, r);
+    const DRAW: Draw<Self> =
+        |p, ui, app, r| ui.columns(&app.tab().grid, p, r, app.result_layouts.status);
 }
 
 impl Canvas<'_, '_> {
-    pub(super) fn columns(&mut self, grid: &Grid, panel: &Panel, r: Rect) {
+    pub(super) fn columns(&mut self, grid: &Grid, panel: &Panel, r: Rect, saved: &str) {
         let w = (r.width - 4).min(94);
         let h = PAGE as u16 + 10;
         let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
@@ -34,6 +35,23 @@ impl Canvas<'_, '_> {
         let x = b.x + 3;
         let y = b.y + 1;
         let width = w - 6;
+        if panel.field.is_none() {
+            self.button(
+                x,
+                b.bottom() - 1,
+                " F4 Remember ",
+                ink(CYAN),
+                ColumnCommand(C::Remember),
+            );
+            self.button(
+                x + 15,
+                b.bottom() - 1,
+                " F5 Forget ",
+                ink(CYAN),
+                ColumnCommand(C::Forget),
+            );
+            self.put(x + 28, b.bottom() - 1, width - 28, saved, ink(GOLD));
+        }
         let order = panel.visible(grid);
         let index = order.iter().position(|&c| c == panel.column).unwrap_or(0);
         let visible = order.iter().filter(|&&c| !grid.cols[c].hidden).count();

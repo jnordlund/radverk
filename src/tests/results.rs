@@ -485,3 +485,52 @@ fn message_levels_keep_original_error_offsets_and_copy_the_submitted_text_only()
     key(&mut app, Char('a'));
     assert!(app.dialog.is_none() && app.notice.contains("No active agent"));
 }
+
+#[test]
+fn remembered_layout_requires_matching_target_file_and_schema_and_safe_indices() {
+    use crate::columns::{recall, scope};
+    let mut app = query_fixture("DEV");
+    let t = &mut app.tabs[0];
+    t.file = Some(crate::files::Document {
+        path: "original.sql".into(),
+        original: "".into(),
+    });
+    t.grid = super::compare::grid(&["Id", "City", "Note"], vec![]);
+    let key = scope(t, &app.sources, &t.grid, 0).unwrap();
+    t.grid.toggle_column(2).unwrap();
+    t.grid.cols[0].set_width(33);
+    let snap = t.grid.layout_snapshot();
+    let data = [(key.clone(), snap.clone())].into_iter().collect();
+    t.grid = super::compare::grid(&["Id", "City", "Note"], vec![]);
+    recall(t, &app.sources, &data);
+    assert!(t.grid.cols[2].hidden);
+    assert_eq!(t.grid.cols[0].width, 33);
+    t.grid.reset_columns();
+    t.query.database = Some("different".into());
+    recall(t, &app.sources, &data);
+    assert!(!t.grid.cols[2].hidden);
+    t.query.database = None;
+    t.file.as_mut().unwrap().path = "other.sql".into();
+    assert_ne!(scope(t, &app.sources, &t.grid, 0), Some(key.clone()));
+    t.file.as_mut().unwrap().path = "original.sql".into();
+    t.grid.cols[0].name = "New".into();
+    assert_ne!(scope(t, &app.sources, &t.grid, 0), Some(key));
+    let mut invalid = serde_json::to_value(snap).unwrap();
+    invalid["order"] = serde_json::json!([1, 1, 77]);
+    t.grid
+        .restore_layout(serde_json::from_value(invalid).unwrap());
+    assert_eq!(t.grid.order(), [0, 1, 2]);
+}
+#[test]
+fn dragging_a_column_in_its_pin_group_supports_undo() {
+    let mut app = App::new();
+    app.act(Columns);
+    paint(&mut app, 80, 24);
+    let a = find(&app, ColumnCommand(C::Select(0)));
+    let b = find(&app, ColumnCommand(C::Select(2)));
+    mouse(&mut app, Mouse::Down(L), a.x, a.y);
+    mouse(&mut app, Mouse::Up(L), b.x, b.y);
+    assert_eq!(app.tab().grid.order(), [1, 2, 0, 3]);
+    key(&mut app, Char('u'));
+    assert_eq!(app.tab().grid.order(), [0, 1, 2, 3]);
+}

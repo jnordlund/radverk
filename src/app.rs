@@ -46,6 +46,7 @@ pub struct App {
     pub library_root: radverk::storage::Result<PathBuf>,
     pub inbox: crate::jobs::Inbox,
     pub settings: crate::settings::Settings,
+    pub result_layouts: crate::settings::Local<crate::columns::Layouts>,
     pub project: crate::project::Project,
     pub(crate) opening: Option<Job<OpenedFile>>,
     pub tabs: Vec<Tab>,
@@ -113,6 +114,7 @@ impl App {
             library_root: radverk::storage::Profiles::path().map(|p| p.with_file_name("library")),
             inbox: Default::default(),
             settings: Default::default(),
+            result_layouts: crate::settings::Local::new("columns.json"),
             project: Default::default(),
             opening: None,
             tabs: vec![

@@ -174,6 +174,8 @@ pub enum Action {
     Sort(usize),
     AddSort(usize),
     FieldTool(crate::inspector::Tool),
+    HideCurrent,
+    CopyColumn,
     RawDetail,
     HideEmpty,
     Pin,

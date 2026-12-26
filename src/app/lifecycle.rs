@@ -24,6 +24,7 @@ impl App {
             || self.opening.is_some()
             || self.connections.saving_stars.is_some()
             || self.clipboard.is_some()
+            || self.result_layouts.busy()
             || self.comparison.busy()
             || self.formats.presets.busy()
             || self.exporting.is_some()
@@ -51,6 +52,7 @@ impl App {
         self.tick_tabs();
         self.poll_opening();
         self.poll_completions();
+        self.result_layouts.tick();
         self.comparison.tick();
         self.poll_transfer();
         self.dialog_after_tabs();
@@ -100,6 +102,8 @@ impl App {
         let mut conflict = None;
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let running = tab.query_running();
+            let first_page =
+                tab.read.is_some() && tab.cell.table.is_none() && tab.query.origin.is_none();
             tab.tick_demo();
             if let Some(message) = tab.poll_page()
                 && i == self.current
@@ -129,6 +133,11 @@ impl App {
                 tab.query.stats = None;
             } else if let Some(stats) = &mut tab.query.stats {
                 stats.poll();
+            }
+            if (running && !tab.query_running() || first_page && tab.read.is_none())
+                && !self.result_layouts.data.is_empty()
+            {
+                crate::columns::recall(tab, &self.sources, &self.result_layouts.data);
             }
             if running && !tab.query_running() {
                 self.inbox.finished(tab.id, tab.status, tab.ms);
