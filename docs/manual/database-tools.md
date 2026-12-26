@@ -89,6 +89,8 @@ This requires the matching [DacFx helper](https://github.com/jnordlund/radverk/t
 
 In the Publish form use `F4` to inspect the last 50 publication attempts across all targets in this session. The history includes the local time, package filename, profile, database and outcome. Report generation alone creates no entry. If completion is unconfirmed, check the target before retrying. Press `Esc` to return.
 
+In the deployment report press `F4` and type a name, action or risk marker to filter lines. Use `F5` for the read-only DacFx SQL preview. Blocked or oversized scripts have no preview. DacFx regenerates the deployment from the verified package and target. The preview itself is never executed. Press Esc to return to the full report and review it again before confirming. For an update, `F8` leaves the report for interactive Schema Compare and discards approval.
+
 In update mode, `F7` opens a separate backup form for the selected database. `F8` opens a read-only comparison with the package path filled in. Both leave the publication form and require their own review. Return to Publish afterwards and obtain a fresh report.
 
 Use a trusted local schema package and the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac). Publishing can change a SQL Server database. Back up the target first and avoid concurrent schema changes.

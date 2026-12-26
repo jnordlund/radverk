@@ -124,7 +124,16 @@ record Publication(string File, string? TargetKey, string? Approval)
             if (Identity(db, name) != identity) return 33;
             if (Approval == null)
             {
-                Console.WriteLine("deployment " + JsonSerializer.Serialize(new { hash, stamp, summary, blocked }));
+                // Illustrative only. Approval always rechecks the package, identity
+                // and deployment report. Never run text displayed by the terminal.
+                string? script = null;
+                if (!blocked)
+                {
+                    var preview = service.GenerateDeployScript(package, name, options, token);
+                    if (preview.Length <= 131072 && preview.Count(c => c == '\n') <= 4000)
+                        script = preview;
+                }
+                Console.WriteLine("deployment " + JsonSerializer.Serialize(new { hash, stamp, summary, blocked, script }));
                 return 0;
             }
             if (blocked || stamp != Approval) return 33;

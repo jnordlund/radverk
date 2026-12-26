@@ -21,6 +21,9 @@ pub enum Command {
     BackupFilename,
     BeforeBackup,
     BeforeCompare,
+    ReportFilter,
+    ReportSql,
+    FullReport,
     InteractiveCompare,
     ToggleDiagnostics,
     AcknowledgeDrop,
@@ -71,7 +74,13 @@ pub const DROP_CHOICES: [Command; 3] = [
     Command::AcknowledgeDrop,
 ];
 
+pub enum Inspector {
+    Filter(String),
+    Sql,
+}
+
 pub struct Form {
+    pub(crate) inspector: Option<Inspector>,
     pub(crate) sample: Option<Box<crate::containers::Installation>>,
     package: Option<std::sync::Arc<crate::project::build::Artifact>>,
     pub(crate) typed_target: String,
@@ -144,6 +153,7 @@ impl Form {
         };
         Self {
             sample: None,
+            inspector: None,
             package: None,
             profile: source.profile.clone(),
             delete: provision::DeleteOptions {
@@ -193,6 +203,7 @@ impl Form {
         self.typed_target.clear();
         self.target_checked = false;
         self.approval.invalidate();
+        self.inspector = None;
         self.state = state;
     }
 
@@ -731,6 +742,27 @@ impl App {
             }
             return;
         }
+        if matches!(
+            form.state,
+            State::Review {
+                plan: Plan::Publish(_)
+            }
+        ) {
+            if matches!(action, Cmd(ReportFilter | ReportSql | FullReport)) {
+                form.inspector = match action {
+                    Cmd(ReportFilter) => Some(Inspector::Filter(String::new())),
+                    Cmd(ReportSql) => Some(Inspector::Sql),
+                    _ => None,
+                };
+                form.approval.invalidate();
+                form.can_approve = false;
+                self.dialog_scroll = 0;
+                return;
+            }
+            if form.inspector.is_some() {
+                return;
+            }
+        }
         match (&form.state, action) {
             (State::Edit, Cmd(InteractiveCompare)) if form.operation == Operation::Compare => {
                 let selected = self
@@ -827,6 +859,32 @@ impl App {
                         .collect::<Vec<_>>()
                         .join("\n\n")
                 });
+            }
+            (
+                State::Review {
+                    plan: Plan::Publish(deployment),
+                },
+                Cmd(BeforeCompare),
+            ) if form.selected.is_some() => {
+                let current = self
+                    .databases
+                    .as_ref()
+                    .and_then(|list| list.entries.get(self.table));
+                if form.profile != self.sources[self.target].profile
+                    || current != form.selected.as_ref()
+                {
+                    form.transition(State::Done(Err("Target changed. Start again.".into())));
+                    return;
+                }
+                let mut target = form.profile.clone();
+                target.database.clone_from(&form.name);
+                let panel = crate::schema_compare::Panel::package(
+                    deployment.path().to_owned(),
+                    target,
+                    form.diagnostics.enabled(),
+                );
+                self.dialog_scroll = 0;
+                self.dialog = Some(Dialog::Schema(Box::new(panel)));
             }
             (State::Edit, Cmd(cmd @ (BeforeBackup | BeforeCompare)))
                 if form.operation == Operation::Publish && form.selected.is_some() =>

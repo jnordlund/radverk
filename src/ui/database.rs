@@ -44,7 +44,7 @@ impl Modal for kind::Database {
             std::mem::discriminant(&p.state),
             p.show_activity,
             p.selected.is_some(),
-            p.acknowledged || p.history.is_some(),
+            p.acknowledged || p.history.is_some() || p.inspector.is_some(),
         )
     };
     const APPROVAL: ApprovalHook<Self> = |p| Approval::Page {
@@ -71,6 +71,52 @@ impl Canvas<'_, '_> {
     pub(super) fn database(&mut self, r: Rect, form: &mut Form, scroll: &mut u16) {
         let (area, target) = self.database_frame(r, form);
         form.can_approve = false;
+        if let (
+            State::Review {
+                plan: Plan::Publish(plan),
+            },
+            Some(view),
+        ) = (&form.state, &form.inspector)
+        {
+            use crate::provision::Inspector;
+            let (title, body) = match view {
+                Inspector::Filter(term) => (
+                    format!("Filter report · {term}▏"),
+                    plan.filtered_report(term),
+                ),
+                Inspector::Sql => (
+                    "SQL preview · read only · DacFx regenerates during deployment".into(),
+                    plan.preview_sql()
+                        .unwrap_or("Unavailable for blocked, oversized or older reports.")
+                        .to_owned(),
+                ),
+            };
+            self.put(
+                area.x,
+                area.y + 2,
+                area.width,
+                &clip(&title, area.width),
+                ink(CYAN),
+            );
+            let page = Rect::new(area.x, area.y + 4, area.width, area.height - 5);
+            let text = Paragraph::new(body)
+                .wrap(Wrap { trim: false })
+                .style(ink(FG));
+            *scroll = (*scroll).min(
+                text.line_count(area.width)
+                    .saturating_sub(page.height as usize)
+                    .min(u16::MAX as usize) as u16,
+            );
+            self.f.render_widget(text.scroll((*scroll, 0)), page);
+            self.button(
+                area.x,
+                area.bottom(),
+                " Esc Full report ",
+                selected(),
+                FullReport,
+            );
+            return;
+        }
         if let Some(history) = &form.history {
             let view = Rect::new(area.x, area.y + 4, area.width, area.height - 5);
             let text = Paragraph::new(history.as_str())
@@ -111,6 +157,17 @@ impl Canvas<'_, '_> {
                 plan: Plan::Publish(_)
             }
         ) {
+            self.button(area.x, area.y + 1, " F4 Filter ", ink(CYAN), ReportFilter);
+            self.button(area.x + 12, area.y + 1, " F5 SQL ", ink(CYAN), ReportSql);
+            if form.selected.is_some() {
+                self.button(
+                    area.x + 21,
+                    area.y + 1,
+                    " F8 Compare ",
+                    ink(CYAN),
+                    BeforeCompare,
+                );
+            }
             let label = if form.diagnostics.enabled() {
                 " F2 [x] Diagnostics "
             } else {

@@ -7,6 +7,15 @@ use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods}
 
 impl Form {
     pub fn paste(&mut self, text: &str) {
+        if let Some(view) = &mut self.inspector {
+            if let super::Inspector::Filter(term) = view
+                && !text.chars().any(char::is_control)
+                && term.len() + text.len() <= 256
+            {
+                term.push_str(text);
+            }
+            return;
+        }
         if self.history.is_some() {
             return;
         }
@@ -19,6 +28,43 @@ impl Form {
 
     pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
         let press = k.kind == KeyEventKind::Press;
+        if let Some(view) = &mut self.inspector {
+            match k.code {
+                Esc | Enter => return Some(FullReport.into()),
+                Home => *scroll = 0,
+                End => *scroll = u16::MAX,
+                PageUp => *scroll = scroll.saturating_sub(8),
+                PageDown => *scroll = scroll.saturating_add(8),
+                Char(_) | Backspace => {
+                    if let super::Inspector::Filter(term) = view {
+                        *scroll = 0;
+                        if term.len() < 256
+                            || k.code == Backspace
+                            || k.modifiers.contains(Mods::CONTROL)
+                        {
+                            return input::text_key(k, scroll, || Some(term));
+                        }
+                    }
+                }
+                _ => return input::message_key(k, scroll),
+            }
+            return None;
+        }
+        if press
+            && matches!(
+                self.state,
+                State::Review {
+                    plan: super::Plan::Publish(_)
+                }
+            )
+        {
+            match k.code {
+                F(4) => return Some(ReportFilter.into()),
+                F(5) => return Some(ReportSql.into()),
+                F(8) if self.selected.is_some() => return Some(BeforeCompare.into()),
+                _ => {}
+            }
+        }
         if self.history.is_some() {
             return match k.code {
                 F(4) | Esc => Some(PublicationHistory.into()),
@@ -145,6 +191,22 @@ impl Form {
 mod tests {
     use super::*;
     use crate::tests::query_fixture;
+
+    #[test]
+    fn inspecting_a_report_cannot_approve_or_type_a_prod_name() {
+        let app = query_fixture("PROD");
+        let mut f = Form::new(&app.sources[0], Operation::Publish, None);
+        f.inspector = Some(super::super::Inspector::Filter(String::new()));
+        f.paste("Orders");
+        assert_eq!(f.key(KeyEvent::new(Char('y'), Mods::NONE), &mut 0), None);
+        assert!(f.typed_target.is_empty());
+        assert_eq!(
+            f.key(KeyEvent::new(Enter, Mods::NONE), &mut 0),
+            Some(FullReport.into())
+        );
+        f.inspector = Some(super::super::Inspector::Sql);
+        assert_eq!(f.key(KeyEvent::new(Char('y'), Mods::NONE), &mut 0), None);
+    }
 
     #[test]
     fn prod_publish_needs_an_exact_fresh_name_before_y() {

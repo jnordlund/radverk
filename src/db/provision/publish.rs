@@ -19,6 +19,7 @@ struct Report {
     hash: String,
     stamp: String,
     summary: String,
+    script: Option<String>,
     blocked: bool,
 }
 
@@ -83,6 +84,13 @@ impl Deployment {
         format!("SHA-256\n{}\n\n{}", self.report.hash, self.report.summary)
     }
 
+    pub fn preview_sql(&self) -> Option<&str> {
+        self.report.script.as_deref()
+    }
+    pub fn filtered_report(&self, term: &str) -> String {
+        filter_lines(&self.report.summary, term)
+    }
+
     pub fn blocked(&self) -> bool {
         self.report.blocked
     }
@@ -109,4 +117,29 @@ impl Deployment {
         )
         .map(|_| ())
     }
+}
+
+fn filter_lines(report: &str, term: &str) -> String {
+    let needle = term.trim().to_lowercase();
+    let matches = report
+        .lines()
+        .filter(|line| line.to_lowercase().contains(&needle))
+        .collect::<Vec<_>>();
+    format!(
+        "{} matching lines of {}\n{}",
+        matches.len(),
+        report.lines().count(),
+        matches.join("\n")
+    )
+}
+
+#[test]
+fn report_filter_keeps_risk_markers_and_never_mutates_the_review() {
+    let report = "Create  Table  Orders\n! Drop  Index  Old";
+    assert_eq!(
+        filter_lines(report, "DROP"),
+        "1 matching lines of 2\n! Drop  Index  Old"
+    );
+    assert!(filter_lines(report, "missing").starts_with("0 matching"));
+    assert!(filter_lines(report, "").ends_with(report));
 }
