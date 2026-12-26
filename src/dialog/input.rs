@@ -33,6 +33,9 @@ impl App {
                 match m.kind {
                     MouseEventKind::Down(MouseButton::Left) => hit,
                     MouseEventKind::Down(MouseButton::Right) => match hit {
+                        Some(ProfileCommand(crate::profiles::Command::Select(i))) => {
+                            Some(ProfileCommand(crate::profiles::Command::Menu(i)))
+                        }
                         Some(LibraryCommand(crate::library::Command::Pick(i))) => {
                             Some(LibraryCommand(crate::library::Command::Context(i)))
                         }

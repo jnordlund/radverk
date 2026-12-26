@@ -105,6 +105,13 @@ fn read_documents(
     }
 }
 
+pub struct PreviewTab {
+    pub name: String,
+    pub profile: Option<usize>,
+    pub database: String,
+    pub active: bool,
+}
+
 pub struct Workspace {
     path: PathBuf,
     previous: Option<Vec<u8>>,
@@ -154,6 +161,56 @@ impl Workspace {
         write!(file, "{id}")?;
         file.persist(dir.join("last-profile"))?;
         Ok(())
+    }
+
+    // Read only the saved destinations and names. Never open a referenced document.
+    pub fn preview(id: &str, profiles: &[radverk::storage::Profile]) -> Result<Vec<PreviewTab>> {
+        use std::io::Read;
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        let path = Self::for_profile(id)?;
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Ok(m) if m.is_file() && m.len() <= LIMIT => {}
+            _ => return Err(READ.into()),
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .map_err(|_| READ)?
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| READ)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(READ.into());
+        }
+        let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|_| READ)?;
+        if snapshot.active >= snapshot.tabs.len() {
+            return Err(READ.into());
+        }
+        Ok(snapshot
+            .tabs
+            .into_iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let profile = profiles.iter().position(|p| {
+                    if p.id != tab.target.profile {
+                        return false;
+                    }
+                    let mut target = p.clone();
+                    target.database.clone_from(&tab.target.database);
+                    target.validate().is_ok()
+                });
+                PreviewTab {
+                    name: tab
+                        .file
+                        .as_deref()
+                        .and_then(Path::file_name)
+                        .map_or_else(|| "untitled".into(), |n| n.to_string_lossy().into_owned()),
+                    profile,
+                    database: tab.target.database,
+                    active: i == snapshot.active,
+                }
+            })
+            .collect())
     }
 
     // Called from the database lookup worker. No documents are opened.

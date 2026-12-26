@@ -1,6 +1,7 @@
 //! Manage persisted profiles independently of the active editor and its session.
 pub mod certificate;
 mod save;
+pub mod saved;
 pub use save::SaveProblem;
 
 use crate::{
@@ -38,6 +39,10 @@ use zeroize::Zeroize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Select(usize),
+    Menu(usize),
+    Tabs,
+    NewQuery,
+    Browse,
     Open,
     Step(isize),
     Add,
@@ -538,7 +543,7 @@ type Grants = std::collections::HashMap<String, &'static str>;
 pub struct Review {
     pub expanded: bool,
     pub body: ReviewBody,
-    old: Option<Profile>,
+    pub old: Option<Profile>,
     pub next: Option<Profile>,
     pub group: Option<GroupEdit>,
 }
@@ -717,6 +722,8 @@ impl Review {
 }
 
 enum Update {
+    Tabs(Vec<crate::restore::PreviewTab>),
+    SavedForm(Command, Option<Grants>),
     Loaded(Profiles, Option<Grants>),
     Group(GroupEdit, GroupColors),
     Databases(Vec<String>, Option<String>),
@@ -899,6 +906,7 @@ impl Progress {
 
 #[derive(Default)]
 pub struct Panel {
+    pub overlay: Option<saved::Overlay>,
     pub setup: bool,
     pub search: Option<String>,
     previous: Option<Form>,
@@ -982,8 +990,12 @@ impl Panel {
                 .is_some_and(|r| r.body.pending.is_some())
     }
     fn sort(&mut self, id: Option<&str>) {
-        self.profiles
-            .sort_by(|a, b| (&a.group, &a.name).cmp(&(&b.group, &b.name)));
+        if self.setup {
+            self.profiles.sort_by_cached_key(|p| p.name.to_lowercase());
+        } else {
+            self.profiles
+                .sort_by(|a, b| (&a.group, &a.name).cmp(&(&b.group, &b.name)));
+        }
         self.selected = self
             .profiles
             .iter()
@@ -1038,7 +1050,11 @@ impl Panel {
     }
 
     pub fn paste(&mut self, text: Secret) {
-        if self.busy() || self.review.is_some() || self.save_problem.is_some() {
+        if self.overlay.is_some()
+            || self.busy()
+            || self.review.is_some()
+            || self.save_problem.is_some()
+        {
             return;
         }
         if let Some(picker) = &mut self.picker {
@@ -1080,7 +1096,13 @@ impl Panel {
     }
     pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
         use Command as C;
+        if let Some(view) = &self.overlay {
+            return view.key(k);
+        }
         if self.job.is_some() {
+            if self.setup && self.loaded && self.form.is_none() && k.code == Esc {
+                return Some(Dismiss);
+            }
             if self.sign_in.as_ref().and_then(SignIn::challenge).is_some()
                 && k.kind == crossterm::event::KeyEventKind::Press
                 && k.modifiers.is_empty()
@@ -1112,6 +1134,16 @@ impl Panel {
                 }
                 _ => None,
             };
+        }
+        if self.setup && self.form.is_none() && !self.profiles.is_empty() {
+            match k.code {
+                F(2) => return Some(ProfileCommand(C::Tabs)),
+                F(4) => return Some(ProfileCommand(C::Menu(self.selected))),
+                Char('M') if self.search.is_none() => {
+                    return Some(ProfileCommand(C::Menu(self.selected)));
+                }
+                _ => {}
+            }
         }
         if self.failure.is_some() && k.code == F(2) {
             return Some(ProfileCommand(C::Details));
@@ -1155,6 +1187,9 @@ impl Panel {
                 return None;
             }
             return match k.code {
+                Char('n') if !self.profiles.is_empty() => Some(ProfileCommand(C::NewQuery)),
+                Char('e') if !self.profiles.is_empty() => Some(ProfileCommand(C::Edit)),
+                Char('t') if !self.profiles.is_empty() => Some(ProfileCommand(C::Test)),
                 Enter if self.profiles.is_empty() => Some(WELCOME[self.selected].2),
                 F(3) if !self.profiles.is_empty() => Some(ProfileCommand(C::Star)),
                 Enter => Some(ProfileCommand(C::Open)),
@@ -1404,7 +1439,7 @@ impl Panel {
             }
             return Ok(());
         }
-        if self.setup && cmd == Save && self.form.as_ref().is_some_and(|f| !f.import) {
+        if self.creating() && cmd == Save && self.form.as_ref().is_some_and(|f| !f.import) {
             return Err("Press Ctrl+T to test before saving.".into());
         }
         self.clear_feedback();
@@ -1534,7 +1569,12 @@ impl Panel {
                     } else {
                         f.profile()?
                     };
-                    if self.setup && self.profiles.iter().any(|p| p.name == profile.name) {
+                    if self.setup
+                        && self
+                            .profiles
+                            .iter()
+                            .any(|p| p.name == profile.name && Some(p) != f.original.as_ref())
+                    {
                         return Err("Profile name already in use.".into());
                     }
                     (profile, f.secret.clone())
@@ -1723,7 +1763,15 @@ impl App {
         let Some(Dialog::Profiles(panel)) = &mut self.dialog else {
             return;
         };
+        if panel.overlay_action(action) {
+            return;
+        }
         if panel.job.is_some() {
+            if panel.setup && panel.loaded && panel.form.is_none() && action == Dismiss {
+                panel.job = None;
+                panel.clear_feedback();
+                return;
+            }
             if let Identity(cmd) = action
                 && let Some(flow) = &panel.sign_in
             {
@@ -1844,7 +1892,7 @@ impl App {
                         .map(|f| f.secret.clone());
                     panel.saving = review.next.clone();
                     panel.message = "Updating profile…";
-                    let open = panel.setup;
+                    let open = panel.creating();
                     panel.job = Some(start(move || change(review.old, review.next, secret, open)));
                 }
                 _ => {}
@@ -1871,8 +1919,40 @@ impl App {
                     Docker
                 });
             }
-            ProfileCommand(Command::Star | Command::Open)
-                if panel.search.is_some() && !panel.matches().contains(&panel.selected) => {}
+            ProfileCommand(Command::Menu(i)) => {
+                if panel.setup && panel.form.is_none() && panel.matches().contains(&i) {
+                    panel.selected = i;
+                    panel.overlay = Some(saved::Overlay::Menu(0));
+                }
+            }
+            ProfileCommand(
+                Command::Star
+                | Command::Open
+                | Command::NewQuery
+                | Command::Browse
+                | Command::Tabs
+                | Command::Edit
+                | Command::Test,
+            ) if panel.setup
+                && panel.form.is_none()
+                && !panel.matches().contains(&panel.selected) => {}
+            ProfileCommand(Command::Tabs) if panel.setup && panel.form.is_none() => panel.preview(),
+            ProfileCommand(cmd @ (Command::Test | Command::Edit))
+                if panel.setup && panel.form.is_none() =>
+            {
+                let profile = panel.profiles[panel.selected].clone();
+                panel.clear_feedback();
+                panel.message = "Checking saved profile… Esc to cancel";
+                panel.job = Some(start(move || {
+                    if !Profiles::load()?.profiles.contains(&profile) {
+                        return Err(CHANGED);
+                    }
+                    let grants = radverk::agent::policy::access(&profile)
+                        .ok()
+                        .map(|access| Grants::from([(profile.id, access.label())]));
+                    Ok(Update::SavedForm(cmd, grants))
+                }));
+            }
             Dismiss if panel.show_details => panel.show_details = false,
             Dismiss if panel.edit_group.is_some() => self.dialog = None,
             Dismiss if panel.form.is_some() => {
@@ -1886,12 +1966,20 @@ impl App {
                     self.star_profile(id);
                 }
             }
-            ProfileCommand(Command::Open) if self.connections.saving_stars.is_some() => {}
-            ProfileCommand(Command::Open)
-                if panel.setup && panel.loaded && panel.form.is_none() =>
+            ProfileCommand(cmd @ (Command::Open | Command::NewQuery | Command::Browse))
+                if panel.setup
+                    && panel.loaded
+                    && panel.form.is_none()
+                    && self.connections.saving_stars.is_none() =>
             {
                 if let Some(profile) = panel.profiles.get(panel.selected) {
-                    self.next_launch = Some(NextLaunch::Saved(Box::new(profile.clone())));
+                    use crate::cli::OpenMode;
+                    let mode = match cmd {
+                        Command::NewQuery => OpenMode::NewQuery,
+                        Command::Browse => OpenMode::Browse,
+                        _ => OpenMode::Restore,
+                    };
+                    self.next_launch = Some(NextLaunch::Saved(Box::new(profile.clone()), mode));
                     self.dialog = None;
                     self.quit = true;
                 }
@@ -1949,6 +2037,18 @@ impl App {
             return;
         }
         match result {
+            Ok(Update::Tabs(rows)) => panel.show_tabs(rows),
+            Ok(Update::SavedForm(cmd, grants)) => {
+                panel.clear_feedback();
+                panel.grants = grants;
+                panel.form = Some(Form::new(
+                    Some(panel.profiles[panel.selected].clone()),
+                    false,
+                ));
+                if cmd == Command::Test {
+                    self.profile_action(ProfileCommand(cmd));
+                }
+            }
             Ok(Update::SaveFailed(error)) => {
                 panel.clear_feedback();
                 let editing = panel.form.as_ref().is_some_and(|f| f.original.is_some());
@@ -2012,7 +2112,7 @@ impl App {
                     crate::change_password::Change::new(*profile, reason, Some(parent)),
                 )));
             }
-            Ok(Update::Connected(profile)) if panel.setup => {
+            Ok(Update::Connected(profile)) if panel.creating() => {
                 panel.clear_feedback();
                 panel.review = Some(Review::new(
                     None,
@@ -2122,6 +2222,7 @@ impl App {
                 if let Some(p) = &next {
                     panel.profiles.push(p.clone());
                 }
+                panel.search = None;
                 panel.sort(next.as_ref().map(|p| p.id.as_str()));
                 self.connections.colors.clone_from(&panel.colors);
                 self.update_sources(old.as_ref(), next.as_ref());

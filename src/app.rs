@@ -178,6 +178,18 @@ impl App {
             app.notice = reason.into();
             app.focus(Pane::Connections);
         }
+        use crate::cli::OpenMode;
+        if launch.mode != OpenMode::Restore && restored.is_ok() {
+            // The restored tree and active tab can both point at another database.
+            app.select_target(launch.target);
+            match launch.mode {
+                OpenMode::NewQuery if restored == Ok(true) => app.act(Action::New),
+                OpenMode::NewQuery => app.act(Action::Editor),
+                OpenMode::Browse => app.act(Action::ListDatabases),
+                OpenMode::Restore => unreachable!(),
+            }
+            return app;
+        }
         if restored != Ok(false) && launch.database.is_none() && launch.file.is_none() {
             if restored == Ok(true) {
                 app.reconnect_restored(launch.target);

@@ -896,7 +896,9 @@ fn saved_profiles_require_explicit_open_and_keep_the_selected_target() {
             click(&mut app, ProfileCommand(C::Open));
         }
         assert!(app.quit && app.dialog.is_none() && !app.live());
-        let Some(crate::cli::NextLaunch::Saved(selected)) = app.next_launch else {
+        let Some(crate::cli::NextLaunch::Saved(selected, crate::cli::OpenMode::Restore)) =
+            app.next_launch
+        else {
             panic!("Expected a saved profile");
         };
         assert_eq!(selected.name, "lab-01");
@@ -1059,7 +1061,8 @@ fn welcome_search_never_opens_a_hidden_profile_or_pastes_credentials() {
     key(&mut app, Esc);
     assert!(!app.busy() && app.next_launch.is_none());
     key(&mut app, Enter);
-    let Some(crate::cli::NextLaunch::Saved(p)) = app.next_launch else {
+    let Some(crate::cli::NextLaunch::Saved(p, crate::cli::OpenMode::Restore)) = app.next_launch
+    else {
         panic!()
     };
     assert_eq!(p.name, "lab-11");
@@ -1467,4 +1470,255 @@ fn profile_review_rejects_concurrent_changes_and_never_transfers_grants() {
     assert_eq!(app.tab().target, 0);
     assert_eq!(app.tab().editor.text(), "SELECT unsaved");
     assert!(app.history.is_empty() && app.tab().query.session.is_none());
+}
+
+#[test]
+fn saved_picker_previews_only_workspace_metadata_and_shares_favorites() {
+    use crate::restore::Workspace;
+    use std::fs;
+    with_temporary_config(|dir| {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let mut dev = query_fixture("DEV").sources.remove(0).profile;
+        dev.name = "alpha".into();
+        dev.group = "Z".into();
+        dev.port = Some(socket.local_addr().unwrap().port());
+        let mut prod = dev.clone();
+        prod.id = uuid::Uuid::new_v4().to_string();
+        prod.environment = Environment::Prod;
+        prod.name = "Beta".into();
+        prod.group = "A".into();
+        prod.database = "Orders".into();
+        let settings = radverk::storage::Profiles {
+            profiles: vec![prod.clone(), dev.clone()],
+            ..Default::default()
+        };
+        settings.save().unwrap();
+        fs::write(dir.join("last-profile"), &prod.id).unwrap();
+        let path = Workspace::for_profile(&dev.id).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let other = serde_json::json!({"profile":prod.id,"database":"Sandbox"});
+        let default = serde_json::json!({"profile":dev.id,"database":dev.database});
+        let mut tabs = vec![serde_json::json!({"target":default,"file":null}); 10];
+        tabs.push(
+            serde_json::json!({"target":{"profile":"obsolete","database":"Legacy"},"file":null}),
+        );
+        tabs.push(serde_json::json!({"target":other,"file":"/private/missing/report.sql"}));
+        let snapshot = serde_json::json!({"tree":other,"active":11,"tabs":tabs}).to_string();
+        fs::write(&path, &snapshot).unwrap();
+        let mut app = App::new();
+        app.library_root = Ok(dir.join("library"));
+        app.dialog = Some(Dialog::Profiles(Box::new(Panel::welcome(settings))));
+        let view = paint(&mut app, 80, 24);
+        assert!(view.find("alpha").unwrap() < view.find("Beta").unwrap());
+        assert_eq!(panel(&app).selected, 1);
+        assert!(view.contains("PRODUCTION"));
+        for (filter, index) in [("127.0.0.1", 0), ("PROD", 1), ("Orders", 1), ("ALPHA", 0)] {
+            key(&mut app, Char('/'));
+            app.input(Event::Paste(filter.into()));
+            assert_eq!(panel(&app).selected, index);
+            if index != 0 || filter != "ALPHA" {
+                key(&mut app, Esc);
+            }
+        }
+        key(&mut app, F(3));
+        settle(&mut app);
+        app.connections.stars.clear();
+        app.load_profile_stars();
+        assert!(app.connections.stars.contains(&dev.id));
+        assert!(paint(&mut app, 80, 24).contains('★'));
+        key(&mut app, F(2));
+        settle(&mut app);
+        let s = paint(&mut app, 80, 24);
+        assert!(
+            s.contains("PRODUCTION") && s.contains("Different database") && s.contains("1 / 12"),
+            "{s}"
+        );
+        key(&mut app, End);
+        let s = paint(&mut app, 80, 24);
+        for label in ["report.sql", "Sandbox", "Beta", "SKIP", "Legacy", "12 / 12"] {
+            assert!(s.contains(label), "{s}");
+        }
+        assert!(!s.contains("/private"));
+        app.input(Event::Paste("never".into()));
+        key(&mut app, Enter);
+        key(&mut app, F(3));
+        key(&mut app, Esc);
+        assert!(
+            paint(&mut app, 80, 24).contains("ALPHA") && app.connections.stars.contains(&dev.id)
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), snapshot);
+        key(&mut app, F(2));
+        key(&mut app, Esc);
+        key(&mut app, Esc);
+        key(&mut app, Down);
+        key(&mut app, F(2));
+        settle(&mut app);
+        assert!(paint(&mut app, 80, 24).contains("No saved tabs"));
+        key(&mut app, F(2));
+        key(&mut app, Up);
+        fs::write(&path, "{").unwrap();
+        key(&mut app, F(2));
+        settle(&mut app);
+        assert!(paint(&mut app, 80, 24).contains("Cannot read workspace"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{");
+        key(&mut app, Esc);
+        key(&mut app, Char('/'));
+        app.input(Event::Paste("no-match".into()));
+        for code in [F(2), F(3), F(4), Enter] {
+            key(&mut app, code);
+        }
+        assert!(paint(&mut app, 80, 24).contains("No matches"));
+        assert!(matches!(socket.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+        assert!(!app.busy() && !app.live() && app.next_launch.is_none() && !app.quit);
+    });
+}
+
+#[test]
+fn saved_picker_menu_and_keyboard_act_on_the_chosen_profile() {
+    use crate::cli::{NextLaunch, OpenMode};
+    with_temporary_config(|dir| {
+        for pointer in [false, true] {
+            for &(cmd, _) in crate::profiles::saved::MENU {
+                let mut app = returning_user();
+                app.library_root = Ok(dir.join("library"));
+                let Some(Dialog::Profiles(p)) = &mut app.dialog else {
+                    panic!()
+                };
+                #[cfg(target_os = "macos")]
+                {
+                    p.profiles[1].session_only = true;
+                }
+                let profile = p.profiles[1].clone();
+                assert!(profile.session_password());
+                radverk::storage::Profiles {
+                    profiles: p.profiles.clone(),
+                    ..Default::default()
+                }
+                .save()
+                .unwrap();
+                paint(&mut app, 80, 24);
+                if pointer {
+                    let r = find(&app, ProfileCommand(C::Select(1)));
+                    mouse(
+                        &mut app,
+                        Mouse::Down(crossterm::event::MouseButton::Right),
+                        r.x,
+                        r.y,
+                    );
+                    assert!(paint(&mut app, 80, 24).contains("Profile actions"));
+                    click(&mut app, ProfileCommand(cmd));
+                } else {
+                    key(&mut app, Down);
+                    key(&mut app, F(4));
+                    for _ in crate::profiles::saved::MENU
+                        .iter()
+                        .take_while(|(c, _)| *c != cmd)
+                    {
+                        key(&mut app, Down);
+                    }
+                    key(&mut app, Enter);
+                }
+                settle(&mut app);
+                match cmd {
+                    C::Edit | C::Test => {
+                        let f = panel(&app).form.as_ref().unwrap();
+                        assert!(f.original.as_ref() == Some(&profile));
+                        assert_eq!(f.field == PASSWORD, cmd == C::Test);
+                        assert!(panel(&app).review.is_none());
+                        key(&mut app, Esc);
+                        assert!(paint(&mut app, 80, 24).contains("Open a saved profile"));
+                    }
+                    C::Tabs => assert!(paint(&mut app, 80, 24).contains("No saved tabs")),
+                    C::Star => assert!(app.connections.stars.contains(&profile.id)),
+                    _ => {
+                        let Some(NextLaunch::Saved(selected, mode)) = app.next_launch else {
+                            panic!()
+                        };
+                        assert!(*selected == profile);
+                        assert!(matches!(
+                            (cmd, mode),
+                            (C::Open, OpenMode::Restore)
+                                | (C::NewQuery, OpenMode::NewQuery)
+                                | (C::Browse, OpenMode::Browse)
+                        ));
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn saved_picker_launch_actions_use_the_opened_profile_even_after_restore() {
+    use crate::{
+        cli::{Launch, OpenMode},
+        restore::Workspace,
+    };
+    with_temporary_config(|dir| {
+        let mut p = query_fixture("DEV").sources.remove(0).profile;
+        #[cfg(target_os = "macos")]
+        {
+            p.session_only = true;
+        }
+        p.name = "selected".into();
+        assert!(p.session_password());
+        let target = serde_json::json!({"profile":p.id,"database":"Different"});
+        let path = Workspace::for_profile(&p.id).unwrap();
+        std::fs::create_dir_all(dir.join("workspaces")).unwrap();
+        let launch = |mode| {
+            App::launch(Launch {
+                mode,
+                profiles: vec![p.clone()],
+                ..Default::default()
+            })
+        };
+        let blank = launch(OpenMode::NewQuery);
+        assert!(blank.editing && blank.tabs.len() == 1 && blank.tab().target == 0);
+        std::fs::write(
+            &path,
+            serde_json::json!({"tree":target,"active":0,"tabs":[{"target":target,"file":null}]})
+                .to_string(),
+        )
+        .unwrap();
+        let new = launch(OpenMode::NewQuery);
+        assert!(new.tabs.len() == 2 && new.editing && new.current == 1);
+        assert_eq!((new.target, new.tab().target), (0, 0));
+        assert_eq!(
+            new.sources[new.tabs[0].target].profile.database,
+            "Different"
+        );
+        let browse = launch(OpenMode::Browse);
+        assert_eq!((browse.target, browse.tab().target), (0, 1));
+        assert!(matches!(browse.dialog,Some(Dialog::Password(ref prompt)) if prompt.target==0));
+        assert!(!browse.busy() && browse.history.is_empty());
+    });
+}
+
+#[test]
+fn saved_picker_rechecks_settings_before_testing_and_reviews_existing_edits() {
+    with_temporary_config(|_| {
+        let mut app = returning_user();
+        key(&mut app, Char('t'));
+        settle(&mut app);
+        assert!(panel(&app).error && panel(&app).form.is_none() && app.next_launch.is_none());
+        let settings = radverk::storage::Profiles {
+            profiles: panel(&app).profiles.clone(),
+            ..Default::default()
+        };
+        settings.save().unwrap();
+        key(&mut app, Char('e'));
+        settle(&mut app);
+        ctrl(&mut app, 's');
+        let s = paint(&mut app, 80, 24);
+        assert!(
+            s.contains("Save connection profile")
+                && s.contains("Agents")
+                && !s.contains("Save and open"),
+            "{s}"
+        );
+        key(&mut app, Esc);
+        key(&mut app, Esc);
+        assert!(panel(&app).form.is_none() && !app.quit && app.next_launch.is_none());
+    });
 }

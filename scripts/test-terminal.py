@@ -872,12 +872,24 @@ def check_profile_picker(binary):
                             t.send("c")
                         t.expect("Open a saved profile", "lab")
                     if mouse:
-                        t.click("lab")
-                        t.expect("DEV / Shop", "Enter Open")
-                        t.click("Enter Open")
+                        x, y = t.position("lab")
+                        t.send(f"\x1b[<2;{x};{y}M\x1b[<2;{x};{y}m")
+                        t.expect("Profile actions", "DEV · lab")
+                        t.click("Preview saved tabs")
                     else:
                         t.send("\x1b[B")
-                        t.expect("DEV / Shop", "Enter Open")
+                        t.expect("DEV / Shop", "F2 Saved tabs")
+                        t.send("\x1bOQ")
+                    t.expect("Saved query tabs", "restore.sql", "Shop", "No login or SQL",
+                             absent=("LIVE SQL", "SELECT 102"))
+                    if mouse:
+                        t.click("Esc Back")
+                    else:
+                        t.send("\x1b")
+                    t.expect("DEV / Shop", "Enter Open")
+                    if mouse:
+                        t.click("Enter Open")
+                    else:
                         t.send("\r")
                 t.expect("LIVE SQL", "DEV / Shop", "SELECT 102", absent=("active.sql", "SIMULATED"))
                 t.send("h")

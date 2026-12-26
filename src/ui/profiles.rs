@@ -1,4 +1,5 @@
 use super::*;
+use crate::profiles::saved::{MENU, Overlay};
 use crate::profiles::{
     AUTH, CLIENT, COLOR, CONNECT, Command as C, DATABASE, ENV, GROUP, HOST, LABELS, PAGE, PASSWORD,
     PIN, PORT, Panel, QUERY, READ_ONLY, STORAGE, TRUST, USER, WELCOME,
@@ -19,6 +20,7 @@ impl Modal for kind::ChangePassword {
 impl Modal for kind::Profiles {
     type State = Box<crate::profiles::Panel>;
     type Screen = (
+        Option<std::mem::Discriminant<Overlay>>,
         Option<Vec<usize>>,
         Option<String>,
         Option<bool>,
@@ -28,6 +30,7 @@ impl Modal for kind::Profiles {
     );
     const SCREEN: ScreenKey<Self> = |p, _| {
         (
+            p.overlay.as_ref().map(std::mem::discriminant),
             p.form.as_ref().map(|f| f.order()),
             p.search.clone(),
             p.review.as_ref().map(|r| r.expanded),
@@ -55,6 +58,9 @@ impl Modal for kind::Profiles {
 
 impl Canvas<'_, '_> {
     fn picker(&mut self, p: &Panel, r: Rect, app: &App) {
+        if let Some(view) = &p.overlay {
+            return self.saved_actions(p, view, r);
+        }
         let hits = p.matches();
         let count = hits.len();
         let pos = hits.iter().position(|&i| i == p.selected).unwrap_or(0);
@@ -165,6 +171,29 @@ impl Canvas<'_, '_> {
             return;
         }
         let profile = &p.profiles[p.selected];
+        self.button(
+            x,
+            bottom - 1,
+            " F2 Saved tabs ",
+            ink(CYAN),
+            ProfileCommand(C::Tabs),
+        );
+        self.button(
+            x + 16,
+            bottom - 1,
+            " F4 Menu ",
+            ink(CYAN),
+            ProfileCommand(C::Menu(p.selected)),
+        );
+        if profile.environment == Environment::Prod {
+            self.put(
+                x + 27,
+                bottom - 1,
+                width - 27,
+                "PRODUCTION · Verify the target",
+                ink(RED).bold(),
+            );
+        }
         let target = format!(
             "{} / {}  ·  {}",
             profile.environment, profile.database, profile.name
@@ -190,6 +219,16 @@ impl Canvas<'_, '_> {
             ),
             ink(FG),
         );
+        if !p.message.is_empty() {
+            self.put(x, bottom - 2, width, &" ".repeat(width as usize), ink(FG));
+            self.put(
+                x,
+                bottom - 2,
+                width,
+                &clip(p.message, width),
+                ink(if p.error { RED } else { CYAN }),
+            );
+        }
         self.button(
             x,
             bottom,
@@ -455,7 +494,8 @@ impl Canvas<'_, '_> {
             );
         }
         if let Some(review) = &mut p.review {
-            let (title, submit) = if p.setup {
+            let creating = p.setup && review.old.is_none();
+            let (title, submit) = if creating {
                 (" Login and database verified ", " y  Save and open ")
             } else if review.group.is_some() {
                 (" Save connection group ", " y  Save ")
@@ -468,14 +508,14 @@ impl Canvas<'_, '_> {
                 &mut review.body,
                 r,
                 title,
-                if p.setup {
+                if creating {
                     "Review the target · Esc returns to the form"
                 } else {
                     "Review settings · Enter or Esc cancels"
                 },
                 submit,
                 match &review.next {
-                    Some(profile) if p.setup && profile.environment != Environment::Prod => {
+                    Some(profile) if creating && profile.environment != Environment::Prod => {
                         if profile.trust_server_certificate {
                             GOLD
                         } else {
@@ -853,7 +893,7 @@ impl Canvas<'_, '_> {
                         ProfileCommand(C::InspectPin),
                     );
                 }
-                if p.setup && !f.import {
+                if p.creating() && !f.import {
                     self.button(
                         x + width - 25,
                         bottom,
@@ -1049,7 +1089,7 @@ impl Canvas<'_, '_> {
         }
         if let Some(failure) = &p.failure {
             let line = if p.form.is_some() { bottom } else { bottom - 1 };
-            let offset = if p.setup { 14 } else { 31 };
+            let offset = if p.creating() { 14 } else { 31 };
             self.button(
                 x + offset,
                 line,
@@ -1320,5 +1360,153 @@ impl Canvas<'_, '_> {
             selected(),
             Confirm,
         );
+    }
+}
+
+impl Canvas<'_, '_> {
+    fn saved_actions(&mut self, p: &Panel, view: &Overlay, r: Rect) {
+        let w = (r.width - 4).min(100);
+        let h = PAGE as u16 + 10;
+        let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
+        let profile = &p.profiles[p.selected];
+        let title = match view {
+            Overlay::Menu(_) => " Profile actions ",
+            Overlay::Tabs { .. } => " Saved query tabs ",
+        };
+        self.f
+            .render_widget(Block::bordered().border_style(ink(EDGE)).title(title), b);
+        let x = b.x + 2;
+        let y = b.y + 2;
+        let width = w - 4;
+        self.put(
+            x,
+            y,
+            width,
+            &clip(
+                &format!(
+                    "{} · {} · {} / {}",
+                    profile.environment,
+                    profile.name,
+                    profile.endpoint(),
+                    profile.database
+                ),
+                width,
+            ),
+            ink(env_color(profile.environment)).bold(),
+        );
+        self.button(x, b.bottom() - 3, " Esc Back ", ink(CYAN), Dismiss);
+        match view {
+            Overlay::Menu(index) => {
+                if profile.environment == Environment::Prod {
+                    self.put(
+                        x,
+                        y + 1,
+                        width,
+                        "PRODUCTION · Verify the target",
+                        ink(RED).bold(),
+                    );
+                }
+                for (i, &(command, label)) in MENU.iter().enumerate() {
+                    self.item(
+                        b,
+                        y + 3 + i as u16,
+                        label,
+                        if i == *index { selected() } else { ink(FG) },
+                        ProfileCommand(command),
+                    );
+                }
+            }
+            Overlay::Tabs {
+                rows,
+                cursor,
+                prod,
+                different,
+            } => {
+                if *prod {
+                    self.put(
+                        x,
+                        y + 1,
+                        width,
+                        "PRODUCTION · Verify the target",
+                        ink(RED).bold(),
+                    );
+                }
+                if *different {
+                    self.put(
+                        x,
+                        y + 2,
+                        width,
+                        "! Different database or profile · Check each target",
+                        ink(GOLD),
+                    );
+                }
+                if rows.is_empty() {
+                    let msg = if p.busy() {
+                        "Reading workspace…"
+                    } else if p.error {
+                        p.message
+                    } else {
+                        "No saved tabs. Open starts a blank query."
+                    };
+                    self.put(x, y + 4, width, msg, ink(if p.error { RED } else { FG }));
+                    return;
+                }
+                let start = (cursor + 1).saturating_sub(PAGE);
+                let col = (width - 12) / 3;
+                for (line, i) in (start..rows.len()).take(PAGE).enumerate() {
+                    let row = &rows[i];
+                    let target = row.profile.map(|j| &p.profiles[j]);
+                    let style = if *cursor == i { selected() } else { ink(FG) };
+                    let pos = y + 4 + line as u16;
+                    self.put(x, pos, 1, if row.active { "●" } else { " " }, style);
+                    self.put(
+                        x + 2,
+                        pos,
+                        col,
+                        &clip(&display_text(&row.name), col - 1),
+                        style,
+                    );
+                    let env = target.map_or("SKIP", |p| p.environment.as_str());
+                    self.put(
+                        x + 2 + col,
+                        pos,
+                        6,
+                        env,
+                        style.fg(target.map_or(GOLD, |p| env_color(p.environment))),
+                    );
+                    self.put(
+                        x + 8 + col,
+                        pos,
+                        col,
+                        &clip(target.map_or("Unavailable", |p| p.name.as_str()), col - 1),
+                        style,
+                    );
+                    let differs =
+                        row.profile != Some(p.selected) || row.database != profile.database;
+                    let mark = if differs { "! " } else { "  " };
+                    self.put(
+                        x + 8 + 2 * col,
+                        pos,
+                        width - 8 - 2 * col,
+                        &clip(
+                            &format!("{mark}{}", display_text(&row.database)),
+                            width - 8 - 2 * col,
+                        ),
+                        if differs { style.fg(GOLD) } else { style },
+                    );
+                }
+                self.put(
+                    x + 12,
+                    b.bottom() - 3,
+                    width - 12,
+                    &format!(
+                        "↑ ↓  {} / {}   ● Saved active tab   No login or SQL",
+                        cursor + 1,
+                        rows.len()
+                    ),
+                    ink(DIM),
+                );
+            }
+        }
     }
 }

@@ -18,13 +18,22 @@ use std::{
 };
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum OpenMode {
+    #[default]
+    Restore,
+    NewQuery,
+    Browse,
+}
+
 pub enum NextLaunch {
-    Saved(Box<Profile>),
+    Saved(Box<Profile>, OpenMode),
     Verified(Launch),
 }
 
 #[derive(Default)]
 pub struct Launch {
+    pub mode: OpenMode,
     pub local_history: bool,
     pub profiles: Vec<Profile>,
     pub group_colors: radverk::storage::GroupColors,
@@ -54,13 +63,14 @@ impl NextLaunch {
     pub fn prepare(self) -> Result<Launch> {
         match self {
             Self::Verified(launch) => Ok(launch),
-            Self::Saved(selected) => {
-                let launch = Launch::saved(Profiles::load()?, &selected.name)?;
+            Self::Saved(selected, mode) => {
+                let mut launch = Launch::saved(Profiles::load()?, &selected.name)?;
                 if launch.profiles[launch.target] != *selected {
                     return Err(
                         "The selected profile changed. Restart Radverk to review it.".into(),
                     );
                 }
+                launch.mode = mode;
                 authenticate(&selected, &Diagnostics::default(), false)?;
                 Ok(launch)
             }

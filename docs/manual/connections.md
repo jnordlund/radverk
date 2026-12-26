@@ -58,11 +58,18 @@ The same choice is available through `TrustServerCertificate=True` in ADO.NET im
 
 ## Open a saved profile
 
-Run `radverk` again. After a normal exit, the picker highlights the last workspace profile if it still exists. It lists saved profiles without connecting or asking for credentials. Press `/` to search by name, group, host, environment or database. `Ctrl+U` clears the search and `Esc` returns to the full list. Select a row and press `F3` or click **Favorite** to add or remove a star. The picker and **Connections** share the same favorites. A star applies to the saved profile across databases and leaves the list order unchanged.
+Run `radverk` again. After a normal exit, the picker highlights the last workspace profile if it still exists. It lists saved profiles alphabetically across groups without connecting or asking for credentials. Press `/` to search by name, group, host, environment or database. `Ctrl+U` clears the search and `Esc` returns to the full list. Select a row and press `F3` or click **Favorite** to add or remove a star. The picker and **Connections** share the same favorites. A star applies to the saved profile across databases and leaves the list order unchanged.
 
 1. Click a row or use `↑` and `↓`. For longer lists, use the mouse wheel, `Page Up`, `Page Down`, `Home` or `End`. Check the environment, server, database and authentication method before opening a profile.
-2. Click **Open** or press `Enter`. Sign in as you would with `radverk lab` or `radverk --profile lab`. Radverk restores that profile’s saved workspace when available. Restored SQL files open without running.
-3. Check **LIVE SQL** and the active tab’s target. Objects load automatically for the opened profile. If the restored object tree pointed to another profile, Radverk loads the opened profile’s default database. Restored tabs retain their own targets.
+2. Press `F2` or click **Saved tabs** to preview file names, profiles and databases. The dot marks the saved active tab. Check **PRODUCTION** and any target marked `!`, including tabs outside the first page. **SKIP** means the saved target is unavailable. Use the arrow keys or mouse wheel to scroll. The preview reads only workspace metadata. It never opens SQL files, prompts for credentials or runs SQL. Press `F2` or `Esc` to return to the same search.
+3. Click **Open** or press `Enter`. Sign in as you would with `radverk lab` or `radverk --profile lab`. Radverk restores that profile’s saved workspace when available. Restored SQL files open without running.
+4. Check **LIVE SQL** and the active tab’s target. Objects load automatically for the opened profile. If the restored object tree pointed to another profile, Radverk loads the opened profile’s default database. Restored tabs retain their own targets.
+
+Right-click a row or press `F4` (**Menu**) to act on the selected profile, even during a search. Outside search, `M` also opens the menu. Use the arrows and `Enter`, click an action or use its shortcut.
+
+- `n` opens the workspace with a new blank query on the selected profile’s default database. Existing tabs keep their targets.
+- `d` **inside the menu** opens the workspace and browses databases on the selected profile. In the main list, `d` still starts the demo.
+- `t` tests the saved connection and can prompt for credentials. `e` opens the profile for editing. Use `Ctrl+S` to review changes, then `y` to save and return to the list. Testing alone never saves changes or opens the workspace.
 
 When **Objects** and a query tab need the same saved login at the same time, they share one [password lookup](editor.md#waiting-for-a-saved-password). Each request has its own 60-second limit and database target. Pressing `F6` in the query tab leaves the schema request running. Session passwords bypass Keychain and Secret Service.
 
