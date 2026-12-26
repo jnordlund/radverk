@@ -188,7 +188,7 @@ impl Draft {
                     .iter()
                     .filter(|r| r.iter().any(|(c, _)| *c == self.col));
                 let Some(values) = options.next() else {
-                    self.error = "Select a row in an open related table preview first.";
+                    self.error = "Select a related row and show all key columns in both previews.";
                     return;
                 };
                 if options.next().is_some() {
@@ -337,7 +337,7 @@ impl App {
             return Err("Only short, single-line values can be edited.".into());
         }
         let columns: Vec<_> = g
-            .columns()
+            .order()
             .into_iter()
             .filter(|&i| {
                 table.column(i).is_ok() && {

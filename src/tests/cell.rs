@@ -272,3 +272,84 @@ fn isolated_multiple_columns() {
     settle(&mut app);
     assert_eq!(app.tab().grid.rows[0][1].raw(), "first");
 }
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_visible_edit_fields() {
+    let mut app = isolated_app();
+    app.act(Target(1));
+    settle(&mut app);
+    for name in ["linkroot", "linkchild"] {
+        let i = app.sources[1].fixture_row(name);
+        app.act(Preview(i));
+        settle(&mut app);
+        app.focus(Pane::Results);
+        if name == "linkroot" {
+            app.active().grid.select(2, 0, false);
+        }
+    }
+    let child = app.current;
+    let parent = child - 1;
+    for (tab, hidden) in [(child, 2), (child, 1), (parent, 0), (parent, 1)] {
+        app.tabs[tab].grid.toggle_column(hidden).unwrap();
+        let col = if tab == child && hidden == 1 { 2 } else { 1 };
+        app.active().grid.select(0, col, false);
+        let original = app.tab().grid.rows[0][col].raw();
+        for by_mouse in [false, true] {
+            if by_mouse {
+                paint(&mut app, 120, 34);
+                let r = find(&app, Cell(0, col));
+                for _ in 0..2 {
+                    mouse(&mut app, Mouse::Down(L), r.x, r.y);
+                    mouse(&mut app, Mouse::Up(L), r.x, r.y);
+                }
+            } else {
+                key(&mut app, Char('e'));
+            }
+            assert!(matches!(app.dialog, Some(Dialog::Cell(_))));
+            if tab == child {
+                for direction in [Tab, BackTab] {
+                    key(&mut app, direction);
+                    assert!(matches!(&app.dialog, Some(Dialog::Cell(d)) if d.text == original));
+                }
+            }
+            if by_mouse {
+                ctrl(&mut app, 'u');
+                app.input(Event::Paste("42".into()));
+            }
+            assert!(!paint(&mut app, 120, 34).contains("F4 Related"));
+            if by_mouse {
+                click(&mut app, crate::rows::Command::UseRelated);
+            } else {
+                key(&mut app, F(4));
+            }
+            let expected = if by_mouse { "42" } else { &original };
+            assert!(
+                matches!(&app.dialog, Some(Dialog::Cell(d)) if !d.error.is_empty() && d.text == expected)
+            );
+            key(&mut app, Enter);
+            if by_mouse {
+                let review = paint(&mut app, 120, 34);
+                assert!(matches!(app.dialog, Some(Dialog::Write(_))));
+                assert!(
+                    review.contains("42") && !review.contains("Unused"),
+                    "{review}"
+                );
+            } else {
+                assert!(matches!(app.dialog, Some(Dialog::Cell(_))));
+            }
+            key(&mut app, Esc);
+            assert!(app.dialog.is_none() && !app.busy());
+        }
+        app.tabs[tab].grid.toggle_column(hidden).unwrap();
+    }
+    app.active().grid.select(0, 1, false);
+    key(&mut app, Char('e'));
+    assert!(paint(&mut app, 120, 34).contains("F4 Related"));
+    click(&mut app, crate::rows::Command::UseRelated);
+    key(&mut app, Enter);
+    let review = paint(&mut app, 120, 34);
+    assert!(review.contains("Unused") && review.contains("[owner]") && review.contains("[ref]"));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none() && !app.busy());
+}

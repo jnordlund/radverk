@@ -499,16 +499,17 @@ impl App {
                     .columns
                     .iter()
                     .map(|(child, key)| {
-                        let i = current.grid.cols.iter().position(|c| c.name == *child)?;
+                        let &i = editable
+                            .iter()
+                            .find(|&&i| current.grid.cols[i].name == *child)?;
                         let j = other
                             .grid
-                            .columns()
-                            .into_iter()
-                            .find(|&j| other.grid.cols[j].name == *key)?;
+                            .cols
+                            .iter()
+                            .position(|c| !c.hidden && c.name == *key)?;
                         let v = &other.grid.rows[other.grid.visible[other.grid.row]][j];
                         let text = v.raw();
-                        (editable.contains(&i)
-                            && *v != crate::grid::Value::Null
+                        (*v != crate::grid::Value::Null
                             && text.len() <= 8192
                             && !text.chars().any(char::is_control))
                         .then_some((i, text))
