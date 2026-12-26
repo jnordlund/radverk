@@ -441,3 +441,39 @@ fn reopening_the_same_plan_restores_the_selected_operator() {
     assert_eq!(panel(&app).selected, 0);
     assert!(app.history.is_empty() && app.tab().query.run.is_none());
 }
+
+#[test]
+fn plan_choices_follow_the_captured_result_index_for_each_statement() {
+    let mut app = fixture();
+    let mut origin = radverk::db::execution::Origin::new(&app.sources[0].profile, "BeforeUse");
+    origin.mixed = true;
+    origin.sets = vec![
+        "BeforeUse".into(),
+        "BeforeUse".into(),
+        "AfterUse".into(),
+        String::new(),
+    ];
+    app.active().query.origin = Some(Box::new(origin));
+    app.active().query.database = Some("AfterUse".into());
+    app.sources[0].profile.name = "Changed".into();
+    for _ in 0..3 {
+        let plan = fixture().tabs.remove(0).query.sets.remove(1);
+        app.active().query.sets.push(plan);
+    }
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    key(&mut app, Char('c'));
+    settle(&mut app);
+    let choices = &panel(&app).comparison.as_ref().unwrap().choices;
+    assert_eq!(choices.len(), 8);
+    for (pair, expected) in choices.as_chunks::<2>().0.iter().zip([
+        "DEV · fixture / BeforeUse · Mixed",
+        "DEV · fixture / AfterUse · Mixed",
+        "Source unconfirmed",
+        "Source unconfirmed",
+    ]) {
+        for c in pair {
+            assert!(c.label.ends_with(expected), "{}", c.label);
+        }
+    }
+}

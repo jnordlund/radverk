@@ -184,7 +184,37 @@ pub struct Query {
     pub sets: Vec<Grid>,
 }
 
+/// Recorded session context for one row set, including table pages and plans.
+/// This identifies the connection, not every object read by the batch.
+pub(crate) struct ResultContext<'a> {
+    pub profile: &'a radverk::storage::Profile,
+    pub database: &'a str,
+    pub mixed: bool,
+}
+
 impl Query {
+    pub(crate) fn result_context(&self, set: usize) -> Option<ResultContext<'_>> {
+        let origin = self.origin.as_deref()?;
+        let database = origin.sets.get(set).filter(|db| !db.is_empty())?;
+        Some(ResultContext {
+            profile: origin.profile(),
+            database,
+            mixed: origin.mixed || *database != origin.database,
+        })
+    }
+
+    pub(crate) fn result_label(&self, set: usize) -> String {
+        let Some(context) = self.result_context(set) else {
+            return "Source unconfirmed".into();
+        };
+        let p = context.profile;
+        let suffix = if context.mixed { " · Mixed" } else { "" };
+        format!(
+            "{} · {} / {}{suffix}",
+            p.environment, p.name, context.database
+        )
+    }
+
     pub(crate) fn diagnostics(&self) -> &str {
         self.messages.get(self.message_start..).unwrap_or_default()
     }

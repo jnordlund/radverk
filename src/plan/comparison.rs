@@ -1,11 +1,8 @@
 use super::{Command, DETAIL_WIDTH, Document, Job, Statement, Tab, poll, start};
-use crate::{document::Format, workspace::Source};
+use crate::document::Format;
 use radverk::db::{
     execution::Mode,
-    plan::{
-        Capture,
-        diff::{self, Change},
-    },
+    plan::diff::{self, Change},
 };
 use std::fmt::Write;
 use std::sync::Arc;
@@ -46,32 +43,39 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    pub fn open(tabs: &[Tab], sources: &[Source], current: usize, statement: usize) -> Self {
+    pub fn open(tabs: &[Tab], current: usize, statement: usize) -> Self {
         let captures: Vec<_> = tabs
             .iter()
             .enumerate()
             .filter(|(_, t)| t.has_plan())
             .map(|(i, t)| {
-                let profile = &sources[t.target].profile;
-                let db = t.query.database.as_ref().unwrap_or(&profile.database);
                 let mode = if t.query.mode == Mode::Estimate {
                     "Estimated"
                 } else {
                     "Actual"
                 };
-                let source = format!("{} {} / {}", profile.environment, profile.name, db);
-                (i, mode, source, t.captures())
+                let plans: Vec<_> = t
+                    .captures()
+                    .into_iter()
+                    .map(|plan| (t.query.result_label(plan.result), plan))
+                    .collect();
+                (i, mode, plans)
             })
             .collect();
         Self {
             loading: Some(start(move || {
                 let mut choices = Vec::new();
                 let mut selected = 0;
-                for (tab, mode, source, plans) in captures {
+                for (tab, mode, plans) in captures {
                     if tab == current {
                         selected = choices.len() + statement;
                     }
-                    for (n, stmt) in plans.iter().flat_map(Capture::statements).enumerate() {
+                    let statements = plans.iter().flat_map(|(source, plan)| {
+                        plan.statements()
+                            .into_iter()
+                            .map(move |stmt| (source, stmt))
+                    });
+                    for (n, (source, stmt)) in statements.enumerate() {
                         let label = format!(
                             "Tab {} · {mode} · R{} S{}{} · {source}",
                             tab + 1,

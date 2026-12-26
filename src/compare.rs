@@ -53,10 +53,8 @@ pub struct Source {
 impl Source {
     fn new(app: &App, tab: usize, set: usize) -> Self {
         let t = &app.tabs[tab];
-        let target = if let Some(source) = app.sources.get(t.target) {
-            let p = &source.profile;
-            let db = t.query.database.as_ref().unwrap_or(&p.database);
-            format!("{} · {} / {db}", p.environment, p.name)
+        let target = if app.live() {
+            t.query.result_label(set)
         } else {
             format!("{} / Demo", app.environment(t.target))
         };

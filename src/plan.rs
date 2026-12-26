@@ -198,13 +198,7 @@ impl Panel {
     }
 
     // True closes the overlay. The underlying result selection never changes.
-    pub fn command(
-        &mut self,
-        cmd: Command,
-        tabs: &[Tab],
-        sources: &[crate::workspace::Source],
-        current: usize,
-    ) -> bool {
+    pub fn command(&mut self, cmd: Command, tabs: &[Tab], current: usize) -> bool {
         use Command as C;
         if let Some(c) = &mut self.comparison {
             if c.command(cmd, tabs, self.page) {
@@ -300,9 +294,7 @@ impl Panel {
                     self.selected = self.visible.binary_search(&hot).unwrap();
                 }
             }
-            C::Compare => {
-                self.comparison = Some(Comparison::open(tabs, sources, current, self.current))
-            }
+            C::Compare => self.comparison = Some(Comparison::open(tabs, current, self.current)),
             C::Details => {
                 let grid = tab.result_grid(stmt.result);
                 let row = grid.rows[op.row].clone();

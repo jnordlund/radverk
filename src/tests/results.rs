@@ -490,7 +490,12 @@ fn message_levels_keep_original_error_offsets_and_copy_the_submitted_text_only()
 fn remembered_layout_requires_matching_target_file_and_schema_and_safe_indices() {
     use crate::columns::{recall, scope};
     let mut app = query_fixture("DEV");
+    let mut origin = radverk::db::execution::Origin::new(&app.sources[0].profile, "First");
+    origin.sets = vec!["First".into(), "AfterUse".into()];
+    origin.mixed = true;
     let t = &mut app.tabs[0];
+    t.query.database = Some("AfterUse".into());
+    t.query.origin = Some(Box::new(origin));
     t.file = Some(crate::files::Document {
         path: "original.sql".into(),
         original: "".into(),
@@ -506,10 +511,18 @@ fn remembered_layout_requires_matching_target_file_and_schema_and_safe_indices()
     assert!(t.grid.cols[2].hidden);
     assert_eq!(t.grid.cols[0].width, 33);
     t.grid.reset_columns();
-    t.query.database = Some("different".into());
+    // Same final database, file, index and schema, but a different first set.
+    t.query.origin.as_mut().unwrap().sets[0] = "Second".into();
     recall(t, &app.sources, &data);
     assert!(!t.grid.cols[2].hidden);
-    t.query.database = None;
+    t.query.origin.as_mut().unwrap().sets[0] = "First".into();
+    t.query.database = Some("DifferentFinal".into());
+    app.sources[0].profile.host = "changed.local".into();
+    assert_eq!(scope(t, &app.sources, &t.grid, 0), Some(key.clone()));
+    assert_eq!(scope(t, &app.sources, &t.grid, 2), None);
+    t.query.origin.as_mut().unwrap().sets[0].clear();
+    assert_eq!(scope(t, &app.sources, &t.grid, 0), None);
+    t.query.origin.as_mut().unwrap().sets[0] = "First".into();
     t.file.as_mut().unwrap().path = "other.sql".into();
     assert_ne!(scope(t, &app.sources, &t.grid, 0), Some(key.clone()));
     t.file.as_mut().unwrap().path = "original.sql".into();
@@ -575,4 +588,54 @@ fn named_filter_replays_sort_and_undo_without_running_sql() {
     assert!(matches!(a.dialog, Some(Dialog::Filter(_))));
     key(&mut a, Esc);
     assert!(a.history.is_empty() && !a.busy());
+}
+
+#[test]
+fn remembered_layout_reopens_only_for_the_recorded_profile_and_set() {
+    with_temporary_config(|dir| {
+        let open = |host: &str, database: Option<&str>| {
+            let mut app = query_fixture("DEV");
+            let profile = &mut app.sources[0].profile;
+            profile.id = "same-profile".into();
+            profile.host = host.into();
+            let origin = database.map(|db| {
+                let mut o = radverk::db::execution::Origin::new(profile, db);
+                o.sets = vec![db.into(), "Final".into()];
+                o.mixed = true;
+                Box::new(o)
+            });
+            let grid = || super::compare::grid(&["Id", "Note"], vec![]);
+            let t = app.active();
+            t.file = Some(crate::files::Document {
+                path: dir.join("query.sql"),
+                original: String::new(),
+            });
+            t.query.origin = origin;
+            t.query.database = Some("Final".into());
+            t.query.sets = vec![Default::default(), grid()];
+            t.grid = grid();
+            t.status = "Done";
+            app.result_layouts.load();
+            crate::columns::recall(&mut app.tabs[0], &app.sources, &app.result_layouts.data);
+            app
+        };
+        let mut app = open("first.local", Some("A"));
+        app.active().grid.toggle_column(1).unwrap();
+        app.act(Columns);
+        key(&mut app, F(4));
+        settle(&mut app);
+        assert_eq!(app.result_layouts.status, "Saved");
+        drop(app);
+        let same = open("first.local", Some("A"));
+        assert!(same.tab().grid.cols[1].hidden);
+        assert!(!same.tab().query.sets[1].cols[1].hidden);
+        assert!(!open("first.local", Some("B")).tab().grid.cols[1].hidden);
+        assert!(!open("second.local", Some("A")).tab().grid.cols[1].hidden);
+        let mut unknown = open("first.local", None);
+        assert!(!unknown.tab().grid.cols[1].hidden);
+        unknown.act(Columns);
+        key(&mut unknown, F(4));
+        assert!(paint(&mut unknown, 80, 24).contains("Source unconfirmed"));
+        assert!(!unknown.result_layouts.busy());
+    });
 }

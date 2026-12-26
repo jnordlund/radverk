@@ -45,22 +45,28 @@ impl TargetLine {
         let t = app.tab();
         let q = &t.query;
         let mut line = if let Some(origin) = &q.origin {
-            let set = (!t.grid.messages)
-                .then(|| origin.sets.get(q.current))
-                .flatten();
-            let database = set.unwrap_or(&origin.database);
-            let mut line = Self::new(origin.profile(), database);
-            let label = if database.is_empty() {
-                "Unconfirmed ·"
-            } else if origin.mixed || *database != origin.database {
-                if set.is_some() {
-                    "Mixed · set context"
-                } else {
+            let (database, label) = if t.grid.messages {
+                let label = if origin.database.is_empty() {
+                    "Unconfirmed ·"
+                } else if origin.mixed {
                     "Mixed · started on"
-                }
+                } else {
+                    "From"
+                };
+                (origin.database.as_str(), label)
+            } else if let Some(context) = q.result_context(q.current) {
+                (
+                    context.database,
+                    if context.mixed {
+                        "Mixed · set context"
+                    } else {
+                        "From"
+                    },
+                )
             } else {
-                "From"
+                ("", "Unconfirmed ·")
             };
+            let mut line = Self::new(origin.profile(), database);
             line.text = format!("{label} {}", line.text);
             line
         } else if !app.live() && !t.last_sql.is_empty() {

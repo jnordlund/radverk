@@ -57,7 +57,9 @@ fn align_by_name_and_key_preserving_both_results_and_sql() {
     );
     let mut app = pair(a, b);
     app.active().editor.insert("SELECT 'unsaved'");
-    app.active().query.database = Some("other".into());
+    let mut origin = radverk::db::execution::Origin::new(&app.sources[0].profile, "other");
+    origin.sets = vec!["other".into(), "other".into()];
+    app.active().query.origin = Some(Box::new(origin));
     let screen = paint(&mut app, 80, 24);
     assert!(screen.contains("d Compare") && screen.contains("F12 TX"));
     click(&mut app, CompareData);
@@ -146,7 +148,10 @@ fn composite_keys_reject_ambiguous_rows_and_keep_decimal_precision() {
 fn preview_and_filtered_partial_results_use_only_visible_loaded_rows() {
     let mut app = query_fixture("DEV");
     app.sources.push(query_fixture("PROD").sources.remove(0));
+    let mut page = radverk::db::execution::Origin::new(&app.sources[0].profile, "preview");
+    page.sets.push("preview".into());
     let t = app.active();
+    t.query.origin = Some(Box::new(page));
     t.preview = true;
     t.status = "Table preview";
     t.grid = grid(&["n"], vec![vec![Number(1)]]);
@@ -157,6 +162,9 @@ fn preview_and_filtered_partial_results_use_only_visible_loaded_rows() {
     other.grid.messages = true;
     other.status = "Partial";
     other.query.sets.push(Grid::default());
+    let mut origin = radverk::db::execution::Origin::new(&app.sources[1].profile, "query");
+    origin.sets.push("query".into());
+    other.query.origin = Some(Box::new(origin));
     app.tabs.push(other);
     app.focus(Pane::Results);
     let screen = compare(&mut app);
@@ -369,4 +377,101 @@ fn mapping_is_bijective_and_keys_are_exact_even_with_tolerance() {
     }
     settle(&mut app);
     assert!(paint(&mut app, 80, 24).contains("Same 2"));
+}
+
+#[test]
+fn comparison_follows_each_recorded_context_even_after_swapping_sides() {
+    let make = || grid(&["Id"], vec![vec![Number(1)]]);
+    let mut app = pair(make(), make());
+    let mut origin = radverk::db::execution::Origin::new(&app.sources[0].profile, "BeforeUse");
+    origin.sets = vec!["BeforeUse".into(), "AfterUse".into()];
+    origin.mixed = true;
+    app.active().query.origin = Some(Box::new(origin));
+    app.active().query.database = Some("AfterUse".into());
+    app.sources[0].profile.name = "Changed".into();
+    assert!(paint(&mut app, 120, 34).contains("Mixed · set context PROD / BeforeUse"));
+    key(&mut app, Char('d'));
+    let a = "Result 1 · PROD · fixture / BeforeUse · Mixed";
+    let b = "Result 2 · PROD · fixture / AfterUse · Mixed";
+    for (first, second) in [(a, b), (b, a)] {
+        let Some(Dialog::Compare(panel)) = &app.dialog else {
+            panic!()
+        };
+        assert!(panel.a.label.contains(first));
+        assert!(panel.targets[0].label.contains(second));
+        key(&mut app, F(2));
+    }
+    key(&mut app, Esc);
+    app.active().query.origin = None;
+    key(&mut app, Char('d'));
+    let Some(Dialog::Compare(panel)) = &app.dialog else {
+        panic!()
+    };
+    assert!(panel.a.label.contains("Source unconfirmed"));
+    assert!(panel.targets[0].label.contains("Source unconfirmed"));
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_result_context() {
+    use crate::columns::scope;
+    let mut app = isolated_sources();
+    let run = |app: &mut App, first: &str| {
+        let sql = format!(
+            "USE {first}; SELECT 1 AS Id, 2 AS Note; USE radverk_test; SELECT 3 AS Id, 4 AS Note;"
+        );
+        app.active().editor.select_all();
+        app.active().editor.insert(&sql);
+        app.run_editor(radverk::db::execution::Mode::Run);
+        settle_with_timeout(app, Duration::from_secs(20));
+        assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+    };
+    app.active().file = Some(crate::files::Document {
+        path: "context.sql".into(),
+        original: String::new(),
+    });
+    run(&mut app, "radverk_alt");
+    app.focus(Pane::Results);
+    key(&mut app, Char('d'));
+    let Some(Dialog::Compare(panel)) = &app.dialog else {
+        panic!()
+    };
+    assert!(panel.a.label.contains(" / radverk_alt · Mixed"));
+    assert!(panel.targets[0].label.contains(" / radverk_test · Mixed"));
+    key(&mut app, Esc);
+    let fingerprint = scope(app.tab(), &app.sources, &app.tab().grid, 0).unwrap();
+    app.active().grid.toggle_column(1).unwrap();
+    let layout = app.tab().grid.layout_snapshot();
+    app.result_layouts.data.insert(fingerprint, layout);
+    for (db, hidden) in [("radverk_test", false), ("radverk_alt", true)] {
+        run(&mut app, db);
+        assert_eq!(app.tab().grid.cols[1].hidden, hidden);
+    }
+
+    // Actual plans are separate row sets interleaved with data in the same batch.
+    app.active().editor.select_all();
+    // Read the same table in both contexts. A three-part name does not change the session.
+    app.active().editor.insert(
+        "USE radverk_alt; SELECT id FROM radverk_test.dbo.Probe;
+         USE radverk_test; SELECT id FROM dbo.Probe;",
+    );
+    app.focus(Pane::Editor);
+    key(&mut app, F(10));
+    paint(&mut app, 100, 28);
+    click(&mut app, Confirm);
+    settle_with_timeout(&mut app, Duration::from_secs(20));
+    assert_eq!(app.tab().status, "Profiled", "{}", app.tab().query.messages);
+    assert!(app.tab().has_plan(), "{}", app.tab().query.messages);
+    app.act(PlanTree);
+    settle(&mut app);
+    key(&mut app, Char('c'));
+    settle(&mut app);
+    let Some(Dialog::Plan(panel)) = &app.dialog else {
+        panic!()
+    };
+    let choices = &panel.comparison.as_ref().unwrap().choices;
+    let labels: Vec<_> = choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert!(labels[0].ends_with(" / radverk_alt · Mixed"), "{labels:?}");
+    assert!(labels[1].ends_with(" / radverk_test · Mixed"), "{labels:?}");
 }

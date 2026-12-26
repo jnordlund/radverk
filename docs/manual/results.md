@@ -95,7 +95,9 @@ In the demo, close **Row detail** with `Esc`. With **Results** focused, `v` open
 
 Drag a column name onto another in the same pin group to move it. Use the arrow keys for the same change and `u` to undo. A warning appears when pins take up more than half the terminal. Right-click a grid header for **Hide current column**, **Copy column name**, pinning, fitting, sorting and **Columns**.
 
-In **Columns**, press `s` to name a layout for the current result and `l` to load it. `F4` remembers the current arrangement across restarts for this table or saved query file. It applies on completion when the profile, server, database, object or path, result number and ordered column names and types match. `F5` forgets the saved choice without changing this grid. The local file stores a fingerprint and presentation settings, not query text or values. Hidden columns remain excluded from export.
+In **Columns**, press `s` to name a layout for the current result and `l` to load it. `F4` remembers the current arrangement across restarts for this table or saved query file. It applies on completion when the profile, server, database, object or path, result number and ordered column names and types match. `F5` forgets the saved choice without changing this grid. For live results, Radverk uses the profile recorded at execution and the database context of the selected result set. A later `USE` does not change this match. If the source is unconfirmed, Radverk skips automatic layouts and disables remembering and forgetting for that result. After upgrading, press `F4` again to remember each live layout. Earlier fingerprints cannot identify the database of an individual result reliably.
+
+The local file stores a fingerprint and presentation settings, not query text or values. Hidden columns remain excluded from export.
 
 To restore just that column, open **Columns** again and toggle its checkbox. Press `r` in that dialog to reset visibility, order and widths together. Pinned columns stay pinned. Use `p` to unpin them.
 
@@ -134,7 +136,9 @@ For an eligible live table preview, `i` opens a new row and `Delete` proposes de
 
 Select a rectangle in Results, press `x`, then `F2` for **Selection only**. Check the dimensions, filter and **Partial** warning. The file contains just those visible cells in their current order, plus headers. CSV keeps spreadsheet formula protection. Press `F2` again to export the whole visible view.
 
-To compare loaded results, press `d` in Results. Only visible columns and filtered rows on the current pages are compared. In **Compare Data**, choose B or press `F2` to swap sides first. On the key screen, use `Space` to select keys. Matching names are paired automatically. Use `F2` on each field to cycle through visible B columns. Map each exactly once. Hide extra columns before opening the comparison.
+To compare loaded results, press `d` in Results. Only visible columns and filtered rows on the current pages are compared. In **Compare Data**, check the recorded profile and database for each side. **Mixed** marks a batch that may involve several sources. **Source unconfirmed** means that the original context is unavailable. Verify the script before relying on the comparison.
+
+Choose B or press `F2` to swap sides first. On the key screen, use `Space` to select keys. Matching names are paired automatically. Use `F2` on each field to cycle through visible B columns. Map each exactly once. Hide extra columns before opening the comparison.
 
 - `F3` ignores case, `F4` trims surrounding whitespace and `F5` ignores absolute differences up to 0.001 between numbers of the same type. Keys always match exactly. `F8` saves one local preset with mappings, keys and these options. `F9` restores it only for matching column names, types and positions on both sides.
 - In the report, `F2` cycles differences, changed, only A, only B and identical rows. Type `/` and a search term, then press `Enter`. Clear the term to reset the search. Counts describe the full comparison. Numeric changes use B minus A and divide by the absolute value of A for percentages. A zero baseline shows **n/a**.

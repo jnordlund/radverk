@@ -61,7 +61,7 @@ impl Modal for kind::Plan {
         }
         if let PlanCommand(cmd) = action
             && let Some(Dialog::Plan(p)) = &mut app.dialog
-            && p.command(cmd, &app.tabs, &app.sources, app.current)
+            && p.command(cmd, &app.tabs, app.current)
         {
             if let Some(position) = p.position() {
                 app.tabs[app.current].query.plan_position = Some(position);

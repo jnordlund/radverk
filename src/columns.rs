@@ -120,7 +120,13 @@ impl App {
         {
             let t = &self.tabs[self.current];
             let Some(key) = scope(t, &self.sources, &t.grid, t.query.current) else {
-                panel.message = "Open a table preview or saved query first.";
+                panel.message = if !self.sources.is_empty()
+                    && t.query.result_context(t.query.current).is_none()
+                {
+                    "Source unconfirmed. Cannot match a saved layout."
+                } else {
+                    "Open a table preview or saved query first."
+                };
                 return;
             };
             let mut data = self.result_layouts.data.clone();
@@ -357,13 +363,12 @@ pub(crate) fn scope(
         hash.update((s.len() as u64).to_le_bytes());
         hash.update(s)
     };
-    if let Some(source) = sources.get(t.target) {
-        let p = &source.profile;
-        for s in [
-            &p.id,
-            &p.host,
-            t.query.database.as_ref().unwrap_or(&p.database),
-        ] {
+    if !sources.is_empty() {
+        let context = t.query.result_context(set)?;
+        let p = context.profile;
+        // Legacy keys used the final database and cannot prove which set they describe.
+        field(b"result-context-v2");
+        for s in [p.id.as_str(), p.host.as_str(), context.database] {
             field(s.as_bytes())
         }
         field(&p.port.unwrap_or_default().to_le_bytes());
