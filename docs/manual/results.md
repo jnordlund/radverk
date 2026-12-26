@@ -42,6 +42,8 @@ Use the original column number in **v Columns**. Moving or hiding a column prese
 
 Open `/` in Results. Use `F2` to name the draft and its current sort keys, then press `Enter` to save. `F3` cycles saved combinations and `F4` cycles the last 12 local views. Press `Enter` to apply or `Esc` to cancel. `F5` immediately undoes the last applied local change. Up to 32 named filters stay in memory with this result. A new result starts with an empty list.
 
+Right-click a cell or press `M` in Results and choose **Remove column filter** to review the remaining local rules. This removes every condition on that column and drops any empty OR groups. Other conditions and sort keys stay in place. Press `Enter` to apply or `Esc` to cancel. To undo, press `/` then `F5`. **Clear local filter** clears all local conditions, including a free-text search.
+
 Right-click a cell to draft an exact match, exclusion, substring or comparison. Review the rule before applying it. Values that contain rule separators or control characters cannot be used directly. `F6` copies a SQL draft for column rules and sort keys. Free-text searches cannot be converted. Review data types, string comparisons and database collation before using it. None of these actions sends a query.
 
 ## Adjust column widths

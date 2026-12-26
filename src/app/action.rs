@@ -162,6 +162,7 @@ pub enum Action {
     Page(bool),
     Filter,
     LocalFilter(u8),
+    RemoveColumnFilter,
     FilterValue(&'static str),
     Clear,
     Messages,

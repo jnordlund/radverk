@@ -846,6 +846,9 @@ impl Commands {
         } else {
             self.add(Grid, "m", "Show messages", Messages);
             if !g.filter.is_empty() {
+                if g.filter_without_column(g.col).is_some() {
+                    self.add(Grid, "", "Remove column filter", RemoveColumnFilter);
+                }
                 self.add(
                     Grid,
                     if g.detail { "" } else { "Esc" },

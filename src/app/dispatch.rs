@@ -223,6 +223,16 @@ impl App {
             }
             LocalFilter(_) => {}
             FilterValue(op) => self.filter_value(op),
+            RemoveColumnFilter => {
+                let grid = &self.tab().grid;
+                if let Some(text) = grid.filter_without_column(grid.col) {
+                    let mut draft = crate::columns::FilterPanel::new(grid);
+                    draft.order.text = text;
+                    draft.status =
+                        format!("Remove rules for column {} · Enter applies", grid.col + 1);
+                    self.dialog = Some(Dialog::Filter(draft));
+                }
+            }
             Clear => {
                 self.active().grid.remember_order();
                 let grid = &mut self.active().grid;

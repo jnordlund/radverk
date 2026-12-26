@@ -631,3 +631,84 @@ fn query_palette_only_offers_agent_lock_for_the_active_tab() {
     key(&mut app, Enter);
     assert!(!app.tabs[1].agent_edits_locked && !app.tabs[0].agent_edits_locked);
 }
+
+#[test]
+fn remove_column_filter_previews_remaining_groups_and_preserves_sort_for_undo() {
+    use crossterm::event::MouseButton::Right as Secondary;
+    use radverk::grid::Value::*;
+    let mut app = App::new();
+    app.focus(Pane::Results);
+    app.active().grid = super::compare::grid(
+        &["Id", "City", "Tag"],
+        vec![
+            vec![Number(1), Text("Lund".into()), Text("Blue".into())],
+            vec![Number(2), Text("Umeå".into()), Text("Red".into())],
+            vec![Number(3), Text("Lund".into()), Text("Red".into())],
+        ],
+    );
+    app.act(Sort(0));
+    app.act(AddSort(2));
+    let before = ":!2 = Lund && 1 = 1 && 3 = Blue || 2 null || 1 = 2 && 2 != Umeå";
+    let after = ":!1 = 1 && 3 = Blue || 1 = 2";
+    key(&mut app, Char('/'));
+    app.input(Event::Paste(before.into()));
+    key(&mut app, Enter);
+    let original = app.tab().grid.local_order();
+    assert_eq!(app.tab().grid.visible, [0]);
+    paint(&mut app, 120, 34);
+    let r = find(&app, Cell(0, 1));
+    mouse(&mut app, Mouse::Down(Secondary), r.x, r.y);
+    assert!(panel(&app).context && has(&app, Clear));
+    let label = "Remove column filter";
+    app.input(Event::Paste(label.into()));
+    assert!(paint(&mut app, 80, 24).contains(label));
+    assert_eq!(panel(&app).matches.len(), 1);
+    let cmd = PickCommand(panel(&app).matches[0]);
+    click(&mut app, cmd);
+    assert!(paint(&mut app, 80, 24).contains(after));
+    key(&mut app, Esc);
+    assert!(app.tab().grid.local_order() == original);
+    key(&mut app, Char('M'));
+    app.input(Event::Paste(label.into()));
+    key(&mut app, Enter);
+    key(&mut app, Enter);
+    assert_eq!(app.tab().grid.filter, after);
+    assert_eq!(app.tab().grid.visible, [0, 1]);
+    assert_eq!(app.tab().grid.local_order().keys, original.keys);
+    key(&mut app, Char('/'));
+    key(&mut app, F(5));
+    assert!(app.tab().grid.local_order() == original);
+    assert_eq!(app.tab().grid.visible, [0]);
+    assert!(app.history.is_empty() && !app.busy());
+}
+
+#[test]
+fn remove_column_filter_uses_source_numbers_and_ignores_free_text() {
+    let mut app = App::new();
+    app.focus(Pane::Results);
+    let g = &mut app.active().grid;
+    g.move_column(0, true).unwrap();
+    g.filter = ":2 starts Sa || 1 null || 2 contains LUND".into();
+    assert_eq!(
+        g.filter_without_column(0).as_deref(),
+        Some(":2 starts Sa || 2 contains LUND")
+    );
+    assert_eq!(g.filter_without_column(2), None);
+    g.filter = ":1 null || 1 = 4".into();
+    g.refresh();
+    g.select(0, 0, false);
+    key(&mut app, Char('M'));
+    assert!(has(&app, RemoveColumnFilter));
+    app.input(Event::Paste("Remove column filter".into()));
+    key(&mut app, Enter);
+    key(&mut app, Enter);
+    assert!(app.tab().grid.filter.is_empty());
+    assert_eq!(app.tab().grid.visible.len(), app.tab().grid.rows.len());
+    for text in ["::1 null", "Stockholm", ":2 null"] {
+        app.active().grid.filter = text.into();
+        app.active().grid.refresh();
+        key(&mut app, Char('M'));
+        assert!(has(&app, Clear) && !has(&app, RemoveColumnFilter));
+        key(&mut app, Esc);
+    }
+}

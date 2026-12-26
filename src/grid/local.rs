@@ -1,13 +1,14 @@
 //! Local predicates use source column numbers. No part of this grammar is sent to SQL Server.
 use super::{Grid, Row, Value};
 
-struct Term {
+struct Term<'a> {
+    clause: &'a str,
     col: usize,
     op: String,
     value: String,
     sensitive: bool,
 }
-impl Term {
+impl Term<'_> {
     fn matches(&self, row: &Row) -> bool {
         let v = &row[self.col];
         if matches!(v, Value::Null) {
@@ -53,9 +54,9 @@ impl Term {
     }
 }
 
-pub(super) struct Predicate(Vec<Vec<Term>>);
-impl Predicate {
-    pub fn parse(text: &str, count: usize) -> Option<Self> {
+pub(super) struct Predicate<'a>(Vec<Vec<Term<'a>>>);
+impl<'a> Predicate<'a> {
+    pub fn parse(text: &'a str, count: usize) -> Option<Self> {
         let expr = text.strip_prefix(":")?;
         let sensitive = expr.starts_with('!');
         let mut groups = Vec::new();
@@ -76,6 +77,7 @@ impl Predicate {
                     return None;
                 }
                 terms.push(Term {
+                    clause: clause.trim(),
                     col,
                     op: op.into(),
                     sensitive,
@@ -148,6 +150,36 @@ impl Grid {
         }
         self.refresh()
     }
+    /// Drop empty OR groups and preserve the original spelling of retained values.
+    pub fn filter_without_column(&self, column: usize) -> Option<String> {
+        let Predicate(groups) = Predicate::parse(&self.filter, self.cols.len())?;
+        if !groups.iter().flatten().any(|term| term.col == column) {
+            return None;
+        }
+        let remaining = groups
+            .into_iter()
+            .filter_map(|group| {
+                let terms: Vec<_> = group
+                    .into_iter()
+                    .filter(|term| term.col != column)
+                    .map(|term| term.clause)
+                    .collect();
+                (!terms.is_empty()).then(|| terms.join(" && "))
+            })
+            .collect::<Vec<_>>()
+            .join(" || ");
+        let prefix = if self.filter.starts_with(":!") {
+            ":!"
+        } else {
+            ":"
+        };
+        Some(if remaining.is_empty() {
+            String::new()
+        } else {
+            format!("{prefix}{remaining}")
+        })
+    }
+
     pub fn valid_filter(&self, text: &str) -> bool {
         !text.starts_with(':')
             || text.starts_with("::")
