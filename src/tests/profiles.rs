@@ -1307,3 +1307,164 @@ fn verified_pin_is_bound_to_the_reviewed_target_and_does_not_save_or_test() {
     assert!(paint(&mut app, 80, 24).contains("different.example.test"));
     assert!(app.history.is_empty() && app.tab().query.session.is_none());
 }
+
+#[test]
+fn profile_review_rejects_concurrent_changes_and_never_transfers_grants() {
+    use radverk::{
+        agent::policy::{self, Access},
+        storage::Profiles as Settings,
+    };
+    use std::{env, fs, process::Command};
+
+    // Both processes use the real settings lock and the same disposable config.
+    // Never set environment variables on the parallel test runner.
+    const ROLE: &str = "RADVERK_PROFILE_REVIEW_TEST";
+    const TEST: &str =
+        "tests::profiles::profile_review_rejects_concurrent_changes_and_never_transfers_grants";
+    let child = |dir: &std::path::Path, role: &str| {
+        let status = Command::new(env::current_exe().unwrap())
+            .env(ROLE, role)
+            .env("RADVERK_CONFIG_DIR", dir)
+            .env("HOME", dir)
+            .env_remove("XDG_CONFIG_HOME")
+            .args(["--exact", TEST])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    let Ok(role) = env::var(ROLE) else {
+        let dir = tempfile::Builder::new()
+            .prefix("radverk-profile-review-")
+            .tempdir()
+            .unwrap();
+        child(dir.path(), "review");
+        assert!(dir.path().join("config.toml").exists());
+        return;
+    };
+    let path = Settings::path().unwrap();
+    let dir = path.parent().unwrap();
+    assert_eq!(dir, std::path::Path::new(&env::var_os("HOME").unwrap()));
+    assert!(
+        dir.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("radverk-profile-review-")
+    );
+    if role == "writer" {
+        let _lock = Settings::lock().unwrap();
+        let mut settings = Settings::load().unwrap();
+        let mut other = settings.profiles[0].clone();
+        assert!(other.session_password());
+        // A metadata-only edit keeps both the profile ID and the existing grant.
+        other.group = "Parallel".into();
+        settings.put(Some(0), other, None).unwrap();
+        return;
+    }
+    assert_eq!(role, "review");
+    assert!(!path.exists());
+    let mut app = query_fixture("DEV");
+    #[cfg(target_os = "macos")]
+    {
+        app.sources[0].profile.session_only = true;
+    }
+    let old = app.sources[0].profile.clone();
+    assert!(old.session_password());
+    Settings {
+        profiles: vec![old.clone()],
+        ..Default::default()
+    }
+    .save()
+    .unwrap();
+    let grants = dir.join("agent-access.toml");
+    let file = tempfile::NamedTempFile::new_in(dir).unwrap();
+    fs::write(
+        file.path(),
+        format!(
+            "[{}]\naccess = 'metadata'\ntarget = '{}'\n",
+            old.id,
+            policy::target(&old).unwrap()
+        ),
+    )
+    .unwrap();
+    file.persist(&grants).unwrap();
+    let permissions = fs::read(&grants).unwrap();
+    policy::check(&old, Some(&old.database), false).unwrap();
+    app.active().editor.insert("SELECT unsaved");
+    let review = |app: &mut App| {
+        app.act(Profiles);
+        settle(app);
+        key(app, Char('e'));
+        for (field, text) in [
+            (crate::profiles::DATABASE, "NextDatabase"),
+            (PASSWORD, "temporary-fixture"),
+        ] {
+            app.act(ProfileCommand(C::Field(field)));
+            ctrl(app, 'u');
+            app.input(Event::Paste(text.into()));
+        }
+        ctrl(app, 's');
+        settle(app);
+        let screen = paint(app, 132, 40);
+        assert!(
+            screen.contains("NextDatabase")
+                && screen.contains("metadata → No permissions carried over.")
+                && !screen.contains("temporary-fixture"),
+            "{screen}"
+        );
+        let next = panel(app)
+            .review
+            .as_ref()
+            .unwrap()
+            .next
+            .as_ref()
+            .unwrap()
+            .clone();
+        assert_ne!(next.id, old.id);
+        assert!(next.session_password());
+        next
+    };
+    let stale = review(&mut app);
+    child(dir, "writer");
+    let concurrent = fs::read(&path).unwrap();
+    key(&mut app, Char('y'));
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("Profile not saved")
+            && screen.contains("Profiles changed elsewhere")
+            && !screen.contains("Enter Retry"),
+        "{screen}"
+    );
+    key(&mut app, Enter);
+    assert!(panel(&app).save_problem.is_some() && !panel(&app).busy());
+    assert_eq!(fs::read(&path).unwrap(), concurrent);
+    assert_eq!(fs::read(&grants).unwrap(), permissions);
+    let saved = Settings::load().unwrap().profiles.remove(0);
+    assert_eq!(saved.group, "Parallel");
+    assert_eq!(saved.id, old.id);
+    assert_eq!(saved.database, old.database);
+    policy::check(&saved, Some(&saved.database), false).unwrap();
+    assert!(policy::check(&stale, None, false).is_err());
+    assert!(!app.sources[0].retired);
+    for _ in 0..3 {
+        key(&mut app, Esc);
+    }
+    assert!(app.dialog.is_none());
+    let fresh = review(&mut app);
+    assert_eq!(fresh.group, "Parallel");
+    assert_eq!(fresh.database, "NextDatabase");
+    key(&mut app, Char('y'));
+    settle(&mut app);
+    assert_eq!(panel(&app).message, "Profile saved.");
+    let settings = Settings::load().unwrap();
+    assert_eq!(settings.profiles.len(), 1);
+    assert!(settings.profiles[0] == fresh);
+    assert_eq!(policy::access(&fresh).unwrap(), Access::Off);
+    assert!(policy::check(&saved, None, false).is_err());
+    assert!(policy::check(&fresh, None, false).is_err());
+    assert_eq!(fs::read(grants).unwrap(), permissions);
+    assert!(app.sources[0].retired && app.tab().query.lost);
+    assert_eq!(app.tab().target, 0);
+    assert_eq!(app.tab().editor.text(), "SELECT unsaved");
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
+}
