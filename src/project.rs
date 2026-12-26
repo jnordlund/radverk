@@ -43,12 +43,11 @@ pub struct Project {
     pub package: Option<Arc<Artifact>>,
     pub selected: usize,
     pub diagnostics: bool,
-    pub matches: Option<Vec<Item>>,
+    pub matches: Option<Vec<navigation::Hit>>,
     search: Option<Job<navigation::Matches>>,
     pub status: &'static str,
     pub progress: String,
     pub started: Option<Instant>,
-    pub jump: Option<(usize, usize)>,
     loading: Option<Job<Files>>,
     build: Option<Job<build::Report>>,
     updates: Option<Receiver<String>>,
@@ -265,11 +264,10 @@ impl App {
             C::Open => {
                 let Some(files) = &p.files else { return };
                 let (path, jump) = if let Some(items) = &p.matches {
-                    let Some((path, line, col)) =
-                        items.get(p.selected).and_then(|i| i.location.clone())
-                    else {
+                    let Some(hit) = items.get(p.selected) else {
                         return;
                     };
+                    let path = hit.path.clone();
                     if self.tabs.iter().any(|t| {
                         t.file.as_ref().is_some_and(|f| f.path == path)
                             && (t.editor.dirty() || t.saving.is_some())
@@ -277,7 +275,7 @@ impl App {
                         p.status = "Unsaved changes. Save this script and repeat the search.";
                         return;
                     }
-                    (path, Some((line, col)))
+                    (path, Some(hit.jump))
                 } else if p.diagnostics {
                     let Some((path, line, col)) =
                         p.issues.get(p.selected).and_then(|i| i.location.clone())
@@ -285,7 +283,14 @@ impl App {
                         p.status = "No project script at this location.";
                         return;
                     };
-                    (path, Some((line, col)))
+                    (
+                        path,
+                        Some(navigation::Jump {
+                            line,
+                            column: col,
+                            version: None,
+                        }),
+                    )
                 } else {
                     let Some(path) = files.scripts.get(p.selected) else {
                         return;
@@ -296,9 +301,8 @@ impl App {
                     p.status = "Wait for the file to open.";
                     return;
                 }
-                p.jump = jump;
                 self.dialog = None;
-                self.open(path);
+                self.open_at(path, None, jump);
             }
             C::Build | C::Analyze | C::Publish => {
                 let Some(files) = &p.files else { return };

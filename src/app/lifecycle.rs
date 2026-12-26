@@ -215,8 +215,8 @@ impl App {
         let Some(result) = poll(&mut self.opening) else {
             return;
         };
-        let jump = self.project.jump.take();
         let OpenedFile {
+            jump,
             target,
             doc,
             placeholder,
@@ -227,6 +227,21 @@ impl App {
                 return;
             }
         };
+        if jump.is_some_and(|j| j.version.is_some())
+            && self.tabs.iter().any(|t| {
+                t.target == target
+                    && t.file.as_ref().is_some_and(|f| {
+                        f.path == doc.path
+                            && (f.original != doc.original
+                                || t.editor.dirty()
+                                || t.saving.is_some())
+                    })
+            })
+        {
+            self.notice =
+                "Script changed. Save edits or reopen the file, then repeat the search.".into();
+            return;
+        }
         self.places.remember(self.place_key(target), &doc.path);
         // Discard only the untouched tab created for this launch. A user can
         // edit, save, run or close it while the file is still being read.
@@ -258,8 +273,10 @@ impl App {
             });
         self.tab_cursor = self.current;
         self.focus(Pane::Editor);
-        if let Some((line, column)) = jump {
-            self.active().editor.jump_to_location(line, column);
+        if let Some(jump) = jump {
+            self.active()
+                .editor
+                .jump_to_location(jump.line, jump.column);
             self.act(Action::Editor);
         }
     }

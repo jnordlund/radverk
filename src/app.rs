@@ -24,6 +24,7 @@ pub(crate) struct OpenedFile {
     target: usize,
     doc: Document,
     placeholder: Option<uuid::Uuid>,
+    jump: Option<crate::project::navigation::Jump>,
 }
 
 pub struct App {
@@ -220,7 +221,7 @@ impl App {
             app.act(Action::Refresh);
         }
         if let Some(path) = launch.file {
-            app.open_with_placeholder(path, placeholder);
+            app.open_at(path, placeholder, None);
         }
         app
     }
@@ -300,10 +301,15 @@ impl App {
         tab
     }
     pub(crate) fn open(&mut self, path: PathBuf) {
-        self.open_with_placeholder(path, None);
+        self.open_at(path, None, None);
     }
 
-    fn open_with_placeholder(&mut self, path: PathBuf, placeholder: Option<uuid::Uuid>) {
+    pub(crate) fn open_at(
+        &mut self,
+        path: PathBuf,
+        placeholder: Option<uuid::Uuid>,
+        jump: Option<crate::project::navigation::Jump>,
+    ) {
         if self.opening.is_some() {
             return;
         }
@@ -316,8 +322,16 @@ impl App {
         }
         let target = self.target;
         self.opening = Some(start(move || {
-            let doc = files::load(radverk::expand_home(path)?)?;
+            let path = radverk::expand_home(path)?;
+            let doc = files::load(path.clone())?;
+            if let Some(expected) = jump.and_then(|j| j.version)
+                && (doc.path != path
+                    || crate::project::navigation::version(&doc.original) != expected)
+            {
+                return Err("Script changed. Please repeat the search.".into());
+            }
             Ok(OpenedFile {
+                jump,
                 target,
                 doc,
                 placeholder,

@@ -523,7 +523,6 @@ impl Picker {
                 }
                 // A newer explicit selection supersedes an unfinished open.
                 app.opening = None;
-                app.project.jump = None;
                 if self.marked.is_empty() && self.locate.is_none() {
                     app.open(path);
                     return false;

@@ -1,8 +1,25 @@
-use super::build::{self, Files, Item};
+use super::build::{self, Files};
 use radverk::storage::{IoContext, Result};
+use sha2::{Digest, Sha256};
 use std::{io::Read, path::PathBuf};
 use tokio_util::sync::CancellationToken;
-use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Clone, Copy)]
+pub struct Jump {
+    pub line: usize,
+    pub column: usize,
+    pub version: Option<[u8; 32]>,
+}
+
+pub struct Hit {
+    pub text: String,
+    pub path: PathBuf,
+    pub jump: Jump,
+}
+
+pub fn version(sql: &str) -> [u8; 32] {
+    Sha256::digest(sql.as_bytes()).into()
+}
 
 pub const TYPES: [&str; 4] = ["Table", "View", "Procedure", "Function"];
 #[derive(Default)]
@@ -41,7 +58,7 @@ pub fn draft(kind: usize, text: &str) -> Option<String> {
 
 pub struct Matches {
     pub files: Files,
-    pub hits: Vec<Item>,
+    pub hits: Vec<Hit>,
     pub status: &'static str,
 }
 pub fn search(path: PathBuf, query: String, stop: CancellationToken) -> Result<Matches> {
@@ -57,9 +74,14 @@ pub fn search(path: PathBuf, query: String, stop: CancellationToken) -> Result<M
         }
         let relative = path.strip_prefix(dir).unwrap().to_string_lossy();
         if relative.to_lowercase().contains(&needle) {
-            hits.push(Item {
+            hits.push(Hit {
                 text: format!("File · {relative}"),
-                location: Some((path.clone(), 1, 1)),
+                path: path.clone(),
+                jump: Jump {
+                    line: 1,
+                    column: 1,
+                    version: None,
+                },
             });
         }
         if hits.len() >= 2000 {
@@ -81,21 +103,22 @@ pub fn search(path: PathBuf, query: String, stop: CancellationToken) -> Result<M
             return Err("Search supports 2 MiB per script and 64 MiB total.".into());
         }
         remaining -= sql.len() as u64;
-        let sql = sql.trim_start_matches('\u{feff}');
-        let (mut prev, mut line, mut col) = (0, 1, 1);
-        for pos in crate::editor::references(sql, &query) {
-            for g in sql[prev..pos].graphemes(true) {
-                if g.ends_with('\n') {
-                    line += 1;
-                    col = 1
-                } else {
-                    col += 1
-                }
-            }
+        let mut digest = None;
+        let mut prev = 0;
+        let mut cursor = edtui::Index2::new(0, 0);
+        let text = sql.strip_prefix('\u{feff}').unwrap_or(&sql);
+        for pos in crate::editor::references(text, &query) {
+            cursor = crate::editor::end_of(cursor, &text[prev..pos]);
             prev = pos;
-            hits.push(Item {
-                text: format!("{relative}:{line}:{col} · {query}"),
-                location: Some((path.clone(), line, col)),
+            let (line, column) = (cursor.row + 1, cursor.col + 1);
+            hits.push(Hit {
+                text: format!("{relative}:{line}:{column} · {query}"),
+                path: path.clone(),
+                jump: Jump {
+                    line,
+                    column,
+                    version: Some(*digest.get_or_insert_with(|| version(&sql))),
+                },
             });
             if hits.len() >= 2000 {
                 status = "First 2,000 matches only. Refine your search.";

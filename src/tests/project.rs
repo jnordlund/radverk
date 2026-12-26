@@ -163,3 +163,63 @@ fn project_search_skips_sql_literals_comments_and_other_schemas() {
     assert!(paint(&mut app, 80, 24).contains("Scripts (2)"));
     assert!(!temp.path().join("obj").exists());
 }
+
+fn search_orders(app: &mut App) {
+    key(app, Char('/'));
+    app.input(Event::Paste("dbo.Orders".into()));
+    key(app, Enter);
+    settle(app);
+    assert!(paint(app, 120, 34).contains("Use.sql:"));
+}
+
+#[test]
+fn project_matches_use_editor_columns_after_combining_and_joined_characters() {
+    for prefix in ["a", "æ", "🌲", "e\u{301}", "👩‍💻"] {
+        let (temp, mut app) = fixture();
+        let line = format!("SELECT N'{prefix}', Id FROM dbo.Orders;");
+        let col = line.split_once("Orders").unwrap().0.chars().count();
+        let sql = format!("\u{feff}-- line one\r\n{line}");
+        fs::write(temp.path().join("Use.sql"), sql).unwrap();
+        search_orders(&mut app);
+        assert!(paint(&mut app, 120, 34).contains(&format!("Use.sql:2:{}", col + 1)));
+        key(&mut app, Enter);
+        settle(&mut app);
+        let caret = app.tab().editor.caret();
+        assert_eq!((caret.row, caret.col), (1, col));
+        assert!(!app.tab().editor.dirty() && app.tab().query.run.is_none());
+    }
+}
+
+#[test]
+fn project_search_rejects_changed_files_and_stale_open_tabs() {
+    let (temp, mut app) = fixture();
+    let file = temp.path().join("Use.sql");
+    fs::write(&file, "SELECT * FROM dbo.Orders;").unwrap();
+    search_orders(&mut app);
+    let initial = app.tab().id;
+    fs::write(
+        &file,
+        "SELECT * FROM dbo.Others;\nSELECT * FROM dbo.Orders;",
+    )
+    .unwrap();
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(app.notice.contains("repeat the search"), "{}", app.notice);
+    assert_eq!(app.tab().id, initial);
+    ctrl(&mut app, 'b');
+    key(&mut app, Esc);
+    search_orders(&mut app);
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(app.tab().editor.caret().row, 1);
+    let before = app.tab().editor.range();
+    fs::write(&file, "SELECT * FROM dbo.Orders;").unwrap();
+    ctrl(&mut app, 'b');
+    key(&mut app, Esc);
+    search_orders(&mut app);
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(app.notice.contains("reopen"), "{}", app.notice);
+    assert_eq!(app.tab().editor.range(), before);
+    assert!(!app.tab().editor.dirty() && app.tab().query.run.is_none());
+}

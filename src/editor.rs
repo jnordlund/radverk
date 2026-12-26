@@ -141,7 +141,7 @@ struct Step {
     endings: Endings,
 }
 
-fn end_of(start: Index2, s: &str) -> Index2 {
+pub(crate) fn end_of(start: Index2, s: &str) -> Index2 {
     match s.rfind('\n') {
         None => Index2::new(start.row, start.col + s.chars().count()),
         Some(i) => Index2::new(
