@@ -44,22 +44,23 @@ impl Canvas<'_, '_> {
     fn live_objects(&mut self, app: &App, b: Rect) {
         let source = &app.sources[app.target];
         let height = (b.height - 2) as usize;
-        self.button(
-            b.right() - 8,
-            b.y,
-            if app.databases.is_some() {
-                " Back "
-            } else {
-                " d DBs "
-            },
-            ink(CYAN),
-            ListDatabases,
-        );
+        if app.databases.is_some() {
+            self.button(b.right() - 6, b.y, " Back", ink(CYAN), ListDatabases);
+        } else {
+            self.button(b.right() - 8, b.y, " d DBs ", ink(CYAN), ListDatabases);
+        }
         if let Some(dbs) = &app.databases
             && !dbs.entries.is_empty()
         {
             if app.focus == Pane::Objects && b.width >= 24 {
-                self.button(b.right() - 18, b.y, " M Tools ", ink(CYAN), ContextMenu);
+                let tools = if b.width >= 30 { "M Tools" } else { "M" };
+                self.button(
+                    b.right() - 6 - tools.len() as u16,
+                    b.y,
+                    tools,
+                    ink(CYAN),
+                    ContextMenu,
+                );
             }
             let enabled = dbs
                 .entries

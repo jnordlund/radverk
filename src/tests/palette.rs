@@ -412,6 +412,24 @@ fn database_tools_explain_blocked_operations_and_stop_existing_restore_locally()
         job: None,
     });
     app.focus(Pane::Objects);
+    for (width, label) in [
+        (24, "M Back"),
+        (29, "M Back"),
+        (30, "M Tools Back"),
+        (31, "M Tools Back"),
+    ] {
+        app.splits.sidebar = Some(width);
+        let screen = paint(&mut app, 120, 34);
+        let title = screen
+            .lines()
+            .find(|line| line.contains("[2] Databases"))
+            .unwrap();
+        assert!(title.contains(label), "{title}");
+        click(&mut app, ContextMenu);
+        assert!(paint(&mut app, 120, 34).contains("Database tools"));
+        key(&mut app, Esc);
+    }
+    app.splits.sidebar = None;
     key(&mut app, Char('M'));
     app.input(Event::Paste("backup".into()));
     let screen = paint(&mut app, 80, 24);
