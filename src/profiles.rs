@@ -889,6 +889,17 @@ impl Progress {
         self.stop.is_cancelled()
     }
 
+    pub fn expanded_stage(&self, now: Instant) -> Option<&'static str> {
+        if self.cancelled() || now.saturating_duration_since(self.started).as_secs() < 2 {
+            return None;
+        }
+        Some(if self.credentials.load(Ordering::Relaxed) {
+            "Waiting for credentials"
+        } else {
+            "Connecting to SQL Server"
+        })
+    }
+
     pub fn label(&self, message: &str) -> String {
         let seconds = self.started.elapsed().as_secs();
         if self.credentials.load(Ordering::Relaxed) {
@@ -2460,6 +2471,29 @@ mod setup_tests {
     }
 
     #[test]
+    fn progress_expands_at_two_seconds_and_stops_on_cancel() {
+        let started = Instant::now();
+        let p = Progress {
+            started,
+            stop: CancellationToken::new(),
+            credentials: Arc::new(AtomicBool::new(false)),
+        };
+        let threshold = started + std::time::Duration::from_secs(2);
+        assert_eq!(
+            p.expanded_stage(threshold - std::time::Duration::from_millis(1)),
+            None
+        );
+        assert_eq!(
+            p.expanded_stage(threshold),
+            Some("Connecting to SQL Server")
+        );
+        p.credentials.store(true, Ordering::Relaxed);
+        assert_eq!(p.expanded_stage(threshold), Some("Waiting for credentials"));
+        p.stop.cancel();
+        assert_eq!(p.expanded_stage(threshold), None);
+    }
+
+    #[test]
     fn setup_can_retry_a_timeout_regardless_of_its_wording() {
         let mut app = App::new();
         let mut panel = Panel::welcome(Profiles::default());
@@ -2497,6 +2531,7 @@ mod setup_tests {
         settle(&mut app);
         let screen = paint(&mut app, 80, 24);
         assert!(screen.contains("Cannot open database") && screen.contains("Retry connection"));
+        assert!(screen.contains("Test failed · Stage  Database"));
         assert!(screen.contains("› Database") && screen.contains("F2 Details"));
         assert!(!screen.contains("hidden96") && !screen.contains("4060"));
         key(&mut app, F(2));

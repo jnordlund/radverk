@@ -100,7 +100,7 @@ If **Objects** or **Results** shows a [saved password wait](editor.md#waiting-fo
 - To recover a stopped query, choose **Copy SQL to new tab** or press `D` in navigation mode. Check the target and script before running it again.
 - A Rex agent cannot open a Keychain prompt. If it reports that the saved password is unavailable while Radverk is using Keychain, finish or dismiss the system prompt and retry the agent request.
 
-A connection test shows elapsed time after two seconds. Press `Esc` or click **Cancel** to keep your draft, then `Ctrl+T` to retry. A system password dialog may remain open. Its late reply cannot start the cancelled login or approve a save. Adjust the connection and query timeouts separately in [Advanced settings](connections.md#advanced-settings-and-review).
+After two seconds the test expands to show elapsed time and whether it is waiting for credentials or connecting. A failure immediately shows the stage when available. Press `Esc` or click **Cancel** to keep your draft, then `Ctrl+T` to retry. A system password dialog may remain open. Its late reply cannot start the cancelled login or approve a save. Adjust the connection and query timeouts separately in [Advanced settings](connections.md#advanced-settings-and-review).
 
 After a failed test in setup or **Profiles**, press `F2` for the stage and up to four SQL Server error numbers when available. The details exclude the raw driver message and connection string. The form still shows your profile settings.
 

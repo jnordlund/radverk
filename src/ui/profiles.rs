@@ -1101,6 +1101,15 @@ impl Canvas<'_, '_> {
                 ink(CYAN),
                 ProfileCommand(C::Details),
             );
+            if !p.show_details {
+                self.put(
+                    x,
+                    bottom - 4,
+                    width,
+                    &format!("Test failed · Stage  {}", failure.stage),
+                    ink(GOLD),
+                );
+            }
             if p.show_details {
                 self.put(x, bottom - 4, width, &" ".repeat(width as usize), ink(FG));
                 self.put(
@@ -1111,6 +1120,19 @@ impl Canvas<'_, '_> {
                     ink(CYAN),
                 );
             }
+        }
+        if let Some(stage) = p
+            .test
+            .as_ref()
+            .and_then(|test| test.expanded_stage(std::time::Instant::now()))
+        {
+            self.put(
+                x,
+                bottom - 4,
+                width,
+                &format!("Connection test · {stage}"),
+                ink(CYAN),
+            );
         }
         if (p.test.is_some() || p.listing.as_ref().is_some_and(|p| !p.cancelled()))
             && p.sign_in.is_none()
