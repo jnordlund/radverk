@@ -140,6 +140,15 @@ With **Objects** focused on a live database, press `g`, click **Design** or choo
 4. Press `d` to duplicate the selected column’s type and nullability. Enter a fresh name. The new column starts without keys, identity or defaults. Select a changed existing column to compare its original name, type and nullability with the draft. Use `t` to change a new table's name or schema. `Delete` removes a draft column or marks an existing column for removal. Press it again to restore a marked column. **!** and **DEL** flag changes that need extra review.
 5. Press `g` to open the generated SQL in a new editable query tab. Nothing runs automatically. Review the script and back up important data before using `F5`. PROD still requires confirmation. After a successful committed run, Radverk reloads the object catalog.
 
+### Copy and review a table design
+
+In the column list, press `F9` to copy the current structure. Change the proposed name or schema and press `Enter`. Review the new CREATE draft before using it. It keeps the remaining supported columns, simple defaults and primary key. Identity columns start at 1 with increment 1. Data, source indexes, permissions, triggers, foreign keys and check constraints are omitted. A copy is a starting point for a new table.
+
+- In a column form, `F2` cycles common types and sizes. Edit the text to specify another supported type.
+- In the list, `Ctrl+Z` and `Ctrl+Y` undo and redo up to 16 accepted draft changes, including copying the structure. Use `F4` to toggle the SQL preview and `PgUp` or `PgDn` to scroll it. Accepted changes refresh the preview.
+- On a new table, `Ctrl+Up` and `Ctrl+Down` reorder columns. `F7` adds or removes the selected column from one composite unique key. `F8` cycles through ascending, descending, included and off for one additional nonclustered index. Choose at least one key before including columns. The key order follows the grid unless a copied primary key retains its original ordering.
+- For example, copy a table, select a lookup column and press `F8` once. Select another column and press `F8` three times. Press `F4` to inspect the index and its included column. Press `g` to open the SQL as an unsaved draft.
+
 Existing column names, identity settings and primary keys are protected. Tables with other indexes, foreign keys, checks or triggers only allow additions. Unsupported definitions such as computed columns stop loading. For existing tables, the generated script checks the table identity and modification time and uses its own transaction. Reopen the designer if the table has changed. Changes you make directly in the editor can bypass these checks.
 
 ## Create a table from CSV

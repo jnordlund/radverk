@@ -3,8 +3,9 @@ use crate::designer::{Command as C, Panel, Stage};
 
 impl Modal for kind::Designer {
     type State = Box<crate::designer::Panel>;
-    type Screen = crate::designer::Stage;
-    const SCREEN: ScreenKey<Self> = |p, _| p.stage;
+    type Screen = (Stage, bool, bool, bool);
+    const SCREEN: ScreenKey<Self> =
+        |p, _| (p.stage, p.table.existing(), p.preview.is_some(), p.copying);
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
     const KEY: Key<Self> = |p, k, _| p.key(k);
@@ -29,6 +30,7 @@ impl Canvas<'_, '_> {
         let end = b.bottom() - 2;
         let title = match p.stage {
             Stage::Choose => " Table designer ",
+            Stage::Name if p.copying => " Table designer · Copy structure ",
             Stage::Name => " Table designer · Table name ",
             Stage::Column if p.edit == p.table.columns.len() => " Table designer · Add column ",
             Stage::Column => " Table designer · Edit column ",
@@ -72,6 +74,8 @@ impl Canvas<'_, '_> {
                 .as_ref()
                 .map(|o| format!("Selected   {}", o.label()))
                 .unwrap_or_else(|| "Select a table in Objects to edit it.".into())
+        } else if p.stage == Stage::Name && p.copying {
+            format!("From {} · New table without data", p.table.qualified())
         } else if p.stage == Stage::Name {
             "Enter names without SQL quoting.".into()
         } else {
@@ -147,7 +151,96 @@ impl Canvas<'_, '_> {
                     "    Column               Type               Null  ID  PK   Default",
                     ink(CYAN).bold(),
                 );
-                p.page = (end - y - 9) as usize;
+                let tools = y + 3;
+                self.button(
+                    x,
+                    tools,
+                    "F4 SQL",
+                    ink(CYAN),
+                    DesignCommand(C::TogglePreview),
+                );
+                if !cols.is_empty() {
+                    self.button(
+                        x + 8,
+                        tools,
+                        "F9 Copy",
+                        ink(CYAN),
+                        DesignCommand(C::CopyTable),
+                    );
+                }
+                self.button(x + 17, tools, "Undo", ink(CYAN), DesignCommand(C::Undo));
+                self.button(x + 23, tools, "Redo", ink(CYAN), DesignCommand(C::Redo));
+                if !p.table.existing()
+                    && let Some(c) = cols.get(p.selected)
+                {
+                    use radverk::db::designer::IndexRole::*;
+                    let index = match c.index {
+                        Off => "Off",
+                        Asc => "ASC",
+                        Desc => "DESC",
+                        Include => "INCLUDE",
+                    };
+                    self.button(
+                        x + 29,
+                        tools,
+                        if c.unique { "F7 UQ ✓" } else { "F7 UQ –" },
+                        ink(CYAN),
+                        DesignCommand(C::Unique),
+                    );
+                    self.button(
+                        x + 39,
+                        tools,
+                        &format!("F8 Index {index}"),
+                        ink(CYAN),
+                        DesignCommand(C::Index),
+                    );
+                    self.button(
+                        x + 57,
+                        tools,
+                        "↑ Up",
+                        ink(CYAN),
+                        DesignCommand(C::Reorder(-1)),
+                    );
+                    self.button(
+                        x + 63,
+                        tools,
+                        "↓ Down",
+                        ink(CYAN),
+                        DesignCommand(C::Reorder(1)),
+                    );
+                }
+                let space = end - y - 9;
+                p.page = space as usize;
+                if let Some(doc) = &p.preview {
+                    let lines = space / 2;
+                    p.page -= (lines + 1) as usize;
+                    p.offset = p.offset.min(doc.lines.saturating_sub(lines as usize));
+                    let row = end - 4 - lines;
+                    self.put(
+                        x,
+                        row - 1,
+                        width,
+                        &format!("SQL draft · {}/{} · PgUp / PgDn", p.offset + 1, doc.lines),
+                        ink(MINT),
+                    );
+                    self.button(
+                        x + 37,
+                        row - 1,
+                        "↑ SQL",
+                        ink(CYAN),
+                        DesignCommand(C::ScrollSql(-4)),
+                    );
+                    self.button(
+                        x + 45,
+                        row - 1,
+                        "↓ SQL",
+                        ink(CYAN),
+                        DesignCommand(C::ScrollSql(4)),
+                    );
+                    for (i, (_, line)) in doc.page(p.offset, lines as usize).enumerate() {
+                        self.put(x, row + i as u16, width, line, ink(FG));
+                    }
+                }
                 let start = p
                     .selected
                     .saturating_sub(p.page / 2)
@@ -182,7 +275,11 @@ impl Canvas<'_, '_> {
                         &line,
                         if i == p.selected {
                             selected()
-                        } else if p.table.risk(i) {
+                        } else if c.dropped {
+                            ink(RED)
+                        } else if !p.table.loaded(i) {
+                            ink(MINT)
+                        } else if p.table.original_column(i) != Some(c) {
                             ink(GOLD)
                         } else {
                             ink(FG)
@@ -257,6 +354,8 @@ impl Canvas<'_, '_> {
                     "Dependencies detected · Only new columns can be edited."
                 } else if p.table.existing() {
                     "Existing keys and identities are protected."
+                } else if p.table.copied() {
+                    "Structure only · No data, foreign keys, checks or source indexes."
                 } else {
                     "New query only · Nothing runs automatically."
                 };
@@ -342,6 +441,38 @@ impl Canvas<'_, '_> {
                         self.hits
                             .push((Rect::new(x, row, width, 1), DesignCommand(C::Field(i))));
                     }
+                }
+                if p.copying {
+                    self.put(
+                        x,
+                        y + 8,
+                        width,
+                        "Copies columns, simple defaults and primary key. No data.",
+                        ink(GOLD),
+                    );
+                    self.put(
+                        x,
+                        y + 9,
+                        width,
+                        "Identity restarts at 1. Review keys and dependencies.",
+                        ink(GOLD),
+                    );
+                    self.put(
+                        x,
+                        y + 10,
+                        width,
+                        "Source indexes, checks, relationships and triggers are omitted.",
+                        ink(GOLD),
+                    );
+                }
+                if p.stage == Stage::Column && !p.locked(1) {
+                    self.button(
+                        x,
+                        y + 14,
+                        "F2 Cycle type",
+                        ink(CYAN),
+                        DesignCommand(C::Type),
+                    );
                 }
                 let hint = match (p.stage, p.field) {
                     (Stage::Column, 1) => {

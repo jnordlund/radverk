@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
 use radverk::{
     db::{
         self, Kind, Object,
-        designer::{Column, Table},
+        designer::{Column, IndexRole, Table},
     },
     storage::Profile,
 };
@@ -22,6 +22,15 @@ pub enum Command {
     Edit,
     Remove,
     Duplicate,
+    CopyTable,
+    TogglePreview,
+    ScrollSql(isize),
+    Unique,
+    Index,
+    Type,
+    Reorder(isize),
+    Undo,
+    Redo,
     Generate,
     Accept,
     Back,
@@ -42,6 +51,11 @@ pub struct Panel {
     pub profile: Profile,
     pub object: Option<Object>,
     pub table: Table,
+    pub copying: bool,
+    pub preview: Option<crate::document::Document>,
+    pub offset: usize,
+    undo: Vec<(Table, usize)>,
+    redo: Vec<(Table, usize)>,
     pub draft: Column,
     pub selected: usize,
     pub edit: usize,
@@ -79,6 +93,11 @@ impl App {
             profile: source.profile.clone(),
             object,
             table: Table::default(),
+            copying: false,
+            preview: None,
+            offset: 0,
+            undo: vec![],
+            redo: vec![],
             draft: Column::default(),
             selected: 0,
             edit: 0,
@@ -140,6 +159,7 @@ impl App {
                     self.dialog = None;
                     let mut tab = self.blank(target, &name, &script.sql);
                     tab.designed = true;
+                    tab.editor.original.clear();
                     self.tabs.push(tab);
                     self.current = self.tabs.len() - 1;
                     self.tab_cursor = self.current;
@@ -216,6 +236,19 @@ impl Panel {
             Esc => C::Back,
             F(6) if self.busy() => C::Back,
             _ if self.busy() => return None,
+            F(2) if self.stage == Stage::Column => C::Type,
+            F(4) if !form => C::TogglePreview,
+            F(7) if !form => C::Unique,
+            F(8) if !form => C::Index,
+            F(9) if !form => C::CopyTable,
+            PageUp | PageDown if !form && self.preview.is_some() => {
+                C::ScrollSql(if k.code == PageUp { -4 } else { 4 })
+            }
+            Char('z') if !form && k.modifiers.contains(KeyModifiers::CONTROL) => C::Undo,
+            Char('y') if !form && k.modifiers.contains(KeyModifiers::CONTROL) => C::Redo,
+            Up | Down if !form && k.modifiers.contains(KeyModifiers::CONTROL) => {
+                C::Reorder(if k.code == Up { -1 } else { 1 })
+            }
             Tab | Down => C::Move(1),
             BackTab | Up => C::Move(-1),
             Enter if self.stage == Stage::List => C::Edit,
@@ -260,9 +293,137 @@ impl Panel {
         Some(Action::DesignCommand(cmd))
     }
 
+    fn refresh_sql(&mut self) {
+        let sql = self
+            .table
+            .script()
+            .map(|s| s.sql)
+            .unwrap_or_else(|e| e.message().into());
+        self.preview = Some(crate::document::Document::plain(
+            &sql,
+            68,
+            crate::document::Format::Sql,
+        ));
+        self.offset = 0;
+    }
+
     fn command(&mut self, cmd: Command) {
         use Command as C;
+        if self.stage == Stage::List && matches!(cmd, C::Undo | C::Redo) {
+            let (from, to) = if cmd == C::Undo {
+                (&mut self.undo, &mut self.redo)
+            } else {
+                (&mut self.redo, &mut self.undo)
+            };
+            if let Some((table, row)) = from.pop() {
+                to.push((std::mem::replace(&mut self.table, table), self.selected));
+                self.selected = row;
+                if self.preview.is_some() {
+                    self.refresh_sql();
+                }
+            } else {
+                self.error = "No more draft history."
+            }
+            return;
+        }
+        let before = matches!(
+            cmd,
+            C::Accept | C::Remove | C::Unique | C::Index | C::Reorder(_)
+        )
+        .then(|| (self.table.clone(), self.selected));
+        self.update(cmd);
+        if let Some(previous) = before
+            && previous.0 != self.table
+        {
+            if !previous.0.name.is_empty() {
+                if self.undo.len() >= 16 {
+                    self.undo.remove(0);
+                }
+                self.undo.push(previous);
+            }
+            self.redo.clear();
+            if self.preview.is_some() {
+                self.refresh_sql();
+            }
+        }
+    }
+
+    fn update(&mut self, cmd: Command) {
+        use Command as C;
         match (self.stage, cmd) {
+            (Stage::List, C::TogglePreview) => {
+                if self.preview.take().is_none() {
+                    self.refresh_sql();
+                }
+            }
+            (Stage::List, C::ScrollSql(d)) => self.offset = self.offset.saturating_add_signed(d),
+            (Stage::Column, C::Type) if !self.locked(1) => {
+                let choices = [
+                    "int",
+                    "bigint",
+                    "nvarchar(80)",
+                    "nvarchar(255)",
+                    "decimal(12,2)",
+                    "datetime2(3)",
+                    "bit",
+                    "uniqueidentifier",
+                ];
+                let next = choices
+                    .iter()
+                    .position(|v| *v == self.draft.datatype)
+                    .map_or(0, |i| (i + 1) % choices.len());
+                self.field = 1;
+                self.draft.datatype = choices[next].into();
+            }
+            (Stage::List, C::Reorder(delta)) if !self.table.existing() => {
+                let next = self.selected.saturating_add_signed(delta);
+                if next < self.table.columns.len() {
+                    self.table.columns.swap(next, self.selected);
+                    self.selected = next;
+                }
+            }
+            (Stage::List, C::Unique | C::Index) if !self.table.existing() => {
+                let Some(col) = self.table.columns.get_mut(self.selected) else {
+                    return;
+                };
+                if cmd == C::Unique {
+                    col.unique = !col.unique;
+                } else {
+                    col.index = match col.index {
+                        IndexRole::Off => IndexRole::Asc,
+                        IndexRole::Asc => IndexRole::Desc,
+                        IndexRole::Desc => IndexRole::Include,
+                        IndexRole::Include => IndexRole::Off,
+                    };
+                }
+                if let Err(e) = self.table.script() {
+                    self.error = e.message();
+                }
+            }
+            (Stage::List, C::CopyTable) if self.table.columns.iter().any(|c| !c.dropped) => {
+                self.copying = true;
+                let mut name = self.table.name.clone();
+                while name.encode_utf16().count() > 123 {
+                    name.pop();
+                }
+                self.names = [self.table.schema.clone(), format!("{name}_copy")];
+                self.field = 1;
+                self.stage = Stage::Name;
+            }
+            (Stage::Name, C::Accept) if self.copying => {
+                match self
+                    .table
+                    .structure(self.names[0].clone(), self.names[1].clone())
+                {
+                    Ok(copy) => {
+                        self.table = copy;
+                        self.selected = 0;
+                        self.stage = Stage::List;
+                        self.copying = false;
+                    }
+                    Err(e) => self.error = e.message(),
+                }
+            }
             (Stage::Choose, C::New | C::Accept) | (Stage::List, C::Name)
                 if !self.table.existing() =>
             {
@@ -289,6 +450,7 @@ impl Panel {
                 }
             }
             (Stage::Name, C::Back) => {
+                self.copying = false;
                 self.stage = if self.table.name.is_empty() {
                     Stage::Choose
                 } else {
@@ -381,6 +543,7 @@ impl Panel {
                     }
                     5 => {
                         self.draft.primary = !self.draft.primary;
+                        self.draft.primary_order = None;
                         if self.draft.primary {
                             self.draft.nullable = false;
                         }

@@ -188,6 +188,11 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>x</kbd> / <kbd>y</kbd> | Skip or restore column / copy validation errors | New CSV table preview |
 | <kbd>d</kbd> | Duplicate column type and nullability | Table designer columns |
 | <kbd>g</kbd> | Table designer · New or edit | Live |
+| <kbd>F9</kbd> / <kbd>F4</kbd> | [Copy structure / toggle SQL preview](database-tools.md#copy-and-review-a-table-design) | Table designer columns |
+| <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> | Undo / redo an accepted change | Table designer columns |
+| <kbd>F2</kbd> | Cycle common types | Table designer column form |
+| <kbd>F7</kbd> / <kbd>F8</kbd> | Toggle unique key membership / cycle index role | New table columns |
+| <kbd>Ctrl+↑</kbd> / <kbd>Ctrl+↓</kbd> | Move the selected column | New table columns |
 | <kbd>s</kbd> | Script as… | Live |
 | <kbd>c / a / d / e</kbd> | Script as · Create, alter, drop, exec | Live |
 
@@ -209,10 +214,15 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>x</kbd> | Export BACPAC | Live |
 | <kbd>b</kbd> | Database backup (.bak) | Live |
 | <kbd>o</kbd> | Restore database (.bak) | Live |
+| <kbd>F3</kbd> / <kbd>F4</kbd> | [Suggest a filename / show backup history](database-tools.md#back-up-or-restore-a-database) | Backup |
 | <kbd>s</kbd> | Export DACPAC | Live |
 | <kbd>m</kbd> | Compare schema from DACPAC | Live |
 | <kbd>l</kbd> | Compare two live database schemas | Live |
-| <kbd>p</kbd> / <kbd>F6</kbd> | Pause or resume display / stop selected capture | Live Profiler |
+| <kbd>Space</kbd> or <kbd>p</kbd> / <kbd>F6</kbd> | Pause or resume display / stop selected capture | Live Profiler |
+| <kbd>m</kbd> / <kbd>h</kbd> / <kbd>F4</kbd> | [Minimize / toggle summary / toggle SQL](performance.md#capture-and-inspect-extended-events) | Live Profiler |
+| <kbd>s</kbd> / <kbd>t</kbd> | Cycle order / slow-event threshold | Profiler events |
+| <kbd>F2</kbd> / <kbd>F3</kbd> | At least one second / Radverk application | Profiler filters |
+| <kbd>F7</kbd> / <kbd>F8</kbd> / <kbd>F9</kbd> | Select profile / save / load | Profiler filters |
 | <kbd>p</kbd> | Live Profiler | Live |
 | <kbd>a</kbd> | Publish a trusted DACPAC | Live |
 | <kbd>u</kbd> | Query Store history | Live |

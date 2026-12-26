@@ -3,6 +3,15 @@ use super::{Client, Kind, Object, quote};
 use crate::storage::Result;
 use std::collections::HashSet;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IndexRole {
+    #[default]
+    Off,
+    Asc,
+    Desc,
+    Include,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Column {
     pub name: String,
@@ -12,10 +21,14 @@ pub struct Column {
     pub default: String,
     pub primary: bool,
     pub dropped: bool,
+    pub unique: bool,
+    pub index: IndexRole,
+    pub primary_order: Option<i32>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct Table {
+    copy_source: Option<(String, String)>,
     pub schema: String,
     pub name: String,
     pub columns: Vec<Column>,
@@ -169,9 +182,13 @@ impl Table {
     }
     pub fn primary_key(&self) -> String {
         if self.key.is_empty() {
-            self.columns
+            let mut keys = self
+                .columns
                 .iter()
                 .filter(|c| c.primary && !c.dropped)
+                .collect::<Vec<_>>();
+            keys.sort_by_key(|c| c.primary_order.unwrap_or(i32::MAX));
+            keys.into_iter()
                 .map(|c| quote(&c.name))
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -183,12 +200,41 @@ impl Table {
                 .join(", ")
         }
     }
+    pub fn structure(&self, schema: String, name: String) -> Result<Self> {
+        let copy = Self {
+            schema,
+            name,
+            columns: self
+                .columns
+                .iter()
+                .filter(|c| !c.dropped)
+                .cloned()
+                .collect(),
+            copy_source: Some((self.schema.clone(), self.name.clone())),
+            ..Self::default()
+        };
+        copy.validate_name()?;
+        if copy.columns.is_empty() {
+            return Err("Select a structure with at least one column.".into());
+        }
+        Ok(copy)
+    }
+    pub fn copied(&self) -> bool {
+        self.copy_source.is_some()
+    }
+
     pub fn qualified(&self) -> String {
         format!("{}.{}", quote(&self.schema), quote(&self.name))
     }
     pub fn validate_name(&self) -> Result<()> {
         identifier(&self.schema)?;
         identifier(&self.name)?;
+        if let Some((schema, name)) = &self.copy_source
+            && schema.eq_ignore_ascii_case(&self.schema)
+            && name.eq_ignore_ascii_case(&self.name)
+        {
+            return Err("Choose a different destination for the copy.".into());
+        }
         if self.name.starts_with('#') {
             return Err("Temporary tables are not supported.".into());
         }
@@ -220,6 +266,9 @@ impl Table {
     }
 
     fn check_change(&self, i: usize, c: &Column) -> Result<()> {
+        if self.existing() && (c.index != IndexRole::Off || c.unique) {
+            return Err("Index editing is available on new tables only.".into());
+        }
         let old = self.original.get(i);
         if self.key_locked() && c.primary != old.is_some_and(|o| o.primary) {
             return Err("Existing keys and dependencies are protected.".into());
@@ -262,6 +311,46 @@ impl Table {
             self.existing() && (!c.nullable || c.identity || c.primary)
         }
     }
+    fn indexes(&self, fields: &mut Vec<String>) -> Result<()> {
+        let mut unique = vec![];
+        let mut keys = vec![];
+        let mut includes = vec![];
+        for c in &self.columns {
+            if (c.unique || matches!(c.index, IndexRole::Asc | IndexRole::Desc))
+                && (c.datatype.ends_with("(max)") || c.datatype == "xml")
+            {
+                return Err("Index keys cannot use MAX or XML. Use INCLUDE instead.".into());
+            }
+            let name = quote(&c.name);
+            if c.unique {
+                unique.push(name.clone())
+            }
+            match c.index {
+                IndexRole::Off => {}
+                IndexRole::Asc => keys.push(format!("{name} ASC")),
+                IndexRole::Desc => keys.push(format!("{name} DESC")),
+                IndexRole::Include => includes.push(name),
+            }
+        }
+        if keys.len() > 32 || unique.len() > 32 {
+            return Err("Use at most 32 columns per nonclustered key.".into());
+        }
+        if !unique.is_empty() {
+            fields.push(format!("UNIQUE NONCLUSTERED ({})", unique.join(", ")))
+        }
+        if keys.is_empty() && !includes.is_empty() {
+            return Err("INCLUDE requires an ASC or DESC index key.".into());
+        }
+        if !keys.is_empty() {
+            let mut index = format!("INDEX [IX_Draft] NONCLUSTERED ({})", keys.join(", "));
+            if !includes.is_empty() {
+                index.push_str(&format!(" INCLUDE ({})", includes.join(", ")))
+            }
+            fields.push(index);
+        }
+        Ok(())
+    }
+
     pub fn script(&self) -> Result<Script> {
         self.validate_name()?;
         let mut names = HashSet::new();
@@ -363,7 +452,16 @@ BEGIN CATCH
     THROW;
 END CATCH;")
         } else {
-            format!("CREATE TABLE {table} (\n    {}\n);", fields.join(",\n    "))
+            self.indexes(&mut fields)?;
+            let note = if self.copied() {
+                "-- Structure only. Identity starts at 1. Review keys, indexes and dependencies.\n"
+            } else {
+                ""
+            };
+            format!(
+                "{note}CREATE TABLE {table} (\n    {}\n);",
+                fields.join(",\n    ")
+            )
         };
         Ok(Script { sql, risky })
     }
@@ -406,7 +504,8 @@ pub async fn load(client: &mut Client, object: &Object) -> Result<Table> {
             identity: row.get::<bool, _>(3).ok_or(UNSUPPORTED)?,
             default: row.get::<&str, _>(5).unwrap_or_default().to_owned(),
             primary: key.is_some(),
-            dropped: false,
+            primary_order: key,
+            ..Default::default()
         };
         col.validate().map_err(|_| UNSUPPORTED)?;
         if let Some(position) = key {
@@ -458,6 +557,42 @@ mod tests {
         table.defaults = vec![Some("DF]city".into())];
         table.version = Some((45, "2026-01-01 01:02:03.456".into()));
         table
+    }
+
+    #[test]
+    fn copied_structure_preserves_key_order_and_rejects_unsafe_index_changes() {
+        let mut t = loaded();
+        t.additive_only = true;
+        t.columns = vec![column("a", "int"), column("b]", "int")];
+        for (i, c) in t.columns.iter_mut().enumerate() {
+            c.primary = true;
+            c.primary_order = Some(2 - i as i32);
+        }
+        t.key = vec!["b]".into(), "a".into()];
+        t.original = t.columns.clone();
+        assert!(t.structure(t.schema.clone(), t.name.clone()).is_err());
+        let mut copy = t.structure("dbo".into(), "copy".into()).unwrap();
+        assert!(!copy.existing() && !copy.additive_only);
+        let sql = copy.script().unwrap().sql;
+        assert!(
+            sql.contains("PRIMARY KEY ([b]]], [a])") && !sql.contains("ALTER"),
+            "{sql}"
+        );
+        t.columns[0].index = IndexRole::Desc;
+        assert!(t.script().is_err());
+        copy.columns[0].index = IndexRole::Include;
+        assert!(copy.script().is_err());
+        copy.columns[1].index = IndexRole::Desc;
+        assert!(
+            copy.script()
+                .unwrap()
+                .sql
+                .contains("([b]]] DESC) INCLUDE ([a])")
+        );
+        let mut large = column("large", "nvarchar(max)");
+        large.unique = true;
+        copy.columns.push(large);
+        assert!(copy.script().is_err());
     }
 
     #[test]
