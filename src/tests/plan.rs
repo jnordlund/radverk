@@ -5,6 +5,12 @@ use crate::{
 };
 use radverk::db::execution::Mode;
 
+// The raw grid, unlike the plan parser, needs a cell for every column.
+fn plan_row(mut row: Row) -> Row {
+    row.resize_with(13, || Value::Null);
+    row
+}
+
 fn grid(rows: Vec<Row>) -> Grid {
     Grid::new(
         [
@@ -25,7 +31,7 @@ fn grid(rows: Vec<Row>) -> Grid {
         .into_iter()
         .map(|name| Column::new(name, "", 14))
         .collect(),
-        rows,
+        rows.into_iter().map(plan_row).collect(),
     )
 }
 
@@ -224,19 +230,20 @@ fn pair() -> App {
     row[8] = F(0.5);
     row[9] = F(0.4);
     row[10] = F(0.9);
-    row.push(I(1));
+    row[12] = I(1);
     let after = &mut other.query.sets[1];
     let row = std::sync::Arc::get_mut(&mut after.rows[2]).unwrap();
     row[5] = T("OBJECT:([Shop].[dbo].[Orders].[IX_Orders_Date])".into());
-    row.push(I(1));
+    row[12] = I(1);
     let row = std::sync::Arc::get_mut(&mut after.rows[1]).unwrap();
     row[4] = T("Hash Match".into());
     row[8] = F(0.);
     let row = std::sync::Arc::get_mut(&mut after.rows[3]).unwrap();
     row[6] = I(65);
-    after
-        .rows
-        .insert(4, vec![I(1), I(5), I(2), N, T("Filter".into())].into());
+    after.rows.insert(
+        4,
+        plan_row(vec![I(1), I(5), I(2), N, T("Filter".into())]).into(),
+    );
     app.tabs.push(other);
     app
 }
@@ -368,7 +375,7 @@ fn reordered_repeated_seeks_stay_ambiguous_after_swap_without_execution() {
             I(10),
             I(900),
         ];
-        rows.insert(4, repeated.into());
+        rows.insert(4, plan_row(repeated).into());
     }
     other.query.sets[1].rows[2..5].rotate_right(1);
     app.tabs.push(other);
@@ -397,4 +404,40 @@ fn reordered_repeated_seeks_stay_ambiguous_after_swap_without_execution() {
         );
         assert!(app.history.is_empty() && app.tabs.iter().all(|t| t.query.run.is_none()));
     }
+}
+
+#[test]
+fn reopening_the_same_plan_restores_the_selected_operator() {
+    let mut app = fixture();
+    key(&mut app, Char(']'));
+    assert_eq!(app.tab().query.current, 1);
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    key(&mut app, End);
+    let p = panel(&app);
+    let wanted = p.visible[p.selected];
+    assert!(p.statements[p.current].operators[wanted].skew);
+    key(&mut app, Char('t'));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.tab().query.current, 1);
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    let p = panel(&app);
+    assert_eq!(p.visible[p.selected], wanted);
+    assert!(paint(&mut app, 80, 24).contains("[dbo].[Items]"));
+    key(&mut app, Char(']'));
+    key(&mut app, End);
+    key(&mut app, Esc);
+    paint(&mut app, 80, 24);
+    click(&mut app, PlanTree);
+    settle(&mut app);
+    assert_eq!(panel(&app).current, 1);
+    assert_eq!(panel(&app).selected, 1);
+    key(&mut app, Esc);
+    key(&mut app, Char('['));
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    assert_eq!(panel(&app).current, 0);
+    assert_eq!(panel(&app).selected, 0);
+    assert!(app.history.is_empty() && app.tab().query.run.is_none());
 }

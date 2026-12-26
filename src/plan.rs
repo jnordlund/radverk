@@ -61,6 +61,13 @@ pub enum Command {
 
 pub const DETAIL_WIDTH: u16 = 70;
 
+// Scoped to one capture and raw result. A folded tree has different visible indices.
+#[derive(Clone, Copy)]
+pub struct Position {
+    statement: usize,
+    operator: usize,
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub comparison: Option<Comparison>,
@@ -76,6 +83,7 @@ pub struct Panel {
     loading: Option<Job<Vec<Statement>>>,
     preparing: Option<Job<Document>>,
     initial_result: usize,
+    resume: Option<Position>,
 }
 
 impl Panel {
@@ -83,6 +91,7 @@ impl Panel {
         let plans = tab.captures();
         Self {
             initial_result: tab.query.current,
+            resume: tab.query.plan_position,
             message: "Reading captured plans…",
             loading: Some(start(move || {
                 Ok(plans.iter().flat_map(Capture::statements).collect())
@@ -107,6 +116,13 @@ impl Panel {
                         .iter()
                         .position(|s| s.result == self.initial_result)
                         .unwrap_or(0);
+                    if let Some(pos) = self.resume.take()
+                        && let Some(stmt) = statements.get(pos.statement)
+                        && pos.operator < stmt.operators.len()
+                    {
+                        self.current = pos.statement;
+                        self.selected = pos.operator;
+                    }
                     self.statements = statements;
                     self.message = "";
                     self.refresh();
@@ -121,6 +137,13 @@ impl Panel {
                 Err(e) => self.message = e.message(),
             }
         }
+    }
+
+    pub fn position(&self) -> Option<Position> {
+        Some(Position {
+            statement: self.current,
+            operator: *self.visible.get(self.selected)?,
+        })
     }
 
     fn refresh(&mut self) {

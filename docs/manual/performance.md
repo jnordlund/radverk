@@ -40,7 +40,7 @@ In this sample plan, the Orders scan produced 26,000 rows against an estimate of
 
 - Press `h` to reveal the operator with the highest known local cost, even inside a folded branch.
 - Use `↑` and `↓` or the wheel to select an operator. Use `←` and `→` to fold, expand or move between parent and child. Click a triangle or press `Space` to toggle a branch.
-- Press `Enter` for the original operator fields. Scroll with the arrows or `PgUp` and `PgDn`. Press `Esc` to return to the tree, then `Esc` to return to the unchanged grid.
+- Press `Enter` for the original operator fields. Scroll with the arrows or `PgUp` and `PgDn`. Press `Esc` to return to the tree, then `Esc` to return to the unchanged grid. Reopen the tree with `t` to return to the same statement and operator. Switching result sets in the grid or running a new query clears that position.
 - Use `[` and `]` for statements in the tree or result sets in the grid. The tree includes all captured plan rows, even when the grid is filtered.
 
 **Est. rows** includes estimated executions when available. **Actual** shows captured rows. **Est. cost** adds estimated CPU and I/O for the operator. The selected row also shows cumulative subtree cost. Both costs are optimizer estimates.

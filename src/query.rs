@@ -177,6 +177,7 @@ pub struct Query {
     pub scroll: u16,
     pub wrapped: crate::document::Wrapped,
     pub current: usize,
+    pub plan_position: Option<crate::plan::Position>,
     // The displayed grid lives in Tab.grid. Its slot here is empty.
     pub sets: Vec<Grid>,
 }
@@ -565,6 +566,7 @@ impl App {
                 tab.query.credential_failed = false;
                 tab.query.run = Some(run);
                 tab.query.sets.clear();
+                tab.query.plan_position = None;
                 tab.query.current = 0;
                 tab.query.scroll = 0;
                 tab.query.errors.clear();
@@ -682,6 +684,7 @@ impl Tab {
             q.sets[q.current] = std::mem::take(&mut self.grid);
             self.grid = std::mem::take(&mut q.sets[next]);
             q.current = next;
+            q.plan_position = None;
         }
     }
     fn receiving_grid(&mut self) -> &mut Grid {
