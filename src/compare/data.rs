@@ -387,19 +387,43 @@ impl Report {
         format!("{label:<9}{key}{preview}")
     }
 
-    pub fn export_view(&self) -> radverk::storage::Result<radverk::export::View> {
+    pub fn export_view(
+        &self,
+        a: &str,
+        b: &str,
+        view: &str,
+    ) -> radverk::storage::Result<radverk::export::View> {
         let mut rows = Vec::new();
         let mut size = 0usize;
+        let mut push = |status: &str, detail: String| {
+            rows.push(vec![
+                Value::Text(status.into()),
+                Value::Text(detail),
+                Value::Text(a.into()),
+                Value::Text(b.into()),
+                Value::Text(view.into()),
+            ]);
+        };
+        // An empty JSON array could not retain the scope of a partial comparison.
+        if self.len() == 0 {
+            push("Scope", String::new());
+        }
         for i in 0..self.len() {
             let detail = self.detail_text(i);
             size += detail.len();
             if size > 16 * 1024 * 1024 {
                 return Err("Comparison exceeds 16 MiB. Narrow the filter.".into());
             }
-            rows.push(vec![Value::Text(self.label(i).into()), Value::Text(detail)]);
+            push(self.label(i), detail);
         }
-        let cols = ["Status", "Keys and differences"]
-            .map(|name| crate::grid::Column::new(name, "text", 20));
+        let cols = [
+            "Status",
+            "Keys and differences",
+            "Scope A",
+            "Scope B",
+            "Report view",
+        ]
+        .map(|name| crate::grid::Column::new(name, "text", 20));
         Ok(radverk::export::View::all(&Grid::new(cols.into(), rows)))
     }
 

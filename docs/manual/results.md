@@ -144,6 +144,10 @@ Choose B or press `F2` to swap sides first. On the key screen, use `Space` to se
 - In the report, `F2` cycles differences, changed, only A, only B and identical rows. Type `/` and a search term, then press `Enter`. Clear the term to reset the search. Counts describe the full comparison. Numeric changes use B minus A and divide by the absolute value of A for percentages. A zero baseline shows **n/a**.
 - Press `x` in the report and enter a new CSV, JSON or XLSX path to export the current matches with keys and differences (up to 16 MiB of detail text). No existing file is replaced.
 
+Check **Partial** for each side before pressing `Enter`. A partial result or batch can omit matches. **Only A**, **Only B** and an empty difference list apply only to the loaded data. Export never fetches missing rows or additional pages.
+
+Comparison files keep **Status** and **Keys and differences** as the first two fields. **Scope A** and **Scope B** show visible and loaded row counts, visible and total column counts, and any limits such as a filter, a single preview page or partial data. **Report view** records the status filter, whether search was active and the number of matches. Search terms and filter values are omitted from this metadata. With zero matches, the file contains one **Scope** record with no difference details. Exclude that record when counting matches.
+
 In **Compare Data** (`d`), press `a` or `b` to return to the corresponding original row. A duplicate key stops comparison. Jump to the indicated side to inspect the first duplicate, or add another key column and retry.
 
 ### Review several fields on one row

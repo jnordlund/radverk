@@ -530,3 +530,151 @@ fn isolated_comparison_inputs() {
     app.focus(Pane::Results);
     assert!(compare(&mut app).contains("Only B 1"));
 }
+
+fn export_comparison(app: &mut App, path: &std::path::Path, warning: &str) -> String {
+    use std::io::Read;
+    key(app, Char('x'));
+    let screen = paint(app, 80, 24);
+    assert!(screen.contains(warning), "{screen}");
+    app.input(Event::Paste(path.display().to_string()));
+    key(app, Enter);
+    settle(app);
+    assert!(paint(app, 80, 24).contains("Comparison exported"));
+    if path.extension().unwrap() == "xlsx" {
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let mut xml = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        xml
+    } else {
+        std::fs::read_to_string(path).unwrap()
+    }
+}
+
+#[test]
+fn comparison_files_identify_partial_sides_and_keep_scope_without_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    for (a_partial, b_partial, warning) in [
+        (true, false, "Partial input A"),
+        (false, true, "Partial input B"),
+        (true, true, "Partial inputs A and B"),
+    ] {
+        let mut a = grid(&["Id", "X"], vec![vec![Number(1), Number(2)]]);
+        let mut b = grid(&["Id", "X"], vec![vec![Number(1), Number(3)]]);
+        a.partial = a_partial;
+        b.partial = b_partial;
+        let mut app = pair(a, b);
+        assert!(compare(&mut app).contains("Changed 1"));
+        key(&mut app, F(2));
+        settle(&mut app);
+        for empty in [false, true] {
+            if empty {
+                key(&mut app, Char('/'));
+                app.input(Event::Paste("private-search".into()));
+                key(&mut app, Enter);
+                settle(&mut app);
+            }
+            for ext in ["json", "csv", "xlsx"] {
+                let name = format!("{a_partial}-{b_partial}-{empty}.{ext}");
+                let file = export_comparison(&mut app, &dir.path().join(name), warning);
+                for field in [
+                    "Status",
+                    "Keys and differences",
+                    "Scope A",
+                    "Scope B",
+                    "Report view",
+                ] {
+                    assert!(file.contains(field), "{field} in {ext}");
+                }
+                let view = if empty {
+                    "Changed · Search active · Matches 0"
+                } else {
+                    "Changed · Matches 1"
+                };
+                assert!(file.contains(view), "{file}");
+                assert!(!file.contains("private-search"));
+                assert_eq!(
+                    file.matches("Partial").count(),
+                    usize::from(a_partial) + usize::from(b_partial)
+                );
+                if ext == "json" {
+                    let rows: serde_json::Value = serde_json::from_str(&file).unwrap();
+                    assert_eq!(rows.as_array().unwrap().len(), 1);
+                    let row = &rows[0];
+                    assert_eq!(row["Status"], if empty { "Scope" } else { "Changed" });
+                    assert_eq!(
+                        row["Keys and differences"].as_str().unwrap().is_empty(),
+                        empty
+                    );
+                    for (field, partial) in [("Scope A", a_partial), ("Scope B", b_partial)] {
+                        assert_eq!(row[field].as_str().unwrap().contains("Partial"), partial);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn comparison_export_follows_swapped_pages_and_filters_without_leaking_labels() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = query_fixture("DEV");
+    let a = app.active();
+    a.preview = true;
+    a.cell.page.offset = 100;
+    a.status = "Table preview";
+    a.grid = grid(
+        &["Id", "Note"],
+        vec![vec![Number(1), Text("hidden-value".into())]],
+    );
+    a.grid.toggle_column(1).unwrap();
+    let mut b = app.blank(0, "private-label", "SELECT 1");
+    b.grid = grid(&["Id"], vec![vec![Number(1)], vec![Number(2)]]);
+    b.grid.filter = "1".into();
+    b.grid.refresh();
+    b.status = "Partial";
+    b.query.sets.push(Grid::default());
+    app.tabs.push(b);
+    app.focus(Pane::Results);
+    for code in [Char('d'), F(2), Enter, Enter] {
+        key(&mut app, code);
+    }
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("No differences"));
+    for ext in ["json", "csv", "xlsx"] {
+        let file = export_comparison(
+            &mut app,
+            &dir.path().join(format!("page.{ext}")),
+            "Partial input A",
+        );
+        let a = "1/2 rows · 1/1 columns · Partial batch · Filtered";
+        let b = "1/1 rows · 1/2 columns · Page only (#2)";
+        assert!(file.contains(a) && file.contains(b), "{file}");
+        assert!(!file.contains("hidden-value") && !file.contains("private-label"));
+        if ext == "json" {
+            let rows: serde_json::Value = serde_json::from_str(&file).unwrap();
+            assert_eq!(rows[0]["Scope A"], a);
+            assert_eq!(rows[0]["Scope B"], b);
+            assert_eq!(rows[0]["Report view"], "Differences · Matches 0");
+        }
+    }
+}
+
+#[test]
+fn demo_grids_compare_without_query_sets_and_cancelling_export_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cancelled.csv");
+    let mut app = App::new();
+    app.act(New);
+    app.execute_demo(crate::demo::SAMPLE.into());
+    app.focus(Pane::Results);
+    assert!(app.tab().query.sets.is_empty());
+    assert!(compare(&mut app).contains("No differences"));
+    key(&mut app, Char('x'));
+    app.input(Event::Paste(path.display().to_string()));
+    key(&mut app, Esc);
+    assert!(paint(&mut app, 80, 24).contains("x Export"));
+    assert!(!app.busy() && !path.exists());
+}

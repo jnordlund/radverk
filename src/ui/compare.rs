@@ -52,13 +52,20 @@ impl Canvas<'_, '_> {
             );
             self.put(x + 3, y + offset + 1, width - 3, &source.scope, ink(GOLD));
         }
-        self.put(
-            x,
-            y + 4,
-            width,
-            "Loaded rows after filters · Visible columns only · No SQL run",
-            ink(DIM),
-        );
+        let (hint, color) = match (p.exporting, p.a.partial, p.targets[p.target].partial) {
+            (true, true, true) => (
+                "Partial inputs A and B · Export includes loaded rows only",
+                GOLD,
+            ),
+            (true, true, false) => ("Partial input A · Export includes loaded rows only", GOLD),
+            (true, false, true) => ("Partial input B · Export includes loaded rows only", GOLD),
+            (true, false, false) => ("Export includes current matches and scope for A and B", DIM),
+            _ => (
+                "Loaded rows after filters · Visible columns only · No SQL run",
+                DIM,
+            ),
+        };
+        self.put(x, y + 4, width, hint, ink(color));
         if let Some(term) = &p.editing {
             self.put(
                 x,
@@ -84,8 +91,7 @@ impl Canvas<'_, '_> {
                     CompareCommand(C::Option(2)),
                 );
             } else if p.report.is_some() {
-                let name =
-                    ["Differences", "Changed", "Only A", "Only B", "Same"][p.status as usize];
+                let name = p.status_filter();
                 self.button(
                     x,
                     y + 5,

@@ -60,6 +60,7 @@ pub struct Source {
     set: usize,
     pub label: String,
     pub scope: String,
+    pub partial: bool,
 }
 
 impl Source {
@@ -85,6 +86,7 @@ impl Source {
             set,
             label,
             scope: String::new(),
+            partial: false,
         };
         let g = source.grid(&app.tabs);
         let mut scope = format!(
@@ -94,11 +96,14 @@ impl Source {
             g.order().len(),
             g.cols.len()
         );
-        if t.preview {
-            scope.push_str(" · Page only");
-        }
-        if g.partial || t.status == "Partial" {
+        let partial = g.partial || t.status == "Partial";
+        if g.partial {
             scope.push_str(" · Partial");
+        } else if partial {
+            scope.push_str(" · Partial batch");
+        }
+        if t.preview {
+            scope.push_str(&format!(" · Page only (#{})", t.cell.page.number()));
         }
         if !g.filter.is_empty() || !t.cell.page.filters.is_empty() {
             scope.push_str(" · Filtered");
@@ -106,6 +111,7 @@ impl Source {
         if t.query.transaction {
             scope.push_str(" · Open TX");
         }
+        source.partial = partial;
         source.scope = scope;
         source
     }
@@ -327,6 +333,10 @@ impl Panel {
         }
         h.finalize().into()
     }
+    pub fn status_filter(&self) -> &'static str {
+        ["Differences", "Changed", "Only A", "Only B", "Same"][self.status as usize]
+    }
+
     fn refilter(&mut self) {
         if let Some(mut report) = self.report.take() {
             let (mode, term) = (self.status, self.search.clone());
@@ -407,12 +417,26 @@ impl Panel {
         {
             let path = self.editing.take().unwrap();
             let report = self.report.as_ref().unwrap().clone();
+            // The scope strings contain counts and flags only. Never export tab labels,
+            // connection details, filter values or the search term as metadata.
+            let a = self.a.scope.clone();
+            let b = self.targets[self.target].scope.clone();
+            let search = if self.search.is_empty() {
+                ""
+            } else {
+                " · Search active"
+            };
+            let selection = format!(
+                "{}{search} · Matches {}",
+                self.status_filter(),
+                report.len()
+            );
             self.job = Some(start(move || {
                 let dest = radverk::export::Destination::check(path.into())?;
                 if dest.exists() {
                     return Err("Choose a new file for the comparison.".into());
                 }
-                let view = report.export_view()?;
+                let view = report.export_view(&a, &b, &selection)?;
                 drop(report);
                 dest.save(view)?;
                 Ok(Output::Exported)
