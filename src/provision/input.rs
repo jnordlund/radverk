@@ -35,6 +35,17 @@ impl Form {
             {
                 InteractiveCompare
             }
+            F(3) | F(4)
+                if press
+                    && self.operation == Operation::Backup
+                    && matches!(self.state, State::Edit) =>
+            {
+                if k.code == F(3) {
+                    BackupFilename
+                } else {
+                    PublicationHistory
+                }
+            }
             F(4) if publish => PublicationHistory,
             F(7) if publish && self.selected.is_some() => BeforeBackup,
             F(8) if publish && self.selected.is_some() => BeforeCompare,

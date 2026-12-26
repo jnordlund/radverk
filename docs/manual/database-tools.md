@@ -25,6 +25,10 @@ Review and publish are separate operations. If the certificate changes between t
 - **Backup** — Select the source, press `b` and enter an unused absolute path on the SQL Server host. The SQL Server service must be able to write there. Radverk verifies the file after writing it.
 - **Restore** — Press `o`, enter the path to a trusted full backup the SQL Server service can read, then press `Tab` or `↓` and enter a new database name. Check the source database and backup date before confirming.
 
+In **Backup**, enter a server folder ending in a slash or backslash and press `F3` for a dated filename. With an empty field, `F3` reuses the last verified backup folder on that server during this session. `F4` reads up to 50 completed backups for the selected database from `msdb`. The history requires access to the backup sets and database identity. It omits paths and does not verify that files still exist. Press `Esc` to return.
+
+In **Restore**, leave the database name blank and press `Enter` to suggest a name from the backup header. Edit it if needed. Press `Enter` again to inspect the file for review. The server checks the destination again before restoring.
+
 Press `Enter` to review and `y` to confirm. To stop a transfer, press `F6` and wait for the final message. **Finished** means the job ended. Check the result above the activity log before relying on the copy.
 
 After an interruption, check the destination on the server. A backup file may be missing, incomplete or written but unverified. An interrupted restore can leave a database in `RESTORING` with data and log files still on disk. Radverk does not remove these automatically. Use a fresh file path or database name for a new attempt.

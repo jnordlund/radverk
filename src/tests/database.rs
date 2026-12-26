@@ -485,6 +485,21 @@ fn native_backup_requires_a_reviewed_server_path_and_never_uses_editor_sql() {
         let page = paint(&mut app, w, h);
         assert!(page.contains("b Backup") && page.contains("o Restore"));
         click(&mut app, BackupDatabase(1));
+        key(&mut app, F(4));
+        settle(&mut app);
+        let history = paint(&mut app, w, h);
+        assert!(
+            history.contains("Backup history") && history.contains("Fixture only"),
+            "{history}"
+        );
+        key(&mut app, Enter);
+        assert!(paint(&mut app, w, h).contains("Backup history"));
+        key(&mut app, Esc);
+        app.input(Event::Paste("/data/".into()));
+        key(&mut app, F(3));
+        assert!(paint(&mut app, w, h).contains("/data/Other_DB_"));
+        assert!(!app.busy());
+        ctrl(&mut app, 'u');
         app.input(Event::Paste("~/demo.bak".into()));
         key(&mut app, Enter);
         assert!(paint(&mut app, w, h).contains("absolute .bak path"));

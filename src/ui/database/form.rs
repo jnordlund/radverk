@@ -131,6 +131,22 @@ impl Canvas<'_, '_> {
             _ => "Save to",
         };
         self.database_field(area, form, y + 5, label, &form.file, true);
+        if form.operation == Operation::Backup {
+            self.button(
+                x + 16,
+                area.bottom(),
+                " F3 Name ",
+                ink(CYAN),
+                BackupFilename,
+            );
+            self.button(
+                x + 27,
+                area.bottom(),
+                " F4 History ",
+                ink(CYAN),
+                PublicationHistory,
+            );
+        }
         if compare {
             self.button(
                 x + 20,
@@ -188,7 +204,7 @@ impl Canvas<'_, '_> {
             y + 7,
             width,
             if restore {
-                "Tab / ↑ ↓  Field    Ctrl+U  Clear    Enter  Read backup header"
+                "Tab / ↑ ↓  Field   Enter  Inspect · Blank name suggests a target"
             } else {
                 "Tab / ↑ ↓  Field    Ctrl+U  Clear    ~/  Home directory"
             },

@@ -53,6 +53,67 @@ fn disk(path: &str) -> Result<String> {
     Ok(literal(path))
 }
 
+/// Match both the current database identity and the backup lineage. Do not
+/// expose media paths, credentials or other databases from msdb.
+pub fn history(
+    mut p: Profile,
+    login: Login,
+    source: Database,
+    stop: CancellationToken,
+) -> Result<String> {
+    const DENIED: &str =
+        "History unavailable. Check access to msdb.dbo.backupset and database metadata.";
+    let guard = Change::guard(&source)?;
+    p.database = "master".into();
+    crate::db::read_cancellable(&p, login, stop, async |db| {
+        let sql = format!(
+            r"{guard}
+DECLARE @guid uniqueidentifier = (SELECT database_guid FROM sys.database_recovery_status WHERE database_id=DB_ID(@P1));
+IF @guid IS NULL THROW 51031, 'Identity unavailable', 1;
+SELECT TOP (50) CONVERT(varchar(19), backup_finish_date, 120) AS finished,
+    CASE type WHEN 'D' THEN 'Full' WHEN 'I' THEN 'Differential' WHEN 'L' THEN 'Log' ELSE 'Other' END AS kind,
+    CONVERT(bigint, backup_size / 1024) AS kib, is_copy_only, has_backup_checksums
+FROM msdb.dbo.backupset
+WHERE database_name = @P1 AND database_guid = @guid AND backup_finish_date IS NOT NULL
+ORDER BY backup_finish_date DESC, backup_set_id DESC;"
+        );
+        let rows = db
+            .query(&sql, &[&source.name])
+            .await
+            .map_err(|_| DENIED)?
+            .into_first_result();
+        let mut lines = vec![format!("{} · Latest 50 · Server time", source.name)];
+        if rows.is_empty() {
+            lines.push("No matching backups visible in msdb.".into())
+        }
+        for r in rows {
+            let time = r.get::<&str, _>(0).ok_or(DENIED)?;
+            let kind = r.get::<&str, _>(1).ok_or(DENIED)?;
+            let size = r.get::<i64, _>(2).ok_or(DENIED)?;
+            let copy = if r.get::<bool, _>(3) == Some(true) {
+                " · Copy only"
+            } else {
+                ""
+            };
+            let checks = if r.get::<bool, _>(4) == Some(true) {
+                " · Checksums"
+            } else {
+                ""
+            };
+            lines.push(format!("{time}  {kind}  {size} KiB{copy}{checks}"));
+        }
+        Ok(lines.join("\n"))
+    })
+}
+
+pub fn suggested_name(source: &str, suffix: &str) -> String {
+    let mut stem = source.trim().to_owned();
+    while stem.encode_utf16().count() + suffix.len() > 128 && !stem.is_empty() {
+        stem.pop();
+    }
+    format!("{stem}{suffix}")
+}
+
 pub struct Backup {
     guard: String,
     verify: String,
@@ -117,7 +178,9 @@ pub struct RestoreRequest {
 
 impl RestoreRequest {
     pub fn new(name: &str, path: &str) -> Result<Self> {
-        validate_name(name)?;
+        if !name.is_empty() {
+            validate_name(name)?;
+        }
         Ok(Self {
             name: name.into(),
             path: disk(path)?,
@@ -182,6 +245,10 @@ pub struct Restore {
 }
 
 impl Restore {
+    pub fn source_database(&self) -> &str {
+        &self.header.database
+    }
+
     pub fn description(&self) -> String {
         format!(
             "{} · {} · {}",
@@ -204,6 +271,7 @@ impl Restore {
     ) -> Result<()> {
         p.database = "master".into();
         let RestoreRequest { name, path } = self.request;
+        validate_name(&name)?;
         with_connection(&p, login, JOB_LIMIT, UNKNOWN, async |db| {
             let guard = format!(
                 "IF DB_ID({}) IS NOT NULL THROW 51033, 'Target exists', 1;",
@@ -398,6 +466,11 @@ mod tests {
         assert!(RestoreRequest::new(" ", "/mnt/test.bak").is_err());
     }
 
+    #[test]
+    fn suggested_restore_name_keeps_the_suffix_inside_the_identifier_limit() {
+        let s = suggested_name(&"🦀".repeat(64), "_restored_2");
+        assert!(s.ends_with("_restored_2") && validate_name(&s).is_ok());
+    }
     #[test]
     fn backup_uses_the_selected_identity_and_never_requests_reinitialization() {
         let mut db = Database {

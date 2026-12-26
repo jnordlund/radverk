@@ -83,7 +83,11 @@ impl Canvas<'_, '_> {
                 area.x,
                 area.y + 2,
                 area.width,
-                "Publication history · all targets · this session",
+                if form.operation == Operation::Backup {
+                    "Backup history · Selected database"
+                } else {
+                    "Publication history · all targets · this session"
+                },
                 ink(MINT),
             );
             self.f.render_widget(text.scroll((*scroll, 0)), view);

@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 pub enum Command {
     TogglePublishMode,
     PublicationHistory,
+    BackupFilename,
     BeforeBackup,
     BeforeCompare,
     InteractiveCompare,
@@ -87,6 +88,8 @@ pub struct Form {
     pub diagnostics: radverk::diagnostics::Diagnostics,
     pub preparing: bool,
     pub history: Option<String>,
+    history_job: Option<Job<String>>,
+    history_cancel: Option<tokio_util::sync::DropGuard>,
     pub file: String,
     pub script: String,
     pub editing_file: bool,
@@ -158,6 +161,8 @@ impl Form {
             approval: Default::default(),
             preparing: false,
             history: None,
+            history_job: None,
+            history_cancel: None,
             diagnostics: Default::default(),
             editing_file: matches!(
                 operation,
@@ -243,7 +248,8 @@ impl Form {
         result
     }
     pub fn running(&self) -> bool {
-        matches!(self.state, State::Running { .. } | State::Inspecting(..))
+        self.history_job.is_some()
+            || matches!(self.state, State::Running { .. } | State::Inspecting(..))
     }
 
     fn review(&self, login: radverk::db::Login) -> Result<State> {
@@ -536,10 +542,41 @@ impl App {
         let Some(Dialog::Database(form)) = &mut self.dialog else {
             return;
         };
+        if let Some(result) = poll(&mut form.history_job) {
+            form.history_cancel = None;
+            form.history = Some(if self.sources[self.target].profile != form.profile {
+                "Target changed. Start again.".into()
+            } else {
+                result.unwrap_or_else(|e| e.message().into())
+            });
+            return;
+        }
         if let State::Inspecting(job, _) = &mut form.state {
             if let Some(result) = poll(job) {
                 self.dialog_scroll = 0;
                 let state = match result {
+                    Ok(restore) if form.name.is_empty() => {
+                        for i in 1..=1000 {
+                            let suffix = if i == 1 {
+                                "_restored".to_string()
+                            } else {
+                                format!("_restored_{i}")
+                            };
+                            let name = backup::suggested_name(restore.source_database(), &suffix);
+                            if !self.databases.as_ref().is_some_and(|d| {
+                                d.entries
+                                    .iter()
+                                    .any(|db| db.name.eq_ignore_ascii_case(&name))
+                            }) {
+                                form.name = name;
+                                break;
+                            }
+                        }
+                        form.error =
+                            "Check the suggested name or type a new one. Enter to inspect again.";
+                        form.editing_file = false;
+                        State::Edit
+                    }
                     Ok(restore) => State::Review {
                         plan: Plan::Restore(restore),
                     },
@@ -617,6 +654,15 @@ impl App {
                     }
                 }
             }
+            if form.operation == Operation::Backup
+                && result.is_ok()
+                && let Some(i) = form.file.rfind(['/', '\\'])
+            {
+                self.backup_folders
+                    .retain(|(p, _)| !p.same_server(&form.profile));
+                self.backup_folders
+                    .push((form.profile.clone(), form.file[..=i].into()));
+            }
             form.transition(match result {
                 Ok(Output::Deployment(_)) => unreachable!(),
                 Ok(Output::Report(document)) => State::Report(document),
@@ -648,6 +694,8 @@ impl App {
         };
         if form.history.is_some() {
             if matches!(action, Action::Dismiss | Cmd(PublicationHistory)) {
+                form.history_job = None;
+                form.history_cancel = None;
                 form.history = None;
                 self.dialog_scroll = 0
             }
@@ -688,6 +736,54 @@ impl App {
                     Err(e) => form.error = e.message(),
                     _ => {}
                 }
+            }
+            (State::Edit, Cmd(BackupFilename)) if form.operation == Operation::Backup => {
+                let folder = if form.file.is_empty() {
+                    self.backup_folders
+                        .iter()
+                        .find(|(p, _)| p.same_server(&form.profile))
+                        .map(|(_, s)| s.as_str())
+                } else {
+                    form.file
+                        .ends_with(['/', '\\'])
+                        .then_some(form.file.as_str())
+                };
+                if let Some(folder) = folder {
+                    let stem = form
+                        .name
+                        .replace(|c: char| !c.is_alphanumeric() && c != '-', "_");
+                    form.file = format!(
+                        "{folder}{stem}_{}.bak",
+                        chrono::Local::now().format("%Y%m%d_%H%M%S")
+                    );
+                    form.error = "";
+                } else {
+                    form.error = "Enter a server folder ending in / or \\ first.";
+                }
+            }
+            (State::Edit, Cmd(PublicationHistory)) if form.operation == Operation::Backup => {
+                let source = &self.sources[self.target];
+                let Some(db) = form.selected.clone() else {
+                    return;
+                };
+                if source.retired
+                    || source.profile != form.profile
+                    || self
+                        .databases
+                        .as_ref()
+                        .and_then(|d| d.entries.get(self.table))
+                        != Some(&db)
+                {
+                    form.error = "Target changed. Start again.";
+                    return;
+                }
+                let login = source.login;
+                let profile = form.profile.clone();
+                let stop = CancellationToken::new();
+                form.history_cancel = Some(stop.clone().drop_guard());
+                form.history_job = Some(start(move || backup::history(profile, login, db, stop)));
+                form.history = Some("Reading backup history…".into());
+                self.dialog_scroll = 0;
             }
             (State::Edit, Cmd(PublicationHistory)) if form.operation == Operation::Publish => {
                 self.dialog_scroll = 0;
