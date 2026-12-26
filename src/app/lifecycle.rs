@@ -149,6 +149,9 @@ impl App {
                 }
                 self.agents.finished(tab);
                 crate::history::finish(&mut self.history, tab);
+                if let Some(Dialog::History(panel)) = &mut self.dialog {
+                    panel.refresh_outcomes(&self.history);
+                }
             }
             if let Some(message) = tab.poll_save() {
                 if let Some(path) = tab.saving_path.take() {

@@ -22,6 +22,11 @@ pub enum Command {
     ClearHistory,
     ToggleGrouping,
     CompareRuns,
+    CompareEditor,
+    SaveRun,
+    FilterOutcome,
+    FilterProfile,
+    FilterDatabase,
 }
 
 impl From<Command> for Action {
@@ -55,6 +60,8 @@ pub struct Entry {
     running: Option<Uuid>,
     #[serde(skip)]
     restored: bool,
+    #[serde(skip)]
+    agent_edited: bool,
 }
 
 impl Entry {
@@ -76,6 +83,16 @@ impl Entry {
                         )
             }
             None => self.profile.is_none() && self.database.is_none(),
+        }
+    }
+
+    pub fn origin(&self) -> &'static str {
+        if self.restored {
+            "Earlier session"
+        } else if self.agent_edited {
+            "You · agent edit"
+        } else {
+            "You"
         }
     }
 
@@ -138,6 +155,7 @@ impl App {
             outcome: if running { "Running" } else { tab.status }.into(),
             running: running.then_some(tab.id),
             restored: false,
+            agent_edited: tab.agent_revision == Some(tab.editor.revision),
         };
         if let Some(store) = &mut self.history_store
             && store.includes(&entry)
@@ -193,10 +211,46 @@ impl App {
                 panel.query.clear();
                 panel.filter();
             }
+            HistoryCommand(Command::CompareEditor) => {
+                if let Some(hit) = panel.matches.get(panel.selected) {
+                    panel.base = Some(hit.index);
+                    panel.comparison = Some((
+                        Comparison::Editor(self.tabs[self.current].editor.file_text()),
+                        0,
+                    ));
+                }
+            }
+            HistoryCommand(Command::SaveRun) => {
+                if let Some(hit) = panel.matches.get(panel.selected) {
+                    let sql = self.history[hit.index].sql.clone();
+                    self.open_library(false);
+                    if let Some(Dialog::Library(p)) = &mut self.dialog {
+                        p.history_sql = Some(sql);
+                        p.name = Some(String::new());
+                    }
+                }
+            }
+            HistoryCommand(Command::FilterOutcome) => {
+                panel.outcome = panel.outcome.next();
+                panel.apply_filters();
+            }
+            HistoryCommand(cmd @ (Command::FilterProfile | Command::FilterDatabase)) => {
+                let filter = if cmd == Command::FilterProfile {
+                    &mut panel.profile
+                } else {
+                    &mut panel.database
+                };
+                *filter = if filter.is_some() {
+                    None
+                } else {
+                    panel.matches.get(panel.selected).map(|h| h.index)
+                };
+                panel.apply_filters();
+            }
             HistoryCommand(Command::CompareRuns) => {
                 if let Some(hit) = panel.matches.get(panel.selected) {
                     if panel.base.is_some() {
-                        panel.comparison = Some((hit.index, 0));
+                        panel.comparison = Some((Comparison::Run(hit.index), 0));
                     } else {
                         panel.base = Some(hit.index);
                     }
@@ -204,7 +258,7 @@ impl App {
             }
             HistoryCommand(Command::ToggleGrouping) => {
                 panel.grouped ^= true;
-                panel.filter()
+                panel.apply_filters()
             }
             HistoryCommand(Command::ClearHistory) if !self.history.is_empty() => {
                 panel.clearing = true
@@ -220,6 +274,48 @@ impl App {
     }
 }
 
+pub enum Comparison {
+    Run(usize),
+    Editor(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    All,
+    Success,
+    Failed,
+    Other,
+}
+
+impl Outcome {
+    fn of(entry: &Entry) -> Self {
+        match entry.outcome.as_str() {
+            "Done" | "Simulated" | "Profiled" | "Estimated plan" => Self::Success,
+            "Failed" | "Timed out" | "Disconnected" => Self::Failed,
+            _ => Self::Other,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::All => Self::Success,
+            Self::Success => Self::Failed,
+            Self::Failed => Self::Other,
+            Self::Other => Self::All,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Success => "Success",
+            Self::Failed => "Failed",
+            Self::Other => "Other",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Hit {
     pub index: usize,
     pub start: usize,
@@ -232,6 +328,8 @@ impl Hit {
 }
 
 struct SearchText {
+    target: usize,
+    database: Option<String>,
     metadata: String,
     sql: String,
 }
@@ -279,7 +377,12 @@ impl SearchText {
 pub struct Panel {
     pub grouped: bool,
     pub base: Option<usize>,
-    pub comparison: Option<(usize, u16)>,
+    pub comparison: Option<(Comparison, u16)>,
+    pub outcome: Outcome,
+    pub profile: Option<usize>,
+    pub database: Option<usize>,
+    outcomes: Vec<Outcome>,
+    hits: Vec<Hit>,
     pub counts: Vec<usize>,
     pub query: String,
     pub selected: usize,
@@ -297,6 +400,8 @@ impl Panel {
             .history
             .iter()
             .map(|e| SearchText {
+                target: e.target,
+                database: e.database.clone(),
                 metadata: format!("{} {}", e.started(), e.label(app)).to_lowercase(),
                 sql: e.sql.clone(),
             })
@@ -323,21 +428,58 @@ impl Panel {
             comparison: None,
             query: String::new(),
             selected: 0,
-            matches: (0..corpus.len()).map(Hit::first).collect(),
+            matches: Vec::new(),
+            hits: (0..corpus.len()).map(Hit::first).collect(),
+            outcome: Outcome::All,
+            profile: None,
+            database: None,
+            outcomes: app.history.iter().map(Outcome::of).collect(),
             clearing: false,
             large: corpus.iter().map(|e| e.sql.len()).sum::<usize>() > 128 * 1024,
             corpus: Arc::new(corpus),
             search: None,
             error: None,
         };
-        panel.collapse();
+        panel.apply_filters();
         panel
     }
 
-    fn collapse(&mut self) {
-        if self.grouped && self.query.trim().is_empty() {
-            self.matches.retain(|h| self.counts[h.index] != 0)
+    pub fn grouping(&self) -> bool {
+        self.grouped && self.query.trim().is_empty() && self.outcome == Outcome::All
+    }
+
+    pub fn refresh_outcomes(&mut self, entries: &VecDeque<Entry>) {
+        let mut changed = false;
+        for (value, entry) in self.outcomes.iter_mut().zip(entries) {
+            let new = Outcome::of(entry);
+            changed |= *value != new;
+            *value = new;
         }
+        if changed && self.outcome != Outcome::All {
+            self.apply_filters();
+        }
+    }
+
+    fn apply_filters(&mut self) {
+        let selected = self.matches.get(self.selected).map(|h| h.index);
+        let grouped = self.grouping();
+        self.matches.clear();
+        self.matches.extend(self.hits.iter().copied().filter(|h| {
+            let e = &self.corpus[h.index];
+            (!grouped || self.counts[h.index] != 0)
+                && (self.outcome == Outcome::All || self.outcomes[h.index] == self.outcome)
+                && self
+                    .profile
+                    .is_none_or(|i| self.corpus[i].target == e.target)
+                && self
+                    .database
+                    .is_none_or(|i| self.corpus[i].database == e.database)
+        }));
+        self.selected = self
+            .matches
+            .iter()
+            .position(|h| Some(h.index) == selected)
+            .unwrap_or(0);
     }
 
     pub fn busy(&self) -> bool {
@@ -348,10 +490,11 @@ impl Panel {
     fn filter(&mut self) {
         self.selected = 0;
         self.matches.clear();
+        self.hits.clear();
         self.error = None;
         if self.query.trim().is_empty() {
-            self.matches.extend((0..self.corpus.len()).map(Hit::first));
-            self.collapse();
+            self.hits.extend((0..self.corpus.len()).map(Hit::first));
+            self.apply_filters();
             return;
         }
         if self.busy() {
@@ -372,16 +515,16 @@ impl Panel {
         if self.large {
             self.search = Some(start(move || Ok(search())));
         } else {
-            self.matches = search().1;
-            self.collapse();
+            self.hits = search().1;
+            self.apply_filters();
         }
     }
 
     pub fn tick(&mut self) {
         match poll(&mut self.search) {
             Some(Ok((query, hits))) if query == self.query => {
-                self.matches = hits;
-                self.collapse()
+                self.hits = hits;
+                self.apply_filters()
             }
             Some(_) if self.query.trim().is_empty() => {}
             Some(Ok(_)) => self.filter(),
@@ -437,8 +580,21 @@ impl Panel {
                     .get(self.selected)
                     .map(|hit| Command::PickHistory(hit.index).into());
             }
-            F(2) => return Some(Command::ToggleGrouping.into()),
-            F(3) if k.kind == KeyEventKind::Press => return Some(Command::CompareRuns.into()),
+            F(n) if k.kind == KeyEventKind::Press => {
+                return Some(
+                    match n {
+                        2 => Command::ToggleGrouping,
+                        3 => Command::CompareRuns,
+                        4 => Command::CompareEditor,
+                        6 => Command::FilterOutcome,
+                        7 => Command::FilterProfile,
+                        8 => Command::FilterDatabase,
+                        9 => Command::SaveRun,
+                        _ => return None,
+                    }
+                    .into(),
+                );
+            }
             Char('u') if k.modifiers == Mods::CONTROL => return Some(Clear),
             Char('x') if k.modifiers == Mods::CONTROL => return Some(Command::ClearHistory.into()),
             Up => self.step(-1),

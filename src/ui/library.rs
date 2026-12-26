@@ -131,15 +131,19 @@ impl Canvas<'_, '_> {
                 " Enter Show in Objects ",
             ),
             Queries => (
-                format!(
-                    "Save a copy of {} · {}",
-                    if t.editor.has_selection() {
-                        "selected SQL"
-                    } else {
-                        "the entire editor"
-                    },
-                    app.tab_label(app.current)
-                ),
+                if panel.history_sql.is_some() {
+                    "Save a copy of the selected history run".into()
+                } else {
+                    format!(
+                        "Save a copy of {} · {}",
+                        if t.editor.has_selection() {
+                            "selected SQL"
+                        } else {
+                            "the entire editor"
+                        },
+                        app.tab_label(app.current)
+                    )
+                },
                 " Ctrl+N Save query ",
                 " Enter Open query ",
             ),

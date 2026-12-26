@@ -91,6 +91,7 @@ pub struct Panel {
     pub section: Section,
     pub search: String,
     pub name: Option<String>,
+    pub history_sql: Option<String>,
     pub selected: usize,
     pub slot: Option<usize>,
     pub rejected_key: bool,
@@ -183,7 +184,7 @@ impl Panel {
             );
             return Ok(());
         }
-        if app.tab().read.is_some() {
+        if self.history_sql.is_none() && app.tab().read.is_some() {
             return Err("Wait for the preview to finish.".into());
         }
         let Some(name) = &self.name else {
@@ -191,8 +192,10 @@ impl Panel {
             return Ok(());
         };
         let file = store::file_name(name)?;
-        let e = &app.tab().editor;
-        let sql = e.sql_input();
+        let sql = self
+            .history_sql
+            .clone()
+            .unwrap_or_else(|| app.tab().editor.sql_input());
         if sql.trim().is_empty() {
             return Err("Enter SQL in the editor first.".into());
         }
@@ -226,6 +229,7 @@ impl Panel {
             return Ok(false);
         }
         if action == Dismiss {
+            self.history_sql = None;
             return Ok(self.name.take().is_none());
         }
         if action == Cmd(Clear) {
@@ -380,6 +384,7 @@ impl App {
             section: Queries,
             search: String::new(),
             name: None,
+            history_sql: None,
             selected: 0,
             slot: None,
             rejected_key: false,
@@ -459,6 +464,7 @@ impl App {
             }
             Ok(Output::Saved(label, msg)) => {
                 p.name = None;
+                p.history_sql = None;
                 p.load(p.section);
                 p.highlight = Some(label);
                 p.message = msg;

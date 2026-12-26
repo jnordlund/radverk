@@ -431,3 +431,75 @@ fn simultaneous_history_saves_keep_both_submissions() {
     assert_eq!(result.history.len(), 2);
     assert_ne!(result.history[0].sql, result.history[1].sql);
 }
+
+#[test]
+fn history_filters_keep_individual_outcomes_and_original_targets() {
+    let mut app = query_fixture("DEV");
+    submit(&mut app, "SELECT 9");
+    app.active().query.database = Some("different".into());
+    submit(&mut app, "SELECT 7");
+    app.history[0].outcome = "Failed".into();
+    submit(&mut app, "SELECT 7");
+    app.act(History);
+    assert!(paint(&mut app, 80, 24).contains("×2 Done"));
+    click(&mut app, crate::history::Command::FilterDatabase);
+    key(&mut app, F(7));
+    assert!(paint(&mut app, 80, 24).contains("1 / 1"));
+    key(&mut app, F(6));
+    let page = paint(&mut app, 80, 24);
+    assert!(page.contains("F6 Success") && !page.contains("×2 Done"));
+    key(&mut app, F(6));
+    app.input(Event::Paste("select".into()));
+    assert!(paint(&mut app, 80, 24).contains("F6 Failed"));
+    key(&mut app, F(6));
+    assert!(paint(&mut app, 80, 24).contains("No matching queries"));
+    key(&mut app, F(8));
+    key(&mut app, F(6));
+    assert!(paint(&mut app, 80, 24).contains("1 / 3"));
+    key(&mut app, End);
+    key(&mut app, Enter);
+    assert_eq!(app.tab().editor.text(), "SELECT 9");
+}
+
+#[test]
+fn history_compares_the_entire_editor_and_saves_only_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new();
+    app.library_root = Ok(dir.path().join("library"));
+    app.active().editor.select_all();
+    app.active().editor.insert("SELECT 123\n-- current buffer");
+    app.active().agent_revision = Some(app.tab().editor.revision);
+    submit(&mut app, "SELECT N'Å';");
+    let revision = app.tab().editor.revision;
+    app.act(History);
+    assert!(paint(&mut app, 80, 24).contains("Run by You · agent edit"));
+    click(&mut app, crate::history::Command::CompareEditor);
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("Editor · not run")
+            && page.contains("current buffer")
+            && page.contains("SELECT N'Å';"),
+        "{page}"
+    );
+    key(&mut app, Esc);
+    paint(&mut app, 80, 24);
+    click(&mut app, crate::history::Command::SaveRun);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("selected history run"));
+    app.input(Event::Paste("Saved run".into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("library/queries/Saved run.sql")).unwrap(),
+        "SELECT N'Å';"
+    );
+    key(&mut app, Esc);
+    app.act(History);
+    key(&mut app, F(9));
+    key(&mut app, Esc);
+    settle(&mut app);
+    assert!(!paint(&mut app, 80, 24).contains("selected history run"));
+    assert_eq!(app.tab().editor.revision, revision);
+    assert_eq!(app.history.len(), 1);
+    assert!(!app.tab().query_running());
+}

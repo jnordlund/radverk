@@ -256,4 +256,10 @@ Press `h` in navigation mode. A count such as **×2** groups consecutive identic
 
 Select a run and press `F3` to mark A. Find another run and press `F3` again to compare times and SQL by line number. Use the arrow keys to scroll through changes. Press `Esc` to return to history. Comparing runs leaves the editor and server untouched.
 
+Press `F4` to compare the highlighted run with the entire active editor, including unsaved edits. This ignores the editor selection. Press `F9` to save the run as a named query in the SQL library. Check for sensitive values before saving. The copy contains the submitted SQL, even when your editor now contains something else.
+
+- `F6` cycles through **All**, **Success**, **Failed** (including timeouts and disconnects) and **Other** (including running, cancelled and partial runs). Filtering by outcome shows individual runs.
+- `F7` limits the list to the selected profile. `F8` limits it to the database name. Press the same key again to release that filter. You can combine these filters with text search. `Ctrl+U` clears the text.
+- **Run by You** marks a manual submission. **You · agent edit** means you submitted from an editor revision last changed by an agent. **Earlier session** has no recorded author. Private agent proposals are excluded from query history.
+
 A direct error link in Messages requires the original document and revision. After changing or replacing the SQL, review the message before locating the error yourself.

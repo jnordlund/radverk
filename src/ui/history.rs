@@ -1,6 +1,6 @@
 use super::*;
 use crate::history::Command::*;
-use crate::history::{PAGE, Panel};
+use crate::history::{Comparison, PAGE, Panel};
 
 impl Modal for kind::History {
     type State = crate::history::Panel;
@@ -43,28 +43,27 @@ impl Canvas<'_, '_> {
                 .title(format!(" Query history · {} ", clip(&scope, width - 18))),
             b,
         );
-        if let (Some(a), Some((c, scroll))) = (panel.base, panel.comparison) {
+        if let (Some(a), Some((c, scroll))) = (panel.base, &panel.comparison) {
             let left = &app.history[a];
-            let right = &app.history[c];
+            let label = |entry: &crate::history::Entry| {
+                format!(
+                    "{} · {} ms",
+                    entry.started(),
+                    entry.elapsed_ms.map_or("…".into(), |ms| ms.to_string())
+                )
+            };
+            let (sql, right) = match c {
+                Comparison::Run(i) => (app.history[*i].sql.as_str(), label(&app.history[*i])),
+                Comparison::Editor(text) => (text.as_str(), "Editor · not run".into()),
+            };
             self.put(
                 x,
                 y,
                 width,
-                &format!(
-                    "− {} · {} ms   + {} · {} ms",
-                    left.started(),
-                    left.elapsed_ms.map_or("…".into(), |ms| ms.to_string()),
-                    right.started(),
-                    right.elapsed_ms.map_or("…".into(), |ms| ms.to_string())
-                ),
+                &format!("− {}   + {}", label(left), right),
                 ink(FG),
             );
-            self.file_diff(
-                Rect::new(x, b.y, width, b.height),
-                &left.sql,
-                &right.sql,
-                scroll,
-            );
+            self.file_diff(Rect::new(x, b.y, width, b.height), &left.sql, sql, *scroll);
             self.button(x, bottom, " Esc Back ", ink(CYAN), Dismiss);
             self.put(
                 x + 14,
@@ -122,6 +121,35 @@ impl Canvas<'_, '_> {
             ink(CYAN),
             Action::Clear,
         );
+        self.button(
+            x,
+            y + 1,
+            &format!(" F6 {} ", panel.outcome.label()),
+            ink(CYAN),
+            FilterOutcome,
+        );
+        self.button(
+            x + 15,
+            y + 1,
+            if panel.profile.is_some() {
+                " F7 Profile ✓ "
+            } else {
+                " F7 Profile "
+            },
+            ink(CYAN),
+            FilterProfile,
+        );
+        self.button(
+            x + 31,
+            y + 1,
+            if panel.database.is_some() {
+                " F8 Database ✓ "
+            } else {
+                " F8 Database "
+            },
+            ink(CYAN),
+            FilterDatabase,
+        );
         let count = panel.matches.len();
         let position = if count == 0 { 0 } else { panel.selected + 1 };
         self.put(x + 2, y + 2, 19, "Local time", ink(DIM));
@@ -167,7 +195,7 @@ impl Canvas<'_, '_> {
                 summary.insert(0, '…');
             }
             let repeats = panel.counts[hit.index];
-            let outcome = if panel.grouped && panel.query.trim().is_empty() && repeats > 1 {
+            let outcome = if panel.grouping() && repeats > 1 {
                 format!("×{repeats} {}", clip(&entry.outcome, 13))
             } else {
                 clip(&entry.outcome, 19)
@@ -206,7 +234,22 @@ impl Canvas<'_, '_> {
             &format!("{position} / {count}    ↑ ↓ Select    Open without running"),
             ink(DIM),
         );
-        if count > 0 {
+        if let Some(hit) = panel.matches.get(panel.selected) {
+            self.put(
+                x,
+                bottom - 1,
+                25,
+                &format!("Run by {}", app.history[hit.index].origin()),
+                ink(DIM),
+            );
+            self.button(
+                x + 26,
+                bottom - 1,
+                " F4 Compare editor ",
+                ink(CYAN),
+                CompareEditor,
+            );
+            self.button(x + 48, bottom - 1, " F9 Save query ", ink(CYAN), SaveRun);
             self.button(
                 b.right() - 20,
                 bottom - 2,
