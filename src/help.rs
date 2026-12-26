@@ -258,7 +258,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Editor, "Ctrl+C", "Copy selection"),
     entry(Editor, "Ctrl+Z", "Undo"),
     entry(Editor, "Ctrl+Y", "Redo"),
-    entry(Editor, "F2", "Editor tools"),
+    entry(Editor, "F2", "Editor tools · Soft wrap and folding"),
     entry(Editor, "Shift+F7", "Review SQL formatting and styles"),
     entry(Editor, "Ctrl+F", "Find and replace"),
     entry(Editor, "Ctrl+H", "Open replacement"),

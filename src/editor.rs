@@ -4,6 +4,7 @@ mod context;
 mod endings;
 mod parentheses;
 pub mod search;
+mod view;
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
 use edtui::{EditorMode, EditorState, EditorTheme, EditorView, Highlight, Index2, Lines};
 use endings::Endings;
@@ -96,6 +97,7 @@ pub(crate) const KEYWORDS: &[&str] = &[
 
 pub struct Editor {
     state: EditorState,
+    view: Box<view::View>,
     anchor: Option<Index2>,
     pub original: String,
     pub catalog: Option<crate::workspace::Catalog>,
@@ -167,6 +169,7 @@ impl Editor {
         state.mode = EditorMode::Insert;
         Self {
             state,
+            view: Default::default(),
             anchor: None,
             original: sql.into(),
             catalog: None,
@@ -442,10 +445,19 @@ impl Editor {
         error: &crate::syntax::Diagnostic,
         color: Color,
     ) -> Option<u16> {
-        let (left, top) = self.state.viewport_offset();
         let row = error.line.checked_sub(1)?;
-        let y = row.checked_sub(top).filter(|&y| y < area.height as usize)? as u16 + area.y;
         let col = error.column.checked_sub(1)?;
+        let (y, left) = if self.view.rows.is_empty() {
+            let (left, top) = self.state.viewport_offset();
+            (
+                row.checked_sub(top)
+                    .filter(|&y| y < usize::from(area.height))?,
+                left,
+            )
+        } else {
+            self.view.locate(Index2::new(row, col))?
+        };
+        let y = area.y + y as u16;
         if col >= left {
             let text: String = self
                 .state
@@ -467,8 +479,21 @@ impl Editor {
     }
 
     pub fn click(&mut self, x: usize, y: usize, extend: bool) {
+        // A queued click still describes the last painted document.
+        if !self.view.rows.is_empty() && self.view.revision != self.revision {
+            return;
+        }
         let (left, top) = self.state.viewport_offset();
-        let row = (top + y).min(self.state.lines.len().saturating_sub(1));
+        let (row, left, end) = if let Some(visual) = self.view.rows.get(y).or(self.view.rows.last())
+        {
+            (visual.line, visual.start + self.view.left, visual.end)
+        } else {
+            (
+                (top + y).min(self.state.lines.len().saturating_sub(1)),
+                left,
+                usize::MAX,
+            )
+        };
         let line: String = self
             .state
             .lines
@@ -476,6 +501,7 @@ impl Editor {
             .nth(row)
             .into_iter()
             .flatten()
+            .take(end)
             .collect();
         let mut col = left.min(line.chars().count());
         let tail: String = line.chars().skip(col).collect();
@@ -652,6 +678,12 @@ impl Editor {
         let end = |r| self.state.lines.len_col(r).unwrap_or(0);
         match key {
             Up | Down => {
+                if let Some(visual) = self.view.vertical(p, key == Down)
+                    && self.view.revision == self.revision
+                {
+                    self.set_cursor(visual, extend);
+                    return;
+                }
                 q.row = p
                     .row
                     .saturating_add_signed(if key == Up { -1 } else { 1 })
@@ -793,14 +825,18 @@ impl Editor {
         } else if row >= last {
             first += row - last;
         }
-        let mark = self.range();
-        let mut offset = self.offset(Index2::new(first, 0));
+        self.layout_rows(area);
+        if let Some(top) = self.view.rows.first() {
+            first = top.line;
+        }
+        let selected = self.selection_bounds();
         for (r, line) in self
             .state
             .lines
             .iter_row()
             .enumerate()
             .skip(first)
+            .filter(|(r, _)| !self.view.hidden(*r))
             .take(height)
         {
             let mut add = |a: usize, b: usize, color| {
@@ -812,18 +848,21 @@ impl Editor {
                     ))
                 }
             };
-            add(
-                mark.start.saturating_sub(offset),
-                mark.end.saturating_sub(offset).min(line.len()),
-                base.bg(Color::Rgb(45, 82, 117)),
-            );
+            if let Some((a, b)) = selected
+                && (a.row..=b.row).contains(&r)
+            {
+                add(
+                    if a.row == r { a.col } else { 0 },
+                    if b.row == r { b.col } else { line.len() },
+                    base.bg(Color::Rgb(45, 82, 117)),
+                );
+            }
             for h in hits[hits.partition_point(|h| h.row < r)..]
                 .iter()
                 .take_while(|h| h.row == r)
             {
                 add(h.col, h.end, base.bg(Color::Rgb(102, 74, 24)));
             }
-            offset += line.len() + 1;
             let mut i = 0;
             while i < line.len() {
                 let start = i;
@@ -858,7 +897,14 @@ impl Editor {
                 add(start, i, base.fg(color));
             }
         }
-        self.state.set_highlights(colors);
+        let mut projected;
+        let state = if self.view.rows.is_empty() {
+            self.state.set_highlights(colors);
+            &mut self.state
+        } else {
+            projected = self.view.project(&self.state, colors);
+            &mut projected
+        };
         let theme = EditorTheme::default().hide_status_line().base(base);
         let theme = if active {
             theme.cursor_style(base.bg(accent).fg(Color::Black))
@@ -866,24 +912,30 @@ impl Editor {
             theme.hide_cursor()
         };
         f.render_widget(
-            EditorView::new(&mut self.state)
+            EditorView::new(&mut *state)
                 .tab_width(INDENT.len())
                 .wrap(false)
                 .theme(theme),
             area,
         );
-        let top = self.state.viewport_offset().1;
-        let visible = self
-            .state
+        let (left, top) = state.viewport_offset();
+        self.view.cursor = state.cursor_screen_position();
+        self.view.left = left;
+        let visible = state
             .lines
             .len()
             .max(1)
             .saturating_sub(top)
             .min(area.height as usize);
-        let selected = self.selection_bounds();
         for y in 0..visible as u16 {
-            let number = top + usize::from(y) + 1;
-            let gutter = if number <= 9_999 {
+            let pos = top + usize::from(y);
+            let projected = self.view.rows.get(pos);
+            let number = projected.map_or(pos, |r| r.line) + 1;
+            let gutter = if projected.is_some_and(|r| r.start > 0) {
+                "   ↪ │".into()
+            } else if self.view.header(number - 1) {
+                format!("{:>4}▶│", number % 10_000)
+            } else if number <= 9_999 {
                 format!("{number:>4} │")
             } else if number <= 99_999 {
                 format!("{number:>5}│")
@@ -931,7 +983,7 @@ impl Editor {
         item.text.get(prefix..)?.lines().next()
     }
     pub fn cursor(&self) -> Option<ratatui::layout::Position> {
-        self.state.cursor_screen_position()
+        self.view.cursor
     }
 }
 

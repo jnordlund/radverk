@@ -137,6 +137,14 @@ Type a table alias followed by a dot, or press `Ctrl+Space` to open suggestions.
 
 With the list closed, open **Editor tools** (`F2`) and choose **Auto suggestions** to cycle between immediate, 150 ms, 350 ms and off for this tab. Manual completion remains available.
 
+### Wrap lines and fold a SQL block
+
+Press `F2` in the editor and choose **Enable soft wrap**. Long lines continue at the **↪** marker. Up and Down move between display rows. Line numbers, syntax messages and the SQL sent to the server still refer to the original lines. Resizing the terminal changes only the display. Choose **Disable soft wrap** to return to horizontal scrolling.
+
+To fold a block, clear the selection and put the cursor on the line containing its opening `BEGIN`, `CASE` or `(`. Choose **Fold SQL block** in **Editor tools**. The first and last lines remain visible. A **▶** in the margin marks the folded block. Choose **Expand SQL block** to show the middle lines again.
+
+**Hidden SQL still runs with the script.** Review the whole block before pressing `F5`. Folding is a visual aid for one block per tab. Edits, a selection across hidden lines or a jump into the block expand it. These display options do not change the file or create undo entries.
+
 ### Expand a snippet
 
 Try this in the demo with **Query** in editing mode. `Ctrl+A` selects all text in the editor, so use a scratch tab if you want to keep your SQL.

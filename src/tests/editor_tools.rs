@@ -500,3 +500,93 @@ fn agent_lock_keeps_local_edits_and_is_reversible_from_the_palette() {
     assert!(!app.tab().agent_edits_locked);
     assert!(!app.tab().editor.dirty() && app.history.is_empty());
 }
+
+#[test]
+fn fold_keeps_sql_and_prod_approval_and_reveals_navigation_targets() {
+    let sql = "BEGIN\r\n SELECT 'END', [END]; -- END\n /* END */ SELECT CASE WHEN 1=1 THEN 1 END;\r\nEND;\nSELECT 999;";
+    let mut app = with_text(sql);
+    let revision = app.tab().editor.revision;
+    key(&mut app, F(2));
+    assert!(paint(&mut app, 80, 24).contains("Fold SQL block"));
+    click(&mut app, EditorCommand(Cmd::Fold));
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("▶│BEGIN")
+            && screen.contains("   4 │END;")
+            && screen.contains("SELECT 999")
+            && !screen.contains("CASE WHEN"),
+        "{screen}"
+    );
+    assert_eq!(app.tab().editor.file_text(), sql);
+    assert_eq!(app.tab().editor.revision, revision);
+    key(&mut app, F(5));
+    assert!(matches!(&app.dialog,Some(Dialog::Approve(review)) if review.snapshot.sql==sql));
+    key(&mut app, Esc);
+    app.active().editor.jump_to_location(3, 1);
+    assert!(paint(&mut app, 100, 34).contains("CASE WHEN"));
+    assert!(app.history.is_empty() && !app.busy());
+    app.active().editor.select_all();
+    app.act(EditorCommand(Cmd::Fold));
+    assert!(app.notice.contains("selection"));
+    assert_eq!(app.tab().editor.selected().unwrap(), sql);
+}
+
+#[test]
+fn soft_wrap_mouse_selection_and_undo_use_source_offsets_across_resizes() {
+    let sql = format!("SELECT {}TAIL\r\nGO\nSELECT 42;", "x".repeat(90));
+    let mut app = with_text(&sql);
+    key(&mut app, F(2));
+    paint(&mut app, 80, 24);
+    click(&mut app, EditorCommand(Cmd::SoftWrap));
+    for width in [80, 100, 132, 80] {
+        let page = paint(&mut app, width, 34);
+        assert!(page.contains("TAIL") && page.contains("   2 │GO"), "{page}");
+        let mut term = Terminal::new(TestBackend::new(width, 34)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        let pos = term
+            .backend()
+            .buffer()
+            .content
+            .windows(4)
+            .position(|w| w.iter().map(|c| c.symbol()).collect::<String>() == "TAIL")
+            .unwrap();
+        let x = (pos % width as usize) as u16;
+        let y = (pos / width as usize) as u16;
+        mouse(&mut app, Mouse::Down(L), x, y);
+        mouse(&mut app, Mouse::Drag(L), x + 4, y);
+        mouse(&mut app, Mouse::Up(L), x + 4, y);
+        assert_eq!(app.tab().editor.selected().as_deref(), Some("TAIL"));
+    }
+    app.input(Event::Paste("changed".into()));
+    assert_eq!(app.tab().editor.file_text(), sql.replace("TAIL", "changed"));
+    ctrl(&mut app, 'z');
+    assert_eq!(app.tab().editor.file_text(), sql);
+    app.act(New);
+    key(&mut app, F(2));
+    assert!(paint(&mut app, 80, 24).contains("Enable soft wrap"));
+}
+
+#[test]
+fn wrapped_syntax_marker_and_click_refer_to_the_same_source_character() {
+    use crate::syntax::Command::SyntaxJump;
+    let line = format!("{}marker", "a".repeat(89));
+    let mut app = with_text(&line);
+    app.act(EditorCommand(Cmd::SoftWrap));
+    app.poll_syntax(std::time::Instant::now());
+    app.syntax.errors.push(crate::syntax::Diagnostic {
+        line: 1,
+        column: 90,
+        message: "test marker".into(),
+    });
+    let screen = paint(&mut app, 80, 24);
+    let r = find(&app, SyntaxJump(0).into());
+    let row: String = screen
+        .chars()
+        .skip(usize::from(r.y) * 80)
+        .take(80)
+        .collect();
+    assert!(row.contains("marker") && row.contains("↪"), "{row}");
+    click(&mut app, SyntaxJump(0));
+    assert_eq!(app.tab().editor.range(), 89..89);
+    assert_eq!(app.tab().editor.file_text(), line);
+}

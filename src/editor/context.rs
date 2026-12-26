@@ -478,3 +478,66 @@ pub(super) fn parameter(sql: &str, cursor: usize) -> Option<(String, usize)> {
     }
     None
 }
+
+/// A display hint only. Skip quoted names, string literals, comments and
+/// transaction statements. Keep both boundary lines visible.
+pub(super) fn block_end(sql: &str, row: usize) -> Option<usize> {
+    let words = tokens(sql, usize::MAX, |_| {})?;
+    let mut stack = Vec::new();
+    let mut line = 0;
+    let mut previous = 0;
+    for (i, t) in words.iter().enumerate() {
+        line += sql[previous..t.start].matches('\n').count();
+        previous = t.start;
+        if line > row && stack.is_empty() {
+            break;
+        }
+        if t.is("GO")
+            && sql[..t.start].rsplit('\n').next()?.trim().is_empty()
+            && sql[t.end..]
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split("--")
+                .next()?
+                .trim()
+                .is_empty()
+        {
+            if line >= row {
+                return None;
+            }
+            stack.clear();
+        }
+        if t.is("BEGIN")
+            && words.get(i + 1).is_some_and(|n| {
+                [
+                    "TRAN",
+                    "TRANSACTION",
+                    "DISTRIBUTED",
+                    "DIALOG",
+                    "CONVERSATION",
+                ]
+                .iter()
+                .any(|w| n.is(w))
+            })
+        {
+            continue;
+        }
+        if t.is("END") && words.get(i + 1).is_some_and(|n| n.is("CONVERSATION")) {
+            continue;
+        }
+        if t.is("(") || t.is("BEGIN") || t.is("CASE") {
+            stack.push((line, t.is("(")));
+        } else if (t.is(")") || t.is("END"))
+            && let Some((start, paren)) = stack.pop()
+        {
+            if paren != t.is(")") {
+                return None;
+            }
+            if start == row && line > start + 1 {
+                return Some(line);
+            }
+        }
+    }
+    None
+}

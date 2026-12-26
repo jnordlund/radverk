@@ -10,6 +10,8 @@ pub enum Command {
     Menu,
     Timing,
     AgentLock,
+    SoftWrap,
+    Fold,
     Formatter,
     Find,
     Line,
@@ -51,6 +53,8 @@ pub const MENU: &[(Command, &str, &str)] = &[
     (Duplicate, "Ctrl+D", "Duplicate lines"),
     (Timing, "", "Auto suggestions"),
     (Formatter, "Shift+F7", "Review SQL formatting and styles"),
+    (SoftWrap, "", "Enable soft wrap"),
+    (Fold, "", "Fold SQL block"),
     (AgentLock, "", "Lock agent edits for this tab"),
     (MoveUp, "Alt+↑", "Move lines up"),
     (MoveDown, "Alt+↓", "Move lines down"),
@@ -60,6 +64,10 @@ pub fn menu(tab: &crate::app::Tab) -> impl Iterator<Item = (Command, &'static st
     MENU.iter().copied().map(|(command, key, label)| {
         let label = if command == AgentLock && tab.agent_edits_locked {
             "Unlock agent edits for this tab"
+        } else if command == SoftWrap && tab.editor.view.wrap {
+            "Disable soft wrap"
+        } else if command == Fold && tab.editor.view.folded(tab.editor.revision) {
+            "Expand SQL block"
         } else {
             label
         };
@@ -192,6 +200,22 @@ impl crate::app::App {
             Formatter => {
                 self.dialog = None;
                 self.open_sql_review(false);
+            }
+            SoftWrap | Fold => {
+                self.dialog = None;
+                let ed = &mut self.active().editor;
+                ed.cancel_choices();
+                self.notice = if command == Fold {
+                    ed.toggle_fold()
+                } else {
+                    ed.view.wrap ^= true;
+                    if ed.view.wrap {
+                        "Soft wrap on"
+                    } else {
+                        "Soft wrap off"
+                    }
+                }
+                .into();
             }
             AgentLock => {
                 self.dialog = None;

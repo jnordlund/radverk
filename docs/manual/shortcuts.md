@@ -244,7 +244,7 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>Ctrl+C</kbd> | Copy selection | All |
 | <kbd>Ctrl+Z</kbd> | Undo | All |
 | <kbd>Ctrl+Y</kbd> | Redo | All |
-| <kbd>F2</kbd> | Editor tools, including [Lock or unlock agent edits](editor.md) | All |
+| <kbd>F2</kbd> | Editor tools, including [soft wrap and folding](editor.md#wrap-lines-and-fold-a-sql-block) and [Lock or unlock agent edits](editor.md) | All |
 | <kbd>Ctrl+F</kbd> / <kbd>Ctrl+H</kbd> | [Find or replace](editor.md#find-and-review-replacements) | Query |
 | <kbd>Ctrl+Shift+F</kbd> | Search all open tabs | Where supported |
 | <kbd>F2</kbd> / <kbd>F3</kbd> | Toggle details / inline preview | Suggestions |
