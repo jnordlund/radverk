@@ -83,7 +83,11 @@ impl Canvas<'_, '_> {
                 x,
                 r.bottom() - 1,
                 " d Compare ",
-                ink(if app.tab().comparable() { CYAN } else { DIM }),
+                ink(if app.tab().comparable(app.live()) {
+                    CYAN
+                } else {
+                    DIM
+                }),
                 CompareData,
             );
         }

@@ -28,8 +28,20 @@ pub enum Command {
 }
 
 impl ResultTab {
-    pub fn comparable(&self) -> bool {
-        self.query.mode == Mode::Run
+    // Live queries register each schema, even when SELECT returns zero rows.
+    // Previews and demo runs instead keep a single grid outside query.sets.
+    fn comparison_count(&self, live: bool) -> usize {
+        if live && !self.preview {
+            self.query.sets.len()
+        } else {
+            1
+        }
+    }
+
+    pub fn comparable(&self, live: bool) -> bool {
+        self.comparison_count(live) > 0
+            && !self.grid.cols.is_empty()
+            && self.query.mode == Mode::Run
             && !self.query.lost
             && self.cell.read_error.is_none()
             && self.job.is_none()
@@ -151,13 +163,18 @@ pub struct Panel {
 impl Panel {
     fn open(app: &App) -> Result<Self, &'static str> {
         let t = app.tab();
-        if !t.comparable() || !t.can_arrange() {
+        if !t.comparable(app.live()) || !t.can_arrange() {
             return Err("Select a finished result grid first.");
         }
         let a = Source::new(app, app.current, t.query.current);
         let mut targets = vec![];
-        for (tab, other) in app.tabs.iter().enumerate().filter(|(_, t)| t.comparable()) {
-            for set in 0..other.query.sets.len().max(1) {
+        for (tab, other) in app
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.comparable(app.live()))
+        {
+            for set in 0..other.comparison_count(app.live()) {
                 if (tab, set) != (a.tab, a.set) {
                     targets.push(Source::new(app, tab, set));
                 }

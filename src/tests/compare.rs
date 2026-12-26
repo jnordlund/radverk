@@ -475,3 +475,58 @@ fn isolated_result_context() {
     assert!(labels[0].ends_with(" / radverk_alt · Mixed"), "{labels:?}");
     assert!(labels[1].ends_with(" / radverk_test · Mixed"), "{labels:?}");
 }
+
+#[test]
+fn message_only_batch_cannot_supply_either_side_but_an_empty_select_can() {
+    let mut app = query_fixture("DEV");
+    let a = app.active();
+    a.grid = grid(&["Result"], vec![vec![Number(1)]]);
+    a.status = "Done";
+    a.query.sets = vec![Grid::default()];
+    let mut b = app.blank(0, "PrintOnly", "PRINT 'hello'");
+    b.status = "Done";
+    b.grid = Grid::new(vec![Column::new("Result", "", 16)], vec![]);
+    b.grid.messages = true;
+    b.query.outcome = Some(radverk::db::execution::Outcome::Complete);
+    b.query.messages = "hello".into();
+    app.tabs.push(b);
+    app.focus(Pane::Results);
+    key(&mut app, Char('d'));
+    assert!(app.dialog.is_none() && app.notice.contains("second result"));
+    app.act(Switch(1));
+    app.act(CompareData);
+    assert!(app.dialog.is_none() && app.notice.contains("finished result"));
+    app.tabs[1].query.sets.push(Grid::default());
+    app.act(Switch(0));
+    app.focus(Pane::Results);
+    assert!(compare(&mut app).contains("Only A 1"));
+    assert!(app.tabs[1].grid.messages);
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_comparison_inputs() {
+    let mut app = isolated_sources();
+    let run = |app: &mut App, sql: &str| {
+        app.active().editor.select_all();
+        app.active().editor.insert(sql);
+        app.run_editor(radverk::db::execution::Mode::Run);
+        settle_with_timeout(app, Duration::from_secs(20));
+        assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+    };
+    run(&mut app, "SELECT 1 AS [Result];");
+    app.act(New);
+    for sql in ["PRINT N'hello';", "CREATE TABLE #empty (id int);"] {
+        run(&mut app, sql);
+        assert!(app.tab().query.sets.is_empty());
+        app.act(Switch(0));
+        app.act(CompareData);
+        assert!(app.dialog.is_none() && app.notice.contains("second result"));
+        app.act(Switch(1));
+    }
+    run(&mut app, "SELECT id AS [Result] FROM #empty;");
+    assert!(app.tab().grid.rows.is_empty());
+    assert_eq!(app.tab().query.sets.len(), 1);
+    app.focus(Pane::Results);
+    assert!(compare(&mut app).contains("Only B 1"));
+}

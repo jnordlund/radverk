@@ -22,6 +22,7 @@ ISOLATED_TESTS = (
     "tests::cell::isolated_cell_reload",
     "tests::cell::isolated_cell_workflow",
     "tests::cell::isolated_multiple_columns",
+    "tests::compare::isolated_comparison_inputs",
     "tests::compare::isolated_result_context",
     "tests::completion::isolated_completion_metadata",
     "tests::csv_import::isolated_csv",
