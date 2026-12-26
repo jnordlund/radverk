@@ -454,6 +454,12 @@ fn database_tools_explain_blocked_operations_and_stop_existing_restore_locally()
 fn settings_preview_esc_restores_theme_and_key_test_cannot_run() {
     use crate::settings::{Command as C, Item};
     let mut app = App::new();
+    let frame = |app: &mut App| {
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| ui::draw(f, app)).unwrap();
+        term.backend().buffer().clone()
+    };
+    let before = frame(&mut app);
     app.act(Settings);
     app.act(Preference(C::Select(Item::Theme)));
     key(&mut app, Enter);
@@ -466,6 +472,7 @@ fn settings_preview_esc_restores_theme_and_key_test_cannot_run() {
     key(&mut app, Esc);
     key(&mut app, Esc);
     assert!(!app.light_theme());
+    assert_eq!(frame(&mut app), before);
     app.act(Settings);
     app.act(Preference(C::Select(Item::Bindings)));
     key(&mut app, Enter);

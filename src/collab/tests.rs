@@ -196,15 +196,19 @@ fn review_binds_target_and_draft_without_replaying() {
     let status = |app: &mut App, id: &str| {
         request(app, &peer, json!({"type":"status","id":id}))["data"]["status"].clone()
     };
+    key(&mut app, Esc);
+    app.act(Action::Editor);
+    let original = app.tab().editor.text();
+    let original_id = app.tab().id;
     assert_eq!(
         request(&mut app, &peer, submit("reject"))["data"]["status"],
         "pending"
     );
-    key(&mut app, Esc);
-    app.act(Action::Editor);
-    let original = app.tab().editor.text();
+    assert!(app.editing && app.dialog.is_none() && app.tab().id == original_id);
     request(&mut app, &peer, json!({"type":"draft","sql":"SELECT 48"}));
     assert!(app.editing && app.dialog.is_none() && app.tab().editor.text() == original);
+    assert_eq!(app.tab().id, original_id);
+    assert_eq!(app.tabs.len(), 1);
     assert_eq!(app.agents.pending_count(), 2);
     app.act(Action::AgentInbox);
     let screen = paint(&mut app);
@@ -213,8 +217,12 @@ fn review_binds_target_and_draft_without_replaying() {
         "{screen}"
     );
     key(&mut app, Enter);
+    assert_eq!(app.tabs.len(), 2);
+    assert_eq!(app.tabs[0].editor.text(), original);
     assert!(
         app.tab().editor.dirty()
+            && app.tab().file.is_none()
+            && app.tab().saving.is_none()
             && app.tab().last_sql.is_empty()
             && app.tab().editor.text() == "SELECT 48"
     );
