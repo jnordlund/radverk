@@ -322,6 +322,23 @@ impl App {
             Char('d') if !ctrl => CompareData,
             Char('=') if !ctrl => Sum,
             Char('S') => AddSort(col),
+            Char(c @ ('P' | 'Z' | 'G' | 'N' | 'B' | 'J' | 'C' | 'I' | 'Y'))
+                if self.tab().grid.detail && !ctrl =>
+            {
+                use crate::inspector::Tool::*;
+                use radverk::export::RowFormat::*;
+                FieldTool(match c {
+                    'P' => PinField,
+                    'Z' => MaxValue,
+                    'G' => Find,
+                    'N' => Name,
+                    'B' => Both,
+                    'J' => Row(Json),
+                    'C' => Row(Csv),
+                    'I' => Row(Insert),
+                    _ => Value,
+                })
+            }
             Char('R') if self.tab().grid.detail => RawDetail,
             Char('H') if self.tab().grid.detail => HideEmpty,
             Char('s') => Sort(col),

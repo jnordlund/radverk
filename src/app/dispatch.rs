@@ -235,6 +235,7 @@ impl App {
             Columns => self.notice = "Select a finished result grid first.".into(),
             CompareData => self.open_comparison(),
             Sum => self.sum_selection(),
+            FieldTool(cmd) => self.field_tool(cmd),
             RawDetail | HideEmpty => {
                 let g = &mut self.active().grid;
                 if action == RawDetail {

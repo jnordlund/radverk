@@ -74,3 +74,119 @@ impl Inspector {
         self.document.as_ref()
     }
 }
+
+use crate::app::{App, Dialog};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tool {
+    PinField,
+    MaxValue,
+    Find,
+    Name,
+    Value,
+    Both,
+    Row(radverk::export::RowFormat),
+}
+
+#[derive(Default)]
+pub struct Search {
+    pub text: String,
+    pub job: Option<Job<Option<usize>>>,
+    pub error: &'static str,
+    row: Weak<Row>,
+}
+impl App {
+    pub fn field_tool(&mut self, tool: Tool) {
+        use Tool::*;
+        let g = &mut self.active().grid;
+        if !g.detail || g.messages || g.visible.is_empty() {
+            return;
+        }
+        let col = g.col;
+        match tool {
+            PinField => {
+                if let Some(i) = g.detail_pins.iter().position(|&i| i == col) {
+                    g.detail_pins.remove(i);
+                } else {
+                    g.detail_pins.push(col);
+                }
+                g.scroll = None;
+            }
+            MaxValue => {
+                g.detail_max ^= true;
+                g.scroll = None;
+            }
+            Find => {
+                self.dialog = Some(Dialog::FindField(Search {
+                    text: g.detail_search.clone(),
+                    ..Default::default()
+                }))
+            }
+            Row(format) => {
+                if let Some(view) = radverk::export::View::current_row(g) {
+                    self.copy_row(view, format)
+                }
+            }
+            _ => {
+                let name = g.cols[col].name.clone();
+                let row = g.rows[g.visible[g.row]].clone();
+                self.copy_report(move || match tool {
+                    Name => name,
+                    Both => format!("{name} = {}", row[col].label()),
+                    _ => row[col].raw(),
+                });
+            }
+        }
+    }
+    pub fn find_field(&mut self, mut s: Search) {
+        let g = &self.tab().grid;
+        let Some(&id) = g.visible.get(g.row) else {
+            return;
+        };
+        let row = g.rows[id].clone();
+        s.row = Arc::downgrade(&row);
+        let mut order = g.order();
+        let offset = order.iter().position(|&i| i == g.col).unwrap_or_default();
+        let count = order.len();
+        order.rotate_left((offset + 1) % count);
+        let fields: Vec<_> = order
+            .into_iter()
+            .map(|i| (i, g.cols[i].name.clone()))
+            .collect();
+        let term = s.text.to_lowercase();
+        s.job = Some(start(move || {
+            Ok(fields.into_iter().find_map(|(i, name)| {
+                (name.to_lowercase().contains(&term) || row[i].raw().to_lowercase().contains(&term))
+                    .then_some(i)
+            }))
+        }));
+        self.dialog = Some(Dialog::FindField(s));
+    }
+    pub fn poll_field(&mut self) {
+        let Some(Dialog::FindField(s)) = &mut self.dialog else {
+            return;
+        };
+        let Some(result) = poll(&mut s.job) else {
+            return;
+        };
+        let g = &mut self.tabs[self.current].grid;
+        if !g
+            .visible
+            .get(g.row)
+            .is_some_and(|&id| s.row.ptr_eq(&Arc::downgrade(&g.rows[id])))
+        {
+            self.dialog = None;
+            self.notice = "Row changed. Search again.".into();
+            return;
+        }
+        match result {
+            Ok(Some(i)) => {
+                g.col = i;
+                g.scroll = None;
+                g.detail_search.clone_from(&s.text);
+                self.dialog = None
+            }
+            _ => s.error = "No matching field.",
+        }
+    }
+}

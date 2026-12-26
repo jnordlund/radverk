@@ -197,9 +197,35 @@ impl Canvas<'_, '_> {
             &"─".repeat(r.width as usize),
             ink(LINE),
         );
-        if r.width >= 32 {
+        if r.width >= 26 {
+            use crate::inspector::Tool::*;
             self.button(
                 r.x + 1,
+                r.y + 1,
+                if g.detail_pins.contains(&g.col) {
+                    "P Unpin"
+                } else {
+                    "P Pin"
+                },
+                ink(CYAN),
+                FieldTool(PinField),
+            );
+            self.button(
+                r.x + 10,
+                r.y + 1,
+                if g.detail_max { "Z Back" } else { "Z Max" },
+                ink(CYAN),
+                FieldTool(MaxValue),
+            );
+            self.button(r.x + 18, r.y + 1, "G Find", ink(CYAN), FieldTool(Find));
+        }
+        if (30..54).contains(&r.width) {
+            self.button(r.x + 25, r.y + 1, "R", ink(CYAN), RawDetail);
+            self.button(r.x + 27, r.y + 1, "H", ink(CYAN), HideEmpty);
+        }
+        if r.width >= 54 {
+            self.button(
+                r.x + 27,
                 r.y + 1,
                 if g.raw_detail {
                     " R Pretty "
@@ -210,7 +236,7 @@ impl Canvas<'_, '_> {
                 RawDetail,
             );
             self.button(
-                r.x + 12,
+                r.x + 38,
                 r.y + 1,
                 if g.hide_empty {
                     " H Show empty "
@@ -261,6 +287,8 @@ impl Canvas<'_, '_> {
             };
             self.put(body.x, y, body.width, line, style);
             if let Some(c) = header {
+                self.hits
+                    .push((Rect::new(body.x, y, body.width, 1), Cell(g.row, order[c])));
                 let kind = &g.cols[order[c]].kind;
                 if let Some(name) = line.strip_suffix(kind) {
                     let offset = name.width() as u16;

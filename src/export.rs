@@ -48,6 +48,12 @@ impl Progress {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowFormat {
+    Csv,
+    Json,
+    Insert,
+}
 pub struct View {
     options: Options,
     progress: Progress,
@@ -57,6 +63,51 @@ pub struct View {
 }
 
 impl View {
+    pub fn current_row(grid: &Grid) -> Option<Self> {
+        let cols = grid.order();
+        Some(Self {
+            rows: vec![grid.rows[*grid.visible.get(grid.row)?].clone()],
+            names: cols.iter().map(|&i| grid.cols[i].name.clone()).collect(),
+            cols,
+            options: Default::default(),
+            progress: Progress::default(),
+        })
+    }
+    pub fn row_text(&self, format: RowFormat) -> Result<String> {
+        if self.rows.len() != 1 {
+            return Err("Select one row.".into());
+        }
+        let mut buf = Vec::new();
+        match format {
+            RowFormat::Csv => self.delimited(&mut buf, true),
+            RowFormat::Json => self.json(&mut buf),
+            RowFormat::Insert => {
+                let names = self
+                    .names
+                    .iter()
+                    .map(|s| crate::db::quote(s))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let values = self
+                    .cols
+                    .iter()
+                    .map(|&i| match &self.rows[0][i] {
+                        Value::Null => "NULL".into(),
+                        Value::Bit(v) => u8::from(*v).to_string(),
+                        v if v.is_numeric() => v.raw(),
+                        v => format!("N'{}'", v.raw().replace('\'', "''")),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Ok(format!(
+                    "INSERT INTO [target_table] ({names}) VALUES ({values});"
+                ));
+            }
+        }
+        .io_context("Cannot format row.")?;
+        String::from_utf8(buf).map_err(|_| "Cannot format row.".into())
+    }
+
     pub fn all(grid: &Grid) -> Self {
         let cols = grid.order();
         Self {

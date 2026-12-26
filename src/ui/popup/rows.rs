@@ -233,3 +233,23 @@ impl Message {
         )
     }
 }
+
+impl Modal for kind::FindField {
+    type State = crate::inspector::Search;
+    type Screen = bool;
+    const SCREEN: ScreenKey<Self> = |p, _| p.job.is_some();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::AfterTabs(|p| p.job.is_some(), App::poll_field);
+    const KEY: Key<Self> = |p, k, scroll| input::text_key(k, scroll, || Some(&mut p.text));
+    const PASTE: Paste<Self> = |p, s| input::paste_text(&mut p.text, &s);
+    const SUBMIT: fn(&mut App, Self::State) = App::find_field;
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::new(
+            " Find field or value ",
+            format!("Visible fields · Ctrl+U Clear\n{}▏\n{}", p.text, p.error),
+            " Enter Next ",
+            CYAN,
+        );
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
+}

@@ -307,3 +307,11 @@ impl App {
         }
     }
 }
+
+impl App {
+    pub fn copy_row(&mut self, view: View, format: radverk::export::RowFormat) {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(start(move || Clipboard::Sql(view.row_text(format)?).copy()))
+        }
+    }
+}

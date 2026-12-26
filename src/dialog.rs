@@ -96,7 +96,7 @@ dialogs! {
     NewCsv, Designer, Schema, Store, Profiler, Sql, SqlReview, Sqlcmd, SqlcmdError, Syntax, Scripts,
     Database, Cell, Insert, Csv, PreparingDelete, RowWrite, Write, Palette, Library,
     QuickMenu, Plan, Quick, Help, Export, Checking, Overwrite, Conflict, Recovery, History, Prod, Approve,
-    Filter, Relations, Server, FindDatabase, Objects, Metadata, Path, Discard,
+    FindField, Filter, Relations, Server, FindDatabase, Objects, Metadata, Path, Discard,
 }
 
 mod dispatch;

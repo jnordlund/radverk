@@ -311,7 +311,7 @@ impl Canvas<'_, '_> {
         }
         let mut data = area;
         if g.detail && !g.visible.is_empty() {
-            let width = if area.width < 74 {
+            let width = if g.detail_max || area.width < 74 {
                 area.width
             } else {
                 (area.width / 4).clamp(30, 40)

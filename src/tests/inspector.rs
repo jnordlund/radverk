@@ -109,3 +109,52 @@ fn raw_detail_keeps_the_selected_field_when_moving_between_rows() {
     key(&mut a, Up);
     assert!(paint(&mut a, 120, 34).contains("SQL NULL"));
 }
+
+#[test]
+fn find_pin_and_copy_only_visible_source_fields() {
+    use radverk::{
+        export::{RowFormat::*, View},
+        grid::Value::*,
+    };
+    let mut a = App::new();
+    a.focus(Pane::Results);
+    let mut g = super::compare::grid(
+        &["Id", "A]B", "Hidden"],
+        vec![vec![
+            Number(1),
+            Text("O'Malley".into()),
+            Text("secret".into()),
+        ]],
+    );
+    g.toggle_column(2).unwrap();
+    a.active().grid = g;
+    key(&mut a, Enter);
+    key(&mut a, Char('G'));
+    a.input(Event::Paste("secret".into()));
+    key(&mut a, Enter);
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("No matching field"));
+    key(&mut a, Esc);
+    key(&mut a, Char('G'));
+    a.input(Event::Paste("MALLEY".into()));
+    key(&mut a, Enter);
+    settle(&mut a);
+    assert_eq!(a.tab().grid.col, 1);
+    key(&mut a, Char('P'));
+    assert_eq!(a.tab().grid.detail_order(), [1, 0]);
+    key(&mut a, Char('Z'));
+    assert_eq!(a.tab().grid.detail_order(), [1]);
+    let g = &a.tab().grid;
+    assert_eq!(g.order(), [0, 1]);
+    let v = View::current_row(g).unwrap();
+    assert!(
+        v.row_text(Insert)
+            .unwrap()
+            .contains("[A]]B]) VALUES (1, N'O''Malley')")
+    );
+    for format in [Json, Csv, Insert] {
+        let text = v.row_text(format).unwrap();
+        assert!(text.contains("Malley") && !text.contains("secret"));
+    }
+    assert!(a.history.is_empty());
+}

@@ -173,6 +173,7 @@ pub enum Action {
     Sum,
     Sort(usize),
     AddSort(usize),
+    FieldTool(crate::inspector::Tool),
     RawDetail,
     HideEmpty,
     Pin,

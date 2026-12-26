@@ -889,6 +889,23 @@ impl Commands {
                     self.add(Grid, "-", "Decrease column width", Width(-1));
                 }
             }
+            if g.detail && !g.visible.is_empty() {
+                use crate::inspector::Tool as T;
+                use radverk::export::RowFormat as R;
+                for (key, name, tool) in [
+                    ("P", "Pin or unpin field", T::PinField),
+                    ("Z", "Maximize or restore value", T::MaxValue),
+                    ("G", "Find field or value", T::Find),
+                    ("N", "Copy field name", T::Name),
+                    ("Y", "Copy field value", T::Value),
+                    ("B", "Copy name and value", T::Both),
+                    ("J", "Copy visible row as JSON", T::Row(R::Json)),
+                    ("C", "Copy visible row as CSV", T::Row(R::Csv)),
+                    ("I", "Copy INSERT template", T::Row(R::Insert)),
+                ] {
+                    self.add(Grid, key, name, FieldTool(tool))
+                }
+            }
             if t.editable().is_ok() {
                 self.add(Rows, "e", "Edit cell", Edit);
             }

@@ -275,6 +275,9 @@ pub struct Grid {
     pub sort: Option<(usize, bool)>,
     pub secondary: Vec<(usize, bool)>,
     pub raw_detail: bool,
+    pub detail_pins: Vec<usize>,
+    pub detail_max: bool,
+    pub detail_search: String,
     pub hide_empty: bool,
     pub layouts: std::collections::BTreeMap<String, Layout>,
     pub filter: String,
@@ -307,6 +310,10 @@ impl Grid {
     }
     pub fn detail_order(&self) -> Vec<usize> {
         let mut order = self.order();
+        if self.detail_max {
+            return vec![self.col];
+        }
+        order.sort_by_key(|i| !self.detail_pins.contains(i));
         if self.hide_empty
             && let Some(&id) = self.visible.get(self.row)
         {
