@@ -350,3 +350,51 @@ fn highest_cost_expands_ancestors_and_swapping_recomputes_differences_locally() 
     assert!(paint(&mut app, 80, 24).contains("Removed"));
     assert!(app.history.is_empty() && app.tab().query.run.is_none());
 }
+
+#[test]
+fn reordered_repeated_seeks_stay_ambiguous_after_swap_without_execution() {
+    let mut app = fixture();
+    let mut other = fixture().tabs.remove(0);
+    for tab in [app.active(), &mut other] {
+        let rows = &mut tab.query.sets[1].rows;
+        use Value::{Null as N, Number as I, Text as T};
+        let repeated = vec![
+            I(1),
+            I(5),
+            I(2),
+            N,
+            T("Index Seek".into()),
+            T("OBJECT:([dbo].[Orders])".into()),
+            I(10),
+            I(900),
+        ];
+        rows.insert(4, repeated.into());
+    }
+    other.query.sets[1].rows[2..5].rotate_right(1);
+    app.tabs.push(other);
+    for k in [Char('t'), Char('c'), Enter, Enter] {
+        key(&mut app, k);
+        settle(&mut app);
+    }
+    let pair = panel(&app).comparison.as_ref().unwrap().pair;
+    assert_ne!(pair[0], pair[1]);
+    for expected in [pair, [pair[1], pair[0]]] {
+        if expected != pair {
+            key(&mut app, Char('s'));
+            settle(&mut app);
+        }
+        let c = panel(&app).comparison.as_ref().unwrap();
+        assert_eq!(c.pair, expected);
+        assert_eq!(c.changes.iter().filter(|x| x.ambiguous).count(), 2);
+        assert!(c.changes.iter().any(|x| x.reason == "Inputs / order"));
+        let i = c.changes.iter().position(|x| x.ambiguous).unwrap();
+        paint(&mut app, 80, 24);
+        click(&mut app, PlanCommand(C::Select(i)));
+        let view = paint(&mut app, 80, 24);
+        assert!(
+            view.contains("? Changed") && view.contains("? Ambiguous match"),
+            "{view}"
+        );
+        assert!(app.history.is_empty() && app.tabs.iter().all(|t| t.query.run.is_none()));
+    }
+}

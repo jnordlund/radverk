@@ -408,3 +408,34 @@ fn inline_preview_only_adds_a_visual_suffix_at_the_end_of_the_line() {
     key(&mut b, F(3));
     assert!(b.tab().editor.inline_text().is_none());
 }
+
+#[test]
+fn pending_column_suggestions_cannot_follow_a_switch_to_another_database() {
+    let mut a = fixture("SELECT i| FROM dbo.Items i");
+    let source = a.current;
+    a.act(New);
+    let other = a.current;
+    a.active().query.database = Some("other_database".into());
+    a.tabs[other].sync_catalog(&a.sources[0]);
+    a.active().editor.insert("SELECT i. FROM dbo.Items i");
+    a.active().editor.click(9, 0, false);
+    a.act(Switch(source));
+    a.act(Editor);
+    a.active().editor.automatic = Some(350);
+    key(&mut a, Char('.'));
+    assert!(a.tab().editor.due.is_some());
+    a.tabs[source].editor.due = Some(std::time::Instant::now());
+    a.act(Switch(other));
+    a.act(Editor);
+    a.poll_completions();
+    assert!(a.tab().editor.choices.is_empty());
+    a.act(Suggest);
+    assert!(a.tab().editor.choices.is_empty());
+    a.act(Complete(0));
+    assert_eq!(a.tab().editor.text(), "SELECT i. FROM dbo.Items i");
+    a.act(Switch(source));
+    a.act(Editor);
+    a.act(Suggest);
+    assert!(a.tab().editor.choices.iter().any(|c| c.label == "étoile"));
+    assert!(a.history.is_empty() && a.tabs.iter().all(|t| t.query.session.is_none()));
+}
