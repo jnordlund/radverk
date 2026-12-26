@@ -7,7 +7,16 @@ use std::fmt::Write;
 fn frames() -> (String, String) {
     let mut report = String::new();
     let mut images = String::new();
-    for (w, h) in [(80, 24), (99, 25), (100, 24), (120, 34), (160, 46)] {
+    for (w, h) in [
+        (80, 24),
+        (99, 25),
+        (99, 30),
+        (100, 24),
+        (100, 30),
+        (120, 34),
+        (132, 40),
+        (160, 46),
+    ] {
         for view in ["demo", "edit", "layout", "jobs", "light"] {
             let mut a = App::new();
             a.active().ms = 12;
