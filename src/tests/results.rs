@@ -426,6 +426,48 @@ pub(crate) fn message_fixture() -> App {
 }
 
 #[test]
+fn previous_sql_review_preserves_edits_and_rechecks_target_and_outcome() {
+    use radverk::db::execution::{Mode, Origin, Outcome};
+    let mut app = query_fixture("PROD");
+    let p = app.sources[0].profile.clone();
+    let mut origin = Origin::new(&p, &p.database);
+    origin.retained_bytes = 123;
+    let t = app.active();
+    t.query.origin = Some(Box::new(origin));
+    t.query.mode = Mode::Run;
+    t.query.outcome = Some(Outcome::Complete);
+    t.query.plain_run = true;
+    t.status = "Done";
+    t.query.submitted_scope = "Selection";
+    t.query.database = Some(p.database);
+    t.last_sql = "SELECT N'å';".into();
+    t.editor.insert("DELETE FROM Changed");
+    t.editor.select_all();
+    let edited = t.editor.text();
+    app.act(TargetDetails);
+    let s = paint(&mut app, 100, 30);
+    assert!(s.contains("123 bytes retained"), "{s}");
+    click(&mut app, ReviewRerun);
+    assert!(
+        matches!(&app.dialog,Some(Dialog::Approve(r)) if r.rerun && r.snapshot.sql=="SELECT N'å';")
+    );
+    assert!(paint(&mut app, 100, 30).contains("New tab and session"));
+    let n = app.tabs.len();
+    app.active().query.database = Some("other".into());
+    key(&mut app, Char('y'));
+    assert_eq!(app.tabs.len(), n);
+    assert_eq!(app.tab().editor.text(), edited);
+    assert!(app.tab().query.session.is_none() && app.history.is_empty());
+    assert!(!app.can_rerun());
+    app.active().query.database = Some("radverk_test".into());
+    assert!(app.can_rerun());
+    app.active().query.transaction = true;
+    assert!(!app.can_rerun());
+    app.active().query.transaction = false;
+    app.active().query.outcome = Some(Outcome::Disconnected);
+    assert!(!app.can_rerun());
+}
+#[test]
 fn message_levels_keep_original_error_offsets_and_copy_the_submitted_text_only() {
     use crate::query::messages::Command as M;
     let mut app = message_fixture();
@@ -651,4 +693,28 @@ fn remembered_layout_reopens_only_for_the_recorded_profile_and_set() {
         assert!(paint(&mut unknown, 80, 24).contains("Source unconfirmed"));
         assert!(!unknown.result_layouts.busy());
     });
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_reviewed_rerun() {
+    let mut app = isolated_sources();
+    let sql = "SELECT 17 AS value;";
+    app.active().editor = crate::editor::Editor::new(&format!("{sql} SELECT 99;"));
+    assert!(app.active().editor.select_statement(0..sql.len()));
+    app.act(Run);
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+    assert!(app.tab().query.origin.as_ref().unwrap().retained_bytes > 0);
+    app.active().editor = crate::editor::Editor::new("SELECT 89;");
+    let original = app.current;
+    app.act(TargetDetails);
+    key(&mut app, Char('r'));
+    assert!(paint(&mut app, 80, 24).contains("New tab and session"));
+    click(&mut app, Confirm);
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_ne!(app.current, original);
+    assert_eq!(app.tab().last_sql, sql);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "17");
+    assert_eq!(app.tabs[original].editor.text(), "SELECT 89;");
 }

@@ -29,6 +29,9 @@ pub struct Review {
 }
 
 impl Review {
+    pub fn warning_count(&self) -> usize {
+        self.events.iter().filter(|d| d.warning).count()
+    }
     pub fn label(&self) -> &'static str {
         match self.filter {
             Filter::All => "All",

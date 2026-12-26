@@ -292,3 +292,9 @@ A direct error link in Messages requires the original document and revision. Aft
 Use **Select current statement without running** in the command palette with no selection. The SQL helper selects the original statement at the caret. Check the highlighted range before using F5. Selecting a single word also highlights other matching tokens on visible lines (up to 256 matches for words up to 128 characters).
 
 A yellow gutter mark identifies lines in the latest direct agent edit. Click **Review** beside the agent name when space permits or choose **Review last agent edit** in the palette. Press `u` in the local before/after view to undo on the same unchanged document and target. Your next edit clears the markers and prevents this undo. Review depends on the local activity still being available.
+
+### Review a previous execution
+
+Click the target in the SQL header after a run. The summary shows elapsed time, rows, retained bytes (not network traffic) and warnings. Use `m` for Messages, `h` for History or `p` for an available plan.
+
+Choose **Review rerun** (`r`) to inspect the exact SQL previously sent, including just the earlier selection or statement if applicable. Editor changes are left alone. Confirm only after checking the target and SQL. This runs in a new tab and session with standard limits, without temporary tables or session settings. Esc cancels. Only completed, non-partial, ordinary editor runs on an unchanged, unambiguous original database are eligible. Open transactions, uncertain outcomes, SQLCMD, Quick Queries and proposals cannot use this shortcut.

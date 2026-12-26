@@ -30,6 +30,7 @@ pub enum Action {
     DatabaseBlocked(&'static str),
     Sidebar(crate::sidebar::Command),
     TargetDetails,
+    ReviewRerun,
     Locate(crate::palette::Location),
     PickCommand(usize),
     Help,

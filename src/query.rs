@@ -42,6 +42,7 @@ pub struct Review {
     pub mismatch: bool,
     pub broad: bool,
     verified: bool,
+    pub rerun: bool,
     pub inspector: crate::script_review::Inspector,
     pub snapshot: Approval,
     pub body: ReviewBody,
@@ -72,6 +73,7 @@ impl Review {
             mismatch: false,
             broad,
             verified: false,
+            rerun: false,
             inspector: Default::default(),
         }
     }
@@ -100,6 +102,7 @@ impl Review {
             quick: None,
             mismatch: false,
             verified: false,
+            rerun: false,
         })
     }
 }
@@ -151,6 +154,7 @@ pub struct Query {
     pub tx_since: Option<Instant>,
     pub tx_cursor: usize,
     private_sql: bool,
+    pub(crate) plain_run: bool,
     pub mode: Mode,
     pub session: Option<Session>,
     pub lost: bool,
@@ -266,6 +270,60 @@ impl App {
             sqlcmd: (t.sqlcmd && control.is_none())
                 .then(|| t.file.as_ref().map(|d| d.path.clone())),
         }
+    }
+    pub(crate) fn can_rerun(&self) -> bool {
+        let t = self.tab();
+        let q = &t.query;
+        q.plain_run
+            && !t.busy()
+            && !t.preview
+            && !t.sqlcmd
+            && !q.lost
+            && !q.transaction
+            && q.outcome == Some(Outcome::Complete)
+            && t.status == "Done"
+            && t.submitted_sql().is_some()
+            && self.sources.get(t.target).is_some_and(|s| {
+                !s.retired
+                    && q.database.as_ref() == Some(&s.profile.database)
+                    && q.origin
+                        .as_ref()
+                        .is_some_and(|o| o.matches(&s.profile, q.sets.len()))
+            })
+    }
+    fn rerun_snapshot(&self) -> Option<Approval> {
+        if !self.can_rerun() {
+            return None;
+        }
+        let t = self.tab();
+        Some(Approval {
+            proposal: None,
+            control: None,
+            mode: Mode::Run,
+            limit: RowLimit::Standard,
+            sql: t.submitted_sql()?.to_owned(),
+            selection: None,
+            target: self.query_target(),
+            tab: t.id,
+            session: t.query.session.as_ref().map(Session::id),
+            profile_id: self.sources[t.target].profile.id.clone(),
+            document: Some((t.editor.document_id, t.editor.revision)),
+            sqlcmd: None,
+        })
+    }
+    pub fn review_rerun(&mut self) {
+        let Some(snapshot) = self.rerun_snapshot() else {
+            self.notice =
+                "Cannot repeat this submission safely. Check the target, outcome and transaction."
+                    .into();
+            return;
+        };
+        if self.prompt_password(self.tab().target, None) {
+            return;
+        }
+        let mut review = Review::new(snapshot);
+        review.rerun = true;
+        self.dialog = Some(Dialog::Approve(Box::new(review)));
     }
     pub fn review_transaction(&mut self, action: Transaction) {
         if !self.live() || !self.tab().transaction_state().actions().contains(&action) {
@@ -448,6 +506,25 @@ impl App {
             return;
         }
         let approval = review.snapshot;
+        if review.rerun {
+            if self.rerun_snapshot().as_ref() != Some(&approval) {
+                self.notice = "Previous SQL or target changed. Review again.".into();
+                return;
+            }
+            // Never replace edits or inherit temporary objects and session settings.
+            let tab = self.blank(self.tab().target, "Rerun", &approval.sql);
+            if tab.editor.file_text() != approval.sql {
+                self.notice = "Cannot reproduce submitted SQL exactly.".into();
+                return;
+            }
+            self.tabs.push(tab);
+            self.current = self.tabs.len() - 1;
+            self.tab_cursor = self.current;
+            self.focus(Pane::Results);
+            let fresh = self.snapshot(Mode::Run, RowLimit::Standard, None);
+            self.submit(fresh, None, None);
+            return;
+        }
         if let Some((index, _)) = approval.proposal {
             self.poll_agents();
             if self.proposal_snapshot(index, approval.mode).as_ref() != Some(&approval) {
@@ -584,6 +661,13 @@ impl App {
             Ok(run) => {
                 self.drag = None;
                 self.last_click = None;
+                tab.query.plain_run = mode == Mode::Run
+                    && !tab.query.transaction
+                    && quick_file.is_none()
+                    && approval.control.is_none()
+                    && approval.proposal.is_none()
+                    && sources.is_none()
+                    && !bound;
                 tab.query.quick = quick_file;
                 tab.query.private_sql = bound || sources.is_some() || approval.proposal.is_some();
                 tab.last_sql = approval.sql;

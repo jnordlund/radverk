@@ -1103,6 +1103,9 @@ impl Commands {
                 self.add(Sql, "", label, ReviewTransaction(action));
             }
         }
+        if app.can_rerun() {
+            self.add(Sql, "", "Review rerun of previous SQL", ReviewRerun);
+        }
         if app.agents.edit_label(t).is_some() {
             self.add(Sql, "", "Review last agent edit", ReviewAgentChange);
         }

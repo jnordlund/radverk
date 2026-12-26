@@ -23,13 +23,63 @@ impl Modal for kind::TargetDetails {
     const SCREEN: ScreenKey<Self> = |_, _| ();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Idle;
-    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
+    const KEY: Key<Self> = |_, k, scroll| {
+        use crossterm::event::{KeyCode::Char, KeyEventKind};
+        if k.kind == KeyEventKind::Press && k.modifiers.is_empty() {
+            match k.code {
+                Char('m') => return Some(Messages),
+                Char('p') => return Some(PlanTree),
+                Char('h') => return Some(History),
+                Char('r') => return Some(ReviewRerun),
+                _ => {}
+            }
+        }
+        input::message_key(k, scroll)
+    };
     const PASTE: Paste<Self> = |_, _| {};
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if matches!(action, Messages | History | PlanTree | ReviewRerun) {
+            if app.tab().query.outcome.is_some()
+                && (action != PlanTree || app.tab().has_plan())
+                && (action != ReviewRerun || app.can_rerun())
+            {
+                app.dialog = None;
+                app.act(action);
+            }
+        } else {
+            app.prompt_action(action)
+        }
+    });
     const DRAW: Draw<Self> = |_, ui, app, r| {
         let target = TargetLine::active(app);
         let source =
             TargetLine::result(app).map_or_else(|| "No recorded result".into(), |s| s.text);
         let mut body = format!("Active SQL tab\n{}\n\nResults\n{source}", target.text);
+        let t = &app.tabs[app.current];
+        if t.query.outcome.is_some() {
+            let rows = t.query.sets.iter().map(|g| g.rows.len()).sum::<usize>()
+                + if t.query.sets.is_empty() {
+                    0
+                } else {
+                    t.grid.rows.len()
+                };
+            let size = t.query.origin.as_ref().map_or_else(
+                || "Size unknown".into(),
+                |o| format!("{} bytes retained", o.retained_bytes),
+            );
+            let warnings = t.query.review.warning_count();
+            body.push_str(&format!(
+                "\n{} · {} ms · {rows} rows · {size}\n{warnings} warnings · {}",
+                t.status, t.ms, t.query.submitted_scope
+            ));
+            if t.query.lost || t.query.transaction {
+                body.push_str(if t.query.lost {
+                    " · Session lost"
+                } else {
+                    " · Open transaction"
+                });
+            }
+        }
         if let Some(selected) = app.sources.get(app.target) {
             let p = &selected.profile;
             body.push_str(&format!(
@@ -73,6 +123,18 @@ impl Modal for kind::TargetDetails {
         )
         .with_buttons(Buttons::Close);
         ui.message(r, &mut app.dialog_scroll, message);
+        if t.query.outcome.is_some() {
+            let x = r.x + r.width.saturating_sub(72) / 2;
+            let y = r.bottom() - 1;
+            ui.button(x, y, " m Messages ", ink(CYAN), Messages);
+            ui.button(x + 14, y, " h History ", ink(CYAN), History);
+            if t.has_plan() {
+                ui.button(x + 27, y, " p Plan ", ink(CYAN), PlanTree);
+            }
+            if app.can_rerun() {
+                ui.button(x + 37, y, " r Review rerun ", ink(GOLD), ReviewRerun);
+            }
+        }
     };
 }
 

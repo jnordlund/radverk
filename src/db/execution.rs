@@ -116,6 +116,7 @@ pub struct Origin {
     pub database: String,
     pub sets: Vec<String>,
     pub mixed: bool,
+    pub retained_bytes: usize,
 }
 
 impl std::fmt::Debug for Origin {
@@ -139,6 +140,7 @@ impl Origin {
             database: database.to_owned(),
             sets: Vec::new(),
             mixed: false,
+            retained_bytes: 0,
         }
     }
 
@@ -731,6 +733,9 @@ async fn script(
             &mut budget,
         )
         .await;
+        if let Some(origin) = &mut report.origin {
+            origin.retained_bytes = BYTE_LIMIT - budget.remaining;
+        }
         report.log(format!(
             "Batch {}/{} · {} ms · {} result sets · {} bytes retained",
             n + 1,

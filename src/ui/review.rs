@@ -168,10 +168,14 @@ impl Canvas<'_, '_> {
         if let Some(control) = review.snapshot.control {
             return self.transaction_review(review, r, control);
         }
-        let scope = review.snapshot.selection.map_or_else(
-            || "Entire script".into(),
-            |(line, col)| format!("Selection from line {line}, column {col}"),
-        );
+        let scope = if review.rerun {
+            "Previous SQL · New tab and session · Standard limits".into()
+        } else {
+            review.snapshot.selection.map_or_else(
+                || "Entire script".into(),
+                |(line, col)| format!("Selection from line {line}, column {col}"),
+            )
+        };
         let large = review.snapshot.limit == RowLimit::Large;
         let (title, description, submit) = match review.snapshot.mode {
             Mode::Run if large => (

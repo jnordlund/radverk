@@ -57,6 +57,7 @@ impl App {
             AgentInbox => self.open_inbox(),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             ManageAgent => self.manage_rex(),
+            ReviewRerun => self.review_rerun(),
             TargetDetails => self.dialog = Some(Dialog::TargetDetails(())),
             DatabaseBlocked(reason) => self.notice = reason.into(),
             ResumeBacpac => self.resume_bacpac(),
