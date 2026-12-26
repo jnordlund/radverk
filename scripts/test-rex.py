@@ -74,14 +74,19 @@ def check_selection(t):
         t.click("Panels")
     t.expect("Connections", "PROD")
     t.click("PROD")
-    t.expect("● PROD", "dbo.", "Run selection F5")
+    t.expect("› PROD", "dbo.", "DEV / radverk_test", "Run selection F5")
+    # The sidebar selection moves, but the query's target dot must stay on DEV.
+    if not re.search(r"│ +DEV +fixture +✓●│", t.screen):
+        raise RuntimeError("Selecting PROD moved the active query off DEV")
     t.send("4" + F5)
     t.expect("DEV / radverk_test", "Done", "First", absent=("2/2", "1/2", "Confirm SQL"))
     t.click("Run selection F5")
     t.send("5m")
     t.expect("DEV / radverk_test", "1 result set", "· Selection", absent=("Confirm SQL",))
     t.send("h")
-    t.expect("Query history", "1 / 3", "DEV · fixture")
+    t.expect("Query history", "1 / 2", "×2 Done", "DEV · fixture", "F2 Expand")
+    t.click("F2 Expand")
+    t.expect("1 / 3", "DEV · fixture", "F2 Group", absent=("×2 Done",))
     t.click("Esc  Close")
     t.expect("· Selection", absent=("Query history",))
     print("PASS  Multiple results, Messages and DEV selection with PROD selected", flush=True)
@@ -310,7 +315,8 @@ def check_tree(t):
     check_query_store(t)
     with timed("switch to radverk_alt"):
         t.send("/radverk_alt\r\r")
-        t.expect("▸ dbo.Probe", "PROD / radverk_test", absent=("Find database", "Databases", "Connecting…"))
+        t.expect("› PROD  radverk_alt", "▸ T dbo.Probe", "PROD / radverk_test",
+                 absent=("Find database", "Databases", "Connecting…"))
     t.send("/probe\ri")
     t.expect("radverk_alt · Table dbo.Probe", "UNIQUE constraint", "PRIMARY KEY", "[other] ASC")
     t.send("\rv")
@@ -354,9 +360,12 @@ def check_editor(t, directory, read_board):
     t.send("\x1b")
     t.expect("Run selection F5", absent=("INSERT",))
     t.send("2d")
-    t.expect("Databases", "radverk_test", "× radverk_hidden")
+    t.expect("Databases", "● radverk_alt", "× radverk_hidden")
     with timed("switch to radverk_test"):
-        t.send("/radverk_test\r\r")
+        # At 80x24 the database tools leave only five rows before filtering.
+        t.send("/radverk_test\r")
+        t.expect("Databases", "○ radverk_test", absent=("Find database",))
+        t.send("\r")
         t.expect("dbo.", "PROD / radverk_alt", absent=("Databases",))
     t.send("n")
     t.expect("PROD / radverk_test", "INSERT")
@@ -409,8 +418,8 @@ def check_completion(t):
     t.send("\x01")
     t.paste("SELECT reports")
     t.send(".")
-    t.expect("Tax", "Function int")
-    t.click("Function int")
+    t.expect("Tax", "(@price int) → int")
+    t.click("(@price int) → int")
     t.send("12")
     t.expect("SELECT reports.[Tax](12)")
     t.send("\x01")
@@ -448,17 +457,18 @@ def run_file(t, source, sql):
 
 def check_grid(t, directory, read_board):
     run_file(t, directory / "results.sql", """SELECT Seq, CAST(n AS decimal(38,2)) AS Amount, Label,
-       1 AS A, 2 AS B, 3 AS C, 4 AS D, 5 AS E, 6 AS FarEdge
+       1 AS SpacerA, 2 AS SpacerB, 3 AS SpacerC, 4 AS SpacerD, 5 AS SpacerE, 6 AS FarEdge
 FROM (VALUES (1,10,N'Malmö'), (2,-10,N'Umeå'),
              (3,2,N'Malmö'+NCHAR(9)+N'0123456789abcdef'))
 AS data(Seq,n,Label) ORDER BY Seq;""")
-    t.expect("Done", "3 rows", "│ Amount", "│ Label")
+    t.expect("Done", "3 rows", "│ Amount", "│ Label", absent=("│ FarEdge",))
 
     # Resize the first column, then double-click its divider to fit it.
     t.send("5")
     x, y = t.position("│ Amount")
+    start = t.screen.splitlines()[y - 1].index("Seq ") + 1
     t.send(f"\x1b[<0;{x};{y}M\x1b[<32;{x+4};{y}M\x1b[<0;{x+4};{y}m")
-    t.expect("Seq" + " " * 16 + "│ Amount", absent=("Seq ↑",))
+    t.expect("Seq".ljust(x + 4 - start) + "│ Amount", absent=("Seq ↑",))
     t.click("│ Amount", double=True)
     t.expect("Seq   │ Amount", absent=("Seq ↑",))
     t.click(" Amount ")
@@ -508,18 +518,20 @@ def check_inspector(t, directory, read_board):
     t.expect('"active": true', '"" (empty string)', absent=("SQL NULL",))
     t.send("\x1b[B")
     t.expect("Row detail", " Top ", " End ", "Payload  NVarchar", absent=("Preparing row",))
+    # Middle clipping can also expose the suffix in the grid behind the inspector.
+    last_line = "│ LAST-VALUE "
     t.click(" End ")
-    t.expect("LAST-VALUE", '"NULL"')
+    t.expect(last_line, '"NULL"')
     t.click(" Top ")
-    t.expect("Payload  NVarchar", absent=("LAST-VALUE",))
+    t.expect("Payload  NVarchar", absent=(last_line,))
     t.send("\x1b[1;3F")  # Alt+End
-    t.expect("LAST-VALUE")
+    t.expect(last_line)
     t.send("\x1b")
     t.expect("3 rows", absent=("Row detail",))
     t.send("\r")
     t.expect("Row detail", " End ")
     t.click(" End ")
-    t.expect("LAST-VALUE")
+    t.expect(last_line)
     _, y = t.position("Row detail")
     x = t.screen.splitlines()[y-1].rindex("×") + 1
     t.send(f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m")

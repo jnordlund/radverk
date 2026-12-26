@@ -104,7 +104,7 @@ def exercise(binary, port, ca, sqlcmd, password):
             tui.send("p")
             code = wait(r"pair_tui · ([a-f0-9]{32})").group(1)
             assert tool("pair_tui", code=code, origin=label)["paired"]
-            wait(r"#\d+ " + label)
+            wait(r"#\d+ MCP · " + label)
             return code
 
         wait("Connections")
