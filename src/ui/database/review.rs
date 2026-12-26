@@ -39,7 +39,31 @@ impl Canvas<'_, '_> {
             return false;
         }
         if let Plan::Publish(deployment) = plan {
-            self.publish_notice(area, *scroll, max, deployment.blocked());
+            self.publish_notice(
+                area,
+                *scroll,
+                max,
+                deployment.blocked(),
+                form.needs_target_check(),
+            );
+            if !deployment.blocked() && form.needs_target_check() {
+                let prompt = if form.typed_target == form.name {
+                    "PROD · Enter to verify name · Esc cancels".to_owned()
+                } else {
+                    format!(
+                        "PROD · Type database name   {}▏",
+                        input_tail(&form.typed_target, width.saturating_sub(30) as usize)
+                    )
+                };
+                self.put(
+                    x,
+                    bottom - 2,
+                    width,
+                    &clip(&prompt, width),
+                    ink(GOLD).bold(),
+                );
+                return false;
+            }
             if deployment.blocked() {
                 return false;
             }
@@ -77,7 +101,7 @@ impl Canvas<'_, '_> {
         true
     }
 
-    fn publish_notice(&mut self, area: Rect, scroll: u16, max: u16, blocked: bool) {
+    fn publish_notice(&mut self, area: Rect, scroll: u16, max: u16, blocked: bool, checking: bool) {
         let Rect { x, width, .. } = area;
         let bottom = area.bottom();
         if max > 0 {
@@ -98,7 +122,7 @@ impl Canvas<'_, '_> {
                 "! Publish blocked · Potential data loss or deployment alert",
                 ink(RED).bold(),
             );
-        } else {
+        } else if !checking {
             self.put(
                 x,
                 bottom - 2,

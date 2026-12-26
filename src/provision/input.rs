@@ -104,9 +104,20 @@ impl Form {
         Some(command.into())
     }
 
-    fn review_key(&self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+    fn review_key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
         if self.operation == Operation::Publish {
             match k.code {
+                Enter if self.needs_target_check() => {
+                    self.target_checked = k.kind == KeyEventKind::Press
+                        && k.modifiers.is_empty()
+                        && !self.name.is_empty()
+                        && self.typed_target == self.name;
+                    self.approval.invalidate();
+                }
+                Char(_) | Backspace if self.needs_target_check() => {
+                    self.approval.invalidate();
+                    return input::text_key(k, scroll, || Some(&mut self.typed_target));
+                }
                 Home => *scroll = 0,
                 End => *scroll = u16::MAX,
                 PageDown => *scroll = scroll.saturating_add(5),
@@ -116,5 +127,39 @@ impl Form {
             return None;
         }
         input::confirmation_key(k, scroll)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::query_fixture;
+
+    #[test]
+    fn prod_publish_needs_an_exact_fresh_name_before_y() {
+        let app = query_fixture("PROD");
+        let mut f = Form::new(&app.sources[0], Operation::Publish, None);
+        f.name = "City".into();
+        let press = |f: &mut Form, code| f.review_key(KeyEvent::new(code, Mods::NONE), &mut 0);
+        for c in "city".chars() {
+            assert!(press(&mut f, Char(c)).is_none());
+        }
+        press(&mut f, Enter);
+        assert!(f.needs_target_check());
+        f.review_key(KeyEvent::new(Char('u'), Mods::CONTROL), &mut 0);
+        for c in "City".chars() {
+            assert!(press(&mut f, Char(c)).is_none());
+        }
+        assert!(f.needs_target_check());
+        assert!(press(&mut f, Enter).is_none());
+        assert!(!f.needs_target_check());
+        assert_eq!(press(&mut f, Char('y')), Some(Confirm));
+        f.name.push('2');
+        assert!(f.needs_target_check());
+        f.name.pop();
+        f.transition(State::Edit);
+        assert!(f.needs_target_check() && f.typed_target.is_empty());
+        f.profile.environment = radverk::storage::Environment::Dev;
+        assert!(!f.needs_target_check());
     }
 }

@@ -207,6 +207,7 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>r</kbd> | Database in use · Review options | Live |
 | <kbd>Tab</kbd> | Switch fields or options | Live |
 | <kbd>Tab</kbd> / <kbd>↑ ↓</kbd> | Move between editable fields | Restore, BACPAC import, DACPAC compare or publish |
+| <kbd>Enter</kbd> | Verify the typed destination name before confirming | PROD DACPAC publish |
 | <kbd>y</kbd> | Confirm reviewed operation | Live |
 
 ### SQL editor

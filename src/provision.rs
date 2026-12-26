@@ -72,6 +72,8 @@ pub const DROP_CHOICES: [Command; 3] = [
 
 pub struct Form {
     package: Option<std::sync::Arc<crate::project::build::Artifact>>,
+    pub(crate) typed_target: String,
+    target_checked: bool,
     pub acknowledged: bool,
     pub drop_focus: usize,
     pub delete: provision::DeleteOptions,
@@ -143,6 +145,8 @@ impl Form {
                 disconnect: operation == Operation::Delete,
                 history: operation == Operation::Delete,
             },
+            typed_target: String::new(),
+            target_checked: false,
             acknowledged: false,
             drop_focus: 2,
             operation,
@@ -172,7 +176,15 @@ impl Form {
         }
     }
 
+    pub(crate) fn needs_target_check(&self) -> bool {
+        self.operation == Operation::Publish
+            && self.profile.environment == radverk::storage::Environment::Prod
+            && (!self.target_checked || self.typed_target != self.name || self.name.is_empty())
+    }
+
     fn transition(&mut self, state: State) {
+        self.typed_target.clear();
+        self.target_checked = false;
         self.approval.invalidate();
         self.state = state;
     }
@@ -318,7 +330,8 @@ impl Form {
         ) else {
             return;
         };
-        if self.profile != source.profile
+        if (matches!(plan, Plan::Publish(_)) && self.needs_target_check())
+            || self.profile != source.profile
             || self
                 .selected
                 .as_ref()
