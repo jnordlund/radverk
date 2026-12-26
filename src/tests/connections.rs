@@ -605,3 +605,116 @@ fn explicit_connect_uses_selected_profile_and_keeps_the_editor_after_denial() {
         assert!(a.history.is_empty() && a.tab().query.session.is_none());
     }
 }
+
+#[test]
+#[ignore = "requires the loopback HTTPS provider from scripts/test-entra.py --renewal"]
+fn isolated_device_code_renewal() {
+    use crate::{
+        grid::{Column, Grid, Value},
+        identity::Command as I,
+    };
+    use radverk::entra::{self, Entra, Method};
+    let proxy = std::env::var("HTTPS_PROXY").unwrap();
+    assert!(
+        proxy
+            .strip_prefix("http://127.0.0.1:")
+            .unwrap()
+            .parse::<u16>()
+            .is_ok()
+    );
+    let mut app = query_fixture("DEV");
+    let source = &mut app.sources[0];
+    source.profile.host = "synthetic.database.windows.net".into();
+    source.profile.user = "dev@example.test".into();
+    source.profile.entra = Some(Entra {
+        method: Method::DeviceCode,
+        tenant: "11111111-2222-4333-8444-555555555555".into(),
+        client_id: Some("22222222-2222-4333-8444-555555555555".parse().unwrap()),
+    });
+    source.login = |_| panic!("renewal must not log in to SQL");
+    let profile = source.profile.clone();
+    app.active().editor.insert("SELECT 193;");
+    app.active().grid = Grid::new(
+        vec![Column::new("Previous", "int", 10)],
+        vec![vec![Value::Number(192)]],
+    );
+    let tab = app.tab().id;
+    let reports = || [crate::jobs::report(false), crate::jobs::report(true)];
+    let clean = |text: &str| {
+        for marker in [
+            "FIRST123",
+            "NEXT4567",
+            "private-device",
+            "private-fixture",
+            "private-diagnostic",
+            "eyJ",
+        ] {
+            assert!(
+                !text
+                    .as_bytes()
+                    .windows(marker.len())
+                    .any(|b| b == marker.as_bytes())
+            );
+        }
+    };
+    let before = reports();
+    let check = |a: &App| {
+        assert_eq!(a.tab().id, tab);
+        assert!(a.tabs.len() == 1 && a.history.is_empty());
+        assert_eq!(a.tab().editor.text(), "SELECT 193;");
+        assert_eq!(a.tab().grid.rows[0][0], Value::Number(192));
+        assert!(a.tab().query.run.is_none() && a.tab().query.session.is_none());
+        let current = reports();
+        for r in &current {
+            clean(r);
+        }
+        assert!(before == current);
+    };
+    app.act(Focus(Pane::Connections));
+    key(&mut app, F(2));
+    for (index, marker) in ["FIRST123", "NEXT4567"].into_iter().enumerate() {
+        if index == 0 {
+            key(&mut app, Char('r'));
+        } else {
+            click(&mut app, Identity(I::SignInAgain));
+        }
+        let start = Instant::now();
+        loop {
+            app.tick();
+            let screen = paint(&mut app, 80, 24);
+            if screen.contains(marker) {
+                if index == 1 {
+                    assert!(!screen.contains("FIRST123"));
+                }
+                break;
+            }
+            assert!(
+                app.busy() && start.elapsed() < Duration::from_secs(8),
+                "No active challenge"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        check(&app);
+        settle_with_timeout(&mut app, Duration::from_secs(12));
+        key(&mut app, F(2));
+        let screen = paint(&mut app, 80, 24);
+        clean(&screen);
+        let Some(Dialog::Identity(p)) = &app.dialog else {
+            panic!()
+        };
+        assert!(p.flow.challenge().is_none());
+        if index == 0 {
+            assert!(screen.contains("Device code expired") && screen.contains("Sign in again"));
+            assert!(!entra::signed_in(&profile));
+            clean(&format!("{:?}", p.flow.diagnostics.detail().unwrap()));
+        } else {
+            assert!(screen.contains("Signed in") && entra::signed_in(&profile));
+            assert!(p.flow.diagnostics.detail().is_none());
+        }
+        check(&app);
+    }
+    key(&mut app, Char('s'));
+    assert!(!entra::signed_in(&profile));
+    key(&mut app, Esc);
+    check(&app);
+}

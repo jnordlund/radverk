@@ -282,7 +282,7 @@ In **Connections** (`1`), press `p` and choose **Add** or **Edit**. Click **Auth
 
 Select the profile in **Connections** and press `F2`. Check the expected account, tenant and cloud. Press `r` to sign in again and compare the provider account when available. Azure CLI uses its current session. Radverk never switches the active account or subscription.
 
-For MFA, open the displayed Microsoft page on a trusted device. `o` requests a browser on the machine running Radverk, which may be remote over SSH. `y` copies the temporary code. Keep it private. Check the countdown, request a new code with `r` or cancel with `Esc`.
+For MFA, open the displayed Microsoft page on a trusted device. `o` requests a browser on the machine running Radverk, which may be remote over SSH. `y` copies the temporary code. Keep it private. Check the countdown, request a new code with `r` or cancel with `Esc`. If a code expires, press `r` in the same dialog and use only the replacement code. The previous results stay in the tab. Neither code appears in the Doctor report.
 
 Once signed in, press `t` for a separate database test or `F2` for details. Use `s` to clear this profile’s Radverk sign-in. Existing SQL sessions and Azure CLI stay signed in. Explicitly sign in again before opening another connection in this process. No editor query is replayed.
 

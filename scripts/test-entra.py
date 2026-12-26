@@ -86,12 +86,21 @@ class Provider(BaseHTTPRequestHandler):
         if self.path == base + "devicecode":
             assert form == {"scope": [s.resource + ".default openid profile"]}
             s.last = time.monotonic()
+            if s.case == "renewal":
+                s.issued += 1
+                first = s.issued == 1
+                self.reply({"device_code": f"private-device-{s.issued}",
+                            "user_code": "FIRST123" if first else "NEXT4567",
+                            "expires_in": 3 if first else 60, "interval": 6 if first else 1})
+                return
             self.reply({"device_code": "private-device+/=", "user_code": "DEMO1234",
                         "expires_in": 60, "interval": 30 if s.case == "cancel" else 1})
             return
         assert self.path == base + "token"
+        if s.case == "renewal":
+            s.polls.append(form["device_code"][0])
         assert form == {"grant_type": ["urn:ietf:params:oauth:grant-type:device_code"],
-                        "device_code": ["private-device+/="]}
+                        "device_code": ["private-device-2" if s.case == "renewal" else "private-device+/="]}
         if s.errors:
             error = s.errors.pop(0)
             s.last = time.monotonic()
@@ -261,7 +270,36 @@ def check_cloud(binary, host, cloud, authority, resource, verification):
     print("PASS", host, "native device sign-in, cancellation, mismatch and Azure CLI")
 
 
+def check_renewal():
+    from cargo_build import test_binary
+    binary = test_binary("bin", "radverk")
+    test = "tests::connections::isolated_device_code_renewal"
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as path, \
+            ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        root = Path(path)
+        configure(server, root, "https://login.microsoftonline.com", "https://database.windows.net/")
+        server.case, server.issued, server.polls = "renewal", 0, []
+        try:
+            env = dict(HOME=path, RADVERK_CONFIG_DIR=path, PATH=path,
+                       HTTPS_PROXY=f"http://127.0.0.1:{server.server_port}",
+                       SSL_CERT_FILE=str(root / "cert.pem"))
+            result = subprocess.run([binary, "--ignored", "--exact", test], env=env,
+                                    capture_output=True, timeout=30)
+            markers = PRIVATE + ("FIRST123", "NEXT4567")
+            for data in [result.stdout, result.stderr, *(p.read_bytes() for p in root.rglob("*")
+                         if p.is_file() and p.name not in ("key.pem", "cert.pem", "pin.pem"))]:
+                assert all(s.encode() not in data for s in markers)
+            if result.returncode or b"1 passed" not in result.stdout:
+                raise RuntimeError(result.stdout.decode() + result.stderr.decode())
+            assert server.issued == 2 and server.polls == ["private-device-2"]
+        finally:
+            server.shutdown()
+    print("PASS  Device deadline, second code, sign-out, unchanged reports, results and SQL")
+
+
 def main():
+    if sys.argv[1:] == ["--renewal"]:
+        return check_renewal()
     binary = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/debug/radverk").resolve(strict=True)
     check_cloud(binary, "mi.zone.database.windows.net", "AzureCloud",
                 "https://login.microsoftonline.com", "https://database.windows.net/", "devicelogin")
