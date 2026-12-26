@@ -343,10 +343,10 @@ impl Panel {
                     if preview.as_ref() != Some(&doc.original) {
                         return Err("Snippet changed or unavailable. Reopen F3.".into());
                     }
-                    if doc.original.trim().is_empty() {
+                    if doc.sql().trim().is_empty() {
                         return Err("The snippet is empty.".into());
                     }
-                    Ok(Output::Insert(doc.original))
+                    Ok(Output::Insert(doc.sql().to_owned()))
                 }));
             }
             _ => {}
@@ -505,11 +505,11 @@ pub(crate) fn snippets(root: &std::path::Path, prefix: &str) -> Result<Vec<(Stri
             continue;
         }
         let mut sql = String::new();
-        if file.take(32769).read_to_string(&mut sql).is_ok()
-            && sql.len() <= 32768
-            && !sql.trim().is_empty()
-        {
-            list.push((e.label, sql));
+        if file.take(32769).read_to_string(&mut sql).is_ok() && sql.len() <= 32768 {
+            files::strip_bom(&mut sql);
+            if !sql.trim().is_empty() {
+                list.push((e.label, sql));
+            }
         }
     }
     Ok(list)

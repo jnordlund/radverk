@@ -256,12 +256,16 @@ impl Modal for kind::Conflict {
         ui.put(b.x, b.y + 1, b.width, &p.message, ink(GOLD));
         ui.button(b.x, b.bottom() - 1, " Ctrl+G Save as ", ink(CYAN), SaveAs);
         if let Some(d) = &p.disk {
-            ui.file_diff(
-                b,
-                &d.original,
-                &app.tab().editor.file_text(),
-                app.dialog_scroll,
-            );
+            let bom = app.tab().file.as_ref().is_some_and(|doc| doc.has_bom());
+            if d.has_bom() != bom {
+                let change = if bom {
+                    "Replace will add a UTF-8 BOM"
+                } else {
+                    "Replace will remove the UTF-8 BOM"
+                };
+                ui.put(b.x, b.y + 2, b.width, change, ink(GOLD));
+            }
+            ui.file_diff(b, d.sql(), &app.tab().editor.file_text(), app.dialog_scroll);
             ui.button(
                 b.x + 18,
                 b.bottom() - 1,
@@ -462,7 +466,7 @@ impl Modal for kind::Recovery {
             ui.put(x, y + 7, w, label, ink(GOLD));
             ui.file_diff(
                 Rect::new(x, y + 5, w, b.height - 5),
-                p.disk.as_ref().map_or("", |f| f.original.as_str()),
+                p.disk.as_ref().map_or("", |f| f.sql()),
                 &d.sql,
                 app.dialog_scroll,
             );

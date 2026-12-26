@@ -12,6 +12,25 @@ pub struct Document {
     pub original: String,
 }
 
+pub fn strip_bom(sql: &mut String) {
+    if sql.starts_with('\u{feff}') {
+        sql.remove(0);
+    }
+}
+
+impl Document {
+    // Keep the exact on-disk bytes in original for optimistic save checks.
+    pub fn sql(&self) -> &str {
+        self.original
+            .strip_prefix('\u{feff}')
+            .unwrap_or(&self.original)
+    }
+
+    pub fn has_bom(&self) -> bool {
+        self.original.starts_with('\u{feff}')
+    }
+}
+
 pub fn load(path: PathBuf) -> Result<Document> {
     let path = path.canonicalize().io_context("Cannot open file.")?;
     if !path.metadata().io_context("Cannot open file.")?.is_file() {

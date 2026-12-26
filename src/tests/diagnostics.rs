@@ -155,3 +155,55 @@ fn isolated_message_levels() {
     assert!(!app.tab().grid.messages && app.tab().query.review.position().is_none());
     assert_eq!(app.tab().query.review.label(), "All");
 }
+
+fn marked_file(sql: &str) -> (tempfile::TempDir, App) {
+    let mut app = isolated_sources();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("marked.sql");
+    std::fs::write(&path, format!("\u{feff}{sql}")).unwrap();
+    app.open(path);
+    settle(&mut app);
+    app.focus(Pane::Editor);
+    (dir, app)
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_bom_file() {
+    let (_dir, mut app) = marked_file("SELECT 42 AS v;\r\n");
+    key(&mut app, F(5));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "42");
+    app.focus(Pane::Editor);
+    key(&mut app, F(9));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_eq!(
+        app.tab().status,
+        "Estimated plan",
+        "{}",
+        app.tab().query.messages
+    );
+    assert!(app.tab().has_plan());
+    let (_dir, mut app) = marked_file("-- line one\r\nTHROW 51001, 'marker', 1;");
+    key(&mut app, F(5));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_eq!(app.tab().query.error_line(), Some(2));
+}
+
+#[test]
+#[ignore = "requires an isolated SQL Server and the SQL helper"]
+fn isolated_bom_statement() {
+    let (_dir, mut app) = marked_file("SELECT 42 AS v;\r\nSELECT 43 AS v;");
+    key(&mut app, F(8));
+    settle_with_timeout(&mut app, Duration::from_secs(20));
+    assert_eq!(
+        app.tab().status,
+        "Done",
+        "{} {}",
+        app.notice,
+        app.tab().query.messages
+    );
+    assert_eq!(app.tab().query.sets.len(), 1);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "42");
+}

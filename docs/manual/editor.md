@@ -82,6 +82,8 @@ Right-click a tab or press `M` for more actions. Use `n` to start a blank query 
 
 ## Open and save SQL files
 
+Radverk recognizes a leading UTF-8 byte order mark (BOM) when opening a SQL file. The editor excludes the mark from selections, statement boundaries, error positions and submitted SQL. Save and Save As preserve the original mark. A change to the mark on disk still triggers the file conflict check.
+
 Press `Ctrl+O`, type a path such as `~/queries/report.sql` and press `Enter`. Leave spaces unquoted. The host at the top is the computer running Radverk, including over SSH or in Rex. Relative paths start in the displayed folder. Radverk remembers the last folder per profile, along with recent file paths and pins for this host. Sessions can save identical lists on exit. If another session saved different locations, Radverk keeps its changes and reports the conflict.
 
 To browse, type part of a name, then click a row or use `↑` and `↓`. Press `Enter` to open the selection. Use `Tab` to complete a path, click a folder in the path above the list or press `Shift+Tab` to go up. End a typed folder path with `/`. Press `F4` to show hidden files or `F7` to create a folder.

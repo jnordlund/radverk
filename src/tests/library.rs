@@ -114,7 +114,9 @@ fn snippet_preserves_mixed_line_endings_when_replacing_a_selection() {
     let folder = dir.path().join("library/snippets");
     fs::create_dir_all(&folder).unwrap();
     let snippet = "N'Å\r\nB\nC'";
-    fs::write(folder.join("literal.sql"), snippet).unwrap();
+    fs::write(folder.join("literal.sql"), format!("\u{feff}{snippet}")).unwrap();
+    let choices = crate::library::snippets(&dir.path().join("library"), "lit").unwrap();
+    assert_eq!(choices[0].1, snippet);
     let original = "SELECT 1\nFROM t;";
     app.active().editor = crate::editor::Editor::new(original);
     key(&mut app, End);
@@ -403,6 +405,10 @@ fn quick_query_never_substitutes_a_renamed_or_changed_file_or_profile() {
     quick(&mut app, '1');
     settle(&mut app);
     assert!(app.notice.contains("missing or renamed"));
+    seed(&mut app, "A.sql", "\u{feff}SELECT 1;");
+    quick(&mut app, '1');
+    settle(&mut app);
+    assert!(app.notice.contains("Query changed"));
     seed(&mut app, "A.sql", "SELECT 2;");
     quick(&mut app, '1');
     settle(&mut app);
@@ -456,7 +462,7 @@ fn isolated_quick_query() {
     let mut setup = query_fixture("DEV");
     setup.library_root = Ok(root.clone());
     let sql = "SELECT 26 AS QuickResult, DATALENGTH(N'A\r\nB') AS LiteralBytes;\n";
-    seed(&mut setup, "Count.sql", sql);
+    seed(&mut setup, "Count.sql", &format!("\u{feff}{sql}"));
     bind(&mut setup, "Count.sql", '3');
     seed(
         &mut setup,

@@ -295,7 +295,7 @@ impl App {
         tab
     }
     pub fn file_tab(&self, target: usize, doc: Document) -> Tab {
-        let mut tab = self.blank(target, "", &doc.original);
+        let mut tab = self.blank(target, "", doc.sql());
         tab.document(doc);
         tab
     }

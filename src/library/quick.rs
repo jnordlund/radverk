@@ -137,11 +137,12 @@ fn read_query(root: &Path, file: &str) -> Result<(String, String)> {
     {
         return Err(MISSING.into());
     }
-    let sql = store::read(&root.join("queries"), file, 8 * 1024 * 1024)?;
+    let mut sql = store::read(&root.join("queries"), file, 8 * 1024 * 1024)?;
+    let digest = format!("{:x}", Sha256::digest(sql.as_bytes()));
+    files::strip_bom(&mut sql);
     if sql.trim().is_empty() {
         return Err("Saved query is empty.".into());
     }
-    let digest = format!("{:x}", Sha256::digest(sql.as_bytes()));
     Ok((sql, digest))
 }
 

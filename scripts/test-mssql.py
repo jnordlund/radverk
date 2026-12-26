@@ -26,6 +26,7 @@ ISOLATED_TESTS = (
     "tests::compare::isolated_result_context",
     "tests::completion::isolated_completion_metadata",
     "tests::csv_import::isolated_csv",
+    "tests::diagnostics::isolated_bom_file",
     "tests::diagnostics::isolated_diagnostics",
     "tests::diagnostics::isolated_message_levels",
     "tests::library::isolated_quick_query",

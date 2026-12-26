@@ -520,3 +520,47 @@ fn matching_file_names_on_two_targets_do_not_expose_the_full_path() {
     key(&mut app, Esc);
     assert!(app.tab().query.session.is_none());
 }
+
+#[test]
+fn utf8_signature_is_file_metadata_and_part_of_the_disk_conflict_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("marked.sql");
+    let sql = "SELECT N'\u{feff}' AS v;\r\n-- next\n";
+    let raw = format!("\u{feff}{sql}");
+    std::fs::write(&path, &raw).unwrap();
+    let mut app = query_fixture("DEV");
+    app.open(path.clone());
+    settle(&mut app);
+    assert_eq!(app.tab().editor.sql_input(), sql);
+    assert!(!app.tab().editor.dirty());
+    app.act(Save);
+    settle(&mut app);
+    assert_eq!(std::fs::read(&path).unwrap(), raw.as_bytes());
+    app.active().editor.jump_to_location(1, 8);
+    assert_eq!(app.tab().editor.caret().col, 7);
+    assert_eq!(app.tab().editor.text().chars().nth(7), Some('N'));
+    app.active().editor.select_all();
+    assert_eq!(app.tab().editor.sql_input(), sql);
+    app.active().editor.insert("SELECT 1;");
+    app.act(Save);
+    settle(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "\u{feff}SELECT 1;");
+    assert!(!app.tab().editor.dirty());
+    std::fs::write(&path, "SELECT 1;").unwrap();
+    app.active().editor.insert(" -- changed");
+    app.act(Save);
+    settle(&mut app);
+    assert!(app.notice.contains("changed"));
+    app.act(Save);
+    settle(&mut app);
+    assert!(paint(&mut app, 100, 30).contains("Replace will add a UTF-8 BOM"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "SELECT 1;");
+    let copy = dir.path().join("copy.sql");
+    app.act(Dismiss);
+    app.active().save(copy.clone(), None);
+    settle(&mut app);
+    assert_eq!(
+        std::fs::read_to_string(copy).unwrap(),
+        "\u{feff}SELECT 1; -- changed"
+    );
+}

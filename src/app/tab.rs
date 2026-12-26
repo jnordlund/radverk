@@ -166,7 +166,7 @@ impl Tab {
         if self.editor.revision != 0 || self.editor.dirty() || self.saving.is_some() {
             self.name = format!("Draft · {name}");
         } else if let Ok(doc) = result {
-            let mut editor = Editor::new(&doc.original);
+            let mut editor = Editor::new(doc.sql());
             editor.catalog = self.editor.catalog.take();
             editor.restore_position(self.restore_position);
             self.editor = editor;
@@ -183,15 +183,19 @@ impl Tab {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.editor.original.clone_from(&doc.original);
+        doc.sql().clone_into(&mut self.editor.original);
         self.file = Some(doc);
         self.missing_file = None;
     }
     pub(crate) fn save(&mut self, path: PathBuf, expected: Option<String>) {
-        let text = self.editor.file_text();
+        let mut text = self.editor.file_text();
+        let bom = self.file.as_ref().is_some_and(Document::has_bom);
         self.saving_path = Some(path.clone());
         self.save_error = None;
         self.saving = Some(start(move || {
+            if bom {
+                text.insert(0, '\u{feff}');
+            }
             files::save(radverk::expand_home(path)?, expected, text)
         }));
     }

@@ -77,6 +77,9 @@ impl Input<'_> {
                     return Err(INVALID);
                 }
                 read(&mut file)?;
+                if sql.len() <= MAX_SQL {
+                    crate::files::strip_bom(&mut sql);
+                }
             }
             Self::Stdin if io::stdin().is_terminal() => return Err(INVALID),
             Self::Stdin => {
@@ -377,6 +380,20 @@ pub(crate) fn dispatch(agent: Agent<'_>) -> io::Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_input_removes_one_leading_mark_before_sql_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.sql");
+        let read = || Input::File(path.to_str().unwrap()).sql();
+        let sql = "SELECT N'\u{feff}' AS v;\r\n";
+        std::fs::write(&path, format!("\u{feff}{sql}")).unwrap();
+        assert_eq!(read().unwrap(), sql);
+        std::fs::write(&path, "\u{feff}  ").unwrap();
+        assert!(read().is_err());
+        std::fs::write(&path, format!("\u{feff}{}", "x".repeat(MAX_SQL))).unwrap();
+        assert!(read().is_err());
+    }
 
     #[test]
     fn legacy_launch_syntax_stays_in_the_tui_parser() {
