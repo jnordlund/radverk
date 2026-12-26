@@ -27,6 +27,13 @@ impl Link {
         self.0.lock().unwrap().upgrade().is_some()
     }
 
+    pub(super) fn delivering(&self, id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .upgrade()
+            .is_some_and(|call| call.id == id && !call.permit.stop.is_cancelled())
+    }
     pub(super) fn valid(&self, id: &str) -> bool {
         self.admit(id).is_some()
     }

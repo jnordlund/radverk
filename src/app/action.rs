@@ -10,6 +10,7 @@ pub enum Action {
     CheckVersion,
     ReleaseScroll(isize),
     JobsPanel,
+    JobFilter(crate::jobs::Filter),
     JobCommand(crate::jobs::Command),
     Preference(crate::settings::Command),
     Layout,

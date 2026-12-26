@@ -475,7 +475,7 @@ Open **Settings** from `Ctrl+P`. Use `Tab` to switch layers, `/` to search, arro
 
 ### Jobs and notifications
 
-Find **Jobs** with `Ctrl+P`. Press `Enter` to open a source, `m` to mark notifications read, `d` to preview a local diagnostic report and `y` to copy that report.
+Find **Jobs** with `Ctrl+P`. Filter with `a` (all), `r` (running), `!` (attention) or `u` (unread). Select with `↑` or `↓`, then use `Enter` to open the source, `F6` to request cancellation or `m` to mark one notice read. `Shift+M` marks all read. Press `d` to preview a local diagnostic report and `y` to copy that report.
 
 ### About and updates
 

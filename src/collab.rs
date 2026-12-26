@@ -126,6 +126,7 @@ impl Client {
 }
 
 struct Operation {
+    job_id: uuid::Uuid,
     detail: Option<activity::Detail>,
     transport: &'static str,
     client: usize,
@@ -336,6 +337,7 @@ impl Hub {
             })
             .unwrap_or_else(|| "—".into());
         self.activity.push(Operation {
+            job_id: uuid::Uuid::new_v4(),
             detail: None,
             transport: self.transport(client),
             client,

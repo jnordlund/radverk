@@ -57,12 +57,18 @@ impl App {
     }
 
     pub(super) fn cancel_query(&mut self) {
-        self.active().query.stats = None;
-        if let Some(run) = &self.tab().query.run {
+        self.cancel_tab_query(self.current)
+    }
+    pub(crate) fn cancel_tab_query(&mut self, i: usize) {
+        let t = &mut self.tabs[i];
+        t.query.stats = None;
+        if let Some(run) = &t.query.run {
             run.cancel();
-            self.active().status = "Cancelling"
-        } else {
-            self.stop_demo(self.current);
+            t.status = "Cancelling"
+        } else if t.job.is_some() {
+            self.stop_demo(i);
+            let t = &self.tabs[i];
+            self.inbox.finished(t.id, t.status, t.ms);
         }
     }
 }

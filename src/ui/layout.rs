@@ -68,7 +68,7 @@ impl Canvas<'_, '_> {
             );
         }
         if Self::name_in_layout_bar(app) {
-            self.query_name(app, r.x + 28, r.y, r.width - 40);
+            self.query_name(app, r.x + 28, r.y, r.width - 55);
         }
         if menu && !app.editing && !Self::name_in_layout_bar(app) {
             self.button(
@@ -90,6 +90,20 @@ impl Canvas<'_, '_> {
                 &format!(" {} Agents ", app.assigned_keys()[3]),
                 ink(SHORTCUT),
                 Agents,
+            );
+        }
+        if menu {
+            let reserved = if r.width >= 100 && !Self::name_in_layout_bar(app) {
+                29
+            } else {
+                11
+            };
+            let compact = Self::name_in_layout_bar(app);
+            self.job_counters(
+                app,
+                r.right() - reserved - if compact { 15 } else { 24 },
+                r.y,
+                compact,
             );
         }
         if app.maximized {
@@ -120,7 +134,8 @@ impl Canvas<'_, '_> {
                     ink(CYAN),
                     Focus(Pane::Results),
                 );
-                self.put(r.x + 51, r.y, r.width - 53, app.tab().status, ink(DIM));
+                self.put(r.x + 51, r.y, r.width - 68, app.tab().status, ink(DIM));
+                self.job_counters(app, r.right() - 16, r.y, true);
             }
         }
     }

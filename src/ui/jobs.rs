@@ -1,9 +1,9 @@
 use super::*;
-use crate::jobs::{Command as C, Panel};
+use crate::jobs::{Command as C, Filter, Panel};
 impl Modal for kind::Jobs {
     type State = Box<Panel>;
-    type Screen = bool;
-    const SCREEN: ScreenKey<Self> = |p, _| p.preview.is_some();
+    type Screen = (bool, Filter);
+    const SCREEN: ScreenKey<Self> = |p, _| (p.preview.is_some(), p.filter);
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.job.is_some(), |p| p.tick());
     const KEY: Key<Self> = |p, k, _| p.key(k);
@@ -13,6 +13,29 @@ impl Modal for kind::Jobs {
     const DRAW: Draw<Self> = |p, ui, app, r| ui.jobs(p, app, r);
 }
 impl Canvas<'_, '_> {
+    pub(super) fn job_counters(&mut self, app: &App, mut x: u16, y: u16, compact: bool) {
+        let [run, attention, unread] = app.job_counts();
+        for (filter, label, tiny, n, color) in [
+            (Filter::Running, "Run", "R", run, CYAN),
+            (Filter::Attention, "!", "!", attention, GOLD),
+            (Filter::Unread, "New", "N", unread, MINT),
+        ] {
+            let count = if n > 99 { "99+".into() } else { n.to_string() };
+            let text = if compact {
+                format!(" {tiny}{count}")
+            } else {
+                format!(" {label} {count} ")
+            };
+            self.button(
+                x,
+                y,
+                &text,
+                ink(if n > 0 { color } else { DIM }),
+                JobFilter(filter),
+            );
+            x += text.len() as u16;
+        }
+    }
     fn jobs(&mut self, p: &mut Panel, app: &App, r: Rect) {
         let w = (r.width - 4).min(98);
         let h = (r.height - 2).min(36);
@@ -80,19 +103,68 @@ impl Canvas<'_, '_> {
             self.put(x, y, width, "Checking local tools…", ink(GOLD));
             return;
         }
+        let [running, attention, unread] = app.job_counts();
+        for (dx, label, filter) in [
+            (0, " a All ".to_owned(), Filter::All),
+            (9, format!(" r Running {running} "), Filter::Running),
+            (27, format!(" ! Attention {attention} "), Filter::Attention),
+            (48, format!(" u Unread {unread} "), Filter::Unread),
+        ] {
+            self.button(
+                x + dx,
+                y,
+                &label,
+                if filter == p.filter {
+                    selected()
+                } else {
+                    ink(CYAN)
+                },
+                JobCommand(C::Filter(filter)),
+            )
+        }
+        let previous = p.rows.get(p.selected).map(|r| r.source);
+        p.rows = app.job_rows(p.filter);
+        p.page = (end - y - 4) as usize;
+        if let Some(source) = previous {
+            if let Some(i) = p.rows.iter().position(|r| r.source == source) {
+                p.selected = i
+            } else {
+                p.message = "Job left this list · Select a row before acting.";
+                p.selected = usize::MAX;
+            }
+        }
+        let current = p.rows.get(p.selected);
+        if let Some(row) = current {
+            if row.unread {
+                self.button(
+                    x + 50,
+                    end,
+                    " m Read ",
+                    ink(CYAN),
+                    JobCommand(C::Mark(row.source)),
+                )
+            }
+            if row.cancel {
+                self.button(
+                    x + 59,
+                    end,
+                    " F6 Stop ",
+                    ink(GOLD),
+                    JobCommand(C::Cancel(row.source)),
+                )
+            }
+        }
         self.put(
             x,
-            y,
+            end - 1,
             width,
-            &format!(
-                "{} unread · Enter opens the source · pending reviews stay visible",
-                app.inbox.unread
-            ),
-            ink(MINT),
+            if p.message.is_empty() {
+                "Enter opens source · Read status does not clear errors."
+            } else {
+                p.message
+            },
+            ink(DIM),
         );
-        p.rows = app.job_rows();
-        p.page = (end - y - 3) as usize;
-        p.selected = p.selected.min(p.rows.len().saturating_sub(1));
         if p.rows.is_empty() {
             self.put(x, y + 3, width, "No recent jobs.", ink(DIM))
         }
@@ -100,28 +172,22 @@ impl Canvas<'_, '_> {
             .selected
             .saturating_sub(p.page / 2)
             .min(p.rows.len().saturating_sub(p.page));
-        for (i, (label, source)) in p.rows.iter().enumerate().skip(top).take(p.page) {
+        for (i, row) in p.rows.iter().enumerate().skip(top).take(p.page) {
             self.item(
                 b,
                 y + 2 + (i - top) as u16,
-                label,
+                &display_text(&row.text),
                 if i == p.selected { selected() } else { ink(FG) },
-                JobCommand(C::Open(*source)),
+                JobCommand(C::Open(row.source)),
             );
         }
         self.button(
             x + 13,
             end,
-            " m Mark all read ",
+            " M Mark all read ",
             ink(CYAN),
             JobCommand(C::Read),
         );
-        self.button(
-            x + 33,
-            end,
-            " d Doctor · report ",
-            ink(CYAN),
-            JobCommand(C::Doctor),
-        );
+        self.button(x + 33, end, " d Doctor ", ink(CYAN), JobCommand(C::Doctor));
     }
 }

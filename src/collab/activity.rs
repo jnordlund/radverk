@@ -135,6 +135,7 @@ impl Hub {
             },
         );
         self.activity.push(Operation {
+            job_id: uuid::Uuid::new_v4(),
             client,
             id: Uuid::new_v4().to_string(),
             tool: "replace".into(),

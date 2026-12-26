@@ -122,6 +122,9 @@ impl Permissions {
         self.grants.clear();
     }
 
+    pub(in crate::collab) fn delivery_pending(&self, id: &str) -> bool {
+        self.link.delivering(id)
+    }
     pub fn cancel(&self, id: &str) -> bool {
         let cancelled = self.link.cancel(Some(id));
         if let Some(job) = &self.job

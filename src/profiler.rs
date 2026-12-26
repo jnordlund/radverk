@@ -211,7 +211,7 @@ pub struct Capture {
     frozen: Option<Arc<Snapshot>>,
     pub scroll: usize,
     pub page: usize,
-    start: Instant,
+    pub(crate) start: Instant,
     elapsed: Option<u64>,
     job: Option<Job<()>>,
     updates: Option<Receiver<Arc<Snapshot>>>,

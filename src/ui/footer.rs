@@ -6,13 +6,18 @@ impl Canvas<'_, '_> {
         self.layout_bar(app, r);
         let y = r.y + 1;
         let mut x = r.x + 2;
-        self.button(
-            r.right() - 20,
-            r.bottom() - 1,
-            " Ctrl+P Commands ",
-            ink(CYAN).bold(),
-            Palette,
-        );
+        if app.maximized && app.focus != Pane::Editor {
+            self.job_counters(app, r.right() - 22, r.bottom() - 1, true);
+            self.button(r.right() - 7, r.bottom() - 1, "Ctrl+P", ink(CYAN), Palette);
+        } else {
+            self.button(
+                r.right() - 20,
+                r.bottom() - 1,
+                " Ctrl+P Commands ",
+                ink(CYAN).bold(),
+                Palette,
+            );
+        }
         if app.live() {
             use crate::query::TransactionState::*;
             let (label, color) = match app.tab().transaction_state() {

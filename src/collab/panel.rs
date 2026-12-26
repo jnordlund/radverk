@@ -121,12 +121,93 @@ impl Panel {
     }
 }
 
+impl Operation {
+    fn request_cancel(&mut self, clients: &[Client]) -> bool {
+        if self.status == "cancel requested" {
+            return false;
+        }
+        let Some(client) = clients.iter().find(|c| c.number == self.client) else {
+            return false;
+        };
+        // A Rex worker can finish while its response is still queued.
+        // Leave the transport able to withdraw that exact response.
+        let remote = || {
+            self.duration.is_none()
+                && client
+                    .peer
+                    .send(json!({"type":"cancel","operation":self.id}))
+                    .is_ok()
+        };
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let sent = if client.rex.is_some() {
+            client.database.cancel(&self.id)
+        } else {
+            remote()
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let sent = remote();
+        if sent {
+            self.status = "cancel requested".into()
+        }
+        sent
+    }
+}
+impl Hub {
+    fn delivery_pending(&self, op: &Operation) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.clients
+                .iter()
+                .find(|c| c.rex.is_some() && c.number == op.client)
+                .is_some_and(|c| c.database.delivery_pending(&op.id))
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            let _ = op;
+            false
+        }
+    }
+    pub(crate) fn query_jobs(
+        &self,
+    ) -> impl Iterator<Item = (uuid::Uuid, usize, &str, &str, &str, bool)> {
+        self.activity
+            .iter()
+            .rev()
+            .filter(|o| matches!(o.tool.as_str(), "query" | "explain"))
+            .map(|o| {
+                (
+                    o.job_id,
+                    o.client,
+                    o.tool.as_str(),
+                    o.started.as_str(),
+                    o.status.as_str(),
+                    o.duration.is_none() || self.delivery_pending(o),
+                )
+            })
+    }
+    pub(crate) fn cancel_job(&mut self, id: uuid::Uuid) -> bool {
+        self.activity
+            .iter_mut()
+            .find(|op| op.job_id == id)
+            .is_some_and(|op| op.request_cancel(&self.clients))
+    }
+}
 impl App {
+    pub(crate) fn open_agent_job(&mut self, id: uuid::Uuid) {
+        if let Some(i) = self.agents.activity.iter().position(|o| o.job_id == id) {
+            self.show_operation(i)
+        } else {
+            self.notice = "Agent activity expired.".into()
+        }
+    }
     pub(crate) fn review_agent_change(&mut self) {
         let Some(i) = self.agents.last_edit(self.tab()) else {
             self.notice = "No local change details for this document.".into();
             return;
         };
+        self.show_operation(i)
+    }
+    fn show_operation(&mut self, i: usize) {
         let hub = &mut self.agents;
         let op = &hub.activity[i];
         hub.panel.page(Page::Activity, hub.activity.len());
@@ -747,26 +828,8 @@ impl App {
             }
             Char('c') if panel.page == Page::Activity && i < len => {
                 let op = &mut hub.activity[activity[i]];
-                if let Some(client) = hub.clients.iter().find(|c| c.number == op.client) {
-                    #[cfg(any(target_os = "macos", target_os = "linux"))]
-                    if client.rex.is_some() {
-                        if client.database.cancel(&op.id) {
-                            op.status = "cancel requested".into();
-                        }
-                        return;
-                    }
-                    if op.duration.is_some() {
-                        return;
-                    }
-                    if client
-                        .peer
-                        .send(json!({"type":"cancel","operation":op.id}))
-                        .is_ok()
-                    {
-                        op.status = "cancel requested".into();
-                    } else {
-                        panel.message = "Cancellation not delivered.".into()
-                    }
+                if !op.request_cancel(&hub.clients) {
+                    panel.message = "Cancellation unavailable or not delivered.".into()
                 }
             }
             Enter

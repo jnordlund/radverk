@@ -47,6 +47,12 @@ impl App {
             About => self.dialog = Some(Dialog::About(Default::default())),
             CheckVersion | ReleaseScroll(_) => {}
             JobsPanel => self.dialog = Some(Dialog::Jobs(Default::default())),
+            JobFilter(filter) => {
+                self.dialog = Some(Dialog::Jobs(Box::new(crate::jobs::Panel {
+                    filter,
+                    ..Default::default()
+                })))
+            }
             JobCommand(_) => {}
             Settings => self.open_settings(),
             Preference(_) => {}

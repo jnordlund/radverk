@@ -388,11 +388,12 @@ impl Canvas<'_, '_> {
                 SyntaxDetails,
             );
             if !app.maximized {
+                self.job_counters(app, r.right() - 16, r.y, true);
                 let message = format!(" {} ", display_text(&error.message));
                 self.button(
                     x + 26,
                     r.y,
-                    &clip(&message, r.width - 30),
+                    &clip(&message, r.width - 46),
                     ink(RED),
                     SyntaxDetails,
                 );

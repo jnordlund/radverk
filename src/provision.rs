@@ -260,6 +260,17 @@ impl Form {
         }
         result
     }
+    pub(crate) fn cancel_running(&mut self) {
+        if let State::Running { stop, .. } = &self.state
+            && !stop.is_cancelled()
+        {
+            self.activity
+                .as_mut()
+                .unwrap()
+                .push(Update::new(Kind::Warning, "Cancellation requested"));
+            stop.cancel();
+        }
+    }
     pub fn running(&self) -> bool {
         self.history_job.is_some()
             || matches!(self.state, State::Running { .. } | State::Inspecting(..))
@@ -1025,7 +1036,7 @@ impl App {
                     log.scroll(delta);
                 }
             }
-            (State::Running { stop, .. }, Action::Cancel)
+            (State::Running { .. }, Action::Cancel)
                 if matches!(
                     form.operation,
                     Operation::Import
@@ -1037,13 +1048,7 @@ impl App {
                         | Operation::Restore
                 ) =>
             {
-                if !stop.is_cancelled() {
-                    form.activity
-                        .as_mut()
-                        .unwrap()
-                        .push(Update::new(Kind::Warning, "Cancellation requested"));
-                    stop.cancel();
-                }
+                form.cancel_running();
             }
             (State::Running { .. }, _) => {}
             (_, Action::Dismiss) | (State::Done(_) | State::Report(_), Action::Confirm) => {

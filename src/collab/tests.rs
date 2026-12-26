@@ -912,3 +912,42 @@ fn ask_agent_reviews_only_one_error_for_one_connected_recipient() {
     assert_eq!(app.tabs.len(), 1);
     assert!(app.history.is_empty() && !app.tab().query_running());
 }
+
+#[test]
+fn jobs_cancel_one_of_two_agents_with_the_same_operation_name() {
+    let mut a = App::new();
+    let first = pair(&mut a, "one");
+    let second = pair(&mut a, "two");
+    let start = json!({"type":"start","operation":"same","tool":"query","sql":"private-marker"});
+    first.send(start.clone()).unwrap();
+    until(&mut a, |a| a.agents.activity.len() == 1);
+    second.send(start).unwrap();
+    until(&mut a, |a| a.agents.activity.len() == 2);
+    a.act(Action::JobFilter(crate::jobs::Filter::Running));
+    let frame = paint(&mut a);
+    assert!(
+        frame.contains("Agent #1")
+            && frame.contains("Agent #2")
+            && !frame.contains("private-marker")
+    );
+    key(&mut a, Down);
+    paint(&mut a);
+    key(&mut a, F(6));
+    assert!(paint(&mut a).contains("cancel requested"));
+    until(&mut a, |_| {
+        first
+            .receive()
+            .unwrap()
+            .is_some_and(|v| v == json!({"type":"cancel","operation":"same"}))
+    });
+    assert!(second.receive().unwrap().is_none());
+    first
+        .send(json!({"type":"finish","operation":"same","status":"cancelled"}))
+        .unwrap();
+    until(&mut a, |a| a.agents.activity[0].duration.is_some());
+    paint(&mut a);
+    key(&mut a, F(6));
+    assert_eq!(a.agents.activity[1].status, "running");
+    key(&mut a, Char('a'));
+    assert!(paint(&mut a).contains("cancelled"));
+}

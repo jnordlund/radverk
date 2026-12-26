@@ -34,6 +34,7 @@ ISOLATED_TESTS = (
     "tests::library::isolated_quick_query",
     "tests::live::isolated_live",
     "tests::paging::isolated_paging",
+    "tests::palette::isolated_job_cancel_only_selected_query",
     "tests::profiles::isolated_session_editor_settings",
     "tests::paths::isolated_path_paste",
     "tests::relations::isolated_relations",

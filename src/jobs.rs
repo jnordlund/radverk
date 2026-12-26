@@ -6,17 +6,21 @@ use crate::{
 use crossterm::event::{KeyCode::*, KeyEvent};
 use radverk::helper::Helper;
 use std::collections::VecDeque;
+use std::time::Instant;
 use uuid::Uuid;
 
 #[derive(Default)]
 pub struct Inbox {
     pub notices: VecDeque<Notice>,
-    pub unread: usize,
+
     pub publications: VecDeque<String>,
     pub background: bool,
     last_alert: Option<std::time::Instant>,
 }
 pub struct Notice {
+    id: Uuid,
+    unread: bool,
+    attention: bool,
     tab: Uuid,
     text: String,
 }
@@ -97,13 +101,21 @@ impl Inbox {
         ));
         self.publications.truncate(50);
     }
+    pub fn unread(&self) -> usize {
+        self.notices.iter().filter(|n| n.unread).count()
+    }
     pub fn finished(&mut self, tab: Uuid, status: &str, ms: u128) {
         self.notices.push_front(Notice {
+            id: Uuid::new_v4(),
+            unread: true,
+            attention: matches!(
+                status,
+                "Failed" | "Disconnected" | "Timed out" | "Partial" | "Cancelled · Partial"
+            ),
             tab,
             text: format!("{status} · {ms} ms"),
         });
         self.notices.truncate(50);
-        self.unread = (self.unread + 1).min(self.notices.len());
     }
 }
 #[cfg(target_os = "macos")]
@@ -211,9 +223,13 @@ fn selected_report(json: bool, system: bool, tools: bool) -> String {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Source {
     Tab(Uuid),
-    Transfer,
-    Project,
+    Run(Uuid, Instant),
+    Notice(Uuid, Uuid),
+    Transfer(Instant),
+    Project(Option<Instant>),
+    Capture(Instant),
     Agent,
+    AgentQuery(Uuid),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -221,16 +237,35 @@ pub enum Command {
     Move(isize),
     Open(Source),
     Read,
+    Mark(Source),
+    Cancel(Source),
+    Filter(Filter),
     Doctor,
     System,
     Tools,
     Copy,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
+pub enum Filter {
+    #[default]
+    All,
+    Running,
+    Attention,
+    Unread,
+}
+pub struct Row {
+    pub text: String,
+    pub source: Source,
+    pub cancel: bool,
+    pub unread: bool,
+}
 #[derive(Default)]
 pub struct Panel {
+    pub filter: Filter,
+    pub message: &'static str,
     pub selected: usize,
     pub page: usize,
-    pub rows: Vec<(String, Source)>,
+    pub rows: Vec<Row>,
     pub preview: Option<String>,
     pub hide_system: bool,
     pub hide_tools: bool,
@@ -251,12 +286,22 @@ impl Panel {
             Char('y') if self.preview.is_some() => C::Copy,
             _ if self.preview.is_some() => return None,
             Char('d') => C::Doctor,
-            Char('m') => C::Read,
+            Char('M') => C::Read,
+            Char('m') if k.modifiers.is_empty() => {
+                C::Mark(self.rows.get(self.selected).filter(|r| r.unread)?.source)
+            }
+            F(6) if k.modifiers.is_empty() && k.kind == crossterm::event::KeyEventKind::Press => {
+                C::Cancel(self.rows.get(self.selected).filter(|r| r.cancel)?.source)
+            }
+            Char('a') => C::Filter(Filter::All),
+            Char('r') => C::Filter(Filter::Running),
+            Char('!') => C::Filter(Filter::Attention),
+            Char('u') => C::Filter(Filter::Unread),
             Up => C::Move(-1),
             Down => C::Move(1),
             PageUp => C::Move(-(self.page as isize)),
             PageDown => C::Move(self.page as isize),
-            Enter => C::Open(self.rows.get(self.selected)?.1),
+            Enter => C::Open(self.rows.get(self.selected)?.source),
             _ => return None,
         }))
     }
@@ -267,57 +312,229 @@ impl Panel {
     }
 }
 impl App {
-    pub fn job_rows(&self) -> Vec<(String, Source)> {
-        let mut rows = Vec::new();
-        if let Some(b) = &self.bacpac {
-            rows.push((
-                if b.running() {
-                    "BACPAC · running"
-                } else {
-                    "BACPAC · review outcome"
-                }
-                .to_owned(),
-                Source::Transfer,
-            ));
+    // Counters and filtered lists share the same classification. Format labels
+    // only when the panel actually needs them.
+    fn visit_jobs(
+        &self,
+        mut visit: impl FnMut(Source, Filter, bool, bool, std::fmt::Arguments<'_>),
+    ) {
+        use Filter::*;
+        if let Some(b) = &self.bacpac
+            && let Some(log) = &b.activity
+        {
+            let stopping =
+                matches!(&b.state,crate::provision::State::Running{stop,..} if stop.is_cancelled());
+            let status = if stopping {
+                "cancel requested"
+            } else if b.running() {
+                "running"
+            } else {
+                "review outcome"
+            };
+            visit(
+                Source::Transfer(log.start),
+                if b.running() { Running } else { Attention },
+                false,
+                b.running() && !stopping,
+                format_args!("BACPAC · {status}"),
+            );
         }
         let pending = self.agents.pending_count();
         if pending > 0 {
-            rows.push((
-                format!("Agent Inbox · {pending} awaiting review"),
+            visit(
                 Source::Agent,
-            ))
+                Attention,
+                false,
+                false,
+                format_args!("Agent Inbox · {pending} awaiting review"),
+            )
         }
         if self.project.busy() || self.project.files.is_some() {
-            rows.push((
-                format!("SQL project · {}", self.project.status),
-                Source::Project,
-            ))
-        }
-        for (i, t) in self.tabs.iter().enumerate() {
-            if t.busy() || t.save_error.is_some() {
-                let status = if t.save_error.is_some() {
-                    "Save failed · review"
-                } else if t.saving.is_some() {
-                    "Saving"
+            let p = &self.project;
+            visit(
+                Source::Project(p.started),
+                if p.busy() {
+                    Running
+                } else if !p.issues.is_empty() {
+                    Attention
                 } else {
-                    "Working"
-                };
-                rows.push((format!("Tab {} · {status}", i + 1), Source::Tab(t.id)));
+                    All
+                },
+                false,
+                p.started.is_some() && p.status != "Cancelling…",
+                format_args!("SQL project · {}", p.status),
+            )
+        }
+        if let Some(p) = &self.minimized_profiler {
+            for c in &p.captures {
+                let stopping = c.running() && c.stop.is_cancelled();
+                visit(
+                    Source::Capture(c.start),
+                    if c.running() { Running } else { All },
+                    false,
+                    c.running() && !stopping,
+                    format_args!(
+                        "Profiler · {} · {}",
+                        c.name,
+                        if stopping {
+                            "cancel requested"
+                        } else {
+                            c.status
+                        }
+                    ),
+                )
             }
         }
-        for (n, result) in self.inbox.notices.iter().enumerate() {
-            let mark = if n < self.inbox.unread { "●" } else { " " };
-            let tab = self
-                .tabs
-                .iter()
-                .position(|t| t.id == result.tab)
-                .map_or_else(|| "Closed tab".into(), |i| format!("Tab {}", i + 1));
-            rows.push((
-                format!("{mark} {tab} · {}", result.text),
-                Source::Tab(result.tab),
-            ));
+        for (i, t) in self.tabs.iter().enumerate() {
+            if t.save_error.is_some() {
+                visit(
+                    Source::Tab(t.id),
+                    Attention,
+                    false,
+                    false,
+                    format_args!("Tab {} · Save failed · review", i + 1),
+                )
+            }
+            if t.query_running() {
+                let cancelling = t.status == "Cancelling";
+                visit(
+                    Source::Run(t.id, t.start),
+                    Running,
+                    false,
+                    !cancelling,
+                    format_args!(
+                        "Tab {} · {} · {} s",
+                        i + 1,
+                        if cancelling {
+                            "cancel requested"
+                        } else {
+                            t.status
+                        },
+                        t.start.elapsed().as_secs()
+                    ),
+                );
+            } else if t.busy() {
+                visit(
+                    Source::Tab(t.id),
+                    Running,
+                    false,
+                    false,
+                    format_args!(
+                        "Tab {} · {}",
+                        i + 1,
+                        if t.saving.is_some() {
+                            "Saving"
+                        } else {
+                            "Working"
+                        }
+                    ),
+                )
+            }
         }
+        for (id, number, tool, time, status, running) in self.agents.query_jobs() {
+            let group = if running {
+                Running
+            } else if matches!(
+                status,
+                "failed"
+                    | "partial"
+                    | "timeout"
+                    | "forbidden"
+                    | "unknown"
+                    | "disconnected"
+                    | "permission_denied"
+            ) {
+                Attention
+            } else {
+                All
+            };
+            visit(
+                Source::AgentQuery(id),
+                group,
+                false,
+                running && status != "cancel requested",
+                format_args!("Agent #{number} · {tool} · {time} · {status}"),
+            );
+        }
+        for n in &self.inbox.notices {
+            let mark = if n.unread { "●" } else { " " };
+            let source = Source::Notice(n.id, n.tab);
+            let group = if n.attention { Attention } else { All };
+            if let Some(i) = self.tabs.iter().position(|t| t.id == n.tab) {
+                visit(
+                    source,
+                    group,
+                    n.unread,
+                    false,
+                    format_args!("{mark} Tab {} · {}", i + 1, n.text),
+                )
+            } else {
+                visit(
+                    source,
+                    group,
+                    n.unread,
+                    false,
+                    format_args!("{mark} Closed tab · {}", n.text),
+                )
+            }
+        }
+    }
+    pub fn job_counts(&self) -> [usize; 3] {
+        let mut totals = [0, 0, self.inbox.unread()];
+        self.visit_jobs(|_, group, _, _, _| {
+            totals[0] += usize::from(group == Filter::Running);
+            totals[1] += usize::from(group == Filter::Attention);
+        });
+        totals
+    }
+    pub fn job_rows(&self, filter: Filter) -> Vec<Row> {
+        let mut rows = vec![];
+        self.visit_jobs(|source, group, unread, cancel, label| {
+            if filter == Filter::All || group == filter || (filter == Filter::Unread && unread) {
+                rows.push(Row {
+                    text: label.to_string(),
+                    source,
+                    cancel,
+                    unread,
+                })
+            }
+        });
         rows
+    }
+    fn cancel_selected(&mut self, source: Source) -> bool {
+        match source {
+            Source::Run(id, start) => {
+                let Some(i) = self.tabs.iter().position(|t| {
+                    t.id == id && t.start == start && t.query_running() && t.status != "Cancelling"
+                }) else {
+                    return false;
+                };
+                self.cancel_tab_query(i);
+            }
+            Source::AgentQuery(id) => return self.agents.cancel_job(id),
+            Source::Project(Some(time))
+                if self.project.started == Some(time) && self.project.busy() =>
+            {
+                self.project_action(crate::project::Command::Cancel)
+            }
+            Source::Transfer(time)
+                if let Some(b) = &mut self.bacpac
+                    && b.running()
+                    && b.activity.as_ref().is_some_and(|a| a.start == time) =>
+            {
+                b.cancel_running()
+            }
+            Source::Capture(time)
+                if let Some(c) = self
+                    .minimized_profiler
+                    .as_ref()
+                    .and_then(|p| p.captures.iter().find(|c| c.start == time && c.running())) =>
+            {
+                c.stop.cancel()
+            }
+            _ => return false,
+        }
+        true
     }
     pub fn job_action(&mut self, action: Action) {
         use Command as C;
@@ -338,25 +555,83 @@ impl App {
             C::Copy if let Some(text) = p.preview.clone() => self.copy_report(move || text),
             _ if p.preview.is_some() || p.job.is_some() => {}
             C::Doctor => p.refresh(),
-            C::Read => self.inbox.unread = 0,
+            C::Read => {
+                for n in &mut self.inbox.notices {
+                    n.unread = false
+                }
+            }
+            C::Mark(source @ Source::Notice(id, _))
+                if p.rows
+                    .get(p.selected)
+                    .is_some_and(|r| r.source == source && r.unread) =>
+            {
+                if let Some(n) = self.inbox.notices.iter_mut().find(|n| n.id == id) {
+                    n.unread = false
+                }
+            }
+            C::Filter(filter) => {
+                p.filter = filter;
+                p.rows.clear();
+                p.selected = 0;
+                p.message = "";
+            }
+            C::Cancel(source)
+                if p.rows
+                    .get(p.selected)
+                    .is_some_and(|r| r.source == source && r.cancel) =>
+            {
+                p.rows[p.selected].cancel = false;
+                let sent = self.cancel_selected(source);
+                if let Some(Dialog::Jobs(p)) = &mut self.dialog {
+                    p.message = if sent {
+                        "Stop requested · Check outcome and possible partial changes."
+                    } else {
+                        "Job ended or cancellation unavailable."
+                    };
+                }
+            }
             C::Move(d) => {
+                p.message = "";
+                if p.selected >= p.rows.len() {
+                    p.selected = if d >= 0 {
+                        0
+                    } else {
+                        p.rows.len().saturating_sub(1)
+                    };
+                    return;
+                }
                 p.selected = p
                     .selected
                     .saturating_add_signed(d)
                     .min(p.rows.len().saturating_sub(1))
             }
-            C::Open(source) if p.rows.iter().any(|(_, s)| *s == source) => {
+            C::Open(source) if p.rows.iter().any(|r| r.source == source) => {
                 let action = match source {
-                    Source::Tab(id) => self
+                    Source::Tab(id) | Source::Run(id, _) | Source::Notice(_, id) => self
                         .tabs
                         .iter()
                         .position(|t| t.id == id)
                         .map(Action::Switch),
-                    Source::Transfer => self.bacpac.is_some().then_some(Action::ResumeBacpac),
+                    Source::Transfer(time) => self
+                        .bacpac
+                        .as_ref()
+                        .is_some_and(|b| b.activity.as_ref().is_some_and(|a| a.start == time))
+                        .then_some(Action::ResumeBacpac),
+                    Source::AgentQuery(id) => {
+                        self.dialog = None;
+                        self.open_agent_job(id);
+                        return;
+                    }
+                    Source::Capture(time) => self.minimized_profiler.as_mut().and_then(|p| {
+                        p.selected = p.captures.iter().position(|c| c.start == time)?;
+                        Some(Action::LiveProfiler)
+                    }),
                     Source::Agent => {
                         (self.agents.pending_count() > 0).then_some(Action::AgentInbox)
                     }
-                    Source::Project => Some(Action::Project),
+                    Source::Project(time) => {
+                        (time == self.project.started).then_some(Action::Project)
+                    }
                 };
                 self.dialog = None;
                 if let Some(action) = action {

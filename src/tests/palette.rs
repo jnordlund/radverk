@@ -498,7 +498,7 @@ fn jobs_keep_attention_rows_and_only_copy_the_local_report() {
     app.act(JobsPanel);
     paint(&mut app, 80, 24);
     click(&mut app, JobCommand(C::Read));
-    assert_eq!(app.inbox.unread, 0);
+    assert_eq!(app.inbox.unread(), 0);
     assert!(paint(&mut app, 80, 24).contains("Save failed"));
     click(&mut app, JobCommand(C::Doctor));
     settle(&mut app);
@@ -711,4 +711,98 @@ fn remove_column_filter_uses_source_numbers_and_ignores_free_text() {
         assert!(has(&app, Clear) && !has(&app, RemoveColumnFilter));
         key(&mut app, Esc);
     }
+}
+
+#[test]
+fn job_filters_and_read_marks_follow_notices_even_as_tabs_change() {
+    use crate::jobs::Filter::*;
+    let mut a = query_fixture("DEV");
+    let id = a.tab().id;
+    a.inbox.finished(id, "Failed", 1);
+    a.inbox.finished(id, "Done", 2);
+    a.act(New);
+    let current = a.tab().id;
+    assert_ne!(id, current);
+    assert_eq!(a.job_counts(), [0, 1, 2]);
+    for width in [80, 99, 100, 132] {
+        paint(&mut a, width, 24);
+        for f in [Running, Attention, Unread] {
+            find(&a, JobFilter(f));
+        }
+    }
+    click(&mut a, JobFilter(Unread));
+    paint(&mut a, 80, 24);
+    key(&mut a, Down);
+    a.inbox.finished(current, "Done", 3);
+    key(&mut a, Char('m'));
+    assert_eq!(a.job_counts(), [0, 1, 2]);
+    assert!(
+        a.job_rows(Unread)
+            .iter()
+            .all(|r| !r.text.contains("Failed"))
+    );
+    paint(&mut a, 80, 24);
+    key(&mut a, Char('!'));
+    paint(&mut a, 80, 24);
+    key(&mut a, Enter);
+    assert_eq!(a.tab().id, id);
+    a.close(false);
+    assert_eq!(a.tab().id, current);
+    a.act(JobFilter(Attention));
+    assert!(paint(&mut a, 80, 24).contains("Closed tab"));
+    key(&mut a, Enter);
+    assert_eq!(a.tab().id, current);
+    assert!(a.notice.contains("closed"));
+}
+
+#[test]
+fn stale_job_cancellation_cannot_hit_the_next_query_on_the_same_tab() {
+    use crate::jobs::Filter;
+    let mut a = App::new();
+    let (_tx, rx) = std::sync::mpsc::channel();
+    a.active().job = Some(rx);
+    a.act(JobFilter(Filter::Running));
+    assert!(paint(&mut a, 80, 24).contains("F6 Stop"));
+    a.active().start += Duration::from_secs(1);
+    key(&mut a, F(6));
+    assert!(a.tab().job.is_some());
+    paint(&mut a, 80, 24);
+    key(&mut a, F(6));
+    assert!(a.tab().job.is_some());
+    key(&mut a, Down);
+    paint(&mut a, 80, 24);
+    key(&mut a, F(6));
+    assert!(a.tab().job.is_none());
+}
+
+#[test]
+#[ignore = "uses the disposable database from scripts/test-mssql.py"]
+fn isolated_job_cancel_only_selected_query() {
+    let mut a = isolated_sources();
+    let first = a.current;
+    a.active()
+        .editor
+        .insert("WAITFOR DELAY '00:00:12'; SELECT 111;");
+    a.act(Run);
+    a.act(New);
+    let second = a.current;
+    a.active()
+        .editor
+        .insert("WAITFOR DELAY '00:00:02'; SELECT 222;");
+    a.act(Run);
+    assert_eq!(a.job_counts()[0], 2);
+    a.act(JobFilter(crate::jobs::Filter::Running));
+    paint(&mut a, 80, 24);
+    key(&mut a, F(6));
+    assert!(paint(&mut a, 80, 24).contains("cancel requested"));
+    assert_eq!(a.current, second);
+    key(&mut a, Esc);
+    settle_with_timeout(&mut a, Duration::from_secs(20));
+    assert_eq!(
+        a.tabs[first].status, "Cancelled",
+        "{}",
+        a.tabs[first].query.messages
+    );
+    assert_eq!(a.tabs[second].status, "Done");
+    assert_eq!(a.tabs[second].grid.rows[0][0].raw(), "222");
 }

@@ -142,7 +142,11 @@ See [Agent troubleshooting](agent-troubleshooting.md) for client setup, saved cr
 
 ## Jobs and notifications
 
-Open **Jobs and notifications** in `Ctrl+P`. Choose a running tab, minimized transfer, project or pending agent review. Press `Enter` or click the row to return to its source. Use `m` to mark the session's query notifications as read. This leaves jobs and outstanding decisions in place. The latest 50 query completions are kept in memory. A closed tab cannot redirect you to a different query.
+Click **Run**, **!** or **New** on the status bar (compact labels **R**, **!** and **N**) to see running jobs, items needing attention or unread notices. The counters stay visible with the sidebar hidden. Open **Jobs and notifications** in `Ctrl+P` for the whole list. In the list use `a` for all, `r` for running, `!` for attention and `u` for unread. Use the arrow keys to select a job. Press `Enter` or click its row to open the source. Closed tabs cannot redirect you to another query.
+
+Press `m` to mark just the selected notice read or `Shift+M` to mark all read. Errors and pending reviews stay visible. The latest 50 query completions are kept in memory.
+
+Use **F6 Stop** on the selected row when available. It targets that run, including a query in a different tab or an agent query. A cancellation request is not confirmation. Check the final status under **All** and inspect possible partial changes before retrying. If a row leaves the filter, select a job again before acting.
 
 For optional desktop alerts, set **Queries · notify after** to a positive threshold and enable **Queries · system alerts** in the Session layer of Settings. Apply with `Ctrl+S`. Alerts are off on each launch and excluded from settings files. The terminal must report loss of focus. Radverk requests at most one generic completion alert per ten seconds via macOS notifications or `/usr/bin/notify-send` on Linux. No query or connection details are included. If desktop delivery is unavailable, check Jobs.
 
