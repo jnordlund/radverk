@@ -134,6 +134,12 @@ fn isolated_relations() {
     assert!(!app.busy());
     key(&mut app, Esc);
     key(&mut app, Down);
+    app.active().grid.filter = "Malmö".into();
+    app.active().grid.refresh();
+    assert_eq!(app.tab().grid.visible.len(), 3);
+    key(&mut app, End);
+    let grid = &app.tab().grid;
+    assert_eq!(grid.rows[grid.visible[grid.row]][0].raw(), "10");
     app.active().editor.insert("-- keep this draft\n");
     let draft = app.tab().editor.text();
     paint(&mut app, 80, 24);
@@ -176,7 +182,10 @@ fn isolated_relations() {
     click(&mut app, BackToSource);
     assert_eq!(app.tab().id, original);
     assert_eq!(app.tab().editor.text(), draft);
-    assert_eq!(app.tab().grid.row, 1);
+    let grid = &app.tab().grid;
+    assert_eq!(grid.filter, "Malmö");
+    assert_eq!((grid.row, grid.visible.len()), (2, 3));
+    assert_eq!(grid.rows[grid.visible[grid.row]][0].raw(), "10");
     assert_eq!(app.target, 0);
     assert!(!app.busy());
     app.act(Switch(related - 1));

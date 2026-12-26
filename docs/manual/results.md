@@ -83,7 +83,7 @@ In the demo, close **Row detail** with `Esc`. With **Results** focused, `v` open
 </ol>
 </div>
 
-To restore just that column, open **Columns** again and toggle its checkbox. Press `r` in that dialog to reset visibility, order and widths together.
+To restore just that column, open **Columns** again and toggle its checkbox. Press `r` in that dialog to reset visibility, order and widths together. Pinned columns stay pinned. Use `p` to unpin them.
 
 ## Follow a relationship
 

@@ -339,6 +339,7 @@ fn mark_size_save_and_restore_columns_at_minimum_width() {
         Char('m'),
         Down,
         Char('m'),
+        Char('p'),
         Char('w'),
         Char('1'),
         Char('3'),
@@ -348,11 +349,14 @@ fn mark_size_save_and_restore_columns_at_minimum_width() {
         key(&mut a, code)
     }
     assert_eq!(a.tab().grid.order(), [0, 1]);
+    assert!(a.tab().grid.cols[..2].iter().all(|c| c.pinned));
+    assert!(paint(&mut a, 80, 24).contains("2 hidden"));
     assert!(a.tab().grid.cols[..2].iter().all(|c| c.width == 13));
     for code in [
         Char('s'),
         Char('a'),
         Enter,
+        Char('p'),
         Char('r'),
         Char('l'),
         Char('a'),
@@ -361,8 +365,14 @@ fn mark_size_save_and_restore_columns_at_minimum_width() {
         key(&mut a, code)
     }
     assert_eq!(a.tab().grid.order(), [0, 1]);
+    assert!(
+        a.tab().grid.cols[..2]
+            .iter()
+            .all(|c| c.pinned && c.width == 13)
+    );
     key(&mut a, Char('u'));
     assert_eq!(a.tab().grid.order(), [0, 1, 2, 3]);
+    assert!(a.tab().grid.cols.iter().all(|c| !c.pinned));
     key(&mut a, Char('/'));
     a.input(Event::Paste("firstname".into()));
     key(&mut a, Enter);
