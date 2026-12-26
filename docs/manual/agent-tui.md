@@ -23,7 +23,7 @@ In the intended Rex pane, use `rex version` to check the CLI and `rex whoami` to
 
 | Environment | Coverage |
 | --- | --- |
-| macOS, Preview 4 (revision 69) | The dedicated Codex launch was tested in isolated demo panes. Testing with two graphical clients is pending. |
+| macOS, Preview 4 (revision 69) | The dedicated Codex launch was tested in isolated demo panes. The 0.8.1 bridge also passed the automated macOS tests with simulated agents. Testing with two graphical clients is pending. |
 | Preview 3 (revision 65) | The CLI accepts the declaration. Preview 4 block key settings do not apply. |
 | Linux, Preview 4 (revision 69) | Requires Radverk 0.8.1 or later. On Ubuntu x86-64, Codex CLI 0.180.0 and Claude Code 2.1.358 each read a selection, applied an unsaved edit and lost read access after revocation in the demo. |
 | Remote panes or terminals without the local Rex integration | Use [MCP pairing](#pair-through-mcp) for sharing. The TUI, CLI and MCP work independently of Rex. |
@@ -52,7 +52,7 @@ plugin="$(mktemp)" &&
   ./target/debug/radverk skill rex-plugin --pin-executable > "$plugin"
 ```
 
-Regenerate a pinned plugin if the executable moves, including after an upgrade to a new versioned directory.
+For an extracted archive, use `./radverk skill rex-plugin --pin-executable` from the directory where you will keep the executable. Regenerate a pinned plugin if the executable moves, including after an upgrade to a new versioned directory.
 
 1. Run `rex config check` in the intended environment and locate your `init.lua`. The example assumes the default configuration directory.
 2. Locate the plugin for the **same build** as your executable. Use the generated file above or, for a standard PATH installation, set `plugin=./radverk.lua` in a matching extracted archive. Arch packages install it at `/usr/share/radverk/rex/radverk.lua`. For Homebrew, set `plugin="$(brew --prefix jnordlund/radverk/radverk)/share/radverk/rex/radverk.lua"`.
