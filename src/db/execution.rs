@@ -7,7 +7,7 @@ use crate::{
 };
 use mssql_rs::{TdsClient, row::RowSchema};
 use mssql_tds::{
-    connection::tds_client::{ExecuteOptions, ResultSet, StatementResult},
+    connection::tds_client::{BatchErrorMode, ExecuteOptions, ResultSet, StatementResult},
     connection_provider::tds_connection_provider::TdsConnectionProvider,
     core::{CancelHandle, TdsResult},
     error::Error,
@@ -669,7 +669,20 @@ async fn script(
         req.progress.batch.store(n + 1, Ordering::Relaxed);
         let first = budget.results;
         let before = budget.remaining;
-        let result = batch(db, req, sql, handle, report, &mut budget).await;
+        let result = batch(
+            db,
+            req,
+            Batch {
+                sql,
+                line,
+                number: n + 1,
+                lines: Default::default(),
+            },
+            handle,
+            report,
+            &mut budget,
+        )
+        .await;
         report.log(format!(
             "Batch {}/{} · {} ms · {} result sets · {} bytes retained",
             n + 1,
@@ -691,41 +704,15 @@ async fn script(
                 budget.results - first
             ));
         }
-        for info in db.take_info_messages() {
-            report.log(info.message);
-        }
-        if let Err(Error::SqlServerError { diagnostics }) = &result {
-            let batch_lines = sql.lines().count();
-            for error in &diagnostics.errors {
-                if report.messages.len() >= 65536 {
-                    report.messages.clear();
-                    report.errors.clear();
-                    report.log("Previous messages omitted.");
-                }
-                let location = match (&error.proc_name, error.line_number) {
-                    (Some(name), Some(l)) if !name.is_empty() => format!("{name}, line {l}"),
-                    (_, Some(l)) if l > 0 => {
-                        let source_line = line + l as usize - 1;
-                        if (l as usize) <= batch_lines {
-                            report.errors.push((report.messages.len(), source_line));
-                        }
-                        format!("line {source_line}")
-                    }
-                    _ => "line unknown".into(),
-                };
-                report.log(format!(
-                    "Batch {} · {location} · SQL {} · {}",
-                    n + 1,
-                    error.number,
-                    error.message
-                ));
-            }
-        }
         if !result? {
             if db.has_open_batch() {
                 db.cancel_query(CANCEL_SECS).await?
             }
             return Ok(false);
+        }
+        // Never send the following GO batch after a statement error.
+        if report.outcome == Outcome::Failed {
+            break;
         }
     }
     Ok(true)
@@ -736,44 +723,101 @@ struct Budget {
     results: usize,
 }
 
+struct Batch<'a> {
+    sql: &'a str,
+    line: usize,
+    number: usize,
+    lines: std::cell::OnceCell<usize>,
+}
+
+impl Batch<'_> {
+    fn record_error(&self, report: &mut Report, error: Error) -> TdsResult<()> {
+        let Error::SqlServerError { diagnostics } = error else {
+            return Err(error);
+        };
+        report.outcome = Outcome::Failed;
+        let line = self.line;
+        let batch_lines = *self.lines.get_or_init(|| self.sql.lines().count());
+        for error in &diagnostics.errors {
+            if report.messages.len() >= 65536 {
+                report.messages.clear();
+                report.errors.clear();
+                report.log("Previous messages omitted.");
+            }
+            let location = match (&error.proc_name, error.line_number) {
+                (Some(name), Some(l)) if !name.is_empty() => format!("{name}, line {l}"),
+                (_, Some(l)) if l > 0 => {
+                    let source_line = line + l as usize - 1;
+                    if (l as usize) <= batch_lines {
+                        report.errors.push((report.messages.len(), source_line));
+                    }
+                    format!("line {source_line}")
+                }
+                _ => "line unknown".into(),
+            };
+            report.log(format!(
+                "Batch {} · {location} · SQL {} · {}",
+                self.number, error.number, error.message
+            ));
+        }
+
+        Ok(())
+    }
+}
+
 async fn batch(
     db: &mut TdsClient,
     req: &Request,
-    sql: &str,
+    batch: Batch<'_>,
     handle: &CancelHandle,
     report: &mut Report,
     budget: &mut Budget,
-) -> std::result::Result<bool, Error> {
+) -> TdsResult<bool> {
     let options = ExecuteOptions::new().cancel(handle);
     let mut result = if req.params.is_empty() {
-        db.execute(sql.into(), options).await?
+        db.execute(batch.sql.into(), options.on_error(BatchErrorMode::Continue))
+            .await
     } else {
         db.execute_sp_executesql(
-            sql.into(),
+            batch.sql.into(),
             req.params.iter().map(Parameter::rpc).collect(),
             options,
         )
-        .await?
+        .await
     };
     loop {
+        // Only walk replies to the submitted batch. Never replay a statement.
+        for info in db.take_info_messages() {
+            report.log(info.message);
+        }
         match result {
-            StatementResult::End => return Ok(true),
-            StatementResult::NoRows { rows_affected } => {
+            Ok(StatementResult::End) => return Ok(true),
+            Ok(StatementResult::NoRows { rows_affected }) => {
                 if let Some(n) = rows_affected {
                     let unit = if n == 1 { "row" } else { "rows" };
                     report.log(format!("{n} {unit} affected"))
                 }
             }
-            StatementResult::Rows => {
-                if !rows(db, req, budget, report).await? {
-                    return Ok(false);
+            Ok(StatementResult::Rows) => {
+                let read = rows(db, req, budget, report).await;
+                for info in db.take_info_messages() {
+                    report.log(info.message);
+                }
+                match read {
+                    Ok(false) => return Ok(false),
+                    Ok(true) => (),
+                    Err(error) => batch.record_error(report, error)?,
                 }
             }
+            Err(error) => batch.record_error(report, error)?,
         }
         if req.stop.is_cancelled() {
             return Ok(false);
         }
-        result = db.advance().await?;
+        if !db.has_open_batch() {
+            return Ok(true);
+        }
+        result = db.advance().await;
     }
 }
 

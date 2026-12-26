@@ -1009,6 +1009,83 @@ mod execution {
         }
     }
 
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn statement_errors_keep_later_results_but_stop_before_go() {
+        for abort in ["OFF", "ON"] {
+            let db = session();
+            let sql = format!(
+                "SET XACT_ABORT {abort}; CREATE TABLE #t(id int NOT NULL PRIMARY KEY);
+INSERT #t VALUES(1);
+INSERT #t VALUES(1);
+INSERT #t VALUES(NULL);
+DELETE #t WHERE id=1; PRINT 'after delete'; SELECT 99;
+GO
+INSERT #t VALUES(7); SELECT 101;"
+            );
+            let (sets, r) = collect(db.submit(sql, 5, SECONDS).unwrap()).await;
+            assert_eq!(r.outcome, Outcome::Failed, "{r:?}");
+            assert_eq!(r.errors[0].1, 7);
+            assert!(r.messages.contains("SQL 2627"), "{r:?}");
+            if abort == "OFF" {
+                assert_eq!(sets, vec![vec!["99"]]);
+                assert_eq!(r.errors[1].1, 8);
+                let mut rest = r.messages.as_str();
+                for marker in [
+                    "1 row affected",
+                    "SQL 2627",
+                    "SQL 515",
+                    "1 row affected",
+                    "after delete",
+                ] {
+                    rest = rest
+                        .split_once(marker)
+                        .unwrap_or_else(|| panic!("{marker} missing in {r:?}"))
+                        .1;
+                }
+            } else {
+                assert!(
+                    sets.is_empty() && !r.messages.contains("after delete") && r.errors.len() == 1
+                );
+            }
+            let (sets, r) = collect(
+                db.submit("SELECT COUNT(*) FROM #t".into(), 1, SECONDS)
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+            assert_eq!(sets, vec![vec![if abort == "ON" { "1" } else { "0" }]]);
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn cancellation_and_timeout_work_after_a_statement_error() {
+        let db = session();
+        for cancel in [false, true] {
+            let sql = format!("RAISERROR('first',16,1) WITH NOWAIT; {WAIT}");
+            let delay = Duration::from_millis(400);
+            let run = db
+                .submit(sql, 1, if cancel { SECONDS } else { delay })
+                .unwrap();
+            if cancel {
+                sleep(delay).await;
+                run.cancel();
+            }
+            let (sets, r) = collect(run).await;
+            assert!(sets.is_empty());
+            assert_eq!(
+                r.outcome,
+                if cancel {
+                    Outcome::Cancelled
+                } else {
+                    Outcome::TimedOut
+                },
+                "{r:?}"
+            );
+        }
+    }
+
     async fn collect_with_limit(mut run: Run, limit: Duration) -> (Vec<Vec<String>>, Report) {
         let mut sets: Vec<Vec<String>> = vec![];
         loop {
@@ -1153,6 +1230,18 @@ FROM (VALUES
         let (sets, r) = collect(db.submit(sql, 1, SECONDS).unwrap()).await;
         assert_eq!(r.outcome, Outcome::Failed, "{r:?}");
         assert!(r.partial && r.messages.contains("51012"), "{r:?}");
+        assert_eq!(sets[0].len(), 10000);
+        assert_eq!(sets[1], ["88"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn row_limit_still_applies_after_a_statement_error() {
+        let db = session();
+        let sql = format!("RAISERROR('early',16,1); {} SELECT 88;", super::MILLION);
+        let (sets, r) = collect(db.submit(sql, 1, SECONDS).unwrap()).await;
+        assert_eq!(r.outcome, Outcome::Failed, "{r:?}");
+        assert!(r.partial && r.messages.contains("early"));
         assert_eq!(sets[0].len(), 10000);
         assert_eq!(sets[1], ["88"]);
     }
