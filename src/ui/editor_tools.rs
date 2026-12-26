@@ -1,6 +1,6 @@
 use super::*;
 use crate::editor::commands::Command::{Apply, Back, History, Pick, Target, Toggle};
-use crate::editor::commands::{Command::*, MENU, Panel};
+use crate::editor::commands::{Command::*, MENU, Panel, menu};
 
 impl Modal for kind::Tools {
     type State = crate::editor::commands::Panel;
@@ -70,7 +70,7 @@ impl Canvas<'_, '_> {
         );
         self.button(b.right() - 14, b.y, " Esc  Close ", ink(CYAN), Dismiss);
         if panel.mode == Menu {
-            for (i, &(command, key, label)) in MENU.iter().enumerate() {
+            for (i, (command, key, label)) in menu(app.tab()).enumerate() {
                 let y = b.y + 2 + i as u16;
                 let line = Rect::new(x - 1, y, 66, 1);
                 let style = if i == panel.choice {
@@ -85,7 +85,7 @@ impl Canvas<'_, '_> {
                     timing = format!("{label} · {} · Cycle", app.tab().editor.timing());
                     &timing
                 } else {
-                    command.menu_label(label, app.tab())
+                    label
                 };
                 self.put(x + 12, y, 45, label, style);
                 self.hits.push((line, EditorCommand(command)));

@@ -142,6 +142,10 @@ impl Entry {
                 "Opens export options for the visible result columns.",
                 false,
             ),
+            EditorCommand(commands::Command::AgentLock) => (
+                "Changes direct editing on the active tab. Reads stay unchanged.",
+                true,
+            ),
             Agents => ("Review session access, sharing and SQL proposals.", false),
             ToggleSidebar => (
                 "Shows or hides the sidebar until you restore the layout.",
@@ -524,6 +528,10 @@ pub fn available(app: &App) -> Vec<Entry> {
         if app.live() {
             commands.add(General, "", "Change connection…", Sidebar(Side::Retarget));
         }
+        // Keep tab details first. Never unlock the active tab while browsing another.
+        if app.tab_cursor == app.current {
+            commands.editor_menu(app);
+        }
     }
     commands.global(app, running, idle);
     if let Ok(bindings) = &app.quick {
@@ -731,6 +739,17 @@ impl Commands {
         }
     }
 
+    fn editor_menu(&mut self, app: &App) {
+        for (cmd, key, label) in commands::menu(app.tab()) {
+            if cmd == commands::Command::Formatter
+                || (app.focus != Pane::Editor && cmd != commands::Command::AgentLock)
+            {
+                continue;
+            }
+            self.add(Sql, key, label, EditorCommand(cmd));
+        }
+    }
+
     fn editor(&mut self, app: &App) {
         let t = app.tab();
 
@@ -743,11 +762,7 @@ impl Commands {
         if !app.editing {
             self.add(Sql, "Enter", "Start editing SQL", Editor);
         }
-        for &(cmd, key, label) in commands::MENU {
-            if cmd != commands::Command::Formatter {
-                self.add(Sql, key, cmd.menu_label(label, t), EditorCommand(cmd));
-            }
-        }
+        self.editor_menu(app);
         if t.editor.has_selection() && app.clipboard.is_none() {
             self.add(Sql, "", "Copy selection", Copy);
         }

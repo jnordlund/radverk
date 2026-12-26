@@ -606,3 +606,28 @@ fn extra_keys_conflict_and_reassign_without_intercepting_sql() {
     a.input(Event::Key(chord));
     assert!(matches!(a.dialog, Some(Dialog::Jobs(_))));
 }
+
+#[test]
+fn query_palette_only_offers_agent_lock_for_the_active_tab() {
+    let mut app = query_fixture("DEV");
+    app.act(New);
+    app.act(Switch(1));
+    let lock = EditorCommand(crate::editor::commands::Command::AgentLock);
+    ctrl(&mut app, 'p');
+    assert!(has(&app, lock));
+    app.input(Event::Paste("lock agent edits".into()));
+    key(&mut app, Enter);
+    assert!(app.tabs[1].agent_edits_locked);
+    key(&mut app, Up);
+    assert_eq!(app.tab_cursor, 0);
+    ctrl(&mut app, 'p');
+    assert!(!has(&app, lock));
+    key(&mut app, Esc);
+    key(&mut app, Down);
+    ctrl(&mut app, 'p');
+    let palette = panel(&app);
+    assert_ne!(palette.entries[palette.matches[0]].action, lock);
+    app.input(Event::Paste("unlock agent edits".into()));
+    key(&mut app, Enter);
+    assert!(!app.tabs[1].agent_edits_locked && !app.tabs[0].agent_edits_locked);
+}

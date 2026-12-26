@@ -56,15 +56,18 @@ pub const MENU: &[(Command, &str, &str)] = &[
     (MoveDown, "Alt+↓", "Move lines down"),
 ];
 
-impl Command {
-    pub fn menu_label(self, label: &'static str, tab: &crate::app::Tab) -> &'static str {
-        if self == AgentLock && tab.agent_edits_locked {
+pub fn menu(tab: &crate::app::Tab) -> impl Iterator<Item = (Command, &'static str, &'static str)> {
+    MENU.iter().copied().map(|(command, key, label)| {
+        let label = if command == AgentLock && tab.agent_edits_locked {
             "Unlock agent edits for this tab"
         } else {
             label
-        }
-    }
+        };
+        (command, key, label)
+    })
+}
 
+impl Command {
     pub fn shortcut(k: KeyEvent) -> Option<Self> {
         Some(match (k.modifiers, k.code) {
             (Mods::NONE, F(2)) => Menu,
