@@ -872,7 +872,7 @@ impl Hub {
                     };
                     line(f, 4 + j as u16, s, color);
                 }
-                let keys = if op.detail.is_some() {
+                let keys = if op.detail.as_ref().is_some_and(|d| d.sql().is_some()) {
                     "Esc Back   o Open copy   y Copy   u Undo edit   ↑ ↓ Scroll"
                 } else {
                     "Esc Back"
@@ -1379,7 +1379,9 @@ impl App {
                     .into();
                     return;
                 }
-                let sql = detail.sql().to_owned();
+                let Some(sql) = detail.sql().map(str::to_owned) else {
+                    return;
+                };
                 if c == 'y' {
                     self.copy_name(sql);
                     return;

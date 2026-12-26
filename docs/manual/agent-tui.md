@@ -358,3 +358,7 @@ Use **r** to revoke access while keeping the connection, or **d** to disconnect.
 ### Identify a session
 
 In **Sessions**, select a row and press `i` or click **Session details**. Compare the session number, start time, process ID and Rex block before granting access to similarly named agents. Press `i` again to restore the sharing status. MCP labels are supplied by the client and have no verified Rex identity. Viewing details grants no access.
+
+### Inspect returned metadata
+
+Open **Activity**, select a completed local Rex metadata request and press Enter. Review the object and column names or both ends of a relationship. **Partial metadata** means the response or the local display was limited. Names stay in session memory and cannot be opened as executable SQL. External MCP telemetry does not include these details.

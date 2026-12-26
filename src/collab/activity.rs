@@ -7,6 +7,8 @@ use uuid::Uuid;
 pub(super) enum Detail {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     Query { sql: String, rows: Option<u64> },
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    Metadata(String),
     Edit {
         tab: Uuid,
         document: Uuid,
@@ -57,11 +59,13 @@ impl Detail {
             _ => false,
         }
     }
-    pub(super) fn sql(&self) -> &str {
+    pub(super) fn sql(&self) -> Option<&str> {
         match self {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            Self::Query { sql, .. } => sql,
-            Self::Edit { after, .. } => after,
+            Self::Query { sql, .. } => Some(sql),
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::Metadata(_) => None,
+            Self::Edit { after, .. } => Some(after),
         }
     }
 }
@@ -74,12 +78,16 @@ impl Operation {
                 "SQL · {} rows · local session only\n\n{sql}",
                 rows.map_or("—".into(), |n| n.to_string())
             ),
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Some(Detail::Metadata(names)) => {
+                format!("Returned metadata · local session only\n\n{names}")
+            }
             Some(Detail::Edit { before, after, .. }) => format!(
                 "Before / after · local session only\n\n− {}\n+ {}",
                 before.replace('\n', "\n− "),
                 after.replace('\n', "\n+ ")
             ),
-            _ => "No local SQL for this operation.".into(),
+            _ => "No local SQL for this operation. Object details unavailable.".into(),
         }
     }
 }

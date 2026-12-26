@@ -595,6 +595,9 @@ impl Hub {
                     sql: sql.clone(),
                     rows,
                 });
+            } else if let (Task::Database(None), Ok(value)) = (&job.task, &result) {
+                op.detail = metadata_evidence(&op.tool, value)
+                    .map(super::super::activity::Detail::Metadata);
             }
         }
         let reply = match result {
@@ -629,4 +632,94 @@ impl Permissions {
         tx.send(reply).unwrap();
         job.reply = rx;
     }
+}
+
+// Use only the successful local response. Never retain arbitrary request
+// arguments, column defaults, table data, error messages or MCP telemetry.
+fn metadata_evidence(method: &str, response: &Value) -> Option<String> {
+    if response["ok"] != true
+        || !matches!(
+            method,
+            "list_tables"
+                | "describe"
+                | "search_schema"
+                | "relations"
+                | "find_join_path"
+                | "overview"
+        )
+    {
+        return None;
+    }
+    fn visit(value: &Value, key: &str, text: &mut String) {
+        if text.len() >= 8192 {
+            return;
+        }
+        match value {
+            Value::Array(entries) => {
+                for item in entries {
+                    visit(item, key, text);
+                    if text.len() >= 8192 {
+                        break;
+                    }
+                }
+            }
+            Value::Object(map) => {
+                for k in [
+                    "qualified_name",
+                    "constraint",
+                    "from",
+                    "to",
+                    "name",
+                    "column",
+                    "columns",
+                    "tables",
+                    "objects",
+                    "joins",
+                ] {
+                    if let Some(v) = map.get(k) {
+                        visit(v, k, text);
+                    }
+                }
+                if key == "overview" || key == "section" {
+                    for (k, v) in map {
+                        if k == "items" || v.is_object() {
+                            visit(v, "section", text);
+                        }
+                    }
+                }
+            }
+            Value::String(s)
+                if matches!(
+                    key,
+                    "qualified_name" | "constraint" | "from" | "to" | "name" | "tables" | "joins"
+                ) =>
+            {
+                use std::fmt::Write;
+                let _ = writeln!(text, "{key}  {s:?}");
+            }
+            _ => {}
+        }
+    }
+    let mut text = String::new();
+    visit(&response["data"], method, &mut text);
+    if text.is_empty() {
+        text.push_str("No object names returned.\n");
+    }
+    if text.len() >= 8192 || response["partial"] == true {
+        text.truncate(text.floor_char_boundary(8192));
+        text.push_str("\nPartial metadata");
+    }
+    Some(text)
+}
+
+#[test]
+fn metadata_evidence_keeps_only_returned_identifiers() {
+    let response = json!({"ok":true,"partial":true,"data":{"qualified_name":"dbo.Products","columns":[{"name":"ProductId","default":"private"}],"sql":"private","rows":["private"]}});
+    let shown = metadata_evidence("describe", &response).unwrap();
+    assert!(shown.contains("Products") && shown.contains("ProductId") && shown.contains("Partial"));
+    assert!(!shown.contains("private") && metadata_evidence("query", &response).is_none());
+    let relation = json!({"ok":true,"data":[{"from":"parent","to":"child","columns":[{"from":"a","to":"b"}]}]});
+    let text = metadata_evidence("relations", &relation).unwrap();
+    assert!(text.contains("parent") && text.contains("child") && text.contains("\"b\""));
+    assert!(metadata_evidence("describe", &json!({"ok":false})).is_none());
 }
