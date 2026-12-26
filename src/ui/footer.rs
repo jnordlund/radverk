@@ -166,6 +166,10 @@ impl Canvas<'_, '_> {
             self.button(x, y, " BACPAC job ", ink(GOLD), ResumeBacpac);
             x += 14;
         }
+        if app.export_active() && app.formats.progress.rows() != usize::MAX && end >= x + 12 {
+            self.button(x, y, " Esc Cancel ", ink(CYAN), CancelExport);
+            x += 12;
+        }
         // Leave notices (including errors from other tabs) and sharing visible.
         if !app.notice.is_empty() {
             self.put(x, y, end - x, &clip(&app.notice, end - x), ink(CAUTION));

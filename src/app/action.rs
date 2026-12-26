@@ -192,6 +192,7 @@ pub enum Action {
     ScrollDetail(isize),
     Copy,
     Export,
+    CancelExport,
     ToggleExportScope,
     ExportOption(u8),
 

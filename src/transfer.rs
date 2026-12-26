@@ -258,6 +258,10 @@ impl App {
         }
     }
 
+    pub fn export_active(&self) -> bool {
+        self.exporting.is_some() && self.formats.running
+    }
+
     pub fn poll_transfer(&mut self) {
         self.formats.presets.tick();
         if self.formats.running {
@@ -265,7 +269,7 @@ impl App {
             self.notice = if n == usize::MAX {
                 "Cancelling export…".into()
             } else {
-                format!("Exporting · {n} rows · Esc Cancel")
+                format!("Exporting · {n} rows")
             };
         }
         if let Some(result) = poll(&mut self.exporting) {

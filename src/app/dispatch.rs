@@ -292,6 +292,12 @@ impl App {
             Move(x, y) => self.active().grid.step(x, y, false),
             Copy => self.copy(),
             Export => self.begin_export(),
+            CancelExport => {
+                if self.export_active() {
+                    self.formats.progress.cancel();
+                    self.notice = "Cancelling export…".into();
+                }
+            }
             ToggleExportScope | ExportOption(_) => {}
             Edit => self.edit_cell(),
             InsertRow => self.insert_row(false),

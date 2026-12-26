@@ -120,7 +120,7 @@ Press `x` and `Enter` to use the suggested dated CSV name in your home folder, o
 
 - `F3` cycles comma, semicolon and tab. `F4` toggles headers and `F5` toggles the UTF-8 byte order mark for CSV. `F6` switches between indented and compact JSON. Excel freezes the header, adds an autofilter for non-empty results and samples column widths.
 - `F7` selects one of three local profiles. `F8` replaces that profile with the current CSV and JSON options. `F9` loads it. Profiles store no paths, selections, SQL or values. The path extension selects the file type.
-- While writing, press `Esc` in the workspace to request cancellation. Radverk checks between rows and before publishing the temporary file. An already completed export stays on disk.
+- While writing, press `Esc` in the workspace or click **Cancel** in the status bar to request cancellation. Radverk checks between rows and before publishing the temporary file. An already completed export stays on disk.
 
 If an export path contains a tab, line break or other control character, Radverk rejects the entire paste and keeps the previous path. Edit the path or press `Ctrl+U` to clear it before trying again.
 

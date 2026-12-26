@@ -280,3 +280,40 @@ fn rapid_profile_saves_merge_slots_and_reject_stale_writes() {
         assert!(reopened.formats.presets.data == [Some(first), Some(second), None]);
     });
 }
+
+#[test]
+fn cancel_export_from_footer_or_keyboard_preserves_existing_file() {
+    use radverk::export::{Destination, View};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("original.csv");
+    std::fs::write(&path, "original").unwrap();
+    for (width, height) in [(80, 24), (132, 40)] {
+        for by_mouse in [true, false] {
+            let mut app = App::new();
+            app.focus(Pane::Results);
+            let dest = Destination::check(path.clone()).unwrap();
+            let view = View::all(&app.tab().grid);
+            let progress = app.formats.progress.clone();
+            // Hold the worker until input has arrived, even on a fast filesystem.
+            let (send, wait) = std::sync::mpsc::channel();
+            app.formats.running = true;
+            app.exporting = Some(crate::workspace::start(move || {
+                wait.recv().unwrap();
+                dest.save_with(view, Default::default(), progress)?;
+                Ok("Unexpected success".into())
+            }));
+            app.poll_transfer();
+            if by_mouse {
+                click_choice(&mut app, width, height, "Esc Cancel", 'C');
+            } else {
+                key(&mut app, Esc);
+            }
+            send.send(()).unwrap();
+            settle(&mut app);
+            assert_eq!(app.notice, "Export cancelled.");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+            paint(&mut app, width, height);
+            assert!(!app.formats.running);
+        }
+    }
+}
