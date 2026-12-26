@@ -206,9 +206,15 @@ impl Page {
 
     // Only this display copy contains a quoted literal, so manual F5 is self-contained.
     fn sql(&self, object: &Object, display: bool) -> Result<String> {
+        self.statement(object, display, &format!("TOP ({SIZE}) *"))
+    }
+
+    /// The projection is fixed by the caller. Only the predicate builder
+    /// sees the key values and the executable query uses bound parameters.
+    fn statement(&self, object: &Object, display: bool, projection: &str) -> Result<String> {
         let name = object.qualified_name()?;
         let mut sql = if self.offset == 0 {
-            format!("SELECT TOP ({SIZE}) *\nFROM {name}")
+            format!("SELECT {projection}\nFROM {name}")
         } else {
             if !self.pageable() {
                 return Err(NO_ORDER.into());
@@ -259,6 +265,76 @@ impl Page {
         }
         sql.push(';');
         Ok(sql)
+    }
+
+    pub async fn related_sample(
+        &self,
+        db: &mut Client,
+        object: &Object,
+        count: bool,
+    ) -> Result<Vec<String>> {
+        if self.filters.is_empty()
+            || self.offset != 0
+            || !self.order.is_empty()
+            || !self.sorts.is_empty()
+        {
+            return Err("Select a relationship first.".into());
+        }
+        let sql = self.statement(
+            object,
+            false,
+            if count { "COUNT_BIG(*)" } else { "TOP (5) *" },
+        )?;
+        let params: Vec<&dyn ToSql> = self
+            .filters
+            .iter()
+            .filter(|f| f.op.needs_value())
+            .map(|f| &f.value as &dyn ToSql)
+            .collect();
+        let empty = "No visible matches for these key values. Check access or refresh.";
+        if count {
+            let result = db
+                .query(&sql, &params)
+                .await
+                .map_err(|_| PREVIEW)?
+                .into_first_result();
+            let n = result
+                .first()
+                .and_then(|r| r.get::<i64, _>(0))
+                .ok_or(PREVIEW)?;
+            return Ok(vec![if n == 0 {
+                empty.into()
+            } else {
+                format!("Matching rows · {n}")
+            }]);
+        }
+        let g = read_grid(db.query_compat(sql, &params), object).await?;
+        if g.partial {
+            return Err("Related sample exceeds the preview limit.".into());
+        }
+        if g.rows.is_empty() {
+            return Ok(vec![empty.into()]);
+        }
+        Ok(g.rows
+            .iter()
+            .map(|row| {
+                g.cols
+                    .iter()
+                    .zip(row.iter())
+                    .take(6)
+                    .map(|(c, v)| {
+                        let value = match v {
+                            Value::Text(s) if s.len() > 100 => {
+                                format!("{}…", &s[..s.floor_char_boundary(100)])
+                            }
+                            _ => v.label(),
+                        };
+                        format!("{}={value}", c.name)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("  ")
+            })
+            .collect())
     }
 
     pub(super) async fn fetch(
@@ -312,6 +388,42 @@ impl Page {
         })?;
         Ok((grid, self.display_sql(object)?))
     }
+}
+
+pub struct JoinStep<'a> {
+    pub object: &'a Object,
+    pub pairs: Vec<(&'a str, &'a str)>,
+}
+
+pub fn related_join(first: &Object, steps: &[JoinStep<'_>]) -> String {
+    let alias = |i: usize| match i {
+        0 => "[a]".to_string(),
+        1 => "[b]".to_string(),
+        _ => format!("[t{}]", i + 1),
+    };
+    let fields = (0..=steps.len())
+        .map(|i| format!("{}.*", alias(i)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut sql = format!(
+        "SELECT TOP (100) {fields}\nFROM {} AS [a]",
+        first.quoted_name()
+    );
+    for (i, step) in steps.iter().enumerate() {
+        let (left, right) = (alias(i), alias(i + 1));
+        let pairs = step
+            .pairs
+            .iter()
+            .map(|(l, r)| format!("{left}.{} = {right}.{}", quote(l), quote(r)))
+            .collect::<Vec<_>>()
+            .join("\n   AND ");
+        sql.push_str(&format!(
+            "\nJOIN {} AS {right}\n    ON {pairs}",
+            step.object.quoted_name()
+        ));
+    }
+    sql.push(';');
+    sql
 }
 
 #[cfg(test)]

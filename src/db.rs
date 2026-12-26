@@ -29,7 +29,7 @@ use mssql_rs::{AuthMethod, Client, ColumnValues as Cell, EncryptionLevel, QueryI
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Object {
     pub schema: String,
     pub name: String,

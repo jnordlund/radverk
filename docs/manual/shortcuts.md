@@ -22,6 +22,20 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 
 The top line suggests three actions for the panel you came from. Press `Enter` on a category to show an example and its manual address. Press it again to hide the example. **Agents** and **Troubleshooting** are available offline.
 
+## Result dialogs
+
+These keys apply inside the named view. See [Work with results](results.md) for what each operation includes.
+
+| View | Keys |
+| --- | --- |
+| Export | `F3`–`F6` change format options. `F7` selects a profile, `F8` saves and `F9` loads. |
+| Compare Data | `F2` swaps sides, maps columns or filters the report depending on the step. `F3`–`F5` change comparison rules, `F8` saves and `F9` loads. In the report, `/` searches and `x` exports. |
+| Row detail | `G` finds a field, `P` pins and `Z` expands. `N`, `Y` and `B` copy name, value or both. `J`, `C` and `I` copy a row as JSON, CSV or an INSERT template. |
+| Columns | `F4` remembers the layout and `F5` forgets it. |
+| Filter loaded rows | `F2` saves, `F3` loads, `F4` recalls history, `F5` undoes and `F6` copies a SQL draft. |
+| Editable table | `D` duplicates a row. In the draft, `F2` toggles a bit and `F3` resets all. In review, `F6` opens a SQL template. |
+| [Related rows](results.md#follow-a-relationship) | `p` or `F3` previews, `F4` counts, `F5` drafts a JOIN and `F6` copies SQL with values. `F7` / `F8` select a step, `F9` opens it and `F10` drafts a JOIN along the path. |
+
 ## Search the workspace
 
 Press `Ctrl+P` or click **Commands**. With an empty search, look for actions for the current panel and recent choices from this session. Type part of a name to search across categories. Try `download` for export or `codex` for agent controls.

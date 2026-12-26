@@ -101,9 +101,12 @@ To restore just that column, open **Columns** again and toggle its checkbox. Pre
 
 ## Follow a relationship
 
-In **Related rows**, press `/` to search by table or mapped column and `F2` to switch between all, parents and children. Press `Esc` to clear the search. Following a link opens a separate read-only preview. Press `b` to return to the source selection and filters.
+In a live table preview, select one row and press `l`. In **Related rows**, press `/` to search by table or mapped column and `F2` to switch between all, parents and children. Press `Esc` to clear the search. Use the arrows to select a relationship. A masked, encrypted or NULL key cannot be followed.
 
-In a live table preview, press `l` and choose a relationship to open matching rows in another tab. Press `b` to return to the source. Related rows preserve tabs and line breaks in text keys. The SQL shown in the editor represents them with `NCHAR` expressions. Manual filters still accept a single line. Legacy `datetime` keys and exports use SQL Server millisecond precision. To compare loaded results, press `d`, select the second result and choose key columns. The comparison uses visible columns and filtered rows on the current pages.
+- Press `p` or `F3` for up to five matching rows. The compact view shows up to six columns and shortens long values. Press `F4` to count all visible matches on the server. These are separate reads on the source tab's connection profile. Changing the selection or closing the dialog cancels a pending read. Zero visible rows can also reflect access restrictions.
+- Click a relationship or press `Enter` to open a separate read-only preview. Press `b` to return to the source selection, sort and filters. Reopen **Related rows** to click an earlier tab in the path or use `F7` and `F8` to move along the path and `F9` to go there.
+- In this dialog, `F5` creates a JOIN for the selected relationship. `F10` joins the open path from the first source through the current tab. Both open an unsaved SQL tab with all key pairs and a limit of 100 rows. The template omits row values and filters. Review it before running it yourself. A closed source tab or a refreshed schema can invalidate the path.
+- `F6` copies the related preview SQL **including the selected key values** to the clipboard. Text keys retain tabs and line breaks through `NCHAR` expressions. Manual filters still accept a single line. Legacy `datetime` keys and exports use SQL Server millisecond precision.
 
 ## Review a change or export rows
 
@@ -131,7 +134,7 @@ For an eligible live table preview, `i` opens a new row and `Delete` proposes de
 
 Select a rectangle in Results, press `x`, then `F2` for **Selection only**. Check the dimensions, filter and **Partial** warning. The file contains just those visible cells in their current order, plus headers. CSV keeps spreadsheet formula protection. Press `F2` again to export the whole visible view.
 
-In **Compare Data**, choose B or press `F2` to swap sides first. On the key screen, use `Space` to select keys. Matching names are paired automatically. Use `F2` on each field to cycle through visible B columns. Map each exactly once. Hide extra columns before opening the comparison.
+To compare loaded results, press `d` in Results. Only visible columns and filtered rows on the current pages are compared. In **Compare Data**, choose B or press `F2` to swap sides first. On the key screen, use `Space` to select keys. Matching names are paired automatically. Use `F2` on each field to cycle through visible B columns. Map each exactly once. Hide extra columns before opening the comparison.
 
 - `F3` ignores case, `F4` trims surrounding whitespace and `F5` ignores absolute differences up to 0.001 between numbers of the same type. Keys always match exactly. `F8` saves one local preset with mappings, keys and these options. `F9` restores it only for matching column names, types and positions on both sides.
 - In the report, `F2` cycles differences, changed, only A, only B and identical rows. Type `/` and a search term, then press `Enter`. Clear the term to reset the search. Counts describe the full comparison. Numeric changes use B minus A and divide by the absolute value of A for percentages. A zero baseline shows **n/a**.

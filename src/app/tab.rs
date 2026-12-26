@@ -14,6 +14,7 @@ use std::{
 pub struct Tab {
     pub id: uuid::Uuid,
     pub origin: Option<uuid::Uuid>,
+    pub relation: Option<crate::relations::Step>,
     pub query: crate::query::Query,
     pub designed: bool,
     pub sqlcmd: bool,
@@ -113,6 +114,7 @@ impl Tab {
         Self {
             id: uuid::Uuid::new_v4(),
             origin: None,
+            relation: None,
             query,
             designed: false,
             sqlcmd: false,

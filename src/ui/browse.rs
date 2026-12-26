@@ -25,11 +25,20 @@ impl Modal for kind::Relations {
     type Screen = ();
     const SCREEN: ScreenKey<Self> = |_, _| ();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
-    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const JOBS: Jobs<Self::State> = Jobs::AfterTabs(|p| p.busy(), App::poll_sample);
     const KEY: Key<Self> = |p, k, scroll| {
         use crossterm::event::KeyCode::*;
         match k.code {
             F(2) => return Some(Direction.into()),
+            Char('p') if !p.searching => return Some(Sample(false).into()),
+            F(3) => return Some(Sample(false).into()),
+            F(10) => return Some(JoinPath.into()),
+            F(4) => return Some(Sample(true).into()),
+            F(5) => return Some(Join.into()),
+            F(6) => return Some(CopySql.into()),
+            F(7) => return Some(crate::relations::Command::Path(-1).into()),
+            F(8) => return Some(crate::relations::Command::Path(1).into()),
+            F(9) => return Some(Ancestor(p.ancestor).into()),
             Esc if p.searching => {
                 p.searching = false;
                 p.search.clear();
@@ -214,7 +223,9 @@ impl Canvas<'_, '_> {
         let w = (r.width - 6).min(106);
         let count = panel.len();
         let n = count.min(6);
-        let h = n as u16 + 10;
+        let path = app.relation_chain();
+        let show_path = path.len() > 1;
+        let h = n as u16 + 11 + u16::from(show_path) + panel.lines.len().min(5) as u16;
         let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
         self.f.render_widget(Clear, b);
         self.f.render_widget(
@@ -278,6 +289,31 @@ impl Canvas<'_, '_> {
             );
         }
         let bottom = b.bottom();
+        let mut line = y + 3 + n as u16;
+        if show_path {
+            let at = panel.ancestor.min(path.len() - 1);
+            self.button(x, line, "F10 JOIN path", ink(CYAN), JoinPath);
+            let mut left = x + 15;
+            for (i, &id) in path.iter().enumerate().skip(at.saturating_sub(2)) {
+                let title = format!("{} {}", i + 1, clip(&app.tabs[id].name, 11));
+                if left + title.width() as u16 + 2 > b.right() - 3 {
+                    break;
+                }
+                self.button(
+                    left,
+                    line,
+                    &title,
+                    ink(if i == at { MINT } else { CYAN }),
+                    Ancestor(i),
+                );
+                left += title.width() as u16 + 2;
+            }
+            line += 1;
+        }
+        for text in &panel.lines {
+            self.put(x, line, w - 6, &clip(&display_text(text), w - 6), ink(FG));
+            line += 1;
+        }
         if panel.len() == 0 {
             self.put(
                 x,
@@ -289,7 +325,46 @@ impl Canvas<'_, '_> {
             self.button(x, bottom - 3, " Esc  Cancel ", ink(CYAN), Dismiss);
             return;
         }
-        if panel.error.is_empty() {
+        for (off, label, command) in [
+            (0, "F3 Preview", Sample(false)),
+            (13, "F4 Count", Sample(true)),
+            (24, "F5 JOIN", Join),
+            (34, "F6 Copy SQL", CopySql),
+        ] {
+            self.button(x + off, bottom - 4, label, ink(CYAN), command);
+        }
+        if show_path {
+            self.button(
+                x + 47,
+                bottom - 4,
+                "F7 ←",
+                ink(CYAN),
+                crate::relations::Command::Path(-1),
+            );
+            self.button(
+                x + 53,
+                bottom - 4,
+                "F8 →",
+                ink(CYAN),
+                crate::relations::Command::Path(1),
+            );
+            self.button(
+                x + 59,
+                bottom - 4,
+                "F9 Go",
+                ink(CYAN),
+                Ancestor(panel.ancestor),
+            );
+        }
+        if panel.busy() {
+            self.put(
+                x,
+                bottom - 5,
+                w - 6,
+                "Reading related rows… Esc Cancel",
+                ink(GOLD),
+            )
+        } else if panel.error.is_empty() {
             let hint = format!(
                 "{} / {count}   ↑ ↓ Select · Click or press Enter to open in a new tab.",
                 panel.selected + 1
