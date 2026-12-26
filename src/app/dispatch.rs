@@ -179,7 +179,8 @@ impl App {
             SyntaxCommand(cmd) => self.syntax_action(cmd),
             ReviewFormat => self.open_sql_review(false),
             SqlReview(_) => {}
-            FormatSql | RunStatement => self.sql_tool(action == FormatSql),
+            FormatSql | RunStatement | SelectStatement => self.sql_tool(action),
+            ReviewAgentChange => self.review_agent_change(),
             Run if self.live() => self.run_editor(Mode::Run),
             Run => self.run_demo(),
             RunLarge if self.live() => self.run_large(),

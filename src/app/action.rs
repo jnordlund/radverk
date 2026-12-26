@@ -135,6 +135,8 @@ pub enum Action {
     ToggleSqlcmd,
     Run,
     RunStatement,
+    SelectStatement,
+    ReviewAgentChange,
     RunLarge,
     Estimate,
     ProfileQuery,

@@ -280,6 +280,18 @@ impl Canvas<'_, '_> {
                 ink(color),
                 TargetDetails,
             );
+        } else if !t.query_running()
+            && t.agent_revision == Some(e.revision)
+            && let Some(name) = app.agents.edit_label(t)
+        {
+            let text = clip(&format!("Review · {name}"), room);
+            self.button(
+                r.right() - 2 - text.width() as u16,
+                y,
+                &text,
+                ink(GOLD),
+                ReviewAgentChange,
+            );
         } else if !t.query_running() && !t.preview && !t.query.submitted_scope.is_empty() {
             let last = format!("{} · {}", t.status, query_time(t.ms));
             let size = last.width() as u16;
@@ -300,6 +312,8 @@ impl Canvas<'_, '_> {
             _ => &[],
         };
         let area = Rect::new(r.x + 7, r.y + 2, r.width - 9, r.height - 3);
+        t.editor.show_agent_change =
+            t.agent_revision == Some(t.editor.revision) && app.agents.edit_label(t).is_some();
         t.editor.draw(self.f, area, edit, ink(FG), MINT, hits);
         self.hits.push((area, Editor));
         let t = app.tab();

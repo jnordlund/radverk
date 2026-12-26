@@ -122,6 +122,19 @@ impl Panel {
 }
 
 impl App {
+    pub(crate) fn review_agent_change(&mut self) {
+        let Some(i) = self.agents.last_edit(self.tab()) else {
+            self.notice = "No local change details for this document.".into();
+            return;
+        };
+        let hub = &mut self.agents;
+        let op = &hub.activity[i];
+        hub.panel.page(Page::Activity, hub.activity.len());
+        hub.panel.cursor = i;
+        hub.panel.operation = Some((op.client, op.id.clone()));
+        hub.panel.message.clear();
+        self.dialog = Some(crate::app::Dialog::Agents(()));
+    }
     pub(crate) fn open_inbox(&mut self) {
         self.dialog = Some(crate::app::Dialog::Agents(()));
         let hub = &mut self.agents;

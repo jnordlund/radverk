@@ -14,6 +14,7 @@ fn sql_tools_preserve_the_editor_and_review_only_the_original_statement() {
     let end = start + chosen.chars().count();
     let response = |output, app: &App| {
         Dialog::Sql(Pending {
+            select_only: false,
             format: matches!(output, Output::Format { .. }),
             source: crate::sql_tools::review::Source::new(app),
             style: None,
@@ -31,6 +32,18 @@ fn sql_tools_preserve_the_editor_and_review_only_the_original_statement() {
         assert!(app.dialog.is_none() && app.tab().query.session.is_none());
         assert!(!app.tab().editor.has_selection());
     }
+    app.act(SelectStatement);
+    let Some(Dialog::Sql(p)) = &mut app.dialog else {
+        panic!()
+    };
+    assert!(p.select_only);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tx.send(Ok(Output::Statement { start, end })).unwrap();
+    p.job = rx;
+    app.tick();
+    assert!(app.dialog.is_none() && app.history.is_empty() && app.tab().query.session.is_none());
+    assert_eq!(app.tab().editor.selected().as_deref(), Some(chosen));
+    key(&mut app, Left);
     app.dialog = Some(response(Output::Statement { start, end }, &app));
     app.tick();
     assert!(matches!(&app.dialog, Some(Dialog::Approve(review))
@@ -124,6 +137,7 @@ fn rejects_analysis_for_a_replaced_or_changed_document() {
         let (reply, job) = tokio::sync::oneshot::channel();
         app.dialog = Some(Dialog::Sql(Pending {
             format,
+            select_only: false,
             job,
             source: crate::sql_tools::review::Source::new(&app),
             style: None,

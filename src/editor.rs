@@ -104,6 +104,7 @@ pub struct Editor {
     pub original: String,
     pub catalog: Option<crate::workspace::Catalog>,
     endings: Endings,
+    pub show_agent_change: bool,
     undo: VecDeque<Step>,
     redo: Vec<Step>,
     parentheses: Option<(u64, Index2, Option<[Index2; 2]>)>,
@@ -176,6 +177,7 @@ impl Editor {
             original: sql.into(),
             catalog: None,
             endings: Endings::from_text(sql),
+            show_agent_change: false,
             undo: VecDeque::new(),
             redo: Vec::new(),
             parentheses: None,
@@ -832,6 +834,11 @@ impl Editor {
             first = top.line;
         }
         let selected = self.selection_bounds();
+        let other_word = selected
+            .filter(|(a, b)| a.row == b.row && b.col - a.col <= 128)
+            .and_then(|_| self.selected())
+            .filter(|s| s.chars().all(|c| c.is_alphanumeric() || c == '_'));
+        let mut remaining = 256;
         for (r, line) in self
             .state
             .lines
@@ -886,6 +893,16 @@ impl Editor {
                         i += 1
                     }
                     let word: String = line[start..i].iter().collect();
+                    if remaining > 0
+                        && other_word
+                            .as_ref()
+                            .is_some_and(|s| word.eq_ignore_ascii_case(s))
+                        && !selected.is_some_and(|(a, _)| a.row == r && a.col == start)
+                    {
+                        remaining -= 1;
+                        add(start, i, base.bg(Color::Rgb(39, 77, 74)));
+                        continue;
+                    }
                     if KEYWORDS.contains(&word.to_uppercase().as_str()) {
                         Color::Rgb(213, 150, 250)
                     } else if ch.is_ascii_digit() {
@@ -957,6 +974,15 @@ impl Editor {
                 };
             f.buffer_mut()
                 .set_stringn(area.x - 6, area.y + y, gutter, 6, style);
+            if self.show_agent_change
+                && self.undo.back().is_some_and(|s| {
+                    line == s.start.row
+                        || (line > s.start.row && (line, 0) < (s.end.row, s.end.col))
+                })
+            {
+                f.buffer_mut()
+                    .set_string(area.x - 1, area.y + y, "▌", base.fg(Color::Yellow));
+            }
         }
     }
     pub fn inline_text(&self) -> Option<&str> {
@@ -1061,6 +1087,31 @@ mod tests {
         assert_eq!(editor.text(), "");
     }
 
+    #[test]
+    fn matching_words_and_agent_marks_use_source_rows() {
+        let mut editor = Editor::new("");
+        editor.insert("City city CityId\nCity");
+        editor.show_agent_change = true;
+        editor.set_cursor(Index2::new(0, 0), false);
+        editor.set_cursor(Index2::new(0, 4), true);
+        let mut terminal = Terminal::new(TestBackend::new(80, 26)).unwrap();
+        let frame = terminal
+            .draw(|f| {
+                editor.draw(
+                    f,
+                    Rect::new(6, 0, 74, 24),
+                    true,
+                    Style::default(),
+                    Color::Cyan,
+                    &[],
+                )
+            })
+            .unwrap();
+        assert_eq!(frame.buffer[(5, 1)].symbol(), "▌");
+        assert_eq!(frame.buffer[(11, 0)].bg, Color::Rgb(39, 77, 74));
+        assert_ne!(frame.buffer[(16, 0)].bg, Color::Rgb(39, 77, 74));
+        assert_eq!(frame.buffer[(6, 1)].bg, Color::Rgb(39, 77, 74));
+    }
     #[test]
     fn highlights_cover_only_rows_on_screen() {
         let mut editor = Editor::new(&large());

@@ -34,13 +34,15 @@ pub enum Output {
 
 pub struct Pending {
     pub format: bool,
+    pub select_only: bool,
     pub job: Job,
     pub source: review::Source,
     pub style: Option<styles::Style>,
 }
 
 impl App {
-    pub fn sql_tool(&mut self, format: bool) {
+    pub fn sql_tool(&mut self, action: Action) {
+        let format = action == Action::FormatSql;
         if self.tab().sqlcmd {
             self.notice = "F7/F8 unavailable in SQLCMD mode. Select SQL and use F5.".into();
             return;
@@ -81,6 +83,7 @@ impl App {
         };
         self.dialog = Some(Dialog::Sql(Pending {
             format,
+            select_only: action == Action::SelectStatement,
             job: if let Some(s) = style {
                 self.sql_worker.styled(sql, range, source.caret, s)
             } else {
@@ -132,7 +135,11 @@ impl App {
             Ok(Output::Statement { start, end })
                 if !format && self.active().editor.select_statement(start..end) =>
             {
-                self.act(Action::Run)
+                if pending.select_only {
+                    self.notice = "Statement selected · F5 to run selection".into();
+                } else {
+                    self.act(Action::Run)
+                }
             }
             _ => self.notice = FAILED.into(),
         }

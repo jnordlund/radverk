@@ -93,6 +93,18 @@ impl Operation {
 }
 
 impl Hub {
+    pub(super) fn last_edit(&self, t: &Tab) -> Option<usize> {
+        self.activity.iter().rposition(|op| matches!(&op.detail,Some(Detail::Edit{tab,document,revision,..}) if *tab==t.id && *document==t.editor.document_id && Some(*revision)==t.agent_revision))
+    }
+    pub(crate) fn edit_label(&self, t: &Tab) -> Option<String> {
+        let client = self.activity[self.last_edit(t)?].client;
+        Some(
+            self.clients
+                .iter()
+                .find(|c| c.number == client)
+                .map_or_else(|| format!("#{client} disconnected"), |c| c.label()),
+        )
+    }
     pub(super) fn transport(&self, number: usize) -> &'static str {
         self.clients
             .iter()

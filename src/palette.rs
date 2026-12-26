@@ -1103,7 +1103,18 @@ impl Commands {
                 self.add(Sql, "", label, ReviewTransaction(action));
             }
         }
+        if app.agents.edit_label(t).is_some() {
+            self.add(Sql, "", "Review last agent edit", ReviewAgentChange);
+        }
         if t.editor.has_sql_input() {
+            if idle && !selected && !t.sqlcmd {
+                self.add(
+                    Sql,
+                    "",
+                    "Select current statement without running",
+                    SelectStatement,
+                );
+            }
             if idle && !t.query.lost {
                 let run = match (app.live(), selected) {
                     (true, true) => "Run selection",

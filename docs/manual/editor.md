@@ -286,3 +286,9 @@ A failed run opens **Messages**. A successful run with rows or an empty result s
 A paired MCP client receives only the explicitly reviewed snapshot through this action. A Rex session also needs message access for the run’s target. Including SQL requires SQL access. A session that requires masking cannot switch it off. A changed target, missing run origin or mixed databases can prevent sharing.
 
 A direct error link in Messages requires the original document and revision. After changing or replacing the SQL, review the message before locating the error yourself.
+
+### Inspect a statement or agent edit
+
+Use **Select current statement without running** in the command palette with no selection. The SQL helper selects the original statement at the caret. Check the highlighted range before using F5. Selecting a single word also highlights other matching tokens on visible lines (up to 256 matches for words up to 128 characters).
+
+A yellow gutter mark identifies lines in the latest direct agent edit. Click **Review** beside the agent name when space permits or choose **Review last agent edit** in the palette. Press `u` in the local before/after view to undo on the same unchanged document and target. Your next edit clears the markers and prevents this undo. Review depends on the local activity still being available.

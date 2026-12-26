@@ -839,11 +839,23 @@ fn activity_retains_only_the_applied_editor_change() {
     let op = app.agents.activity.last().unwrap();
     assert!(op.body().contains("− SELECT City") && op.body().contains("+ SELECT Region"));
 
-    app.act(Action::Agents);
-    key(&mut app, Char('2'));
-    key(&mut app, Enter);
+    assert!(app.agents.edit_label(app.tab()).is_some());
+    app.act(Action::ReviewAgentChange);
     key(&mut app, Char('u'));
     assert_eq!(app.tab().editor.text(), "SELECT City");
+    key(&mut app, Esc);
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none());
+    let id = agent.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    assert_eq!(
+        agent.replace(&mut app, &id, "SELECT State")["data"]["applied"],
+        true
+    );
+    app.active().editor.insert(" local");
+    let edited = app.tab().editor.text();
+    app.act(Action::ReviewAgentChange);
+    key(&mut app, Char('u'));
+    assert_eq!(app.tab().editor.text(), edited);
 }
 
 #[test]
