@@ -202,7 +202,7 @@ def exercise(t, root, host, verification, server, full, args):
         t.expect("TLS · Inspect", "Issuer", "Enter Use verified pin")
         t.paste(expected)
         t.send("\r")
-        t.expect("Pin verified.", "Ctrl+T Test")
+        t.expect("Pin verified · Ctrl+T Test this draft", "Profile not saved")
         test("success", "File or directory not found.", ["authorization_pending", "slow_down"])
         t.send("\x15")
         t.expect("Ctrl+T Test", absent=("pin.pem",))
