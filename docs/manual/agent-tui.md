@@ -23,7 +23,7 @@ In the intended Rex pane, use `rex version` to check the CLI and `rex whoami` to
 
 | Environment | Coverage |
 | --- | --- |
-| macOS, Preview 4 (revision 69) | The dedicated Codex launch was tested in isolated demo panes. The 0.8.1 bridge also passed the automated macOS tests with simulated agents. Testing with two graphical clients is pending. |
+| macOS, Preview 4 (revision 69) | The dedicated Codex launch was tested in isolated demo panes. The signed 0.8.1 build passed selection editing, undo and cancellation tests with a synthetic Rex client on Apple Silicon. Testing with two graphical clients is pending. |
 | Preview 3 (revision 65) | The CLI accepts the declaration. Preview 4 block key settings do not apply. |
 | Linux, Preview 4 (revision 69) | Requires Radverk 0.8.1 or later. On Ubuntu x86-64, Codex CLI 0.180.0 and Claude Code 2.1.358 each read a selection, applied an unsaved edit and lost read access after revocation in the demo. |
 | Remote panes or terminals without the local Rex integration | Use [MCP pairing](#pair-through-mcp) for sharing. The TUI, CLI and MCP work independently of Rex. |
