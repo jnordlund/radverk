@@ -310,13 +310,14 @@ GO
     run(*sqlcmd, input=sql.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def seed_store(sqlcmd):
+def seed_store(sqlcmd, *, periods=False):
     # Only the disposable integration instance receives these database options.
-    sql = """
+    interval = "INTERVAL_LENGTH_MINUTES = 1, " if periods else ""
+    sql = f"""
 CREATE DATABASE radverk_store;
 GO
 ALTER DATABASE radverk_store SET QUERY_STORE = ON
-  (OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = ALL, WAIT_STATS_CAPTURE_MODE = ON);
+  ({interval}OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = ALL, WAIT_STATS_CAPTURE_MODE = ON);
 GO
 ALTER DATABASE radverk_alt SET QUERY_STORE = OFF;
 GO
@@ -348,6 +349,43 @@ EXEC sys.sp_query_store_flush_db;
 GO
 """
     run(*sqlcmd, input=sql.encode(), stdout=subprocess.DEVNULL)
+
+
+def seed_store_periods(sqlcmd):
+    # Wait for a real bucket boundary. Never adjust the host or server clock.
+    print("Capturing two one-minute intervals with different plans", flush=True)
+    sql = """
+USE radverk_store;
+GO
+CREATE TABLE dbo.PeriodFixture(id int PRIMARY KEY, category int NOT NULL);
+INSERT dbo.PeriodFixture SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)),
+  ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_objects a CROSS JOIN sys.all_objects b;
+GO
+IF DATEPART(second,SYSUTCDATETIME()) >= 55 WAITFOR DELAY '00:00:06';
+DECLARE @stmt nvarchar(max) = N'SELECT COUNT_BIG(*) AS PeriodProbe FROM dbo.PeriodFixture WHERE category=42 OPTION (MAXDOP 1);';
+EXEC sys.sp_executesql @stmt;
+EXEC sys.sp_executesql @stmt;
+EXEC sys.sp_query_store_flush_db;
+DECLARE @boundary datetimeoffset = (
+ SELECT MAX(i.end_time) FROM sys.query_store_runtime_stats_interval i
+ JOIN sys.query_store_runtime_stats r ON r.runtime_stats_interval_id=i.runtime_stats_interval_id
+ JOIN sys.query_store_plan p ON p.plan_id=r.plan_id
+ JOIN sys.query_store_query q ON q.query_id=p.query_id
+ JOIN sys.query_store_query_text t ON t.query_text_id=q.query_text_id
+ WHERE t.query_sql_text LIKE N'SELECT COUNT_BIG(*) AS PeriodProbe%');
+IF @boundary IS NULL OR @boundary > DATEADD(second,65,SYSUTCDATETIME())
+ THROW 51002, 'Missing one-minute Query Store interval', 1;
+WHILE SYSUTCDATETIME() <= @boundary WAITFOR DELAY '00:00:00.250';
+CREATE INDEX ix_category ON dbo.PeriodFixture(category);
+EXEC sys.sp_executesql @stmt;
+EXEC sys.sp_executesql @stmt;
+EXEC sys.sp_executesql @stmt;
+EXEC sys.sp_executesql @stmt;
+EXEC sys.sp_executesql @stmt;
+EXEC sys.sp_query_store_flush_db;
+GO
+"""
+    run(*sqlcmd, input=sql.encode(), timeout=100, stdout=subprocess.DEVNULL)
 
 
 def verify_changes(sqlcmd, *, rex):
@@ -427,6 +465,7 @@ def main():
         if not manual and not (bundled / "radverk-bacpac").is_file():
             sys.exit("Expected a Homebrew installation with the bundled BACPAC tool.")
         del sys.argv[2:]
+    periods = sys.argv[1:] == ["--store-periods"]
     interactive = sys.argv[1:] == ["--interactive"]
     profiles = sys.argv[1:] == ["--profiles"]
     mcp = LINUX and sys.argv[1:] == ["--agent-mcp"]
@@ -444,16 +483,17 @@ def main():
     large_bacpac = LINUX and sys.argv[1:] == ["--large-bacpac"]
     if LINUX and (installed_binary or keychain):
         sys.exit("Homebrew and Keychain checks require macOS.")
-    if sys.argv[1:] and not (interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages or large_bacpac):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --scripts-2025 | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
+    if sys.argv[1:] and not (periods or interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages or large_bacpac):
+        sys.exit("Usage: python3 scripts/test-mssql.py [--store-periods | --interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --scripts-2025 | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
     linux_ui = LINUX and (databases or installed or trusted)
     if profiles or agents or large_bacpac or linux_ui:
         run("cargo", "build", "--locked", "--release")
     elif packages:
         exe = test_binary("test", "packages")
     elif not (installed or databases or trusted):
-        ui = checked_binary("bin", "radverk", CATALOG_TEST, INTERACTIVE_TEST, *ISOLATED_TESTS)
-        if not (interactive or catalog or keychain):
+        period_test = "tests::store::isolated_store_periods"
+        ui = checked_binary("bin", "radverk", CATALOG_TEST, INTERACTIVE_TEST, period_test, *ISOLATED_TESTS)
+        if not (periods or interactive or catalog or keychain):
             exe = checked_binary("test", "mssql", LOGIN_TEST, "microsoft::reject_unknown_issuer_and_wrong_pin",
                                  "microsoft::bounded_stream", "microsoft::cancel_mid_stream")
             library = checked_binary("lib", "radverk", READER_TEST)
@@ -547,7 +587,12 @@ def main():
             env = dict(os.environ, RADVERK_TEST_PORT=port, RADVERK_TEST_CA=str(ca),
                        RADVERK_TEST_CERT=str(path / "server" / "server.pem"),
                        RADVERK_TEST_PASSWORD=password)
-            if catalog:
+            if periods:
+                seed_store(sqlcmd, periods=True)
+                seed_store_periods(sqlcmd)
+                run(ui, "--ignored", "--nocapture", "--exact", period_test,
+                    "tests::store::isolated_store", env=env, timeout=60)
+            elif catalog:
                 print("Creating 2,000 synthetic tables in 20 schemas", flush=True)
                 populate_catalog(sqlcmd)
                 run(ui, "--ignored", "--nocapture", "--exact", CATALOG_TEST,

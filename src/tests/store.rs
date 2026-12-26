@@ -191,3 +191,86 @@ fn comparison_supports_mouse_paging_and_cancels_without_changing_the_editor() {
 fn interactive_store() {
     crate::run_ui(comparison()).unwrap();
 }
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py --store-periods"]
+fn isolated_store_periods() {
+    use crate::store::{Command as C, Panel};
+    let mut app = isolated_sources();
+    let mut profile = app.sources[0].profile.clone();
+    profile.database = "radverk_store".into();
+    let login = app.sources[0].login;
+    let read = |r| store::fetch(&profile, login, Default::default(), r).unwrap();
+    let Response::Ranked(latest) = read(Request::Rank(Filter::default())) else {
+        panic!()
+    };
+    let probe = latest
+        .queries
+        .iter()
+        .find(|q| q.preview.starts_with("SELECT COUNT_BIG(*) AS PeriodProbe"))
+        .unwrap();
+    let Response::Details(detail) = read(Request::Inspect(latest.windows, probe.id)) else {
+        panic!()
+    };
+    let [a, b] = detail.intervals.as_slice() else {
+        panic!("Expected two intervals, got {}", detail.intervals.len())
+    };
+    assert_ne!(a.plan, b.plan);
+    assert_eq!((a.totals.runs, b.totals.runs), (5, 2));
+    let split = chrono::NaiveDateTime::parse_from_str(&a.start, "%F %R")
+        .unwrap()
+        .and_utc();
+    let mut panel = Panel::new(profile.clone(), login);
+    panel.filter.hours = 1;
+    panel.filter.end = Some(split + chrono::Duration::hours(1));
+    app.dialog = Some(Dialog::Store(Box::new(panel)));
+    let select = |app: &mut App, runs: [i64; 2]| {
+        settle_with_timeout(app, Duration::from_secs(30));
+        let Some(Dialog::Store(p)) = &app.dialog else {
+            panic!()
+        };
+        let board = p.board.as_ref().expect("missing ranking");
+        let i = board.queries.iter().position(|q| q.id == probe.id).unwrap();
+        assert_eq!(board.queries[i].periods.map(|t| t.runs), runs);
+        let text = paint(app, 100, 30);
+        assert!(text.contains("PeriodProbe"), "{text}");
+        click(app, StoreCommand(C::Open(i)));
+        settle_with_timeout(app, Duration::from_secs(30));
+        let view = paint(app, 100, 30);
+        assert!(view.contains(&format!("Query {} ·", probe.id)), "{view}");
+        view
+    };
+    key(&mut app, Char('e'));
+    let both = select(&mut app, [5, 2]);
+    assert!(both.contains("Different observed plans"));
+    key(&mut app, Tab);
+    let check = |app: &mut App, side: &str, row: &store::Interval, other: &store::Interval| {
+        let view = paint(app, 100, 30);
+        assert!(
+            view.contains(&format!("Window {side} · Plan {} ·", row.plan))
+                && view.contains(&row.start)
+                && view.contains(&format!("{} runs · avg", row.totals.runs))
+                && !view.contains(&format!("{} runs · avg", other.totals.runs)),
+            "{view}"
+        );
+    };
+    check(&mut app, "A", a, b);
+    click(&mut app, StoreCommand(C::Plan(1)));
+    check(&mut app, "B", b, a);
+    key(&mut app, Esc);
+    key(&mut app, Tab);
+    assert!(select(&mut app, [5, 2]).contains("Different observed plans"));
+    key(&mut app, Esc);
+    key(&mut app, Tab);
+    settle_with_timeout(&mut app, Duration::from_secs(30));
+    key(&mut app, Left);
+    let shifted = select(&mut app, [2, 0]);
+    assert!(!shifted.contains("Different observed plans"));
+    key(&mut app, Tab);
+    check(&mut app, "A", b, a);
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
+    println!(
+        "Verified plan {} (5 runs) and plan {} (2 runs), then shifted A to the previous B",
+        a.plan, b.plan
+    );
+}
