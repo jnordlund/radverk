@@ -87,6 +87,15 @@ impl App {
                         // Changing sources clears the previous object's click.
                         self.last_click = Some((Instant::now(), a, x, y));
                     }
+                    Cell(row, col)
+                        if double
+                            && self.live()
+                            && self.tab().grid.row == row
+                            && self.tab().grid.col == col
+                            && self.tab().editable().is_ok() =>
+                    {
+                        self.act(Edit)
+                    }
                     Cell(..) if double => self.act(Detail),
                     Switch(_) => {
                         // Moving the cursor scrolls the tab list. Keep the hit target

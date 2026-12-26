@@ -43,6 +43,20 @@ fn isolated_cell_workflow() {
     key(&mut app, Char('e'));
     assert!(app.notice.contains("key"));
     key(&mut app, Right);
+    paint(&mut app, 120, 34);
+    let r = find(&app, Cell(0, 1));
+    for _ in 0..2 {
+        mouse(&mut app, Mouse::Down(L), r.x, r.y);
+        mouse(&mut app, Mouse::Up(L), r.x, r.y);
+    }
+    assert!(matches!(app.dialog, Some(Dialog::Cell(_))));
+    ctrl(&mut app, 'u');
+    key(&mut app, Char('5'));
+    key(&mut app, Esc);
+    assert!(paint(&mut app, 80, 24).contains("Unsaved changes"));
+    key(&mut app, F(3));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none() && !app.busy());
     let review = |app: &mut App| {
         paint(app, 80, 24);
         click(app, Edit);

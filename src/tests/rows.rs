@@ -132,6 +132,34 @@ fn isolated_rows() {
         assert!(app.notice.contains("Inserted one row"), "{}", app.notice);
     }
     assert_eq!(app.tab().grid.rows.len(), 2);
+    let source = app.current;
+    app.active().grid.select(0, 1, false);
+    key(&mut app, Char('D'));
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("Insert row") && page.contains("First"),
+        "{page}"
+    );
+    key(&mut app, Esc);
+    assert!(paint(&mut app, 80, 24).contains("Unsaved changes"));
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none() && !app.busy());
+    key(&mut app, Char('D'));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("F6 SQL template"));
+    key(&mut app, F(6));
+    assert_ne!(app.current, source);
+    let script = app.tab().editor.text();
+    assert!(
+        script.contains("INSERT INTO [dbo].[RowItems]")
+            && !script.contains("First")
+            && script.contains("@P1")
+    );
+    assert!(app.tab().last_sql.is_empty() && app.tab().file.is_none() && !app.busy());
+    app.act(Switch(source));
+    app.focus(Pane::Results);
+    assert_eq!(app.tab().grid.rows.len(), 2);
     app.act(Sort(0));
     app.act(Sort(0));
     app.active().grid.select(0, 1, false);

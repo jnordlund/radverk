@@ -13,6 +13,7 @@ impl Modal for kind::Insert {
     const PASTE: Paste<Self> = |p, text| p.paste(&text);
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(RowField(d).into());
     const ACTION: Actions<Self::State> = Actions::Local(|p, action| match action {
+        Dismiss if p.warn_discard() => ModalOutcome::Keep,
         RowCommand(cmd) => {
             p.command(cmd);
             ModalOutcome::Keep
@@ -25,6 +26,26 @@ impl Modal for kind::Insert {
 
 impl Canvas<'_, '_> {
     pub(super) fn insert_form(&mut self, form: &Form, r: Rect) {
+        if form
+            .fields
+            .get(form.index)
+            .is_some_and(|f| f.label.ends_with(" · bit"))
+        {
+            self.button(
+                3,
+                r.bottom() - 1,
+                " F2 Toggle bit ",
+                ink(CYAN),
+                RowCommand(crate::rows::Command::ToggleBit),
+            )
+        }
+        self.button(
+            22,
+            r.bottom() - 1,
+            " F3 Reset all ",
+            ink(CYAN),
+            RowCommand(crate::rows::Command::ResetAll),
+        );
         let w = 74;
         let count = form.fields.len();
         let h = (r.height - 2).min(13 + count.clamp(3, 15) as u16);

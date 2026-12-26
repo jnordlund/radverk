@@ -8,10 +8,28 @@ impl Modal for kind::RowWrite {
     const SCREEN: ScreenKey<Self> = |_, _| ();
     const APPROVAL: ApprovalHook<Self> = |p| Approval::Review(&mut p.body);
     const JOBS: Jobs<Self::State> = Jobs::Review(|p| &p.body);
-    const KEY: Key<Self> = |p, k, _| input::review_key(k, p.body.page);
+    const KEY: Key<Self> = |p, k, _| {
+        if k.code == crossterm::event::KeyCode::F(6) {
+            Some(RowTemplate)
+        } else {
+            input::review_key(k, p.body.page)
+        }
+    };
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::template_action);
     const PASTE: Paste<Self> = |_, _| {};
     const SUBMIT: fn(&mut App, Self::State) = |app, review| app.write_row(*review);
-    const DRAW: Draw<Self> = |p, ui, _, r| ui.row_review(p, r);
+    const DRAW: Draw<Self> = |p, ui, _, r| {
+        ui.row_review(p, r);
+        if !matches!(p.change, rows::Change::Import(_)) {
+            ui.button(
+                3,
+                r.bottom() - 1,
+                " F6 SQL template ",
+                ink(CYAN),
+                RowTemplate,
+            )
+        }
+    };
 }
 
 impl Modal for kind::Approve {

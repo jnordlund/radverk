@@ -349,6 +349,7 @@ impl App {
             Char('-') => Width(-1),
             Char('y') => Copy,
             Char('c') if self.live() && !ctrl => ImportCsv,
+            Char('D') if self.live() && !ctrl => DuplicateRow,
             Char('i') if self.live() => InsertRow,
             Delete if self.live() => DeleteRow,
             Char('e') => Edit,

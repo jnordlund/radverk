@@ -18,6 +18,9 @@ pub struct InputColumn {
 pub struct RowPlan(Plan);
 
 impl RowPlan {
+    pub fn template(&self) -> &str {
+        self.0.template()
+    }
     pub fn review(&self) -> &str {
         &self.0.review
     }
@@ -48,6 +51,37 @@ impl Table {
         self.fields.iter().enumerate().filter_map(|(i, f)| {
             (!f.generated && !f.computed && Some(i) != self.version).then_some(f)
         })
+    }
+
+    /// Use the metadata's source positions even if the user moved columns.
+    /// Key and generated values must never be copied into an insert.
+    pub fn copy_inputs(&self, g: &Grid) -> Result<Vec<InputColumn>> {
+        let mut fields = self.input_columns()?;
+        if !self.matches(g) || g.anchor.is_some() {
+            return Err("Select one cell in the preview.".into());
+        }
+        let row = &g.rows[*g.visible.get(g.row).ok_or("Select a row to copy.")?];
+        let mut values = fields.iter_mut();
+        for (i, f) in self.fields.iter().enumerate() {
+            if f.generated || f.computed || Some(i) == self.version || !f.supported() {
+                continue;
+            }
+            let input = values.next().ok_or(STALE)?;
+            if f.key || g.cols[i].hidden {
+                continue;
+            }
+            input.value = match &row[i] {
+                Value::Null => Input::Null,
+                v => {
+                    let s = v.raw();
+                    if s.len() > 8192 || s.contains(char::is_control) {
+                        return Err("Cannot copy large or multiline values.".into());
+                    }
+                    Input::Text(s)
+                }
+            }
+        }
+        Ok(fields)
     }
 
     pub fn input_columns(&self) -> Result<Vec<InputColumn>> {

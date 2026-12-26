@@ -130,6 +130,22 @@ impl Draft {
         Ok(())
     }
 
+    pub fn bit(&self) -> bool {
+        self.table.bit(self.col)
+    }
+    pub fn warn_discard(&mut self) -> bool {
+        let old = &self.row[self.col];
+        if self.error != crate::rows::DISCARD
+            && (!self.changes.is_empty()
+                || self.null != (*old == Value::Null)
+                || !self.null && self.text != old.raw())
+        {
+            self.error = crate::rows::DISCARD;
+            true
+        } else {
+            false
+        }
+    }
     pub fn summary(&self) -> String {
         let n = self.changes.keys().filter(|&&c| c != self.col).count();
         let related = if self
@@ -146,6 +162,17 @@ impl Draft {
 
     pub fn command(&mut self, command: Command) {
         match command {
+            Command::ResetAll => {
+                self.changes.clear();
+                self.load(self.col)
+            }
+            Command::ToggleBit => {
+                if self.bit() {
+                    let on = !self.null && matches!(self.text.as_str(), "1" | "true");
+                    self.null = false;
+                    self.text = (!on).to_string()
+                }
+            }
             Command::ToggleNull => self.null = !self.null,
             Command::ClearValue => {
                 self.null = false;
@@ -214,6 +241,8 @@ impl Draft {
             KeyCode::Char('z') if k.modifiers.contains(Mods::CONTROL) => {
                 return Some(Command::DefaultValue.into());
             }
+            KeyCode::F(2) => return Some(Command::ToggleBit.into()),
+            KeyCode::F(3) => return Some(Command::ResetAll.into()),
             KeyCode::F(4) => return Some(Command::UseRelated.into()),
             _ => {}
         }

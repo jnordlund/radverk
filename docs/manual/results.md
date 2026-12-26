@@ -141,6 +141,10 @@ In **Compare Data** (`d`), press `a` or `b` to return to the corresponding origi
 
 ### Review several fields on one row
 
+Double-click an editable cell to open its draft. Read-only cells still open row detail. Press `D` to start an insert from the selected row when inserts are allowed. Only visible, supported input fields are copied. Provide any required key yourself. Generated columns stay under SQL Server control.
+
+In an edit or insert draft, `F2` toggles a bit value. `F3` resets the whole draft to the original row or insert defaults. Press `Esc` twice to discard changed input. During review of a single update, insert or delete, `F6` opens the SQL template in a new unsaved tab. Parameters have no values in this copy. No statement is submitted. Return to the preview and review again to apply a change with `y`.
+
 In a complete table preview press `e` on an editable value. Use `Ctrl+U` to clear it or `Ctrl+N` to toggle NULL. Press `Tab` or `Shift+Tab` to validate and move between visible editable fields. Use `Ctrl+Z` to restore the current field. The other changes stay in the draft.
 
 To fill a foreign key, first select a row in one open preview of the referenced table on the same connection. Return to the child table, edit a foreign key field and press `F4` (**FK**). This replaces the draft values for the whole key. All parts must be visible and the child fields must be editable. Protected or ambiguous relationships are unavailable.

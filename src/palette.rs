@@ -925,6 +925,9 @@ impl Commands {
             if let Ok(table) = t.write_table() {
                 if table.can_insert() {
                     self.add(Rows, "i", "Insert row", InsertRow);
+                    if !g.visible.is_empty() && g.anchor.is_none() {
+                        self.add(Rows, "D", "Duplicate row into insert form", DuplicateRow)
+                    }
                     self.add(Rows, "c", "Import CSV rows", ImportCsv);
                 }
                 if table.can_delete() && g.anchor.is_none() && !g.visible.is_empty() {

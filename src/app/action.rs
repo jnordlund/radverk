@@ -196,6 +196,8 @@ pub enum Action {
 
     Edit,
     InsertRow,
+    DuplicateRow,
+    RowTemplate,
     ImportCsv,
     DeleteRow,
     RowCommand(crate::rows::Command),

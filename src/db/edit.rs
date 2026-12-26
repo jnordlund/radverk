@@ -295,6 +295,11 @@ impl Operation {
     }
 }
 
+impl Plan {
+    pub fn template(&self) -> &str {
+        &self.statement
+    }
+}
 pub struct Plan {
     pub review: String,
     table: Arc<Table>,
@@ -320,6 +325,9 @@ impl Table {
             .eq(grid.cols.iter().map(|c| &c.name))
     }
 
+    pub fn bit(&self, index: usize) -> bool {
+        self.fields.get(index).is_some_and(|f| f.kind == "bit")
+    }
     pub fn column(&self, index: usize) -> Result<String> {
         let f = self.fields.get(index).ok_or(STALE)?;
         if f.key {

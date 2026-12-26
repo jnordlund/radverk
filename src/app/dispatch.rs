@@ -291,7 +291,9 @@ impl App {
             Export => self.begin_export(),
             ToggleExportScope | ExportOption(_) => {}
             Edit => self.edit_cell(),
-            InsertRow => self.insert_row(),
+            InsertRow => self.insert_row(false),
+            DuplicateRow if self.live() => self.insert_row(true),
+            DuplicateRow | RowTemplate => {}
             ImportCsv => self.import_csv(),
             DeleteRow => self.delete_row(),
 

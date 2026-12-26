@@ -31,6 +31,7 @@ impl Modal for kind::Cell {
     const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
     const PASTE: Paste<Self> = |p, text| p.paste(&text);
     const ACTION: Actions<Self::State> = Actions::Local(|p, action| match action {
+        Dismiss if p.warn_discard() => ModalOutcome::Keep,
         RowCommand(cmd) => {
             p.command(cmd);
             ModalOutcome::Keep
@@ -39,6 +40,22 @@ impl Modal for kind::Cell {
     });
     const SUBMIT: fn(&mut App, Self::State) = App::review_cell;
     const DRAW: Draw<Self> = |p, ui, app, r| {
+        if p.bit() {
+            ui.button(
+                3,
+                r.bottom() - 1,
+                " F2 Toggle bit ",
+                ink(CYAN),
+                RowCommand(crate::rows::Command::ToggleBit),
+            )
+        }
+        ui.button(
+            22,
+            r.bottom() - 1,
+            " F3 Reset all ",
+            ink(CYAN),
+            RowCommand(crate::rows::Command::ResetAll),
+        );
         let message = Message::cell(p);
         ui.message(r, &mut app.dialog_scroll, message);
     };
@@ -80,10 +97,24 @@ impl Modal for kind::Write {
     const SCREEN: ScreenKey<Self> = |_, _| ();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Idle;
-    const KEY: Key<Self> = |_, k, scroll| input::confirmation_key(k, scroll);
+    const KEY: Key<Self> = |_, k, scroll| {
+        if k.code == crossterm::event::KeyCode::F(6) {
+            Some(RowTemplate)
+        } else {
+            input::confirmation_key(k, scroll)
+        }
+    };
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::template_action);
     const PASTE: Paste<Self> = |_, _| {};
     const SUBMIT: fn(&mut App, Self::State) = |app, review| app.write_cell(*review);
     const DRAW: Draw<Self> = |p, ui, app, r| {
+        ui.button(
+            3,
+            r.bottom() - 1,
+            " F6 SQL template ",
+            ink(CYAN),
+            RowTemplate,
+        );
         let message = Message::write(p);
         ui.message(r, &mut app.dialog_scroll, message);
     };

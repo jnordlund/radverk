@@ -21,6 +21,8 @@ use std::{sync::Arc, time::Instant};
 pub enum Command {
     RowField(isize),
     UseRelated,
+    ToggleBit,
+    ResetAll,
     DefaultValue,
     ToggleNull,
     ClearValue,
@@ -75,6 +77,20 @@ impl Form {
         match command {
             Command::RowField(delta) => self.select(delta),
             Command::UseRelated => {}
+            Command::ResetAll => {
+                for f in &mut self.fields {
+                    f.value = Input::Default
+                }
+                self.error = "";
+            }
+            Command::ToggleBit => {
+                if let Some(f) = self.fields.get(self.index)
+                    && f.label.ends_with(" · bit")
+                {
+                    let on = matches!(&f.value,Input::Text(s) if s=="1"||s=="true");
+                    self.set(Input::Text((!on).to_string()));
+                }
+            }
             Command::ToggleNull => self.set(Input::Null),
             Command::ClearValue => self.set(Input::Text(String::new())),
             Command::DefaultValue => self.set(Input::Default),
@@ -88,6 +104,8 @@ impl Form {
                 let back = matches!(k.code, Up | BackTab) || k.modifiers.contains(Mods::SHIFT);
                 Some(Command::RowField(if back { -1 } else { 1 }).into())
             }
+            crossterm::event::KeyCode::F(2) => Some(Command::ToggleBit.into()),
+            crossterm::event::KeyCode::F(3) => Some(Command::ResetAll.into()),
             Char('d') if ctrl => Some(Command::DefaultValue.into()),
             Char('n') if ctrl => Some(Command::ToggleNull.into()),
             _ => input::text_key(k, scroll, || self.text()),
@@ -354,9 +372,13 @@ impl App {
         self.dialog = Some(Dialog::Csv(form));
     }
 
-    pub fn insert_row(&mut self) {
+    pub fn insert_row(&mut self, duplicate: bool) {
         let result = Target::capture(self).and_then(|target| {
-            let fields = target.table.input_columns()?;
+            let fields = if duplicate {
+                target.table.copy_inputs(&self.tab().grid)?
+            } else {
+                target.table.input_columns()?
+            };
             Ok(Form {
                 target,
                 fields,
@@ -477,5 +499,41 @@ impl App {
             Change::Delete(plan, _) => plan.save(&target.profile, login).map(|_| Applied::Deleted),
             Change::Import(plan) => plan.save(&target.profile, login).map(|_| Applied::Imported),
         }));
+    }
+}
+
+pub const DISCARD: &str = "Unsaved changes. Press Esc again to discard.";
+impl Form {
+    pub fn warn_discard(&mut self) -> bool {
+        if self.error != DISCARD && self.fields.iter().any(|f| f.value != Input::Default) {
+            self.error = DISCARD;
+            true
+        } else {
+            false
+        }
+    }
+}
+impl App {
+    pub fn template_action(&mut self, action: Action) {
+        if action != Action::RowTemplate {
+            return self.prompt_action(action);
+        }
+        let sql = match &self.dialog {
+            Some(Dialog::Write(r)) => r.plan.template(),
+            Some(Dialog::RowWrite(r)) => match &r.change {
+                Change::Insert(p) | Change::Delete(p, _) => p.template(),
+                Change::Import(_) => return,
+            },
+            _ => return,
+        };
+        let script = format!("-- Review only. Parameter values are not included.\n{sql}");
+        let mut tab = self.blank(self.tab().target, "Row SQL", &script);
+        tab.editor.original.clear();
+        self.dialog = None;
+        self.tabs.push(tab);
+        self.current = self.tabs.len() - 1;
+        self.tab_cursor = self.current;
+        self.focus(Pane::Editor);
+        self.notice = "Parameterized template · Not executed or saved".into();
     }
 }
