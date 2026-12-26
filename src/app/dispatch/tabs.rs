@@ -10,7 +10,7 @@ impl App {
         self.editing = false;
     }
 
-    pub(super) fn new_tab(&mut self) {
+    pub(crate) fn new_tab(&mut self) {
         self.tabs.push(self.blank(self.target, "untitled", ""));
         self.current = self.tabs.len() - 1;
         self.tab_cursor = self.current;
@@ -19,7 +19,7 @@ impl App {
 
     pub(super) fn open_project(&mut self) {
         if self.project.files.is_some() {
-            self.dialog = Some(Dialog::Project(()))
+            self.dialog = Some(Dialog::Project(None))
         } else {
             self.picker(false, false, None)
         }

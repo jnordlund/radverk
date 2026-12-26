@@ -114,3 +114,52 @@ fn build_and_analysis_require_separate_fresh_trust() {
         assert!(!app.project.busy() && !temp.path().join("obj").exists());
     }
 }
+
+#[test]
+fn template_drafts_are_quoted_unsaved_and_never_execute() {
+    for (i, kind) in ["TABLE", "VIEW", "PROCEDURE", "FUNCTION"]
+        .into_iter()
+        .enumerate()
+    {
+        let (temp, mut app) = fixture();
+        key(&mut app, Char('n'));
+        for _ in 0..i {
+            key(&mut app, Tab);
+        }
+        app.input(Event::Paste("shop.Order Detail".into()));
+        key(&mut app, Enter);
+        assert!(
+            app.tab()
+                .editor
+                .text()
+                .contains(&format!("CREATE {kind} [shop].[Order Detail]"))
+        );
+        assert!(
+            app.tab().editor.dirty() && app.tab().file.is_none() && app.tab().query.run.is_none()
+        );
+        assert!(!temp.path().join("obj").exists() && app.project.package.is_none());
+    }
+}
+
+#[test]
+fn project_search_skips_sql_literals_comments_and_other_schemas() {
+    let (temp, mut app) = fixture();
+    fs::write(temp.path().join("Use.sql"),"SELECT 'Missing'; -- Missing\n/*Missing*/ SELECT * FROM [dbo].[Missing] JOIN other.Missing ON 1=1;").unwrap();
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("dbo.missing".into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("Matches (2)") && page.contains("Use.sql:2:33"),
+        "{page}"
+    );
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(app.tab().name, "Use.sql");
+    assert!(!app.tab().editor.dirty() && app.tab().query.run.is_none());
+    ctrl(&mut app, 'b');
+    key(&mut app, Esc);
+    assert!(paint(&mut app, 80, 24).contains("Scripts (2)"));
+    assert!(!temp.path().join("obj").exists());
+}

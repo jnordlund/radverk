@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod completion;
 mod context;
+pub(crate) use context::references;
 mod endings;
 mod parentheses;
 pub mod search;

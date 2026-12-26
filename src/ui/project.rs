@@ -2,31 +2,54 @@ use super::*;
 use crate::project::Command as C;
 
 impl Modal for kind::Project {
-    type State = ();
-    type Screen = (bool, bool, bool, Option<C>);
-    const SCREEN: ScreenKey<Self> = |_, app| {
+    type State = Option<crate::project::navigation::Prompt>;
+    type Screen = (bool, bool, bool, Option<C>, Option<Option<usize>>, bool);
+    const SCREEN: ScreenKey<Self> = |prompt, app| {
         (
             app.project.files.is_some(),
             app.project.diagnostics,
             app.project.busy(),
             app.project.review,
+            prompt.as_ref().map(|p| p.template),
+            app.project.matches.is_some(),
         )
     };
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Idle;
-    const KEY: Key<Self> = |_, k, _| crate::project::Project::key(k);
-    const PASTE: Paste<Self> = |_, _| {};
+    const KEY: Key<Self> = |prompt, k, scroll| {
+        if let Some(p) = prompt {
+            if k.code == crossterm::event::KeyCode::Tab {
+                return Some(ProjectCommand(C::Cycle));
+            }
+            return match input::text_key(k, scroll, || Some(&mut p.text))? {
+                Confirm => Some(ProjectCommand(C::Open)),
+                Dismiss => Some(ProjectCommand(C::Back)),
+                _ => None,
+            };
+        }
+        crate::project::Project::key(k)
+    };
+    const PASTE: Paste<Self> = |prompt, text| {
+        if let Some(p) = prompt {
+            input::paste_text(&mut p.text, &text)
+        }
+    };
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(ProjectCommand(C::Move(d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
         if let ProjectCommand(cmd) = action {
             app.project_action(cmd);
         }
     });
-    const DRAW: Draw<Self> = |_, ui, app, r| ui.project(app, r);
+    const DRAW: Draw<Self> = |prompt, ui, app, r| ui.project(app, r, prompt.as_ref());
 }
 
 impl Canvas<'_, '_> {
-    pub(super) fn project(&mut self, app: &App, r: Rect) {
+    pub(super) fn project(
+        &mut self,
+        app: &App,
+        r: Rect,
+        prompt: Option<&crate::project::navigation::Prompt>,
+    ) {
         let p = &app.project;
         let w = (r.width - 4).min(118);
         let h = (r.height - 2).min(38);
@@ -43,6 +66,67 @@ impl Canvas<'_, '_> {
                 .title(" SQL project "),
             b,
         );
+        if let Some(form) = prompt {
+            if let Some(i) = form.template {
+                self.button(
+                    x,
+                    y,
+                    &format!(" Tab · {} ", crate::project::navigation::TYPES[i]),
+                    selected(),
+                    ProjectCommand(C::Cycle),
+                );
+                self.put(
+                    x,
+                    y + 2,
+                    width,
+                    "Object name · schema.name · default schema dbo",
+                    ink(FG),
+                );
+                self.put(
+                    x,
+                    y + 6,
+                    width,
+                    "Opens an unsaved draft. No file, build or SQL execution.",
+                    ink(GOLD),
+                );
+            } else {
+                self.put(
+                    x,
+                    y,
+                    width,
+                    "Find paths and SQL references · name or schema.name",
+                    ink(MINT),
+                );
+                self.put(
+                    x,
+                    y + 2,
+                    width,
+                    "Saved scripts only · excludes comments and strings",
+                    ink(FG),
+                );
+            }
+            self.put(
+                x,
+                y + 4,
+                width,
+                &input_tail(&display_text(&form.text), width as usize - 1),
+                selected(),
+            );
+            self.put(x, y + 8, width, form.error, ink(GOLD));
+            self.button(x, end, " Esc Cancel ", ink(CYAN), ProjectCommand(C::Back));
+            self.button(
+                x + 16,
+                end,
+                if form.template.is_some() {
+                    " Enter Draft "
+                } else {
+                    " Enter Find "
+                },
+                selected(),
+                ProjectCommand(C::Open),
+            );
+            return;
+        }
         if let Some(action) = p.review {
             let Some(files) = &p.files else { return };
             let path = display_text(&files.project.to_string_lossy());
@@ -127,19 +211,29 @@ impl Canvas<'_, '_> {
             ),
             ink(DIM),
         );
-        let labels = [
-            format!(" Scripts ({}) ", files.scripts.len()),
-            format!(" Diagnostics ({}) ", p.issues.len()),
-        ];
-        for (i, s) in labels.iter().enumerate() {
-            let xx = x + i as u16 * 21;
-            if p.diagnostics == (i == 1) {
-                self.put(xx, y + 3, 21, s, selected());
-            } else if !p.busy() {
-                self.button(xx, y + 3, s, ink(CYAN), ProjectCommand(C::Toggle));
+        if let Some(items) = &p.matches {
+            self.put(
+                x,
+                y + 3,
+                width,
+                &format!("Matches ({}) · Saved scripts · Esc returns", items.len()),
+                ink(MINT),
+            );
+        } else {
+            let labels = [
+                format!(" Scripts ({}) ", files.scripts.len()),
+                format!(" Diagnostics ({}) ", p.issues.len()),
+            ];
+            for (i, s) in labels.iter().enumerate() {
+                let xx = x + i as u16 * 21;
+                if p.diagnostics == (i == 1) {
+                    self.put(xx, y + 3, 21, s, selected());
+                } else if !p.busy() {
+                    self.button(xx, y + 3, s, ink(CYAN), ProjectCommand(C::Toggle));
+                }
             }
+            self.put(x + 46, y + 3, width - 46, "Tab / ← →  Switch", ink(DIM));
         }
-        self.put(x + 46, y + 3, width - 46, "Tab / ← →  Switch", ink(DIM));
         let page = (end - y - 14) as usize;
         let first = p
             .selected
@@ -147,7 +241,9 @@ impl Canvas<'_, '_> {
             .min(p.count().saturating_sub(page));
         let mut detail = String::new();
         for i in first..(first + page).min(p.count()) {
-            let text = if p.diagnostics {
+            let text = if let Some(items) = &p.matches {
+                display_text(&items[i].text)
+            } else if p.diagnostics {
                 p.issues[i].text.clone()
             } else {
                 display_text(
@@ -177,7 +273,9 @@ impl Canvas<'_, '_> {
                 x,
                 y + 5,
                 width,
-                if p.diagnostics {
+                if p.matches.is_some() {
+                    "No matches."
+                } else if p.diagnostics {
                     "No diagnostics."
                 } else {
                     "No .sql scripts found."
@@ -213,6 +311,20 @@ impl Canvas<'_, '_> {
                 .wrap(Wrap { trim: false })
                 .style(ink(if p.package.is_some() { MINT } else { GOLD }).bold()),
             Rect::new(x, end - 5, width, 2),
+        );
+        self.button(
+            x,
+            end - 1,
+            " / Find references ",
+            ink(CYAN),
+            ProjectCommand(C::Find),
+        );
+        self.button(
+            x + 21,
+            end - 1,
+            " n New object ",
+            ink(CYAN),
+            ProjectCommand(C::New),
         );
         if let Some(package) = &p.package {
             self.put(

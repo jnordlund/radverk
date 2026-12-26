@@ -117,6 +117,42 @@ fn tokens(sql: &str, cursor: usize, mut excluded: impl FnMut(Range<usize>)) -> O
     Some(result)
 }
 
+// Include declarations and unqualified candidates. This is not name binding.
+pub(crate) fn references(sql: &str, query: &str) -> Vec<usize> {
+    let Some(words) = tokens(sql, usize::MAX, |_| {}) else {
+        return vec![];
+    };
+    let (schema, name) = query
+        .split_once('.')
+        .map_or((None, query), |(s, n)| (Some(s), n));
+    let clean = |s: &str| {
+        s.trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_lowercase()
+    };
+    let name = clean(name);
+    let schema = schema.map(clean);
+    words
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            if !t.identifier() || t.name.to_lowercase() != name {
+                return None;
+            }
+            if let Some(schema) = &schema
+                && i >= 2
+                && words[i - 1].is(".")
+                && words[i - 2].identifier()
+                && words[i - 2].name.to_lowercase() != *schema
+            {
+                return None;
+            }
+            Some(t.start)
+        })
+        .collect()
+}
+
 // Shared lexer keeps comments, escaped strings and quoted identifiers distinct.
 // Roles are lexical hints for navigation; never use them to rewrite SQL automatically.
 pub(super) fn search_spans(sql: &str, role: usize) -> Vec<Range<usize>> {
