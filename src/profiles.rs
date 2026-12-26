@@ -735,6 +735,18 @@ enum Update {
     Launch(crate::cli::Launch),
 }
 
+// Check the local leaf before requesting credentials. The driver still
+// verifies a fresh snapshot at login, including changes after this check.
+fn pin_failure(p: &Profile) -> Option<Update> {
+    let reason = p.server_certificate.as_ref()?.verify_file().err()?;
+    Some(Update::TestFailed(Failure {
+        reason,
+        field: Some(TestField::Certificate),
+        stage: "TLS",
+        code: "Local certificate file".into(),
+    }))
+}
+
 fn start_test(test: impl FnOnce() -> Result<Update> + Send + 'static) -> Job<Update> {
     start(move || Ok(test().unwrap_or_else(|reason| Update::TestFailed(Failure::other(reason)))))
 }
@@ -1284,6 +1296,11 @@ impl Panel {
 }
 
 impl Panel {
+    pub fn certificate_failure(&self) -> bool {
+        self.failure
+            .as_ref()
+            .is_some_and(|e| e.field == Some(TestField::Certificate) || e.stage == "TLS")
+    }
     fn clear_feedback(&mut self) {
         self.message = "";
         self.error = false;
@@ -1684,6 +1701,9 @@ impl Panel {
                     let diag = self.diagnostics.clone();
                     self.message = "Checking Kerberos ticket and SQL Server login…";
                     self.job = Some(start_test(move || {
+                        if let Some(failure) = pin_failure(&p) {
+                            return Ok(failure);
+                        }
                         db::read_cancellable(
                             &p,
                             |profile| db::profile_test_login(profile, &diag),
@@ -1699,6 +1719,9 @@ impl Panel {
                     let flow = SignIn::with_diagnostics(self.diagnostics.clone());
                     self.sign_in = Some(flow.clone());
                     self.job = Some(start_test(move || {
+                        if let Some(failure) = pin_failure(&p) {
+                            return Ok(failure);
+                        }
                         flow.authenticate(&p, |_| {})?;
                         db::read_cancellable(&p, db::login, flow.stop.clone(), async |_| Ok(()))?;
                         Ok(Update::Connected(Box::new(p)))
@@ -1707,6 +1730,9 @@ impl Panel {
                 }
                 self.message = "Testing connection…";
                 self.job = Some(start(move || {
+                    if let Some(failure) = pin_failure(&p) {
+                        return Ok(failure);
+                    }
                     let cfg = if secret.is_empty() {
                         db::LoginWait::default().resolve(&p, db::login, &stop)?
                     } else {
@@ -1955,12 +1981,18 @@ impl App {
                 panel.clear_feedback();
                 panel.message = "Checking saved profile… Esc to cancel";
                 panel.job = Some(start(move || {
-                    if !Profiles::load()?.profiles.contains(&profile) {
+                    let saved = Profiles::load()?;
+                    if !saved.profiles.contains(&profile) {
                         return Err(CHANGED);
                     }
-                    let grants = radverk::agent::policy::access(&profile)
-                        .ok()
-                        .map(|access| Grants::from([(profile.id, access.label())]));
+                    let grants =
+                        radverk::agent::policy::visible(&saved.profiles)
+                            .ok()
+                            .map(|rows| {
+                                rows.into_iter()
+                                    .map(|(p, a)| (p.id.clone(), a.label()))
+                                    .collect()
+                            });
                     Ok(Update::SavedForm(cmd, grants))
                 }));
             }
@@ -2086,12 +2118,19 @@ impl App {
             }
             Ok(Update::TestFailed(failure)) => {
                 panel.fail(failure.reason.message());
+                let tls = failure.field == Some(TestField::Certificate) || failure.stage == "TLS";
+                if tls
+                    && panel.form.is_none()
+                    && let Some(p) = panel.profiles.get(panel.selected)
+                {
+                    panel.form = Some(Form::new(Some(p.clone()), false));
+                }
                 if let Some(f) = &mut panel.form {
                     f.field = match failure.field {
                         Some(TestField::Server) => HOST,
                         Some(TestField::Port) if f.fields[HOST].contains('\\') => HOST,
                         Some(TestField::Port) => PORT,
-                        Some(TestField::Certificate) => {
+                        _ if tls => {
                             f.advanced = true;
                             f.hide_tls = false;
                             f.limits = false;
@@ -2100,7 +2139,7 @@ impl App {
                         Some(TestField::Password) if f.kerberos() || f.entra() => AUTH,
                         Some(TestField::Password) => PASSWORD,
                         Some(TestField::Database) => DATABASE,
-                        None => f.field,
+                        _ => f.field,
                     };
                 }
                 // Saved Kerberos and Entra profiles have their own diagnostic view.
@@ -2507,6 +2546,58 @@ mod setup_tests {
         assert!(screen.contains("Test deadline exceeded.") && screen.contains("Retry connection"));
     }
 
+    #[test]
+    fn certificate_failure_opens_one_draft_and_rotation_requires_a_separate_test() {
+        let mut app = crate::tests::query_fixture("DEV");
+        let mut a = app.sources[0].profile.clone();
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/server.pem");
+        let pin = ServerCertificate::from_file(path).unwrap();
+        let mut old = pin.clone();
+        old.sha256 = "0".repeat(64);
+        a.server_certificate = Some(old.clone());
+        let mut b = a.clone();
+        b.id = Uuid::new_v4().to_string();
+        b.name = "Another".into();
+        let panel = Panel {
+            loaded: true,
+            grants: Some(Grants::from([
+                (a.id.clone(), "Read"),
+                (b.id.clone(), "Metadata"),
+            ])),
+            profiles: vec![a.clone(), b.clone()],
+            job: Some(start(move || Ok(pin_failure(&a).unwrap()))),
+            ..Default::default()
+        };
+        app.dialog = Some(Dialog::Profiles(Box::new(panel)));
+        settle(&mut app);
+        let s = paint(&mut app, 80, 24);
+        assert!(
+            s.contains("Manage certificate") && s.contains("F2 Details"),
+            "{s}"
+        );
+        crate::tests::click(&mut app, ProfileCommand(Command::InspectPin));
+        settle(&mut app);
+        let s = paint(&mut app, 80, 24);
+        assert!(
+            s.contains("1/2") && s.contains("Agent access Read") && s.contains("do not transfer"),
+            "{s}"
+        );
+        key(&mut app, Right);
+        assert!(paint(&mut app, 80, 24).contains("Another · Agent access Metadata"));
+        app.input(Event::Paste(pin.sha256.clone()));
+        key(&mut app, Enter);
+        let s = paint(&mut app, 80, 24);
+        assert!(
+            s.contains("Ctrl+T Test") && !s.contains("Test failed"),
+            "{s}"
+        );
+        let Some(Dialog::Profiles(p)) = &app.dialog else {
+            panic!()
+        };
+        assert!(p.form.as_ref().unwrap().pin.as_ref() == Some(&pin));
+        assert!(p.profiles[0].server_certificate.as_ref() == Some(&old) && p.profiles[1] == b);
+        assert!(!p.busy() && p.review.is_none() && app.tab().query.session.is_none());
+    }
     #[test]
     fn failed_test_keeps_draft_and_only_a_painted_success_can_be_approved() {
         let mut app = App::new();

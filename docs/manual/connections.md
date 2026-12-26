@@ -172,6 +172,8 @@ The path can stay the same. A mismatch, expired replacement or unchanged fingerp
 
 In **Connections**, select the profile and press `F4` or right-click and choose **View certificate**. Compare **Saved** with **File**. Changed digits appear in amber. For a different file, use **Edit path** (`F4`), clear with `Ctrl+U`, enter the new path and press `Ctrl+K`. Use `F3` to switch between the old and new fields when the original file is still available at a different path and matches the saved pin.
 
+After a TLS test failure, choose **Manage certificate** (`Ctrl+K`) to inspect the local file or supply a replacement. Radverk checks a saved pin before the login attempt and again at connection time. After verifying the replacement, choose **Ctrl+T Test** to test the draft separately. Verification alone does not connect or save. Agent grants do not transfer to the new identity.
+
 Use `←` and `→` to review other profiles sharing the path or saved fingerprint and their agent access. Verify the replacement against the independent fingerprint as above and save each profile separately.
 
 Rotation starts a new workspace and keeps the login method, password storage choice and other connection settings. Enter the SQL password again when prompted and review agent grants for the new identity. Reconnect any existing sessions that should use the new certificate.

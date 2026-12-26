@@ -217,9 +217,8 @@ impl App {
                 f.pin = Some(info.pin.clone());
                 f.fields[PIN] = info.pin.path.clone();
                 f.fields[TRUST] = "false".into();
-                p.parent.message =
-                    "Pin verified. Review the profile before saving. Test with Ctrl+T.";
-                p.parent.error = false;
+                p.parent.clear_feedback();
+                p.parent.message = "Pin verified · Ctrl+T Test this draft · Profile not saved.";
             }
             Dismiss | Certificate(Edit) => {}
             _ => return,

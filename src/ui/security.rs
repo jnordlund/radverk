@@ -145,7 +145,7 @@ impl Canvas<'_, '_> {
             x,
             y + 12,
             w,
-            "Only this profile changes. A new pin needs a new review of grants.",
+            "Only this profile changes. Agent grants do not transfer to a new pin.",
             ink(DIM),
         );
         self.put(x, y + 14, w, p.message, ink(GOLD));

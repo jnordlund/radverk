@@ -1110,6 +1110,15 @@ impl Canvas<'_, '_> {
                     ink(GOLD),
                 );
             }
+            if p.certificate_failure() && !p.show_details {
+                self.button(
+                    x + width - 29,
+                    bottom - 4,
+                    " Ctrl+K Manage certificate ",
+                    ink(CYAN),
+                    ProfileCommand(C::InspectPin),
+                );
+            }
             if p.show_details {
                 self.put(x, bottom - 4, width, &" ".repeat(width as usize), ink(FG));
                 self.put(

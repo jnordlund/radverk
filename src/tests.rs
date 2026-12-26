@@ -110,7 +110,7 @@ fn mouse(app: &mut App, kind: Mouse, x: u16, y: u16) {
         modifiers: Mods::empty(),
     }))
 }
-fn click(app: &mut App, a: impl Into<Action>) {
+pub(crate) fn click(app: &mut App, a: impl Into<Action>) {
     let r = find(app, a.into());
     mouse(app, Mouse::Down(L), r.x, r.y);
     mouse(app, Mouse::Up(L), r.x, r.y);
