@@ -68,6 +68,7 @@ fn returning_to_the_approved_database_cannot_relabel_rows_or_messages() {
     tab.apply_event(Event::Columns(vec![Column::new("City", "text", 8)]));
     tab.apply_event(Event::Rows(vec![vec![Cell::Text("other-db".into())]]));
     tab.apply_event(Event::Finished(Report {
+        diagnostics: vec![],
         origin: None,
         outcome: Outcome::Complete,
         login_failed: false,
@@ -228,6 +229,7 @@ fn output(app: &mut App, outcome: Outcome) {
     tab.apply_event(Event::Columns(vec![Column::new("City", "text", 8)]));
     tab.apply_event(Event::Rows(vec![vec![Cell::Text("Oslo".into())]]));
     tab.apply_event(Event::Finished(Report {
+        diagnostics: vec![],
         origin: Some(Box::new(origin)),
         outcome,
         login_failed: false,

@@ -31,6 +31,7 @@ mod profiles;
 mod project;
 mod relations;
 mod results;
+pub(crate) use results::message_fixture;
 mod rows;
 mod schema_compare;
 mod scripting;
@@ -91,7 +92,7 @@ fn assert_no_modified_arrow_actions(app: &mut App, arrows: [KeyCode; 2]) {
     }
 }
 
-fn ctrl(app: &mut App, c: char) {
+pub(crate) fn ctrl(app: &mut App, c: char) {
     app.input(Event::Key(KeyEvent::new(Char(c), Mods::CONTROL)))
 }
 fn find(app: &App, a: Action) -> Rect {

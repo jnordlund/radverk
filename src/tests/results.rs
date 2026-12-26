@@ -188,6 +188,7 @@ fn multiple_results_stream_independently_and_warn_on_transaction_close() {
     assert_eq!(app.tab().grid.rows[0][0].raw(), "29");
     app.active().apply_event(Sql::Partial);
     app.active().apply_event(Sql::Finished(Report {
+        diagnostics: vec![],
         origin: None,
         login_failed: false,
         errors: vec![],
@@ -378,4 +379,109 @@ fn mark_size_save_and_restore_columns_at_minimum_width() {
     key(&mut a, Enter);
     let s = paint(&mut a, 80, 24);
     assert!(s.contains("FirstName") && !s.contains("LastName"), "{s}");
+}
+
+pub(crate) fn message_fixture() -> App {
+    use radverk::db::execution::{Diagnostic, Event as Sql, Mode, Outcome, Report};
+    let mut app = query_fixture("DEV");
+    let tab = app.active();
+    tab.editor = crate::editor::Editor::new("one\ntwo\nthree");
+    tab.last_sql = "SELECT N'submitted-secret' AS Price2".into();
+    tab.query.mode = Mode::Profile;
+    tab.query.document = Some(tab.editor.document_id);
+    tab.query.revision = tab.editor.revision;
+    tab.query.messages = "DEV · fixture\n".into();
+    let mut messages = String::from("PRINT · SQL 50000 · fake-error\n");
+    let mut diagnostics = Vec::new();
+    let mut errors = Vec::new();
+    for (line, text) in [
+        (2, "Batch 1 · line 2 · SQL 50201 · å-first\ncontinued\n"),
+        (0, "warning-marker\n"),
+        (3, "Batch 1 · line 3 · SQL 50202 · second-error\n"),
+        (0, "Batch 1 · P, line 1 · SQL 50203 · procedure-error\n"),
+    ] {
+        let start = messages.len();
+        if line != 0 {
+            errors.push((start, line));
+        }
+        messages.push_str(text);
+        diagnostics.push(Diagnostic {
+            range: start..messages.len(),
+            warning: text.starts_with("warning"),
+        });
+    }
+    tab.apply_event(Sql::Finished(Report {
+        origin: None,
+        login_failed: false,
+        database: "radverk_test".into(),
+        transaction: false,
+        partial: false,
+        outcome: Outcome::Failed,
+        messages,
+        errors,
+        diagnostics,
+    }));
+    app.focus(Pane::Results);
+    app
+}
+
+#[test]
+fn message_levels_keep_original_error_offsets_and_copy_the_submitted_text_only() {
+    use crate::query::messages::Command as M;
+    let mut app = message_fixture();
+    assert!(app.tab().grid.messages);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Error 1/3"), "{screen}");
+    assert_eq!(
+        app.tab().error_copy(false).unwrap(),
+        "Batch 1 · line 2 · SQL 50201 · å-first\ncontinued"
+    );
+    click(&mut app, MessageCommand(M::Filter));
+    let screen = paint(&mut app, 120, 34);
+    assert!(
+        screen.contains("f Errors")
+            && !screen.contains("fake-error")
+            && !screen.contains("warning-marker"),
+        "{screen}"
+    );
+    let view = app.tab().query.message_display(String::new(), "");
+    assert!(view.text[view.links[1].0..].starts_with("Batch 1 · line 3"));
+    click(&mut app, MessageCommand(M::Step(true)));
+    assert_eq!(app.tab().query.error_line(), Some(3));
+    key(&mut app, Char('.'));
+    assert_eq!(app.tab().query.error_line(), None);
+    assert!(
+        app.tab()
+            .selected_error()
+            .unwrap()
+            .contains("procedure-error")
+    );
+    key(&mut app, Char(','));
+    key(&mut app, F(4));
+    assert_eq!(app.tab().editor.range(), 8..8);
+    app.active().editor.insert("other-secret");
+    let copy = app.tab().error_copy(true).unwrap();
+    assert!(
+        copy.contains("50202")
+            && copy.contains("submitted-secret")
+            && !copy.contains("other-secret")
+    );
+    app.focus(Pane::Results);
+    key(&mut app, Char('f'));
+    let view = app.tab().query.message_display(String::new(), "");
+    assert_eq!(view.text, "warning-marker\n");
+    assert!(app.tab().error_copy(true).is_none() && view.links.is_empty());
+    key(&mut app, Char('f'));
+    let view = app.tab().query.message_display(String::new(), "");
+    assert!(view.text.contains("fake-error") && !view.text.contains("second-error"));
+    key(&mut app, Char('f'));
+    assert!(
+        app.tab()
+            .query
+            .message_display(String::new(), "")
+            .text
+            .contains("second-error")
+    );
+    key(&mut app, Char('a'));
+    assert!(app.dialog.is_none() && app.notice.contains("No active agent"));
 }

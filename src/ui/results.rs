@@ -206,15 +206,51 @@ impl Canvas<'_, '_> {
                     Reload,
                 );
             }
+            let mut view = crate::query::messages::Display::default();
             let text = if t.query.has_output() {
-                format!(
-                    "{} · {} · {} result sets\n{}\n{}",
+                use crate::query::messages::Command as M;
+                if t.query.run.is_none() && area.height > 1 {
+                    self.button(
+                        area.x,
+                        area.y,
+                        &format!(" f {} ", t.query.review.label()),
+                        ink(CYAN),
+                        MessageCommand(M::Filter),
+                    );
+                    if let Some((index, total)) = t.query.review.position() {
+                        self.button(
+                            area.x + 13,
+                            area.y,
+                            " , Prev ",
+                            ink(CYAN),
+                            MessageCommand(M::Step(false)),
+                        );
+                        self.button(
+                            area.x + 21,
+                            area.y,
+                            " . Next ",
+                            ink(CYAN),
+                            MessageCommand(M::Step(true)),
+                        );
+                        self.put(
+                            area.x + 30,
+                            area.y,
+                            area.width.saturating_sub(30),
+                            &format!("Error {index}/{total}"),
+                            ink(GOLD),
+                        );
+                    }
+                    area.y += 1;
+                    area.height -= 1;
+                }
+                let header = format!(
+                    "{} · {} · {} result sets\n",
                     t.status,
                     query_time(ms),
-                    t.query.sets.len(),
-                    t.query.messages,
-                    t.last_sql
-                )
+                    t.query.sets.len()
+                );
+                view = t.query.message_display(header, &t.last_sql);
+                std::mem::take(&mut view.text)
             } else if let Some(name) = source {
                 format!(
                     "{name} · {} · {}\n{} {} · {}\n{}\n{}",
@@ -239,6 +275,15 @@ impl Canvas<'_, '_> {
             // Wrap the whole script once, then draw only the lines on screen.
             let wrapped = &mut t.query.wrapped;
             wrapped.update(&text, area.width);
+            let selected_row = view.selected.map(|offset| {
+                let header = wrapped.text().find('\n').unwrap() + 1;
+                wrapped.row_of(header + offset)
+            });
+            if std::mem::take(&mut t.query.review.reveal)
+                && let Some(row) = selected_row
+            {
+                t.query.scroll = row.min(u16::MAX as usize) as u16;
+            }
             t.query.scroll = t.query.scroll.min(
                 wrapped
                     .total()
@@ -251,8 +296,16 @@ impl Canvas<'_, '_> {
                 .wrap(Wrap { trim: false })
                 .scroll((skip.min(u16::MAX as usize) as u16, 0));
             self.f.render_widget(p, area);
-            if t.query.has_output() && !t.query.errors.is_empty() {
-                self.error_links(t, r, area);
+            if !view.links.is_empty() {
+                self.error_links(t, r, area, &view.links);
+            }
+            if let Some(row) = selected_row.and_then(|row| row.checked_sub(t.query.scroll.into()))
+                && row < usize::from(area.height)
+            {
+                self.f.buffer_mut().set_style(
+                    Rect::new(area.x, area.y + row as u16, area.width, 1),
+                    ink(GOLD).bold(),
+                );
             }
             return;
         }

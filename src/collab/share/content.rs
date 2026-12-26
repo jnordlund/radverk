@@ -11,7 +11,7 @@ use super::LIMIT;
 
 // Normalize the payload itself, so no invisible terminal commands, tabs or
 // directional overrides can be sent behind a different visible representation.
-fn visible(text: &str) -> String {
+pub(super) fn visible(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         match c {

@@ -1001,7 +1001,10 @@ fn removing_all_access_also_withdraws_the_shared_snapshot() {
     let mut app = App::new();
     let _agent = allow_all(&mut app);
     for (choice, kept) in [('a', true), ('N', false)] {
-        app.agents.clients[0].shared = Some((Instant::now(), "snapshot".into()));
+        app.agents.clients[0].shared = Some(crate::collab::Snapshot::new(
+            Instant::now(),
+            "snapshot".into(),
+        ));
         app.act(Action::Agents);
         app.agents
             .begin_access(0, &app.sources, &app.tabs[app.current], false);
@@ -1011,4 +1014,47 @@ fn removing_all_access_also_withdraws_the_shared_snapshot() {
         assert!(app.agents.access.is_none());
         assert_eq!(app.agents.clients[0].shared.is_some(), kept, "{choice}");
     }
+}
+
+#[test]
+fn error_sharing_checks_the_run_recipient_scope_and_mask_through_delivery() {
+    use crate::tests::{message_fixture, paint};
+    let mut app = message_fixture();
+    let mut agent = Agent::connect(&mut app);
+    let scope = Scope::current(&app.sources, app.tab()).unwrap();
+    let grant = |bits| Grant {
+        scope: scope.clone(),
+        bits,
+        mask: true,
+    };
+    app.agents.clients[0].database.apply(grant(SQL));
+    key(&mut app, Char('a'));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("No access to this run"));
+    app.agents.clients[0].database.apply(grant(MESSAGES));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("No access to this run"));
+    let p = &app.sources[0].profile;
+    let origin = radverk::db::execution::Origin::new(p, &p.database);
+    app.active().query.origin = Some(Box::new(origin));
+    key(&mut app, Enter);
+    key(&mut app, Char('1'));
+    assert!(paint(&mut app, 80, 24).contains("Submitted SQL unavailable"));
+    key(&mut app, Esc);
+    key(&mut app, Esc);
+    app.agents.clients[0].database.apply(grant(MESSAGES | SQL));
+    key(&mut app, Char('a'));
+    key(&mut app, Enter);
+    key(&mut app, Char('1'));
+    key(&mut app, Char('r'));
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("Masking required") && !page.contains("submitted-secret"),
+        "{page}"
+    );
+    app.input(Event::Key(KeyEvent::new(Char('s'), KeyModifiers::CONTROL)));
+    assert!(app.agents.clients[0].shared.is_some());
+    app.active().query.database = Some("different".into());
+    assert_eq!(agent.call(&mut app, "context")["error"], "not_shared");
+    assert!(app.agents.clients[0].shared.is_none());
 }

@@ -185,7 +185,7 @@ In **F12 TX**, check the target, tabs with open transactions and elapsed time si
 
 With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. For a source build, build the helper from the same checkout.
 
-A red **!** marks the line and an underline marks the reported column. The tab badge shows the number of local errors for the last checked revision, up to 100. Move the cursor to a marked position to see its message. Server errors stay in **Messages**, where `F4` jumps to the first reported line.
+A red **!** marks the line and an underline marks the reported column. The tab badge shows the number of local errors for the last checked revision, up to 100. Move the cursor to a marked position to see its message. Server errors stay in **Messages**, where `F4` jumps to the selected error when SQL Server reports a direct source line.
 
 1. Click **!** to jump to the first error on a line. Use `Alt+N` and `Alt+P` or **›** and **‹** to move through errors.
 2. Click **Syntax** or choose **Show syntax error details** in `Ctrl+P`. Choose an error with the mouse or `↑` and `↓`. Press `Enter` to jump to the line and column, `C` to copy the diagnostic, or `Esc` to close the list.
@@ -261,5 +261,17 @@ Press `F4` to compare the highlighted run with the entire active editor, includi
 - `F6` cycles through **All**, **Success**, **Failed** (including timeouts and disconnects) and **Other** (including running, cancelled and partial runs). Filtering by outcome shows individual runs.
 - `F7` limits the list to the selected profile. `F8` limits it to the database name. Press the same key again to release that filter. You can combine these filters with text search. `Ctrl+U` clears the text.
 - **Run by You** marks a manual submission. **You · agent edit** means you submitted from an editor revision last changed by an agent. **Earlier session** has no recorded author. Private agent proposals are excluded from query history.
+
+## Review run messages
+
+A failed run opens **Messages**. A successful run with rows or an empty result set opens **Results**. A run without result sets shows its messages. Press `5` to focus the output pane and `m` to switch views.
+
+- Press `f` to cycle through **All**, **Errors**, **Warnings** and **Info**. **All** includes the submitted SQL. **Warnings** includes positive-severity informational messages and Radverk warnings. Ordinary `PRINT` output is informational, even if it looks like an error.
+- Press `,` or `.` for the previous or next error. The highlighted message is the one used by `F4`, copy and sharing. Click a linked error to jump directly to its source. Errors inside stored procedures can be copied even when there is no editor link.
+- Press `y` to copy just that error, or `Y` to append the SQL submitted in this run. Both copies are unmasked. Changing the editor does not change the submitted SQL. SQL attachments are unavailable for SQLCMD expansions, bound parameters, agent proposals and transaction controls.
+- Press `a` for **Ask agent**. Choose a connected session and press `Enter`. Review the recipient and exact text. Errors are **unmasked** and may include sensitive values. Press `1` to add submitted SQL if available. SQL masking starts on. Press `R` to toggle it when permitted. The entire preview must fit within 64 KiB.
+- Press `Esc` to cancel or `Ctrl+S` to make the reviewed request available through the selected agent’s shared context for five minutes. This replaces any previous snapshot for that recipient. Ask the agent to read the shared context. Radverk does not start a model or execute SQL. In **Sessions**, press `r` to revoke access. Copies already read cannot be recalled.
+
+A paired MCP client receives only the explicitly reviewed snapshot through this action. A Rex session also needs message access for the run’s target. Including SQL requires SQL access. A session that requires masking cannot switch it off. A changed target, missing run origin or mixed databases can prevent sharing.
 
 A direct error link in Messages requires the original document and revision. After changing or replacing the SQL, review the message before locating the error yourself.

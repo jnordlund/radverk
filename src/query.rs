@@ -1,4 +1,5 @@
 //! Live editor execution. Preview jobs and demo jobs never use this path.
+pub mod messages;
 use crate::{
     app::{App, Dialog, Pane, Tab},
     document::{Document, Format},
@@ -167,6 +168,7 @@ pub struct Query {
     // Exclude the locally generated target header from shared diagnostics.
     message_start: usize,
     pub errors: Vec<(usize, usize)>,
+    pub review: messages::Review,
     pub sources: Option<Sources>,
     pub revision: u64,
     pub document: Option<uuid::Uuid>,
@@ -570,6 +572,7 @@ impl App {
                 tab.query.current = 0;
                 tab.query.scroll = 0;
                 tab.query.errors.clear();
+                tab.query.review = Default::default();
                 tab.query.sources = sources;
                 tab.query.revision = tab.editor.revision;
                 tab.query.document = Some(tab.editor.document_id);
@@ -755,7 +758,12 @@ impl Tab {
         self.query.transaction = false;
         self.query.tx_since = None;
         self.query.scroll = 0;
+        let start = self.query.messages.len();
         self.query.messages.push_str(messages);
+        self.query.review.events = vec![radverk::db::execution::Diagnostic {
+            range: start..self.query.messages.len(),
+            warning: false,
+        }];
         self.status = "Disconnected";
         self.grid.messages = true;
         if !self.query.sets.is_empty() {
@@ -777,7 +785,16 @@ impl Tab {
             Event::Partial => self.receiving_grid().partial = true,
             Event::Finished(mut r) => {
                 if r.outcome == Outcome::Disconnected {
-                    return self.session_lost(&r.messages);
+                    let offset = self.query.messages.len();
+                    self.session_lost(&r.messages);
+                    for d in &mut r.diagnostics {
+                        d.range.start += offset;
+                        d.range.end += offset;
+                    }
+                    if !r.diagnostics.is_empty() {
+                        self.query.review.events = r.diagnostics;
+                    }
+                    return;
                 }
                 let control = self.query.control.take();
                 if let Some(action) = control {
@@ -839,32 +856,12 @@ impl Tab {
                 }
                 self.query.transaction = r.transaction;
                 self.query.database = Some(r.database);
-                // Driver error offsets refer to the original message buffer. Add
-                // source labels as we copy it, keeping each clickable offset aligned.
-                let mut start = 0;
-                self.query.errors.clear();
-                for (byte, line) in r.errors {
-                    self.query.messages.push_str(&r.messages[start..byte]);
-                    start = byte;
-                    self.query
-                        .errors
-                        .push((self.query.messages.len(), line - self.query.source_offset));
-                    if let Some(sources) = &self.query.sources
-                        && let Some((file, number)) = sources.location(line)
-                    {
-                        let label = sources.label(file).replace(char::is_control, "�");
-                        self.query
-                            .messages
-                            .push_str(&format!("{label}:{number} · Expanded SQL · "));
-                    }
-                }
-                self.query.messages.push_str(&r.messages[start..]);
+                self.query
+                    .append_messages(&r.messages, r.errors, r.diagnostics);
                 if !complete && !self.query.sets.is_empty() {
                     self.receiving_grid().partial = true;
                 }
-                if !complete || self.query.sets.is_empty() {
-                    self.grid.messages = true
-                }
+                self.grid.messages = !complete || self.query.sets.is_empty();
             }
         }
     }

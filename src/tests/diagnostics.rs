@@ -105,3 +105,53 @@ fn isolated_diagnostics() {
     settle(&mut app);
     assert!(app.tab().query.messages.contains("one batch"));
 }
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_message_levels() {
+    use crate::query::messages::Command as M;
+    let mut app = isolated_app();
+    app.input(Event::Paste(
+        "PRINT 'fake-error';\nRAISERROR('warning-marker', 9, 1);\nTHROW 51011, 'real-error', 1;"
+            .into(),
+    ));
+    key(&mut app, F(5));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_eq!(app.tab().status, "Failed", "{}", app.tab().query.messages);
+    assert!(app.tab().grid.messages);
+    assert_eq!(app.tab().query.error_line(), Some(3));
+    app.focus(Pane::Results);
+    paint(&mut app, 80, 24);
+    click(&mut app, MessageCommand(M::Filter));
+    let view = app.tab().query.message_display(String::new(), "");
+    assert!(
+        view.text.contains("SQL 51011")
+            && !view.text.contains("fake-error")
+            && !view.text.contains("warning-marker"),
+        "{}",
+        view.text
+    );
+    assert!(app.tab().error_copy(false).unwrap().ends_with("real-error"));
+    key(&mut app, Char('f'));
+    assert_eq!(
+        app.tab()
+            .query
+            .message_display(String::new(), "")
+            .text
+            .trim(),
+        "warning-marker"
+    );
+    key(&mut app, Char('f'));
+    let info = app.tab().query.message_display(String::new(), "").text;
+    assert!(
+        info.contains("fake-error") && !info.contains("real-error"),
+        "{info}"
+    );
+    app.active().editor.select_all();
+    app.active().editor.insert("SELECT 17 AS value;");
+    key(&mut app, F(5));
+    settle(&mut app);
+    assert_eq!(app.tab().status, "Done");
+    assert!(!app.tab().grid.messages && app.tab().query.review.position().is_none());
+    assert_eq!(app.tab().query.review.label(), "All");
+}

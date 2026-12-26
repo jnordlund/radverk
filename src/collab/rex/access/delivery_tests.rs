@@ -337,7 +337,10 @@ async fn queued_snapshot_selection_history_and_results_do_not_survive_revocation
             vec![Column::new("City", "text", 8)],
             vec![vec![Cell::Text("Oslo".into())]],
         );
-        f.app.agents.clients[0].shared = Some((Instant::now(), "snapshot".into()));
+        f.app.agents.clients[0].shared = Some(crate::collab::Snapshot::new(
+            Instant::now(),
+            "snapshot".into(),
+        ));
         let mut read = async || {
             let msg = json!({"type":method});
             if method == "context" {
@@ -446,6 +449,7 @@ async fn saved_policy_is_checked_again_after_queueing() {
         "edit-ok",
         "edit-swap",
         "edit-profile",
+        "error-snapshot",
         "off",
         "metadata",
         "rename",
@@ -464,6 +468,34 @@ async fn saved_policy_is_checked_again_after_queueing() {
         key(&mut f.app, Char('a'));
         key(&mut f.app, Enter);
         assert_eq!(fs::read(&access).unwrap(), before);
+        if change == "error-snapshot" {
+            let mut fixture = crate::tests::message_fixture();
+            let tab = fixture.tabs.remove(0);
+            f.app.tabs[0] = tab;
+            f.app.active().query.database = Some(profile.database.clone());
+            f.app.active().query.origin = Some(Box::new(radverk::db::execution::Origin::new(
+                &profile,
+                &profile.database,
+            )));
+            f.app.focus(crate::app::Pane::Results);
+            key(&mut f.app, Char('a'));
+            key(&mut f.app, Enter);
+            assert!(crate::tests::paint(&mut f.app, 80, 24).contains("Selected error"));
+            crate::tests::ctrl(&mut f.app, 's');
+            let first = f.routed(json!({"type":"context"})).await;
+            f.app.poll_agents();
+            assert!(
+                receive(first).await["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("å-first")
+            );
+            let second = f.routed(json!({"type":"context"})).await;
+            f.app.poll_agents();
+            allow("metadata");
+            assert_eq!(receive(second).await["error"], "forbidden");
+            continue;
+        }
         let method = if change == "metadata" {
             "list_databases"
         } else {

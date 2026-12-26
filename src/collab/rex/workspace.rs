@@ -62,6 +62,34 @@ pub(super) fn prepare_edit(
     Some(edit)
 }
 
+pub(super) fn matches_run(tab: &crate::app::Tab, grant: &Grant, name: &str) -> bool {
+    if tab.query.run.is_some()
+        || tab.job.is_some()
+        || tab.read.is_some()
+        || tab.cell.pending.is_some()
+    {
+        return false;
+    }
+    if let Some(profile) = grant.scope.profile() {
+        let count = if tab.preview { 1 } else { tab.query.sets.len() };
+        use radverk::db::execution::Outcome;
+        let finished = matches!(tab.query.outcome, Some(Outcome::Complete))
+            || (name == "messages" && matches!(tab.query.outcome, Some(Outcome::Failed)));
+        if !finished
+            || (!tab.preview && tab.query.document.is_none())
+            || !tab
+                .query
+                .origin
+                .as_ref()
+                .is_some_and(|o| o.matches(profile, count))
+            || (name == "results" && tab.query.current >= count)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn read(app: &App, grant: &Grant, name: &str) -> Reply {
     let tab = app.tab();
     if super::access::Scope::current(&app.sources, tab).as_ref() != Some(&grant.scope) {
@@ -70,31 +98,8 @@ pub(super) fn read(app: &App, grant: &Grant, name: &str) -> Reply {
     if tab.restoring.is_some() {
         return Err("busy");
     }
-    if matches!(name, "results" | "messages" | "plan") {
-        if tab.query.run.is_some()
-            || tab.job.is_some()
-            || tab.read.is_some()
-            || tab.cell.pending.is_some()
-        {
-            return Err("unavailable");
-        }
-        if let Some(profile) = grant.scope.profile() {
-            let count = if tab.preview { 1 } else { tab.query.sets.len() };
-            use radverk::db::execution::Outcome;
-            let finished = matches!(tab.query.outcome, Some(Outcome::Complete))
-                || (name == "messages" && matches!(tab.query.outcome, Some(Outcome::Failed)));
-            if !finished
-                || (!tab.preview && tab.query.document.is_none())
-                || !tab
-                    .query
-                    .origin
-                    .as_ref()
-                    .is_some_and(|o| o.matches(profile, count))
-                || (name == "results" && tab.query.current >= count)
-            {
-                return Err("unavailable");
-            }
-        }
+    if matches!(name, "results" | "messages" | "plan") && !matches_run(tab, grant, name) {
+        return Err("unavailable");
     }
     let value = match name {
         "selection" => {

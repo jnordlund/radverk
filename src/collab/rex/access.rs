@@ -77,6 +77,49 @@ impl Scope {
     }
 }
 
+// A reviewed error may require fewer rights than the recipient's full grant.
+// Keep the original target through confirmation and transport.
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::collab) struct ErrorAccess {
+    scope: Scope,
+    pub(in crate::collab) sql: bool,
+    pub(in crate::collab) mask: bool,
+}
+
+impl super::Permissions {
+    pub(in crate::collab) fn error_access(
+        &self,
+        sources: &[Source],
+        tab: &Tab,
+    ) -> Option<ErrorAccess> {
+        let scope = Scope::current(sources, tab)?;
+        let grant = self.for_scope(&scope)?;
+        if !grant.allows(MESSAGES) || !super::workspace::matches_run(tab, grant, "messages") {
+            return None;
+        }
+        Some(ErrorAccess {
+            scope,
+            sql: grant.allows(SQL),
+            mask: grant.mask,
+        })
+    }
+
+    pub(super) fn check_error(
+        &self,
+        access: &ErrorAccess,
+        sources: &[Source],
+        tab: &Tab,
+    ) -> Option<(Grant, u16)> {
+        let scope = Scope::current(sources, tab)?;
+        let grant = self.for_scope(&scope)?;
+        let required = if access.sql { MESSAGES | SQL } else { MESSAGES };
+        (access.scope == scope
+            && grant.allows(required)
+            && (!access.sql || access.mask || !grant.mask))
+            .then(|| (grant.clone(), required))
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::collab) struct Grant {
     pub(in crate::collab) scope: Scope,
@@ -193,6 +236,9 @@ impl Hub {
                                 let mut reduced = grant.clone();
                                 reduced.bits &= allowed;
                                 db.apply(reduced);
+                                if client.shared.as_ref().is_some_and(|s| s.access.is_some()) {
+                                    client.shared = None;
+                                }
                             }
                         }
                     }
@@ -429,7 +475,7 @@ impl Hub {
             self.live = None;
         }
         let c = &mut self.clients[i];
-        if a.grant.bits == 0 {
+        if a.grant.bits == 0 || c.shared.as_ref().is_some_and(|s| s.access.is_some()) {
             c.shared = None;
         }
         if !a.grant.allows(DRAFT)

@@ -351,6 +351,21 @@ impl Hub {
         let Some(name) = msg["type"].as_str() else {
             return Ok(false);
         };
+        if name == "context"
+            && let Some(access) = client.shared.as_ref().and_then(|s| s.access.as_ref())
+        {
+            let Some(check) = client.database.check_error(access, sources, app.tab()) else {
+                client.shared = None;
+                client
+                    .peer
+                    .send(json!({"type":"reply","request":id,"error":"not_shared"}))?;
+                return Ok(true);
+            };
+            // The transport rechecks saved policy off the UI thread before each write.
+            if permit.policy.set(vec![check]).is_err() {
+                return Ok(true);
+            }
+        }
         if client.database.job.is_some() {
             client
                 .peer

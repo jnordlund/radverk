@@ -53,6 +53,24 @@ struct Draft {
     scope: Option<rex::Scope>,
 }
 
+struct Snapshot {
+    at: Instant,
+    text: String,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    access: Option<rex::ErrorAccess>,
+}
+
+impl Snapshot {
+    fn new(at: Instant, text: String) -> Self {
+        Self {
+            at,
+            text,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            access: None,
+        }
+    }
+}
+
 struct Client {
     paused: bool,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -66,7 +84,7 @@ struct Client {
     peer: Peer,
     since: Instant,
     started: String,
-    shared: Option<(Instant, String)>,
+    shared: Option<Snapshot>,
     draft: Option<Draft>,
 }
 
@@ -86,7 +104,7 @@ impl Client {
         format!("#{} MCP · {}", self.number, self.origin)
     }
     fn context(&mut self) -> Reply {
-        if let Some((at, text)) = &self.shared
+        if let Some(Snapshot { at, text, .. }) = &self.shared
             && let Some(left) = SHARE.checked_sub(at.elapsed())
             && !left.is_zero()
         {
@@ -507,10 +525,7 @@ impl Hub {
         }
         for i in (0..self.clients.len()).rev() {
             let c = &mut self.clients[i];
-            if c.shared
-                .as_ref()
-                .is_some_and(|(at, _)| at.elapsed() >= SHARE)
-            {
+            if c.shared.as_ref().is_some_and(|s| s.at.elapsed() >= SHARE) {
                 c.shared = None
             }
             if (c.origin.is_empty() && c.since.elapsed() > Duration::from_secs(10))

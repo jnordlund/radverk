@@ -165,6 +165,7 @@ pub enum Action {
     Results,
     ChangeResult(isize),
     ScrollMessages(i16),
+    MessageCommand(crate::query::messages::Command),
     Columns,
     ColumnCommand(crate::columns::Command),
     CompareData,

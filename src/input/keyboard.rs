@@ -113,7 +113,7 @@ impl App {
         }
         if k.code == F(4)
             && self.tab().grid.messages
-            && let Some(&(_, line)) = self.tab().query.errors.first()
+            && let Some(line) = self.tab().query.error_line()
         {
             return self.act(EditorCommand(crate::editor::commands::Command::Error(line)));
         }
@@ -285,6 +285,17 @@ impl App {
             Char(c @ ('[' | ']')) if self.tab().cell.object.is_some() => Page(c == ']'),
             Char('[') => ChangeResult(-1),
             Char(']') => ChangeResult(1),
+            Char(c @ ('f' | ',' | '.' | 'y' | 'Y' | 'a'))
+                if self.tab().grid.messages && !ctrl && self.tab().query.has_output() =>
+            {
+                use crate::query::messages::Command as M;
+                MessageCommand(match c {
+                    'f' => M::Filter,
+                    ',' | '.' => M::Step(c == '.'),
+                    'y' | 'Y' => M::Copy(c == 'Y'),
+                    _ => M::Ask,
+                })
+            }
             Up | PageUp if self.tab().grid.messages => {
                 ScrollMessages(if k.code == Up { -1 } else { -10 })
             }

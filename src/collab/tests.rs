@@ -104,7 +104,10 @@ fn sharing_is_scoped_revocable_and_visible_at_80x24() {
         request(&mut app, &first, get.clone())["error"],
         "not_shared"
     );
-    app.agents.clients[0].shared = Some((Instant::now() - SHARE, "expired".into()));
+    app.agents.clients[0].shared = Some(crate::collab::Snapshot::new(
+        Instant::now() - SHARE,
+        "expired".into(),
+    ));
     assert_eq!(request(&mut app, &first, get)["error"], "not_shared");
 
     first
@@ -834,4 +837,78 @@ fn locked_tab_cancels_one_shot_edits_and_rejects_reapproval() {
     );
     assert_eq!(app.tab().editor.text(), "SELECT old");
     assert_ne!(allow_edit(&mut app, &peer), id);
+}
+
+#[test]
+fn ask_agent_reviews_only_one_error_for_one_connected_recipient() {
+    let mut app = crate::tests::message_fixture();
+    let first = pair(&mut app, "first");
+    let other = pair(&mut app, "other");
+    let get = json!({"type":"context"});
+    let revision = app.tab().editor.revision;
+    app.active().editor.select_all();
+    key(&mut app, Char('.'));
+    key(&mut app, Char('a'));
+    assert!(paint(&mut app).contains("Enter Review error"));
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    ctrl(&mut app, 's');
+    assert_eq!(
+        request(&mut app, &other, get.clone())["error"],
+        "not_shared"
+    );
+    let page = paint(&mut app);
+    assert!(
+        page.contains("#2 MCP · other")
+            && page.contains("second-error")
+            && !page.contains("submitted-secret")
+            && !page.contains("å-first"),
+        "{page}"
+    );
+    key(&mut app, Char('1'));
+    ctrl(&mut app, 's');
+    assert_eq!(
+        request(&mut app, &other, get.clone())["error"],
+        "not_shared"
+    );
+    let page = paint(&mut app);
+    assert!(
+        page.contains("Submitted SQL (masked)")
+            && page.contains("Price2")
+            && !page.contains("submitted-secret"),
+        "{page}"
+    );
+    ctrl(&mut app, 's');
+    let body = request(&mut app, &other, get.clone());
+    let text = body["data"]["text"].as_str().unwrap();
+    assert!(text.contains("second-error") && text.contains("Price2"));
+    for secret in [
+        "submitted-secret",
+        "fake-error",
+        "å-first",
+        "procedure-error",
+        "warning-marker",
+        "three",
+    ] {
+        assert!(!text.contains(secret));
+    }
+    assert_eq!(
+        request(&mut app, &first, get.clone())["error"],
+        "not_shared"
+    );
+    key(&mut app, Char('r'));
+    assert_eq!(
+        request(&mut app, &other, get.clone())["error"],
+        "not_shared"
+    );
+    key(&mut app, Esc);
+    key(&mut app, Char('a'));
+    key(&mut app, Enter);
+    paint(&mut app);
+    app.agents.clients[0].paused = true;
+    ctrl(&mut app, 's');
+    assert!(app.agents.clients[0].shared.is_none());
+    assert_eq!(app.tab().editor.revision, revision);
+    assert_eq!(app.tabs.len(), 1);
+    assert!(app.history.is_empty() && !app.tab().query_running());
 }

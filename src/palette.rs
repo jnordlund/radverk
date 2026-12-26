@@ -792,13 +792,51 @@ impl Commands {
         }
         if g.messages {
             self.add(Grid, "m", "Show results", Results);
-            if let Some(&(_, line)) = q.errors.first()
-                && q.revision == t.editor.revision
+            use crate::query::messages::Command as M;
+            if q.has_output() && !t.query_running() {
+                self.add(
+                    Grid,
+                    "f",
+                    "Filter messages by level",
+                    MessageCommand(M::Filter),
+                );
+                if t.selected_error().is_some() {
+                    self.add(
+                        Grid,
+                        ",",
+                        "Previous run error",
+                        MessageCommand(M::Step(false)),
+                    );
+                    self.add(Grid, ".", "Next run error", MessageCommand(M::Step(true)));
+                    self.add(
+                        Grid,
+                        "y",
+                        "Copy selected error",
+                        MessageCommand(M::Copy(false)),
+                    );
+                    if t.submitted_sql().is_some() {
+                        self.add(
+                            Grid,
+                            "Y",
+                            "Copy selected error with SQL",
+                            MessageCommand(M::Copy(true)),
+                        );
+                    }
+                    self.add(
+                        Grid,
+                        "a",
+                        "Ask agent about selected error",
+                        MessageCommand(M::Ask),
+                    );
+                }
+            }
+            if let Some(line) = q.error_line()
+                && !t.editor_changed_since_run()
             {
                 self.add(
                     Sql,
                     "F4",
-                    "Go to first SQL error",
+                    "Go to selected SQL error",
                     EditorCommand(commands::Command::Error(line)),
                 );
             }

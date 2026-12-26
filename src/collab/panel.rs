@@ -38,6 +38,7 @@ pub(crate) struct PanelScreen {
     editing: bool,
     activity: bool,
     sharing: Option<usize>,
+    choosing_error_recipient: bool,
 }
 
 #[derive(Default)]
@@ -53,6 +54,7 @@ pub(super) struct Panel {
     scroll: usize,
     editor: Option<Editor>,
     sharing: Option<(usize, share::Preview)>,
+    choosing_error_recipient: bool,
     pub message: String,
     pub(super) hits: Vec<(Rect, PanelHit)>,
 }
@@ -104,6 +106,7 @@ impl Panel {
     pub(super) fn page(&mut self, page: Page, len: usize) {
         self.hits.clear();
         self.page = page;
+        self.choosing_error_recipient = false;
         self.operation = None;
         self.filter_client = None;
         self.cursor = len.saturating_sub(1);
@@ -129,7 +132,29 @@ impl App {
         );
     }
 
+    pub(crate) fn ask_about_error(&mut self) {
+        if self.tab().selected_error().is_none() {
+            self.notice = "Select a completed error first.".into();
+            return;
+        }
+        let hub = &mut self.agents;
+        let Some(i) = hub
+            .clients
+            .iter()
+            .position(|c| !c.paused && !c.origin.is_empty() && !c.peer.closed())
+        else {
+            self.notice = "No active agent. Connect an agent first.".into();
+            return;
+        };
+        hub.panel.page(Page::Sessions, hub.clients.len());
+        hub.panel.cursor = i;
+        hub.panel.choosing_error_recipient = true;
+        hub.panel.message.clear();
+        self.dialog = Some(crate::app::Dialog::Agents(()));
+    }
+
     pub(crate) fn open_agents(&mut self) {
+        self.agents.panel.choosing_error_recipient = false;
         self.dialog = Some(crate::app::Dialog::Agents(()));
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if rex::available()
@@ -281,11 +306,17 @@ impl App {
                 share::Decision::Stay => return,
                 share::Decision::Cancel => panel.message = "Sharing cancelled.".into(),
                 share::Decision::Share(text) => {
-                    if let Some(client) = hub.clients.iter_mut().find(|c| c.number == *number) {
-                        client.shared = Some((Instant::now(), text));
+                    if let Some(client) = hub.clients.iter_mut().find(|c| {
+                        c.number == *number && !c.paused && !c.origin.is_empty() && !c.peer.closed()
+                    }) && let Some(snapshot) =
+                        preview.snapshot(text, client, &self.sources, &self.tabs[self.current])
+                    {
+                        client.shared = Some(snapshot);
                         panel.message =
                             "Shared for 5 minutes. Revocation cannot recall delivered copies."
                                 .into();
+                    } else {
+                        panel.message = "Agent unavailable. Nothing shared.".into();
                     }
                 }
             }
@@ -410,6 +441,36 @@ impl App {
         };
         let last = len.saturating_sub(1);
         let i = panel.cursor;
+        if panel.choosing_error_recipient {
+            match k.code {
+                Up => panel.cursor = i.saturating_sub(1),
+                Down => panel.cursor = (i + 1).min(last),
+                Esc => {
+                    panel.choosing_error_recipient = false;
+                    self.dialog = None;
+                }
+                Enter if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => {
+                    let Some(c) = hub
+                        .clients
+                        .get(i)
+                        .filter(|c| !c.paused && !c.origin.is_empty() && !c.peer.closed())
+                    else {
+                        panel.message = "Select an active agent.".into();
+                        return;
+                    };
+                    if let Some(preview) =
+                        share::Preview::error(&self.tabs[self.current], &self.sources, c)
+                    {
+                        panel.sharing = Some((c.number, preview));
+                        panel.choosing_error_recipient = false;
+                    } else {
+                        panel.message = "No access to this run’s messages. Nothing shared.".into();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         let inbox = panel.page == Page::Proposals;
         let selected_draft = if inbox {
             i.checked_sub(hub.proposals.len())
@@ -683,6 +744,7 @@ impl Hub {
             detail: self.panel.detail,
             editing: self.panel.editor.is_some(),
             activity: self.panel.operation.is_some(),
+            choosing_error_recipient: self.panel.choosing_error_recipient,
             sharing: self.panel.sharing.as_ref().map(|(id, _)| *id),
         }
     }
@@ -969,6 +1031,11 @@ impl Hub {
             "1 Sessions ({})   2 Activity   3 Inbox ({pending} pending){rex_tab}   Esc Close",
             self.clients.len()
         );
+        let tabs = if panel.choosing_error_recipient {
+            "Ask agent · Select a session to review the error".to_string()
+        } else {
+            tabs
+        };
         line(f, 1, &tabs, CYAN);
         panel.shortcuts(1, &tabs, area.width);
         if panel.page == Page::Proposals {
@@ -992,8 +1059,16 @@ impl Hub {
                 self.rex.rows(&self.clients),
             ),
             Page::Sessions => (
-                sessions_heading,
-                "p Invite   s Share   l Live   e Edit once   r Revoke   d Disconnect   P Pause",
+                if panel.choosing_error_recipient {
+                    "Connected sessions · Check the recipient before sharing"
+                } else {
+                    sessions_heading
+                },
+                if panel.choosing_error_recipient {
+                    "↑ ↓ Select   Enter Review error   Esc Cancel"
+                } else {
+                    "p Invite   s Share   l Live   e Edit once   r Revoke   d Disconnect   P Pause"
+                },
                 "Press p to create a one-time invitation for a local MCP client.",
                 self.clients
                     .iter()
@@ -1001,10 +1076,10 @@ impl Hub {
                         let shared = c
                             .shared
                             .as_ref()
-                            .map(|(at, _)| {
+                            .map(|snapshot| {
                                 format!(
                                     "shared · {}s left",
-                                    SHARE.saturating_sub(at.elapsed()).as_secs()
+                                    SHARE.saturating_sub(snapshot.at.elapsed()).as_secs()
                                 )
                             })
                             .unwrap_or_else(|| "no shared text".into());
@@ -1099,7 +1174,7 @@ impl Hub {
             ),
         };
         line(f, 3, heading, GOLD);
-        if panel.page == Page::Sessions {
+        if panel.page == Page::Sessions && !panel.choosing_error_recipient {
             line(f, 2, "a Activity for selected agent", CYAN);
             panel.shortcuts(2, "a Activity for selected agent", area.width);
         }
@@ -1109,7 +1184,7 @@ impl Hub {
         line(f, bottom - 3, keys, CYAN);
         panel.shortcuts(bottom - 3, keys, area.width);
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if panel.page == Page::Sessions && !rex_tab.is_empty() {
+        if panel.page == Page::Sessions && !panel.choosing_error_recipient && !rex_tab.is_empty() {
             panel
                 .hits
                 .push((Rect::new(13, 3, 18, 1), PanelHit::Key(Enter)));

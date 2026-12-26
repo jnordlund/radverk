@@ -4,7 +4,7 @@
 
 **From** identifies the recorded environment, database and server. Click the source to see the full details. **Row 3 of 100** means the cursor is on the third row of the current result set or preview page. The count follows your local filter. **Partial** warns that loading stopped before all rows arrived.
 
-**SQL Changed** means the rows belong to an earlier revision of the SQL. Click **SQL Changed** to see the submitted SQL in **Messages**, then click **Results** to return. Your draft, selected cells and column widths stay in place.
+**SQL Changed** means the rows belong to an earlier revision of the SQL. Click **SQL Changed** to see the submitted SQL in **Messages**. If a level filter is active, press `f` until **All** appears. You can [review and copy an individual error](editor.md#review-run-messages) or click **Results** to return. Your draft, selected cells and column widths stay in place.
 
 Try this in the demo. Change the sample's `TOP (100)` to `TOP (3)` and press `Esc` without running it. Press `5` to focus **Results**, then `Shift+↓` to select two cells. Press `m` to check that **Messages** still shows `TOP (100)`. Press `m` again to return to the same selection. The demo always uses sample rows.
 

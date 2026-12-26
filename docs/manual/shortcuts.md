@@ -70,6 +70,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>Ctrl+W</kbd> | Close current tab | All |
 | <kbd>h</kbd> | Query history | All |
 | <kbd>F2</kbd> / <kbd>F3</kbd> | Expand repeated queries / mark A then compare with B | Query history |
+| <kbd>F4</kbd> / <kbd>F9</kbd> | Compare with editor / save run to SQL library | Query history |
+| <kbd>F6</kbd> / <kbd>F7</kbd> / <kbd>F8</kbd> | Cycle outcome / toggle profile / toggle database | Query history |
 | <kbd>?</kbd> | Keyboard shortcuts | All |
 | <kbd>Tab</kbd> / <kbd>← →</kbd> | Switch between categories and the shortcut list | Help |
 | <kbd>q</kbd> | Quit Radverk | All |
@@ -260,7 +262,11 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>Ctrl+K</kbd> | Toggle line comments | All |
 | <kbd>Ctrl+D</kbd> | Duplicate lines | All |
 | <kbd>Alt+↑ / ↓</kbd> | Move lines up or down | All |
-| <kbd>F4</kbd> | Go to first SQL error in Messages | Live |
+| <kbd>F4</kbd> | Go to the selected error’s source line | Messages |
+| <kbd>f</kbd> | Cycle All, Errors, Warnings and Info | Messages |
+| <kbd>,</kbd> / <kbd>.</kbd> | Select previous / next error | Messages |
+| <kbd>y</kbd> / <kbd>Y</kbd> | Copy error / copy error with submitted SQL | Messages |
+| <kbd>a</kbd> | Review the selected error for an agent | Messages |
 | <kbd>Alt+N</kbd> | Next syntax error | All |
 | <kbd>Alt+P</kbd> | Previous syntax error | All |
 | <kbd>Ctrl+P</kbd> | Command palette · Enable, disable or delay syntax checks, or show error details | All |

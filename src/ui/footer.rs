@@ -237,6 +237,7 @@ impl Canvas<'_, '_> {
             .get(app.target)
             .and_then(|s| s.object(app.table))
             .map(|o| o.kind);
+        use crate::query::messages::Command as M;
         use radverk::db::Kind;
         let actions: &[_] = match app.focus {
             Pane::Connections if app.sources.get(app.target).is_some_and(|s| s.retired) => {
@@ -380,6 +381,16 @@ impl Canvas<'_, '_> {
             Pane::Results if app.tab().grid.messages && app.tab().cell.object.is_some() => {
                 &[("r", "Reload", Reload), ("m", "Results", Results)]
             }
+            Pane::Results if app.tab().selected_error().is_some() => &[
+                ("y", "Copy error", MessageCommand(M::Copy(false))),
+                ("a", "Ask agent", MessageCommand(M::Ask)),
+                if app.tab().submitted_sql().is_some() {
+                    ("Y", "Copy + SQL", MessageCommand(M::Copy(true)))
+                } else {
+                    ("f", "Filter", MessageCommand(M::Filter))
+                },
+                ("m", "Results", Results),
+            ],
             Pane::Results if app.tab().grid.messages => &[("m", "Results", Results)],
             Pane::Results if app.tab().origin.is_some() && app.tab().preview => &[
                 ("b", "Back", BackToSource),

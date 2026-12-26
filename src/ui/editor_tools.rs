@@ -323,7 +323,13 @@ impl Canvas<'_, '_> {
         );
     }
 
-    pub(super) fn error_links(&mut self, t: &crate::app::Tab, r: Rect, area: Rect) {
+    pub(super) fn error_links(
+        &mut self,
+        t: &crate::app::Tab,
+        r: Rect,
+        area: Rect,
+        links: &[(usize, usize)],
+    ) {
         let y = r.bottom() - 1;
         if t.editor_changed_since_run() {
             self.put(
@@ -335,18 +341,19 @@ impl Canvas<'_, '_> {
             );
             return;
         }
-        let first = t.query.errors[0].1;
-        let hint = match t.query.sources.as_ref().and_then(|s| s.location(first)) {
-            Some((0, line)) => format!(" F4 Go to error · line {line} "),
-            Some((_, line)) => format!(" F4 Open source · line {line} "),
-            None => format!(" F4 Go to error · line {first} "),
-        };
-        self.button(r.x + 2, y, &hint, ink(CYAN), EditorCommand(Error(first)));
+        if let Some(first) = t.query.error_line() {
+            let hint = match t.query.sources.as_ref().and_then(|s| s.location(first)) {
+                Some((0, line)) => format!(" F4 Go to error · line {line} "),
+                Some((_, line)) => format!(" F4 Open source · line {line} "),
+                None => format!(" F4 Go to error · line {first} "),
+            };
+            self.button(r.x + 2, y, &hint, ink(CYAN), EditorCommand(Error(first)));
+        }
         // Error offsets start lines in the messages, below the status header.
         let wrapped = &t.query.wrapped;
         let header = wrapped.text().find('\n').unwrap() + 1;
         let top = usize::from(t.query.scroll);
-        for &(byte, line) in &t.query.errors {
+        for &(byte, line) in links {
             let row = wrapped.row_of(header + byte);
             if row >= top + usize::from(area.height) {
                 break;

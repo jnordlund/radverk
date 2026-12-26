@@ -225,6 +225,7 @@ impl App {
                 self.focus(Pane::Results);
                 self.active().change_result(delta);
             }
+            MessageCommand(cmd) => self.message_action(cmd),
             ScrollMessages(delta) => {
                 let q = &mut self.active().query;
                 q.scroll = q.scroll.saturating_add_signed(delta);

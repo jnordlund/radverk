@@ -196,6 +196,10 @@ fn isolated_sqlcmd() {
         "{messages}"
     );
     assert_eq!(app.tab().query.sets.len(), 2);
+    app.act(MessageCommand(crate::query::messages::Command::Filter));
+    let selected = app.tab().error_copy(false).unwrap();
+    assert!(selected.contains("nested.sql:2") && selected.contains("51023"));
+    assert!(!selected.contains("9876") && app.tab().error_copy(true).is_none());
     assert!(paint(&mut app, 100, 34).contains("F4 Open source"));
     key(&mut app, F(4));
     assert!(app.notice.contains("File on disk may differ"));

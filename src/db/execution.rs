@@ -152,8 +152,17 @@ impl Origin {
     }
 }
 
+/// Byte ranges from individual driver events, independent of message text.
+/// Unmarked text is informational, including PRINT output.
+#[derive(Clone, Debug)]
+pub struct Diagnostic {
+    pub range: std::ops::Range<usize>,
+    pub warning: bool,
+}
+
 #[derive(Debug)]
 pub struct Report {
+    pub diagnostics: Vec<Diagnostic>,
     /// Absent when a connection was never established.
     pub origin: Option<Box<Origin>>,
     pub outcome: Outcome,
@@ -176,9 +185,29 @@ impl Report {
             transaction: false,
             messages: String::new(),
             errors: Vec::new(),
+            diagnostics: Vec::new(),
             partial: false,
         }
     }
+    fn diagnostic(&mut self, warning: bool, msg: impl AsRef<str>) {
+        let start = self.messages.len();
+        self.log(msg);
+        if self.messages.len() > start {
+            self.diagnostics.push(Diagnostic {
+                range: start..self.messages.len(),
+                warning,
+            });
+        }
+    }
+
+    fn info(&mut self, class: i32, msg: String) {
+        if class > 0 {
+            self.diagnostic(true, msg);
+        } else {
+            self.log(msg);
+        }
+    }
+
     fn log(&mut self, msg: impl AsRef<str>) {
         if self.messages.len() >= 65536 {
             return;
@@ -197,7 +226,19 @@ impl Report {
     fn disconnected(&mut self) {
         self.outcome = Outcome::Disconnected;
         self.errors.clear();
-        self.messages.insert_str(0,"Session lost · Outcome unknown. Check changes and transactions before retrying in a new tab.\n");
+        let notice = "Session lost · Outcome unknown. Check changes and transactions before retrying in a new tab.\n";
+        self.messages.insert_str(0, notice);
+        for d in &mut self.diagnostics {
+            d.range.start += notice.len();
+            d.range.end += notice.len();
+        }
+        self.diagnostics.insert(
+            0,
+            Diagnostic {
+                range: 0..notice.len(),
+                warning: false,
+            },
+        );
     }
 }
 
@@ -362,7 +403,7 @@ impl Session {
                     }
                 }) {
                     report.outcome = if request.stop.is_cancelled() { Outcome::Cancelled } else { Outcome::Failed };
-                    report.log(reason);
+                    report.diagnostic(false, reason);
                     report.log("No SQL sent.");
                     let _ = request.tx.blocking_send(Event::Finished(report));
                     continue;
@@ -395,7 +436,7 @@ impl Session {
                         Ok(db) if !db.database().eq_ignore_ascii_case(&profile.database) => {
                             report.login_failed = true;
                             report.outcome = Outcome::Failed;
-                            report.log("Unexpected database after login. No SQL sent. Check the profile and open a new tab.");
+                            report.diagnostic(false, "Unexpected database after login. No SQL sent. Check the profile and open a new tab.");
                             let _ = request.tx.blocking_send(Event::Finished(report));
                             break;
                         }
@@ -414,7 +455,7 @@ impl Session {
                             } else {
                                 Outcome::Failed
                             };
-                            report.log(e.to_string());
+                            report.diagnostic(false, e.to_string());
                             report.log("No SQL sent. Open a new tab to reconnect.");
                             let _ = request.tx.blocking_send(Event::Finished(report));
                             break;
@@ -564,20 +605,21 @@ async fn execute(db: &mut TdsClient, request: &Request, report: &mut Report) {
             } else {
                 Outcome::Cancelled
             };
-            report.log("Earlier changes may have committed.");
-            report.log(if timed_out {
-                "Time limit reached."
-            } else {
-                "Run cancelled."
-            });
+            report.diagnostic(true, "Earlier changes may have committed.");
+            report.diagnostic(
+                false,
+                if timed_out {
+                    "Time limit reached."
+                } else {
+                    "Run cancelled."
+                },
+            );
         }
         Some(Err(Error::SqlServerError { .. })) => report.outcome = Outcome::Failed,
         Some(Err(Error::UsageError(reason)))
             if reason == "Too many Done tokens with has_more=true without ColMetadata" =>
         {
-            report
-                .messages
-                .insert_str(0, &format!("SQL driver · {reason}\n"));
+            report.diagnostic(false, format!("SQL driver · {reason}"));
             report.disconnected();
         }
         _ => report.disconnected(),
@@ -593,9 +635,12 @@ async fn execute(db: &mut TdsClient, request: &Request, report: &mut Report) {
         }
         if report.transaction && request.mode != Mode::Run {
             report.transaction = false;
-            report.log("Diagnostic session closing. Uncommitted work will roll back.");
+            report.diagnostic(
+                true,
+                "Diagnostic session closing. Uncommitted work will roll back.",
+            );
         } else if report.transaction {
-            report.log("Open transaction. Review before COMMIT or ROLLBACK.")
+            report.diagnostic(true, "Open transaction. Review before COMMIT or ROLLBACK.")
         }
     }
 }
@@ -647,14 +692,17 @@ async fn script(
     req.progress.total.store(parts.len(), Ordering::Relaxed);
     if req.mode == Mode::Estimate && parts.len() != 1 {
         report.outcome = Outcome::Failed;
-        report.log("Select one batch for an estimated plan. No SQL sent.");
+        report.diagnostic(
+            false,
+            "Select one batch for an estimated plan. No SQL sent.",
+        );
         return Ok(true);
     }
     if req.stop.is_cancelled() {
         return Ok(false);
     }
     if let Err(e) = setup(db, req.mode, handle).await {
-        report.log("Cannot enable diagnostics. Editor SQL was not sent.");
+        report.diagnostic(false, "Cannot enable diagnostics. Editor SQL was not sent.");
         return Err(e);
     }
     if parts.is_empty() {
@@ -742,6 +790,7 @@ impl Batch<'_> {
             if report.messages.len() >= 65536 {
                 report.messages.clear();
                 report.errors.clear();
+                report.diagnostics.clear();
                 report.log("Previous messages omitted.");
             }
             let location = match (&error.proc_name, error.line_number) {
@@ -755,10 +804,13 @@ impl Batch<'_> {
                 }
                 _ => "line unknown".into(),
             };
-            report.log(format!(
-                "Batch {} · {location} · SQL {} · {}",
-                self.number, error.number, error.message
-            ));
+            report.diagnostic(
+                false,
+                format!(
+                    "Batch {} · {location} · SQL {} · {}",
+                    self.number, error.number, error.message
+                ),
+            );
         }
 
         Ok(())
@@ -788,7 +840,7 @@ async fn batch(
     loop {
         // Only walk replies to the submitted batch. Never replay a statement.
         for info in db.take_info_messages() {
-            report.log(info.message);
+            report.info(info.class, info.message);
         }
         match result {
             Ok(StatementResult::End) => return Ok(true),
@@ -801,7 +853,7 @@ async fn batch(
             Ok(StatementResult::Rows) => {
                 let read = rows(db, req, budget, report).await;
                 for info in db.take_info_messages() {
-                    report.log(info.message);
+                    report.info(info.class, info.message);
                 }
                 match read {
                     Ok(false) => return Ok(false),
@@ -899,7 +951,10 @@ async fn rows(
         }
     } else if budget.results == MAX_RESULTS + 1 {
         report.partial = true;
-        report.log("Result set limit reached. Additional results omitted.");
+        report.diagnostic(
+            true,
+            "Result set limit reached. Additional results omitted.",
+        );
     }
     let group_size = if req.limit == RowLimit::Large {
         1024
@@ -944,7 +999,10 @@ async fn rows(
         match row {
             Ok(row) => group.push(row),
             Err(reason) => {
-                report.log(format!("Result {} · {reason} · Partial", budget.results));
+                report.diagnostic(
+                    true,
+                    format!("Result {} · {reason} · Partial", budget.results),
+                );
                 report.partial = true;
                 keep = false;
                 if !req.send(Event::Partial).await {
@@ -1001,5 +1059,27 @@ mod editor_guard_tests {
                     && report.messages.contains("No SQL sent")
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+    #[test]
+    fn diagnostic_ranges_follow_driver_events_even_after_a_disconnect() {
+        let mut r = Report::new("test".into());
+        r.info(0, "SQL 1234 · not an error".into());
+        r.info(10, "warning".into());
+        r.diagnostic(false, "server error\ncontinued");
+        r.disconnected();
+        let events: Vec<_> = r
+            .diagnostics
+            .iter()
+            .map(|d| (d.warning, &r.messages[d.range.clone()]))
+            .collect();
+        assert_eq!(events.len(), 3);
+        assert!(events[0].1.starts_with("Session lost"));
+        assert_eq!(events[1], (true, "warning\n"));
+        assert_eq!(events[2], (false, "server error\ncontinued\n"));
     }
 }
