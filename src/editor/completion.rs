@@ -92,7 +92,7 @@ impl Suggestion {
 fn identifier(name: &str) -> String {
     if name.starts_with(|c: char| c.is_alphabetic() || c == '_')
         && name.chars().all(word_char)
-        && !KEYWORDS.contains(&name.to_ascii_uppercase().as_str())
+        && !super::reserved::requires_quotes(name)
     {
         name.into()
     } else {

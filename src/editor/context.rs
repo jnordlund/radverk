@@ -13,6 +13,13 @@ impl Token {
         !self.quoted && self.name.eq_ignore_ascii_case(word)
     }
 
+    fn can_be_alias(&self) -> bool {
+        self.quoted
+            || self.identifier()
+                && !self.name.starts_with(|c: char| c.is_ascii_digit())
+                && !super::reserved::requires_quotes(&self.name)
+    }
+
     fn identifier(&self) -> bool {
         self.quoted || self.name.starts_with(word_char)
     }
@@ -184,20 +191,14 @@ pub(super) fn search_spans(sql: &str, role: usize) -> Vec<Range<usize>> {
             aliases.insert(j);
         }
     }
-    let valid = |t: &Token| {
-        t.quoted
-            || t.identifier()
-                && !t.name.starts_with(|c: char| c.is_ascii_digit())
-                && !super::KEYWORDS.contains(&t.name.to_ascii_uppercase().as_str())
-    };
     let names: std::collections::HashSet<_> = aliases
         .iter()
         .filter_map(|&i| words.get(i))
-        .filter(|t| valid(t))
+        .filter(|t| t.can_be_alias())
         .map(|t| t.name.to_lowercase())
         .collect();
     for (i, t) in words.iter().enumerate() {
-        if !valid(t) {
+        if !t.can_be_alias() {
             continue;
         }
         let k = if tables.contains(&i) {
@@ -343,7 +344,7 @@ impl Context {
                 && let Some(end) = closing(tokens, j)
                 && let Some(alias) = tokens
                     .get(end + 1 + usize::from(tokens.get(end + 1).is_some_and(|t| t.is("AS"))))
-                    .filter(|t| t.identifier())
+                    .filter(|t| t.can_be_alias())
             {
                 locals.push((alias.name.clone(), projected(&tokens[j + 2..end], false)));
                 sources.push(Source {
@@ -374,11 +375,7 @@ impl Context {
             }
             let alias = tokens
                 .get(j)
-                .filter(|t| {
-                    t.identifier()
-                        && (t.quoted
-                            || !super::KEYWORDS.contains(&t.name.to_ascii_uppercase().as_str()))
-                })
+                .filter(|t| t.can_be_alias())
                 .map(|t| t.name.clone());
             sources.push(Source {
                 schema,

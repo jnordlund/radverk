@@ -133,6 +133,7 @@ Type a table alias followed by a dot, or press `Ctrl+Space` to open suggestions.
 
 - Press `F2` for details and use `PageUp` and `PageDown` for long entries. `F3` previews a matching suffix at the end of the line. The preview stays outside the document until you accept it.
 - Try `sod` for `SalesOrderDetail`. Direct matches come first. In a table position, look for an **AS** alternative with a short alias. After an alias and a dot, choose **All columns** to insert an explicit list.
+- Column suggestions add brackets around SQL Server reserved names. For example, select **Percent** after typing `i.` to insert `i.[Percent]`. Ordinary names such as `i.Status` stay unquoted. Use brackets when typing a reserved alias yourself, as in `FROM dbo.Items AS [Plan]`.
 - Column details use cached types, length, nullability, key flags and available SQL Server column descriptions. Function details show signatures. For supported built-in functions the argument hint follows the cursor as you type.
 - Type a space after `JOIN` to see declared relationships. Check the full **ON** predicate, including all parts of a composite key. Options marked **via** insert two joins through an intermediate table. Check the join types before running the query.
 - Simple CTEs, derived tables and temporary table definitions can supply names from the open script. These local suggestions are approximate. Refresh the connection to update the cached schema. Requesting suggestions never runs your SQL.

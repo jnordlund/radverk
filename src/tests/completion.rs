@@ -439,3 +439,129 @@ fn pending_column_suggestions_cannot_follow_a_switch_to_another_database() {
     assert!(a.tab().editor.choices.iter().any(|c| c.label == "étoile"));
     assert!(a.history.is_empty() && a.tabs.iter().all(|t| t.query.session.is_none()));
 }
+
+fn accepted_column(name: &str, qualified: bool) -> String {
+    let (prefix, source) = if qualified {
+        ("i.", "dbo.Items AS i")
+    } else {
+        ("", "dbo.Items")
+    };
+    let mut editor = crate::editor::Editor::new(&format!("SELECT {prefix} FROM {source}"));
+    editor.catalog = Some(std::sync::Arc::new(Catalog::from(vec![Object {
+        schema: "dbo".into(),
+        name: "Items".into(),
+        kind: Kind::Table,
+        columns: vec![(name.into(), "int".into())],
+    }])));
+    editor.click(7 + prefix.len(), 0, false);
+    editor.suggest();
+    let index = editor
+        .choices
+        .iter()
+        .position(|c| c.label == name && c.detail == "int")
+        .unwrap();
+    editor.accept(index);
+    editor
+        .text()
+        .strip_prefix("SELECT ")
+        .unwrap()
+        .strip_suffix(&format!(" FROM {source}"))
+        .unwrap()
+        .into()
+}
+
+#[test]
+fn reserved_columns_are_quoted_without_expanding_keyword_suggestions() {
+    use crate::editor::{KEYWORDS, reserved::WORDS};
+    assert_eq!(WORDS.len(), 185);
+    assert!(WORDS.windows(2).all(|pair| pair[0] < pair[1]));
+    for name in WORDS
+        .iter()
+        .copied()
+        .chain(["Percent", "Plan", "File", "Schema", "pRiNt"])
+    {
+        assert_eq!(accepted_column(name, false), format!("[{name}]"));
+        assert_eq!(accepted_column(name, true), format!("i.[{name}]"));
+    }
+    for name in ["Name", "Status"] {
+        assert_eq!(accepted_column(name, false), name);
+        assert_eq!(accepted_column(name, true), format!("i.{name}"));
+    }
+    assert_eq!(accepted_column("a]b", true), "i.[a]]b]");
+    let app = fixture("SELECT |");
+    let keywords = app
+        .tab()
+        .editor
+        .choices
+        .iter()
+        .filter(|c| c.detail == "Keyword")
+        .map(|c| c.label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(keywords, KEYWORDS);
+}
+
+#[test]
+fn reserved_words_after_tables_do_not_replace_the_source_name() {
+    for suffix in ["OPTION (RECOMPILE);", "commit", "PRINT 'done'"] {
+        let mut app = fixture(&format!(
+            "SELECT | FROM dbo.A CROSS JOIN dbo.Items {suffix}"
+        ));
+        let i = app
+            .tab()
+            .editor
+            .choices
+            .iter()
+            .position(|c| c.label == "Items.tenant")
+            .unwrap();
+        app.act(Complete(i));
+        assert_eq!(
+            app.tab().editor.text(),
+            format!("SELECT Items.tenant FROM dbo.A CROSS JOIN dbo.Items {suffix}")
+        );
+    }
+    let mut app = fixture("SELECT | FROM dbo.A CROSS JOIN dbo.Items AS [Plan]");
+    let i = app
+        .tab()
+        .editor
+        .choices
+        .iter()
+        .position(|c| c.label == "Plan.tenant")
+        .unwrap();
+    app.act(Complete(i));
+    assert!(
+        app.tab()
+            .editor
+            .text()
+            .starts_with("SELECT [Plan].tenant FROM")
+    );
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_reserved_completions() {
+    use crate::editor::reserved::WORDS;
+    let columns = WORDS
+        .iter()
+        .flat_map(|name| [accepted_column(name, false), accepted_column(name, true)])
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = WORDS
+        .iter()
+        .map(|name| format!("id AS [{name}]"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT TOP (1) {columns} FROM (SELECT {source} FROM dbo.Probe) AS i JOIN dbo.Probe AS [Plan] ON [Plan].id = i.[ADD];"
+    );
+    let mut app = isolated_sources();
+    app.act(New);
+    app.active().editor.insert(&sql);
+    key(&mut app, F(5));
+    settle_with_timeout(&mut app, Duration::from_secs(20));
+    assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+    assert_eq!(app.tab().grid.rows[0].len(), WORDS.len() * 2);
+    app.focus(Pane::Editor);
+    key(&mut app, F(9));
+    settle_with_timeout(&mut app, Duration::from_secs(20));
+    assert!(app.tab().has_plan(), "{}", app.tab().query.messages);
+}

@@ -25,6 +25,7 @@ ISOLATED_TESTS = (
     "tests::compare::isolated_comparison_inputs",
     "tests::compare::isolated_result_context",
     "tests::completion::isolated_completion_metadata",
+    "tests::completion::isolated_reserved_completions",
     "tests::csv_import::isolated_csv",
     "tests::diagnostics::isolated_bom_file",
     "tests::diagnostics::isolated_diagnostics",

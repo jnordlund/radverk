@@ -4,6 +4,7 @@ mod context;
 pub(crate) use context::references;
 mod endings;
 mod parentheses;
+pub(crate) mod reserved;
 pub mod search;
 mod view;
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
