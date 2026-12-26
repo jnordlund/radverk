@@ -64,6 +64,7 @@ jobs:
           cargo build --locked
           python3 -m venv target/pty-env
           target/pty-env/bin/python -m pip install pexpect==4.9.0 pyte==0.8.2 lupa==2.9
+          target/pty-env/bin/python -B scripts/test-exit.py target/debug/radverk
           target/pty-env/bin/python -B scripts/test-rex-link.py target/debug/radverk
       - run: python3 scripts/test-linux-installer.py
       - run: python3 scripts/test-linux-pages.py
@@ -92,6 +93,7 @@ jobs:
           target/pty-env/bin/python -m pip install pexpect==4.9.0 pyte==0.8.2 lupa==2.9
           target/pty-env/bin/python scripts/test-input.py target/debug/radverk
           target/pty-env/bin/python -B scripts/test-agent-selection.py target/debug/radverk
+          target/pty-env/bin/python -B scripts/test-exit.py target/debug/radverk
           target/pty-env/bin/python -B scripts/test-rex-link.py target/debug/radverk
       - run: python3 scripts/test-notices.py
       - run: python3 scripts/test-install-archive.py

@@ -369,6 +369,8 @@ Press `Esc`, then `1` and `p` to manage profiles in **Connections**, or run `rad
 
 Radverk stores profiles in `config.toml`. Passwords stay in macOS Keychain, Linux Secret Service or session memory. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
 
+On a normal quit, terminal hangup (SIGHUP) or SIGTERM, Radverk tries to save the workspace and completed entries in enabled local history before restoring the terminal. The workspace stores file references, not unsaved SQL. A forced kill (SIGKILL) cannot save state. Check the server before retrying interrupted writes.
+
 ### Choose a settings directory
 
 Radverk uses the first applicable directory for profiles, workspaces, the SQL library and agent settings.

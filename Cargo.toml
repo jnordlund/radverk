@@ -44,6 +44,7 @@ rpassword = "7"
 rust_xlsxwriter = { version = "0.106.0", features = ["constant_memory"] }
 roxmltree = "0.21"
 libc = "0.2"
+signal-hook = "0.3"
 clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
 strsim = "0.11"
 

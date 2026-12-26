@@ -61,7 +61,8 @@ use crossterm::{
     execute,
 };
 use std::{
-    io,
+    io::{self, Write},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -80,7 +81,7 @@ fn main() -> std::process::ExitCode {
     match run() {
         Ok(code) => code.into(),
         Err(error) => {
-            eprintln!("Error: {error}");
+            let _ = writeln!(io::stderr(), "Error: {error}");
             if error.kind() == io::ErrorKind::InvalidInput {
                 2.into()
             } else {
@@ -131,9 +132,25 @@ fn run() -> io::Result<u8> {
     run_ui(app).map(|()| 0)
 }
 
+static TERMINATING: AtomicBool = AtomicBool::new(false);
+
 fn run_ui(mut app: app::App) -> io::Result<()> {
+    // Wake Crossterm's existing resize pipe instead of shortening idle polls.
+    // The signal iterator runs outside the async-signal context.
+    let mut signals = signal_hook::iterator::Signals::new([libc::SIGHUP, libc::SIGTERM])?;
+    std::thread::Builder::new()
+        .name("terminal-exit".into())
+        .spawn(move || {
+            if signals.forever().next().is_some() {
+                TERMINATING.store(true, Ordering::Release);
+                let _ = signal_hook::low_level::raise(libc::SIGWINCH);
+            }
+        })?;
     loop {
         run_workspace(&mut app)?;
+        if TERMINATING.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let Some(launch) = app.next_launch.take() else {
             return Ok(());
         };
@@ -151,8 +168,9 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
     app.load_shortcuts();
     app.places = files::picker::Places::read();
     app.styles = sql_tools::styles::Styles::load();
-    ratatui::run(|terminal| -> io::Result<()> {
-        let _capture = Capture;
+    let mut terminal = ratatui::try_init()?;
+    let capture = Capture;
+    let result = (|| -> io::Result<()> {
         execute!(
             io::stdout(),
             EnableMouseCapture,
@@ -163,7 +181,7 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
         let mut agent_poll = next;
         app.poll_syntax(next);
         terminal.draw(|f| ui::draw(f, app))?;
-        while !app.quit {
+        while !app.quit && !TERMINATING.load(Ordering::Acquire) {
             let timeout = if app.busy() {
                 next.saturating_duration_since(Instant::now())
             } else if app.restoring() {
@@ -193,7 +211,11 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
             // Keep keys responsive even when a slow frame ran past the next tick.
             let timeout = timeout.min(app.recovery.timeout(Instant::now()));
             let timeout = timeout.min(app.syntax.timeout(Instant::now()));
-            if event::poll(timeout.max(Duration::from_millis(1)))? {
+            let ready = event::poll(timeout.max(Duration::from_millis(1)))?;
+            if TERMINATING.load(Ordering::Acquire) {
+                break;
+            }
+            if ready {
                 let input = event::read()?;
                 if !matches!(input,Event::Mouse(m) if m.kind==MouseEventKind::Moved) {
                     app.input(input);
@@ -234,8 +256,28 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
             }
         }
         Ok(())
-    })?;
-    let cleanup = app.recovery.finish();
+    })();
+    // A disconnected PTY may fail on any write, even during Drop. Persist
+    // references and opted-in history first. Keep existing recovery copies
+    // unless the user completed the ordinary close flow.
+    let saved = save_workspace(app);
+    drop(capture);
+    let restored = ratatui::try_restore();
+    if terminal.show_cursor().is_err() {
+        // Terminal::drop would retry and panic printing to the same dead PTY.
+        // This is the final terminal of a terminating process.
+        std::mem::forget(terminal);
+    }
+    saved?;
+    if TERMINATING.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    result?;
+    restored
+}
+
+fn save_workspace(app: &mut app::App) -> io::Result<()> {
+    let cleanup = app.quit.then(|| app.recovery.finish()).transpose();
     let places = app.places.persist();
     let history = app
         .history_store

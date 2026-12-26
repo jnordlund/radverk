@@ -1,5 +1,5 @@
-//! Only read on an explicit --local-history launch, and only write after the
-//! terminal is restored. Never serialize a connection or an in-process index.
+//! Only read on an explicit --local-history launch, and write on exit before
+//! terminal cleanup. Never serialize a connection or an in-process index.
 use super::{COUNT, Entry, LIMIT};
 use crate::{app::App, demo};
 use radverk::storage::IoContext;
