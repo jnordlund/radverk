@@ -142,7 +142,7 @@ rex do -s "$REX_BLOCK" -e 'local db=assert(rex.block("radverk")); return assert(
 | Block method | What it returns or changes |
 | --- | --- |
 | `guide` | The running Radverk version and its [Rex instructions](agent-skill.md#how-the-agent-chooses-a-connection). Requires a connected agent. Reads no workspace or database content. |
-| `current_sql`, `selection` | Current editor or selected text, with a `masked` flag. An empty selection returns an empty string. With edit access, an idle, unlocked editor also returns a single-use `edit_id` for the requested range. |
+| `current_sql`, `selection` | Current editor or selected text, with a `masked` flag. An empty selection returns an empty string. Preserve the returned LF and CRLF line endings when editing, including inside multi-line strings. With edit access, an idle, unlocked editor also returns a single-use `edit_id` for the requested range. |
 | `results` | Up to 100 rows in grid order, visible columns only. Check `partial`, `simulated` and `editor_changed`. |
 | `messages`, `history` | Diagnostics from the last run or up to five recent submissions for the target, newest first. |
 | `connection`, `plan` | Current profile, environment, database and transaction status, or a plan summary. |

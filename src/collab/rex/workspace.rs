@@ -50,7 +50,7 @@ pub(super) fn prepare_edit(
         let original = if name == "selection" {
             editor.selected()?
         } else {
-            editor.text()
+            editor.file_text()
         };
         edit.redacted = data["text"] != original;
     }
@@ -100,12 +100,22 @@ pub(super) fn read(app: &App, grant: &Grant, name: &str) -> Reply {
         "selection" => {
             let mut text = crate::collab::selected_sql(&tab.editor)?;
             if grant.mask && !text.is_empty() {
-                text = content::masked(&tab.editor.text(), tab.editor.range());
+                // The editor counts each line break once. Mask against the
+                // original file so a read/edit round trip retains mixed endings.
+                let sql = tab.editor.file_text();
+                let (start, _) = tab.editor.selection_bounds().ok_or("unavailable")?;
+                let prefix = sql
+                    .split_inclusive('\n')
+                    .take(start.row)
+                    .map(|line| line.chars().count())
+                    .sum::<usize>()
+                    + start.col;
+                text = content::masked(&sql, prefix..prefix + text.chars().count());
             }
             json!({"text":text,"masked":grant.mask})
         }
         "current_sql" => {
-            let sql = tab.editor.text();
+            let sql = tab.editor.file_text();
             if sql.len() > LIMIT {
                 return Err(LARGE);
             }

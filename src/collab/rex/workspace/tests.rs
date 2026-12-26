@@ -340,3 +340,24 @@ fn history_uses_five_latest_matching_submissions_and_masks_by_default() {
     app.sources[0].profile.host = "changed.example".into();
     assert_eq!(read(&app, &grant(&app), "history").unwrap()["text"], "");
 }
+
+#[test]
+fn masked_partial_selection_uses_file_offsets_inside_a_literal() {
+    let mut app = App::new();
+    let mut g = grant(&app);
+    g.bits = SELECTION;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("partial.sql");
+    std::fs::write(
+        &path,
+        "SELECT År,\r\n N'private',\r\n City, -- note\r\n Region\nFROM Places",
+    )
+    .unwrap();
+    app.tabs[0] = app.file_tab(app.tab().target, crate::files::load(path).unwrap());
+    app.active().editor.click(4, 1, false);
+    app.active().editor.click(7, 3, true);
+    assert_eq!(
+        read(&app, &g, "selection").unwrap()["text"],
+        "?,\r\n City, ?\r\n Region"
+    );
+}

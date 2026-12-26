@@ -330,7 +330,7 @@ fn selection_only_is_local_to_one_target_and_one_recipient() {
     key(&mut app, Enter);
     assert_eq!(
         agent.call(&mut app, "selection")["data"],
-        json!({"text":"SELECT N?;\n","masked":true})
+        json!({"text":"SELECT N?;\r\n","masked":true})
     );
     // Measure UTF-8 bytes before a comment can collapse to one mask.
     let original = std::mem::replace(
@@ -885,4 +885,72 @@ fn tab_lock_blocks_even_allow_all_and_undo_stays_in_the_other_document() {
             .iter()
             .all(|t| t.query.run.is_none() && t.saving.is_none())
     );
+}
+
+#[test]
+fn editing_one_word_preserves_file_endings_and_undo() {
+    for mode in ["crlf", "mixed", "lf"] {
+        for method in ["current_sql", "selection"] {
+            for mask in [true, false] {
+                for literal in [false, true] {
+                    if mask && literal {
+                        continue;
+                    }
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("probe.sql");
+                    let mut sql = String::new();
+                    for (i, s) in [
+                        "SELECT City,",
+                        if literal { " N'Hello" } else { " County," },
+                        if literal { "World' AS Val" } else { " Region" },
+                        "FROM Places",
+                        "WHERE City",
+                        "IS NOT NULL",
+                        ";",
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if i != 0 {
+                            sql.push_str(if mode == "lf" || (mode == "mixed" && i % 3 == 0) {
+                                "\n"
+                            } else {
+                                "\r\n"
+                            });
+                        }
+                        sql.push_str(s);
+                    }
+                    std::fs::write(&path, &sql).unwrap();
+                    let mut app = App::new();
+                    app.tabs[0] =
+                        app.file_tab(app.tab().target, crate::files::load(path.clone()).unwrap());
+                    assert_eq!(app.tab().editor.file_text(), sql);
+                    let mut agent = Agent::connect(&mut app);
+                    app.act(Action::Agents);
+                    key(&mut app, Enter);
+                    key(&mut app, Char('a'));
+                    if !mask {
+                        key(&mut app, Char('r'));
+                    }
+                    key(&mut app, Enter);
+                    if method == "selection" {
+                        app.active().editor.select_all();
+                    }
+                    let d = agent.call(&mut app, method);
+                    let raw = d["data"]["text"].as_str().unwrap();
+                    assert_eq!(raw, sql);
+                    let changed = raw.replacen("City", "Town", 1);
+                    let result = agent.replace(&mut app, &d["data"]["edit_id"], &changed);
+                    assert_eq!(result["data"]["applied"], true);
+                    let after = app.tab().editor.file_text();
+                    assert_eq!(after, sql.replacen("City", "Town", 1));
+                    assert_eq!(std::fs::read_to_string(path).unwrap(), sql);
+                    assert!(app.history.is_empty() && app.tab().query.run.is_none());
+                    app.act(Action::Editor);
+                    app.input(Event::Key(KeyEvent::new(Char('z'), KeyModifiers::CONTROL)));
+                    assert_eq!(app.tab().editor.file_text(), sql);
+                }
+            }
+        }
+    }
 }
