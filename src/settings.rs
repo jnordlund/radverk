@@ -688,6 +688,7 @@ impl App {
     pub fn load_settings(&mut self) {
         self.result_layouts.load();
         self.comparison.load();
+        self.profiler_filters.load();
         self.formats.presets.load();
         match load() {
             Ok(saved) => self.settings.saved = saved,

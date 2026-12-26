@@ -116,6 +116,16 @@ impl Canvas<'_, '_> {
             })
             .bold(),
         );
+        if let Some(p) = &app.minimized_profiler {
+            let count = p.captures.iter().filter(|c| c.running()).count();
+            let label = if count > 0 {
+                format!("REC {count} ")
+            } else {
+                "Trace ".into()
+            };
+            self.button(x, y, &label, ink(GOLD).bold(), LiveProfiler);
+            x += 6;
+        }
         if (r.width < COMPACT_WIDTH || app.panels[0].is_empty()) && !app.maximized {
             self.button(
                 x,

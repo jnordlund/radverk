@@ -483,6 +483,9 @@ pub fn available(app: &App) -> Vec<Entry> {
     let running = t.query.run.is_some() || t.job.is_some();
     let idle = !running && t.read.is_none() && t.cell.pending.is_none();
     let mut commands = Commands(Vec::new());
+    if app.minimized_profiler.is_some() {
+        commands.add(Databases, "", "Return to Live Profiler", LiveProfiler);
+    }
     if app.bacpac.is_some() {
         commands.add(Databases, "", "Return to BACPAC job", ResumeBacpac);
     }

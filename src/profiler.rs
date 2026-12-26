@@ -34,16 +34,30 @@ pub enum Command {
     Field(usize),
     Export,
     Pause,
+    Minimize,
+    ToggleSql,
+    Sort,
+    Summary,
+    Threshold,
+    Slot,
+    Save,
+    Load,
+    Slow,
+    Radverk,
     Scroll(isize),
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq)]
 pub struct Filter(pub [String; 4]);
 
 impl Filter {
     fn validate(&self) -> Result<()> {
         let [session, _, ms, _] = &self.0;
-        if self.0.iter().any(|field| field.len() > 1024) {
+        if self
+            .0
+            .iter()
+            .any(|field| field.len() > 1024 || field.chars().any(char::is_control))
+        {
             return Err("Use at most 1024 bytes per filter.".into());
         }
         if !session.is_empty() && !session.parse::<i32>().is_ok_and(|id| id > 0) {
@@ -82,13 +96,65 @@ pub struct View {
     pub clipped: usize,
     pub data: Arc<Snapshot>,
 }
-fn view(data: Arc<Snapshot>, filter: Filter) -> View {
+#[derive(Clone, Copy, Default)]
+pub struct DisplayOptions {
+    pub order: usize,
+    pub hide_sql: bool,
+    pub summary: bool,
+    pub threshold: usize,
+}
+pub const ORDERS: [&str; 5] = ["Time", "Duration", "CPU", "Reads", "App"];
+pub const THRESHOLDS: [i64; 4] = [1000, 2500, 5000, 100];
+
+fn view(data: Arc<Snapshot>, filter: Filter, options: DisplayOptions) -> View {
     let mut text = String::new();
     let mut count = 0;
     let mut clipped = 0;
-    for event in data.events.iter().filter(|e| filter.matches(e)) {
+    let mut events = data
+        .events
+        .iter()
+        .filter(|e| filter.matches(e))
+        .collect::<Vec<_>>();
+    match options.order {
+        1 => events.sort_by_key(|e| std::cmp::Reverse(e.duration_us)),
+        2 => events.sort_by_key(|e| std::cmp::Reverse(e.cpu_us)),
+        3 => events.sort_by_key(|e| std::cmp::Reverse(e.reads)),
+        4 => events.sort_by_key(|e| &e.application),
+        _ => {}
+    }
+    if options.summary && !events.is_empty() {
+        writeln!(text, "Summary · {} matching retained events", events.len()).unwrap();
+        for (i, label) in ["Longest", "Highest CPU", "Most reads"].iter().enumerate() {
+            let metric = |e: &Event| [e.duration_us, e.cpu_us, e.reads][i];
+            if let Some((n, e)) = events
+                .iter()
+                .filter_map(|e| metric(e).map(|v| (v, e)))
+                .max_by_key(|(v, _)| *v)
+            {
+                let value = if i == 2 {
+                    n.to_string()
+                } else {
+                    format!("{:.2} ms", n as f64 / 1000.)
+                };
+                writeln!(
+                    text,
+                    "{label} · {value} · {} · {}",
+                    e.utc,
+                    e.application.replace(char::is_control, " ")
+                )
+                .unwrap();
+                if !options.hide_sql {
+                    writeln!(text, "{}", e.sql.replace(char::is_control, " ")).unwrap();
+                }
+            }
+        }
+    }
+    for event in events {
         count += 1;
         clipped += usize::from(event.clipped);
+        if options.summary {
+            continue;
+        }
         let name = match event.name.as_str() {
             "sql_batch_completed" => "Batch",
             "rpc_completed" => "RPC",
@@ -102,16 +168,26 @@ fn view(data: Arc<Snapshot>, filter: Filter) -> View {
         let stamp = event.utc.get(..23).unwrap_or(&event.utc);
         writeln!(
             text,
-            "{stamp} {name} #{} · {}\n{} ms · CPU {} ms · {} reads{}\n{}",
+            "{stamp} {name} #{} · {}\n{}{} ms · CPU {} ms · {} reads{}",
             num(event.session.map(i64::from)),
-            event.application,
+            event.application.replace(char::is_control, " "),
+            if event
+                .duration_us
+                .is_some_and(|d| d >= THRESHOLDS[options.threshold] * 1000)
+            {
+                "Slow · "
+            } else {
+                ""
+            },
             ms(event.duration_us),
             ms(event.cpu_us),
             num(event.reads),
             if event.clipped { " · [clipped]" } else { "" },
-            event.sql.replace(char::is_control, " ")
         )
         .unwrap();
+        if !options.hide_sql {
+            writeln!(text, "{}", event.sql.replace(char::is_control, " ")).unwrap();
+        }
     }
     if count == 0 {
         text.push_str("No matching events in the retained buffer.");
@@ -125,6 +201,7 @@ fn view(data: Arc<Snapshot>, filter: Filter) -> View {
 }
 
 pub struct Capture {
+    pub options: DisplayOptions,
     pub name: String,
     pub settings: Settings,
     pub filter: Filter,
@@ -145,6 +222,7 @@ pub struct Capture {
 impl Capture {
     fn new(name: String, settings: Settings, filter: Filter) -> Self {
         Self {
+            options: Default::default(),
             name,
             settings,
             filter,
@@ -184,9 +262,12 @@ impl Capture {
     fn render(&mut self) {
         let data = self.frozen.as_ref().unwrap_or(&self.data).clone();
         let filter = self.filter.clone();
-        self.rendering = Some(start(move || Ok(view(data, filter))));
+        let options = self.options;
+        self.rendering = Some(start(move || Ok(view(data, filter, options))));
     }
     fn tick(&mut self) {
+        // Observe completion before draining the last published snapshot.
+        let finished = poll(&mut self.job);
         if let Some(rx) = &self.updates
             && let Ok(data) = rx.try_recv()
         {
@@ -196,7 +277,7 @@ impl Capture {
                 self.render();
             }
         }
-        if let Some(result) = poll(&mut self.job) {
+        if let Some(result) = finished {
             self.elapsed = Some(self.seconds());
             self.status = result.err().map_or(
                 "Stopped · Session removed",
@@ -211,6 +292,7 @@ impl Capture {
 }
 
 pub struct Panel {
+    pub slot: usize,
     pub review: Option<ReviewBody>,
     pub form: Option<Form>,
     pub message: &'static str,
@@ -250,6 +332,7 @@ impl Panel {
             })
             .unwrap_or("Offline XEL".into());
         Self {
+            slot: 0,
             source,
             target,
             offline,
@@ -389,6 +472,10 @@ impl App {
         self.dialog = Some(Dialog::Profiler(Box::new(p)));
     }
     pub fn profiler(&mut self) {
+        if let Some(panel) = self.minimized_profiler.take() {
+            self.dialog = Some(Dialog::Profiler(panel));
+            return;
+        }
         let Some(db) = self
             .databases
             .as_ref()
@@ -426,6 +513,47 @@ impl App {
             return;
         }
         p.message = "";
+        if let Some(Form::Filter(f, _)) = &mut p.form {
+            match action {
+                Cmd(C::Slot) => {
+                    p.slot = (p.slot + 1) % 3;
+                    return;
+                }
+                Cmd(C::Slow) => {
+                    f.0[2] = "1000".into();
+                    return;
+                }
+                Cmd(C::Radverk) => {
+                    f.0[1] = "Radverk".into();
+                    return;
+                }
+                Cmd(C::Save) => {
+                    if let Err(e) = f.validate() {
+                        p.message = e.message();
+                    } else if !f.0[3].is_empty() {
+                        p.message = "Clear SQL text before saving a filter profile.";
+                    } else {
+                        let mut slots = self.profiler_filters.data.clone();
+                        slots[p.slot] = Some(std::array::from_fn(|i| f.0[i].clone()));
+                        self.profiler_filters.save(slots);
+                    }
+                    return;
+                }
+                Cmd(C::Load) => {
+                    if let Some([session, app, ms]) = self.profiler_filters.data[p.slot].clone()
+                        && let saved = Filter([session, app, ms, String::new()])
+                        && saved.validate().is_ok()
+                    {
+                        *f = saved;
+                        p.message = "Loaded filter profile · Enter to apply";
+                    } else {
+                        p.message = "No valid saved filter in this slot.";
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         if let Some(form) = p.form.take() {
             match action {
                 Dismiss if matches!(form, Form::Open(_)) => self.dialog = None,
@@ -531,6 +659,13 @@ impl App {
             }
             return;
         }
+        if action == Cmd(C::Minimize) && !p.offline {
+            let Some(Dialog::Profiler(panel)) = self.dialog.take() else {
+                unreachable!()
+            };
+            self.minimized_profiler = Some(panel);
+            return;
+        }
         let count = p.captures.len();
         let c = &mut p.captures[p.selected];
         match action {
@@ -547,6 +682,21 @@ impl App {
                 p.trace = Trace::new(&p.source.as_ref().unwrap().1).ok();
                 p.filter = Filter::default();
                 p.review();
+            }
+            Cmd(cmd @ (C::Summary | C::Sort | C::Threshold | C::ToggleSql)) => {
+                let o = &mut c.options;
+                match cmd {
+                    C::Summary => o.summary = !o.summary,
+                    C::Sort => {
+                        o.summary = false;
+                        o.order = (o.order + 1) % ORDERS.len();
+                    }
+                    C::Threshold => o.threshold = (o.threshold + 1) % THRESHOLDS.len(),
+                    _ => o.hide_sql = !o.hide_sql,
+                }
+                c.scroll = 0;
+                c.view = None;
+                c.render();
             }
             Cmd(C::Pause) if !p.offline && (c.running() || c.paused()) => c.toggle_pause(),
             Cmd(C::Filter) => p.form = Some(Form::Filter(c.filter.clone(), 0)),
@@ -574,13 +724,68 @@ mod tests {
     }
 
     #[test]
+    fn summaries_sort_the_selected_snapshot_and_do_not_disclose_hidden_sql() {
+        let data = Arc::new(Snapshot {
+            events: vec![
+                event(),
+                Event {
+                    sql: "Slow query".into(),
+                    duration_us: Some(2_000_000),
+                    reads: Some(99),
+                    ..event()
+                },
+                Event {
+                    session: Some(90),
+                    sql: "not selected".into(),
+                    cpu_us: Some(100_000),
+                    ..event()
+                },
+            ],
+            dropped: 4,
+            ..Default::default()
+        });
+        let filter = Filter(["42", "", "", ""].map(String::from));
+        let show = |options| {
+            let v = view(data.clone(), filter.clone(), options);
+            assert_eq!(v.count, 2);
+            assert_eq!(v.data.dropped, 4);
+            v.document
+                .page(0, 100)
+                .map(|(_, line)| line)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut options = DisplayOptions {
+            order: 1,
+            ..Default::default()
+        };
+        let sorted = show(options);
+        assert!(sorted.find("Slow query").unwrap() < sorted.find("Malmö").unwrap());
+        assert!(sorted.contains("Slow · 2000.00 ms"));
+        options.summary = true;
+        let s = show(options);
+        assert!(
+            s.contains("Longest")
+                && s.contains("Most reads · 99")
+                && !s.contains("Highest CPU")
+                && !s.contains("not selected")
+        );
+        options.hide_sql = true;
+        assert!(!show(options).contains("Slow query"));
+    }
+
+    #[test]
     fn frozen_view_filters_and_exports_old_snapshot_while_data_advances() {
         let mut c = Capture::new("one".into(), Settings::default(), Filter::default());
         let snapshot = Arc::new(Snapshot {
             events: vec![event()],
             ..Default::default()
         });
-        c.view = Some(view(snapshot.clone(), Filter::default()));
+        c.view = Some(view(
+            snapshot.clone(),
+            Filter::default(),
+            Default::default(),
+        ));
         c.toggle_pause();
         assert!(c.paused());
         c.data = Arc::new(Snapshot::default());
@@ -641,6 +846,37 @@ mod tests {
         assert_eq!(saved.events[0].sql, event().sql);
     }
 
+    #[test]
+    fn minimizing_and_quitting_return_to_the_same_independent_recordings() {
+        let mut app = App::new();
+        let mut panel = Panel::new(None);
+        panel.offline = false;
+        for name in ["one", "two"] {
+            let mut c = Capture::new(name.into(), Settings::default(), Filter::default());
+            let stop = c.stop.clone();
+            c.job = Some(start(move || {
+                while !stop.is_cancelled() {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Ok(())
+            }));
+            panel.captures.push(c);
+        }
+        let first = panel.captures[0].stop.clone();
+        let second = panel.captures[1].stop.clone();
+        panel.selected = 1;
+        app.dialog = Some(Dialog::Profiler(Box::new(panel)));
+        app.profiler_action(Action::ProfilerCommand(Command::Minimize));
+        assert!(app.dialog.is_none() && app.busy());
+        app.begin_close(true, vec![0]);
+        assert!(
+            app.minimized_profiler.is_none() && matches!(app.dialog, Some(Dialog::Profiler(_)))
+        );
+        app.profiler_action(Action::Cancel);
+        assert!(second.is_cancelled() && !first.is_cancelled());
+        drop(app);
+        assert!(first.is_cancelled());
+    }
     #[test]
     fn dropping_the_profiler_signals_each_remaining_job() {
         let mut panel = Panel::new(None);

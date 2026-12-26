@@ -17,6 +17,19 @@ impl Panel {
             return Some(Cancel);
         }
         if let Some(form) = &self.form {
+            if matches!(form, Form::Filter(..)) {
+                let cmd = match k.code {
+                    F(2) => Some(C::Slow),
+                    F(3) => Some(C::Radverk),
+                    F(7) => Some(C::Slot),
+                    F(8) => Some(C::Save),
+                    F(9) => Some(C::Load),
+                    _ => None,
+                };
+                if let Some(cmd) = cmd {
+                    return Some(ProfilerCommand(cmd));
+                }
+            }
             if let Form::Filter(_, i) = form
                 && matches!(k.code, Tab | BackTab | Down | Up)
             {
@@ -43,9 +56,14 @@ impl Panel {
         let count = self.captures.len();
         let cmd = match k.code {
             Char('n') => C::New,
-            Char('p') => C::Pause,
-            Char('f') => C::Filter,
-            Char('x') => C::Export,
+            Char('p' | ' ') => C::Pause,
+            Char('m') => C::Minimize,
+            F(4) => C::ToggleSql,
+            Char('s') => C::Sort,
+            Char('h') => C::Summary,
+            Char('t') => C::Threshold,
+            Char('f' | 'F') => C::Filter,
+            Char('x' | 'X') => C::Export,
             Right | Tab => C::Select((self.selected + 1) % count),
             Left | BackTab => C::Select((self.selected + count - 1) % count),
             _ if let Some(delta) =

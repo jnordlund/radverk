@@ -51,12 +51,17 @@ impl App {
                 && (self.clipboard.is_some()
                     || self.result_layouts.busy()
                     || self.comparison.busy()
+                    || self.profiler_filters.busy()
                     || self.formats.presets.busy()
                     || self.exporting.is_some()
                     || self.connections.saving_stars.is_some()
                     || self.project.busy())
     }
     pub fn begin_close(&mut self, quit: bool, indices: Vec<usize>) {
+        if self.minimized_profiler.is_some() && (quit || indices.len() == self.tabs.len()) {
+            self.profiler();
+            return;
+        }
         if self.bacpac.is_some() && (quit || indices.len() == self.tabs.len()) {
             self.resume_bacpac();
             return;

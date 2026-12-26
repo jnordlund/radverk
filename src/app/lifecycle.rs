@@ -26,6 +26,11 @@ impl App {
             || self.clipboard.is_some()
             || self.result_layouts.busy()
             || self.comparison.busy()
+            || self.profiler_filters.busy()
+            || self
+                .minimized_profiler
+                .as_ref()
+                .is_some_and(|p| p.running())
             || self.formats.presets.busy()
             || self.exporting.is_some()
     }
@@ -54,6 +59,10 @@ impl App {
         self.poll_completions();
         self.result_layouts.tick();
         self.comparison.tick();
+        self.profiler_filters.tick();
+        if let Some(p) = &mut self.minimized_profiler {
+            p.tick();
+        }
         self.poll_transfer();
         self.dialog_after_tabs();
     }

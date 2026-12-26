@@ -52,11 +52,11 @@ impl Modal for kind::Profiler {
     const PASTE: Paste<Self> = |p, text| p.paste(&text);
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(ProfilerCommand(C::Scroll(2 * d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(App::profiler_action);
-    const DRAW: Draw<Self> = |p, ui, _, r| ui.profiler(r, p);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.profiler(r, p, app.profiler_filters.status);
 }
 
 impl Canvas<'_, '_> {
-    pub(super) fn profiler(&mut self, r: Rect, p: &mut Panel) {
+    pub(super) fn profiler(&mut self, r: Rect, p: &mut Panel, status: &str) {
         if p.form.is_none()
             && let Some(review) = &mut p.review
         {
@@ -148,6 +148,36 @@ impl Canvas<'_, '_> {
                         "Tab  Next field    Ctrl+U  Clear    Text ignores case",
                         ink(DIM),
                     );
+                    self.button(x, y + 12, "F2 ≥1s", ink(CYAN), ProfilerCommand(C::Slow));
+                    self.button(
+                        x + 9,
+                        y + 12,
+                        "F3 Radverk",
+                        ink(CYAN),
+                        ProfilerCommand(C::Radverk),
+                    );
+                    self.button(
+                        x + 22,
+                        y + 12,
+                        &format!("F7 Slot {}", p.slot + 1),
+                        ink(CYAN),
+                        ProfilerCommand(C::Slot),
+                    );
+                    self.button(
+                        x + 34,
+                        y + 12,
+                        "F8 Save",
+                        ink(CYAN),
+                        ProfilerCommand(C::Save),
+                    );
+                    self.button(
+                        x + 44,
+                        y + 12,
+                        "F9 Load",
+                        ink(CYAN),
+                        ProfilerCommand(C::Load),
+                    );
+                    self.put(x, y + 14, WIDTH, status, ink(GOLD));
                     " Enter  Apply "
                 }
                 Form::Open(path) | Form::Export(path, _) => {
@@ -220,6 +250,48 @@ impl Canvas<'_, '_> {
             self.button(x + 54, y + 1, "n New", ink(CYAN), ProfilerCommand(C::New));
         }
         let c = &mut p.captures[p.selected];
+        if !p.offline {
+            self.button(
+                x + 60,
+                y + 1,
+                "m Hide",
+                ink(CYAN),
+                ProfilerCommand(C::Minimize),
+            );
+        }
+        let o = c.options;
+        self.button(
+            x,
+            y + 6,
+            if o.hide_sql {
+                "F4 Show SQL"
+            } else {
+                "F4 Hide SQL"
+            },
+            ink(CYAN),
+            ProfilerCommand(C::ToggleSql),
+        );
+        self.button(
+            x + 14,
+            y + 6,
+            &format!("s {}", crate::profiler::ORDERS[o.order]),
+            ink(CYAN),
+            ProfilerCommand(C::Sort),
+        );
+        self.button(
+            x + 27,
+            y + 6,
+            if o.summary { "h Events" } else { "h Summary" },
+            ink(CYAN),
+            ProfilerCommand(C::Summary),
+        );
+        self.button(
+            x + 39,
+            y + 6,
+            &format!("t Slow ≥{}ms", crate::profiler::THRESHOLDS[o.threshold]),
+            ink(GOLD),
+            ProfilerCommand(C::Threshold),
+        );
         self.put(x, y + 2, WIDTH, &c.name, ink(DIM));
         if !p.offline {
             self.put(
@@ -297,7 +369,17 @@ impl Canvas<'_, '_> {
             c.page = (bottom - y - 9) as usize;
             c.scroll = c.scroll.min(v.document.lines.saturating_sub(c.page));
             for (i, (_, line)) in v.document.page(c.scroll, c.page).enumerate() {
-                self.put(x, y + 7 + i as u16, WIDTH, line, ink(FG));
+                self.put(
+                    x,
+                    y + 7 + i as u16,
+                    WIDTH,
+                    line,
+                    ink(if line.starts_with("Slow · ") {
+                        GOLD
+                    } else {
+                        FG
+                    }),
+                );
             }
             self.button(
                 x + 37,
