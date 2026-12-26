@@ -1,6 +1,7 @@
 """Offline Entra smoke test. The loopback HTTPS proxy never forwards a request."""
 from base64 import urlsafe_b64encode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import json
 from pathlib import Path
 import secrets
@@ -173,7 +174,7 @@ def exercise(t, root, host, verification, server, full, args):
             t.click("Esc Cancel")
         else:
             t.send("\x1b")
-        t.expect("sign-in cancelled", "Ctrl+T Test", absent=PRIVATE + ("DEMO1234",), timeout=2)
+        t.expect("Connection test cancelled.", "Ctrl+T Test", absent=PRIVATE + ("DEMO1234",), timeout=2)
 
     def test(case, message, errors=()):
         server.case, server.errors = case, list(errors)
@@ -195,6 +196,13 @@ def exercise(t, root, host, verification, server, full, args):
         t.click("Pin certificate")
         t.paste(str(server.pin))
         t.expect("pin.pem")
+        # Compare with the provider fixture's original certificate, not the UI.
+        expected = hashlib.sha256(ssl.PEM_cert_to_DER_cert((root / "cert.pem").read_text())).hexdigest()
+        t.send("\x0b")
+        t.expect("TLS · Inspect", "Issuer", "Enter Use verified pin")
+        t.paste(expected)
+        t.send("\r")
+        t.expect("Pin verified.", "Ctrl+T Test")
         test("success", "File or directory not found.", ["authorization_pending", "slow_down"])
         t.send("\x15")
         t.expect("Ctrl+T Test", absent=("pin.pem",))
