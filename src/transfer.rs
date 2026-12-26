@@ -45,7 +45,7 @@ impl App {
             6 => o.compact ^= true,
             7 => f.slot = (f.slot + 1) % 3,
             8 => {
-                let mut all = f.presets.data;
+                let mut all = *f.presets.latest();
                 all[f.slot] = Some(*o);
                 f.presets.save(all)
             }

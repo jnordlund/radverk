@@ -623,6 +623,19 @@ fn remembered_layout_reopens_only_for_the_recorded_profile_and_set() {
         app.active().grid.toggle_column(1).unwrap();
         app.act(Columns);
         key(&mut app, F(4));
+        assert!(app.result_layouts.busy());
+        paint(&mut app, 100, 30);
+        click(&mut app, ColumnCommand(C::Forget));
+        settle(&mut app);
+        assert_eq!(app.result_layouts.status, "Saved");
+        assert!(!open("first.local", Some("A")).tab().grid.cols[1].hidden);
+
+        key(&mut app, F(4));
+        settle(&mut app);
+        key(&mut app, F(5));
+        assert!(app.result_layouts.busy());
+        paint(&mut app, 100, 30);
+        click(&mut app, ColumnCommand(C::Remember));
         settle(&mut app);
         assert_eq!(app.result_layouts.status, "Saved");
         drop(app);

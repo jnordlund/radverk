@@ -871,6 +871,8 @@ pub struct Local<T> {
     file: &'static str,
     pub data: T,
     saving: Option<Job<T>>,
+    // Merge rapid changes against the latest request, never against stale disk state.
+    requested: Option<T>,
     pub status: &'static str,
 }
 impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + Send + 'static>
@@ -881,6 +883,7 @@ impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + 
             file,
             data: T::default(),
             saving: None,
+            requested: None,
             status: "",
         }
     }
@@ -901,10 +904,15 @@ impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + 
     pub fn busy(&self) -> bool {
         self.saving.is_some()
     }
+    pub fn latest(&self) -> &T {
+        self.requested.as_ref().unwrap_or(&self.data)
+    }
     pub fn save(&mut self, data: T) {
         if self.busy() {
+            self.requested = Some(data);
             return;
         }
+        self.requested = Some(data.clone());
         let old = self.data.clone();
         let file = self.file;
         self.status = "Saving…";
@@ -919,9 +927,16 @@ impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + 
     }
     pub fn tick(&mut self) {
         if let Some(result) = poll(&mut self.saving) {
+            let requested = self.requested.take();
             self.status = match result {
                 Ok(data) => {
                     self.data = data;
+                    if let Some(next) = requested
+                        && next != self.data
+                    {
+                        self.save(next);
+                        return;
+                    }
                     "Saved"
                 }
                 Err(e) => e.message(),

@@ -129,7 +129,7 @@ impl App {
                 };
                 return;
             };
-            let mut data = self.result_layouts.data.clone();
+            let mut data = self.result_layouts.latest().clone();
             if action == ColumnCommand(Command::Remember) {
                 data.insert(key, t.grid.layout_snapshot());
             } else {

@@ -257,3 +257,26 @@ fn format_choices_keep_values_inert_and_cancellation_preserves_the_original() {
         r#"[{"One":"+1","Two":"x;y"}]"#
     );
 }
+
+#[test]
+fn rapid_profile_saves_merge_slots_and_reject_stale_writes() {
+    with_temporary_config(|_| {
+        let mut app = App::new();
+        let mut stale = App::new();
+        let first = app.formats.options;
+        app.format_option(8);
+        app.format_option(7);
+        app.format_option(3);
+        let second = app.formats.options;
+        app.format_option(8);
+        settle(&mut app);
+        stale.format_option(8);
+        stale.format_option(7);
+        stale.format_option(8);
+        settle(&mut stale);
+        assert!(stale.formats.presets.status.contains("changed on disk"));
+        let mut reopened = App::new();
+        reopened.formats.presets.load();
+        assert!(reopened.formats.presets.data == [Some(first), Some(second), None]);
+    });
+}

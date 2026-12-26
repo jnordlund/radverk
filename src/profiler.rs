@@ -533,7 +533,7 @@ impl App {
                     } else if !f.0[3].is_empty() {
                         p.message = "Clear SQL text before saving a filter profile.";
                     } else {
-                        let mut slots = self.profiler_filters.data.clone();
+                        let mut slots = self.profiler_filters.latest().clone();
                         slots[p.slot] = Some(std::array::from_fn(|i| f.0[i].clone()));
                         self.profiler_filters.save(slots);
                     }
