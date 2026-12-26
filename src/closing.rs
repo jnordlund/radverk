@@ -49,6 +49,7 @@ impl App {
                 .any(|&i| self.tabs[i].busy())
             || quit
                 && (self.clipboard.is_some()
+                    || self.comparison.busy()
                     || self.formats.presets.busy()
                     || self.exporting.is_some()
                     || self.connections.saving_stars.is_some()

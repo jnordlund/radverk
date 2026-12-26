@@ -23,6 +23,8 @@ pub enum Command {
     Step(isize),
     Toggle,
     Back,
+    Option(u8),
+    Search,
 }
 
 impl ResultTab {
@@ -112,9 +114,26 @@ enum Output {
     Compared(Arc<Report>),
     Ambiguous(bool, Arc<crate::grid::Row>, &'static str),
     Detail(Document),
+    Exported,
+}
+
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Preset {
+    schema: [u8; 32],
+    keys: HashSet<usize>,
+    mapping: Vec<Option<usize>>,
+    rules: data::Rules,
 }
 
 pub struct Panel {
+    pub mapping: Vec<Option<usize>>,
+    pub right: Vec<(usize, String)>,
+    pub rules: data::Rules,
+    pub status: u8,
+    pub search: String,
+    pub editing: Option<String>,
+    pub exporting: bool,
+
     pub duplicate: Option<(bool, Arc<crate::grid::Row>)>,
     pub a: Source,
     pub targets: Vec<Source>,
@@ -169,6 +188,13 @@ impl Panel {
             .collect();
         Ok(Self {
             a,
+            mapping: vec![],
+            right: vec![],
+            rules: data::Rules::default(),
+            status: 0,
+            search: String::new(),
+            editing: None,
+            exporting: false,
             duplicate: None,
             targets,
             target: 0,
@@ -189,7 +215,11 @@ impl Panel {
         self.job.is_some()
     }
     pub fn tick(&mut self) {
-        match poll(&mut self.job) {
+        let done = poll(&mut self.job);
+        if done.is_some() {
+            self.exporting = false
+        }
+        match done {
             Some(Ok(Output::Ambiguous(right, row, msg))) => {
                 self.duplicate = Some((right, row));
                 self.message = msg;
@@ -198,6 +228,7 @@ impl Panel {
                 self.report = Some(report);
                 self.row = 0;
             }
+            Some(Ok(Output::Exported)) => self.message = "Comparison exported",
             Some(Ok(Output::Detail(doc))) => {
                 self.detail = Some(doc);
                 self.top = 0;
@@ -207,10 +238,33 @@ impl Panel {
         }
     }
 
-    pub fn key(&self, k: KeyEvent) -> Option<Action> {
+    pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
         use Command::*;
+        if let Some(s) = &mut self.editing {
+            match k.code {
+                Esc => {
+                    self.editing = None;
+                    self.exporting = false
+                }
+                Enter => return Some(CompareCommand(Search)),
+                Backspace => {
+                    s.pop();
+                }
+                Char(c) if !c.is_control() && s.len() < 4096 => s.push(c),
+                Char(_) => {
+                    self.editing = None;
+                    self.exporting = false;
+                    self.message = "Input rejected."
+                }
+                _ => {}
+            }
+            return None;
+        }
         let command = match k.code {
             Esc => Back,
+            F(n @ 2..=9) => Option(n),
+            Char('/') => Search,
+            Char('x') => Option(6),
             Enter => return Some(Confirm),
             Up | BackTab => Step(-1),
             Down | Tab => Step(1),
@@ -227,6 +281,49 @@ impl Panel {
         Some(CompareCommand(command))
     }
 
+    fn prepare(&mut self, tabs: &[ResultTab]) {
+        let b = self.targets[self.target].grid(tabs);
+        self.right = b
+            .order()
+            .into_iter()
+            .map(|j| (j, b.cols[j].name.clone()))
+            .collect();
+        let by_name: std::collections::HashMap<_, _> =
+            self.right.iter().map(|(i, name)| (name, *i)).collect();
+        self.mapping = self
+            .columns
+            .iter()
+            .map(|(_, n, _)| by_name.get(n).copied())
+            .collect();
+    }
+    fn schema(&self, tabs: &[ResultTab]) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        for g in [self.a.grid(tabs), self.targets[self.target].grid(tabs)] {
+            let ids = g.order();
+            h.update((ids.len() as u64).to_le_bytes());
+            for i in ids {
+                h.update((i as u64).to_le_bytes());
+                for s in [&g.cols[i].name, &g.cols[i].kind] {
+                    h.update((s.len() as u64).to_le_bytes());
+                    h.update(s.as_bytes())
+                }
+            }
+        }
+        h.finalize().into()
+    }
+    fn refilter(&mut self) {
+        if let Some(mut report) = self.report.take() {
+            let (mode, term) = (self.status, self.search.clone());
+            self.job = Some(start(move || {
+                let Some(r) = Arc::get_mut(&mut report) else {
+                    return Err("Reopen the comparison.".into());
+                };
+                r.filter(mode, &term);
+                Ok(Output::Compared(report))
+            }));
+        }
+    }
     fn toggle(&mut self) {
         let id = self.columns[self.column].0;
         if !self.keys.remove(&id) {
@@ -236,6 +333,7 @@ impl Panel {
 
     fn advance(&mut self, tabs: &[ResultTab]) {
         if self.choosing {
+            self.prepare(tabs);
             self.choosing = false;
         } else if self.detail.is_some() {
             self.detail = None;
@@ -243,13 +341,19 @@ impl Panel {
             if self.row < report.len() {
                 let report = report.clone();
                 let row = self.row;
-                self.job = Some(start(move || Ok(Output::Detail(report.details(row)))));
+                self.job = Some(start(move || {
+                    let doc = report.details(row);
+                    drop(report);
+                    Ok(Output::Detail(doc))
+                }));
             }
         } else {
             match Pair::new(
                 self.a.grid(tabs),
                 self.targets[self.target].grid(tabs),
                 &self.keys,
+                &self.mapping,
+                self.rules,
             ) {
                 Ok(pair) => {
                     self.job = Some(start(move || {
@@ -271,6 +375,9 @@ impl Panel {
 
     fn action(&mut self, action: Action, tabs: &[ResultTab]) -> bool {
         use Command::*;
+        if self.busy() && self.exporting {
+            return false;
+        }
         if action == Dismiss {
             return true;
         }
@@ -279,6 +386,24 @@ impl Panel {
         }
         self.message = "";
         self.duplicate = None;
+        if matches!(action, Confirm | CompareCommand(Search))
+            && self.editing.is_some()
+            && self.exporting
+        {
+            let path = self.editing.take().unwrap();
+            let report = self.report.as_ref().unwrap().clone();
+            self.job = Some(start(move || {
+                let dest = radverk::export::Destination::check(path.into())?;
+                if dest.exists() {
+                    return Err("Choose a new file for the comparison.".into());
+                }
+                let view = report.export_view()?;
+                drop(report);
+                dest.save(view)?;
+                Ok(Output::Exported)
+            }));
+            return false;
+        }
         match action {
             CompareCommand(Back) => {
                 if self.detail.take().is_none() && self.report.take().is_none() {
@@ -288,7 +413,61 @@ impl Panel {
                     self.choosing = true;
                 }
             }
-            Confirm => self.advance(tabs),
+            CompareCommand(Option(2)) if self.choosing => {
+                std::mem::swap(&mut self.a, &mut self.targets[self.target]);
+                let g = self.a.grid(tabs);
+                self.columns = g
+                    .order()
+                    .into_iter()
+                    .map(|i| (i, g.cols[i].name.clone(), g.cols[i].kind.clone()))
+                    .collect();
+                self.column = 0;
+                self.keys.clear();
+                self.keys.insert(self.columns[0].0);
+            }
+            CompareCommand(Option(n)) if !self.choosing && self.report.is_none() => match n {
+                2 if !self.right.is_empty() => {
+                    let current = &mut self.mapping[self.column];
+                    *current = Some(
+                        self.right[current
+                            .and_then(|id| self.right.iter().position(|(j, _)| *j == id))
+                            .map_or(0, |i| (i + 1) % self.right.len())]
+                        .0,
+                    );
+                }
+                3 => self.rules.case ^= true,
+                4 => self.rules.trim ^= true,
+                5 => self.rules.rounding ^= true,
+                _ => {}
+            },
+            CompareCommand(Option(2)) if self.report.is_some() && self.detail.is_none() => {
+                self.status = (self.status + 1) % 5;
+                self.refilter();
+            }
+            CompareCommand(Option(6)) if self.report.is_some() && self.detail.is_none() => {
+                self.editing = Some(String::new());
+                self.exporting = true;
+            }
+            CompareCommand(Search) if self.report.is_some() && self.detail.is_none() => {
+                if let Some(term) = self.editing.take() {
+                    self.search = term;
+                    self.refilter()
+                } else {
+                    self.exporting = false;
+                    self.editing = Some(self.search.clone())
+                }
+            }
+            Confirm if self.editing.is_some() => {
+                self.search = self.editing.take().unwrap();
+                self.refilter()
+            }
+            Confirm => {
+                if self.report.is_none() {
+                    self.status = 0;
+                    self.search.clear()
+                }
+                self.advance(tabs)
+            }
             CompareCommand(Step(d)) => {
                 let (index, max) = if let Some(doc) = &self.detail {
                     (&mut self.top, doc.lines.saturating_sub(PAGE))
@@ -334,6 +513,63 @@ impl App {
         }
     }
     pub fn compare_action(&mut self, action: Action) {
+        if let Some(Dialog::Compare(p)) = &mut self.dialog {
+            if p.editing.is_some()
+                && !matches!(
+                    action,
+                    Confirm | Dismiss | CompareCommand(Command::Search | Command::Back)
+                )
+            {
+                return;
+            }
+            if p.editing.is_some() && action == CompareCommand(Command::Back) {
+                p.editing = None;
+                p.exporting = false;
+                return;
+            }
+            if let CompareCommand(Command::Option(n @ (8 | 9))) = action
+                && !p.busy()
+                && !p.choosing
+                && p.report.is_none()
+            {
+                let schema = p.schema(&self.tabs);
+                if n == 8 {
+                    if let Err(e) = Pair::new(
+                        p.a.grid(&self.tabs),
+                        p.targets[p.target].grid(&self.tabs),
+                        &p.keys,
+                        &p.mapping,
+                        p.rules,
+                    ) {
+                        p.message = e;
+                        return;
+                    }
+                    self.comparison.save(Some(Preset {
+                        schema,
+                        keys: p.keys.clone(),
+                        mapping: p.mapping.clone(),
+                        rules: p.rules,
+                    }));
+                    p.message = "";
+                } else if let Some(preset) = &self.comparison.data
+                    && preset.schema == schema
+                    && preset.mapping.len() == p.columns.len()
+                    && !preset.keys.is_empty()
+                    && preset
+                        .keys
+                        .iter()
+                        .all(|i| p.columns.iter().any(|c| c.0 == *i))
+                {
+                    p.mapping.clone_from(&preset.mapping);
+                    p.keys.clone_from(&preset.keys);
+                    p.rules = preset.rules;
+                    p.message = "Loaded saved comparison";
+                } else {
+                    p.message = "No preset for these visible columns."
+                }
+                return;
+            }
+        }
         if let Some(Dialog::Compare(p)) = &mut self.dialog
             && let CompareCommand(Command::Original(right)) = action
         {

@@ -117,6 +117,12 @@ For an eligible live table preview, `i` opens a new row and `Delete` proposes de
 
 Select a rectangle in Results, press `x`, then `F2` for **Selection only**. Check the dimensions, filter and **Partial** warning. The file contains just those visible cells in their current order, plus headers. CSV keeps spreadsheet formula protection. Press `F2` again to export the whole visible view.
 
+In **Compare Data**, choose B or press `F2` to swap sides first. On the key screen, use `Space` to select keys. Matching names are paired automatically. Use `F2` on each field to cycle through visible B columns. Map each exactly once. Hide extra columns before opening the comparison.
+
+- `F3` ignores case, `F4` trims surrounding whitespace and `F5` ignores absolute differences up to 0.001 between numbers of the same type. Keys always match exactly. `F8` saves one local preset with mappings, keys and these options. `F9` restores it only for matching column names, types and positions on both sides.
+- In the report, `F2` cycles differences, changed, only A, only B and identical rows. Type `/` and a search term, then press `Enter`. Clear the term to reset the search. Counts describe the full comparison. Numeric changes use B minus A and divide by the absolute value of A for percentages. A zero baseline shows **n/a**.
+- Press `x` in the report and enter a new CSV, JSON or XLSX path to export the current matches with keys and differences (up to 16 MiB of detail text). No existing file is replaced.
+
 In **Compare Data** (`d`), press `a` or `b` to return to the corresponding original row. A duplicate key stops comparison. Jump to the indicated side to inspect the first duplicate, or add another key column and retry.
 
 ### Review several fields on one row

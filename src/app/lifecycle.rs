@@ -24,6 +24,7 @@ impl App {
             || self.opening.is_some()
             || self.connections.saving_stars.is_some()
             || self.clipboard.is_some()
+            || self.comparison.busy()
             || self.formats.presets.busy()
             || self.exporting.is_some()
     }
@@ -50,6 +51,7 @@ impl App {
         self.tick_tabs();
         self.poll_opening();
         self.poll_completions();
+        self.comparison.tick();
         self.poll_transfer();
         self.dialog_after_tabs();
     }

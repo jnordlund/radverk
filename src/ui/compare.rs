@@ -8,14 +8,25 @@ impl Modal for kind::Compare {
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
     const KEY: Key<Self> = |p, k, _| p.key(k);
-    const PASTE: Paste<Self> = |_, _| {};
+    const PASTE: Paste<Self> = |p, text| {
+        if let Some(s) = &mut p.editing
+            && text.len() + s.len() <= 4096
+            && !text.contains(char::is_control)
+            && !text.contains(['\u{2028}', '\u{2029}'])
+        {
+            s.push_str(&text)
+        } else if p.editing.take().is_some() {
+            p.exporting = false;
+            p.message = "Paste rejected. Reopen the field and try again."
+        }
+    };
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(CompareCommand(C::Step(d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(App::compare_action);
-    const DRAW: Draw<Self> = |p, ui, _, r| ui.compare(p, r);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.compare(p, r, app.comparison.status);
 }
 
 impl Canvas<'_, '_> {
-    pub(super) fn compare(&mut self, p: &Panel, r: Rect) {
+    pub(super) fn compare(&mut self, p: &Panel, r: Rect, saved: &str) {
         let w = (r.width - 4).min(116);
         let h = PAGE as u16 + 12;
         let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
@@ -48,6 +59,84 @@ impl Canvas<'_, '_> {
             "Loaded rows after filters · Visible columns only · No SQL run",
             ink(DIM),
         );
+        if let Some(term) = &p.editing {
+            self.put(
+                x,
+                y + 5,
+                width,
+                &format!(
+                    "{} · {term}▏   Enter Apply · Esc Cancel",
+                    if p.exporting {
+                        "New .csv/.json/.xlsx"
+                    } else {
+                        "Search"
+                    }
+                ),
+                ink(GOLD),
+            );
+        } else if !p.busy() && p.detail.is_none() {
+            if p.choosing {
+                self.button(
+                    x,
+                    y + 5,
+                    "F2 Swap A/B",
+                    ink(CYAN),
+                    CompareCommand(C::Option(2)),
+                );
+            } else if p.report.is_some() {
+                let name =
+                    ["Differences", "Changed", "Only A", "Only B", "Same"][p.status as usize];
+                self.button(
+                    x,
+                    y + 5,
+                    &format!("F2 {name}"),
+                    ink(CYAN),
+                    CompareCommand(C::Option(2)),
+                );
+                self.button(
+                    x + 17,
+                    y + 5,
+                    "/ Search",
+                    ink(CYAN),
+                    CompareCommand(C::Search),
+                );
+                self.button(
+                    x + 27,
+                    y + 5,
+                    "x Export",
+                    ink(CYAN),
+                    CompareCommand(C::Option(6)),
+                );
+                self.put(x + 37, y + 5, width - 37, &p.search, ink(GOLD));
+            } else {
+                let mut left = x;
+                for (n, title, on) in [
+                    (2, "Map B", false),
+                    (3, "Case", p.rules.case),
+                    (4, "Trim", p.rules.trim),
+                    (5, "±.001", p.rules.rounding),
+                    (8, "Save", false),
+                    (9, "Load", false),
+                ] {
+                    let text = format!("F{n} {title}{}", if on { "✓" } else { " " });
+                    self.button(
+                        left,
+                        y + 5,
+                        &text,
+                        ink(if on { GOLD } else { CYAN }),
+                        CompareCommand(C::Option(n)),
+                    );
+                    left += text.width() as u16 + 1;
+                }
+                self.put(
+                    left,
+                    y + 5,
+                    (x + width).saturating_sub(left),
+                    saved,
+                    ink(MINT),
+                );
+            }
+        }
         let (title, index, count, next) = if let Some(doc) = &p.detail {
             (
                 format!(
@@ -116,7 +205,10 @@ impl Canvas<'_, '_> {
                 } else {
                     let (id, name, kind) = &p.columns[i];
                     let check = if p.keys.contains(id) { "x" } else { " " };
-                    format!("[{check}]  {name}    {kind}")
+                    let target = p.mapping[i]
+                        .and_then(|b| p.right.iter().find(|(j, _)| *j == b))
+                        .map_or("?", |(_, s)| s.as_str());
+                    format!("[{check}]  {name}    {kind}  →  {target}")
                 };
                 self.item(
                     b,

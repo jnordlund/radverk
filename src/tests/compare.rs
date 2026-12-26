@@ -285,3 +285,88 @@ fn ambiguous_composite_key_links_to_its_original_result() {
     assert_eq!(app.tab().query.current, 1);
     assert_eq!(app.tab().grid.row, 1);
 }
+
+#[test]
+fn explicit_mapping_filters_and_report_export_preserve_originals() {
+    let mut app = pair(
+        grid(
+            &["Id", "Price"],
+            vec![vec![Number(1), Number(10)], vec![Number(2), Number(4)]],
+        ),
+        grid(
+            &["Code", "Price"],
+            vec![vec![Number(1), Number(12)], vec![Number(2), Number(4)]],
+        ),
+    );
+    for k in [Char('d'), Enter, Enter] {
+        key(&mut app, k)
+    }
+    assert!(paint(&mut app, 80, 24).contains("names must match"));
+    click(&mut app, CompareCommand(C::Option(2)));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("Changed 1"));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let s = paint(&mut app, 80, 24);
+    assert!(s.contains("Δ 2") && s.contains("20.00%"), "{s}");
+    key(&mut app, Esc);
+    for _ in 0..4 {
+        key(&mut app, F(2));
+        settle(&mut app)
+    }
+    assert!(paint(&mut app, 80, 24).contains("Same    "));
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("no matches".into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("No differences"));
+    key(&mut app, Char('/'));
+    for _ in 0..10 {
+        key(&mut app, Backspace)
+    }
+    key(&mut app, Enter);
+    settle(&mut app);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("compared.json");
+    for _ in 0..2 {
+        key(&mut app, Char('x'));
+        app.input(Event::Paste(path.display().to_string()));
+        key(&mut app, Enter);
+        settle(&mut app);
+    }
+    assert!(paint(&mut app, 80, 24).contains("Choose a new file"));
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(data[0]["Status"], "Same");
+    assert_eq!(data.as_array().unwrap().len(), 1);
+    assert!(app.history.is_empty() && app.tab().grid.rows[0][1] == Number(10));
+}
+
+#[test]
+fn mapping_is_bijective_and_keys_are_exact_even_with_tolerance() {
+    let mut app = pair(
+        grid(
+            &["Id", "Label"],
+            vec![
+                vec![Text("a".into()), Text(" One".into())],
+                vec![Text("A".into()), Text("Two".into())],
+            ],
+        ),
+        grid(
+            &["Id", "Label"],
+            vec![
+                vec![Text("a".into()), Text("one".into())],
+                vec![Text("A".into()), Text("two".into())],
+            ],
+        ),
+    );
+    for k in [Char('d'), F(2), Enter, F(2), Enter] {
+        key(&mut app, k)
+    }
+    assert!(paint(&mut app, 80, 24).contains("map each"));
+    for k in [F(2), F(3), F(4), Enter] {
+        key(&mut app, k)
+    }
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("Same 2"));
+}

@@ -686,6 +686,7 @@ impl App {
         self.settings.effective(self.settings_id(), item).0 == 1
     }
     pub fn load_settings(&mut self) {
+        self.comparison.load();
         self.formats.presets.load();
         match load() {
             Ok(saved) => self.settings.saved = saved,
