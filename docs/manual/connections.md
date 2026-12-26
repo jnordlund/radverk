@@ -262,7 +262,8 @@ Press `y` to copy the command `klist`. After renewing your ticket outside Radver
            CONNECTIONPROPERTY('auth_scheme') AS auth_scheme;
     ```
 
-3. Quit Radverk. Run the following in a POSIX shell to test a missing ticket in a separate process. Expect a ticket error before SQL runs, without a password prompt. The command leaves the normal cache untouched.
+3. If you have two approved test accounts, leave the first tab open. Use an isolated cache for the entire test and switch its active principal outside Radverk. In **Connections**, press `F2`, then `r`. Check **At SQL login**, **Local cache** and the **Account changed** warning. Radverk must leave both tickets alone. Run the same check explicitly in the original tab and a new tab. Verify the original login stays the same and the new tab uses the second account. Both must report `KERBEROS`.
+4. Quit Radverk. Run the following in a POSIX shell to test a missing ticket in a separate process. Expect a ticket error before SQL runs, without a password prompt. The command leaves the normal cache untouched.
 
     ```sh
     empty_dir=$(mktemp -d) || exit 1

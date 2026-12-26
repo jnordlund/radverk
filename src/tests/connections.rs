@@ -718,3 +718,116 @@ fn isolated_device_code_renewal() {
     key(&mut app, Esc);
     check(&app);
 }
+
+#[test]
+#[ignore = "requires scripts/test-kerberos.py --sessions with two disposable MIT tickets"]
+fn isolated_ticket_change_with_open_session() {
+    use radverk::db::execution::Session;
+    use std::{
+        fs,
+        io::{Seek, Write},
+        path::PathBuf,
+    };
+    let dir = PathBuf::from(std::env::var_os("RADVERK_CONFIG_DIR").unwrap());
+    let path = dir.join("active");
+    assert_eq!(
+        std::env::var("KRB5CCNAME").unwrap(),
+        format!("FILE:{}", path.display())
+    );
+    let first = fs::read(dir.join("first")).unwrap();
+    let second = fs::read(dir.join("second")).unwrap();
+    let mut cache = fs::File::create_new(&path).unwrap();
+    cache.write_all(&first).unwrap();
+
+    // Real ticket observations and real SQL sessions, but no domain controller.
+    // The test transport explicitly authenticates as the isolated SQL reader.
+    let mut app = isolated_sources();
+    let sql = app.sources[0].profile.clone();
+    let login = app.sources[0].login;
+    let profile = &mut app.sources[0].profile;
+    profile.kerberos = true;
+    profile.host = "test.example.invalid".into();
+    profile.user.clear();
+    profile.validate().unwrap();
+    let profile = profile.clone();
+    let connect = || {
+        let sql = sql.clone();
+        Session::with_config(profile.clone(), move |_| login(&sql))
+    };
+    app.sources[0].login = |_| panic!("local checks must never attempt SQL login");
+    let run = |app: &mut App| {
+        app.act(Focus(Pane::Editor));
+        key(app, F(5));
+        settle_with_timeout(app, Duration::from_secs(30));
+        assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+        let row = &app.tab().grid.rows[0];
+        assert_eq!(row[1].raw(), "radverk_probe");
+        assert_eq!(row[2].raw(), "SQL");
+        row[0].raw()
+    };
+    let statement =
+        "SELECT @@SPID, ORIGINAL_LOGIN(), CONVERT(nvarchar(40),CONNECTIONPROPERTY('auth_scheme'));";
+    app.active().editor.insert(statement);
+    app.active().query.session = Some(connect());
+    let spid = run(&mut app);
+    let id = app.tab().query.session.as_ref().unwrap().id();
+    let history = app.history.len();
+    app.act(Focus(Pane::Connections));
+    key(&mut app, F(2));
+    settle_with_timeout(&mut app, Duration::from_secs(10));
+    let before = paint(&mut app, 80, 24);
+    assert!(
+        before.contains("At SQL login   first@RADVERK.TEST")
+            && before.contains("Local cache    first@RADVERK.TEST")
+            && !before.contains("Account changed"),
+        "{before}"
+    );
+    assert!(fs::read(&path).unwrap() == first);
+    // Only the fixture changes the active cache, while the dialog stays open.
+    cache.rewind().unwrap();
+    cache.write_all(&second).unwrap();
+    cache.set_len(second.len() as u64).unwrap();
+    key(&mut app, Char('r'));
+    settle_with_timeout(&mut app, Duration::from_secs(10));
+    let changed = paint(&mut app, 80, 24);
+    for marker in [
+        "At SQL login   first@RADVERK.TEST",
+        "Local cache    second@RADVERK.TEST",
+        "Account changed",
+        "minutes left",
+        "credential delegation",
+    ] {
+        assert!(changed.contains(marker), "{changed}");
+    }
+    key(&mut app, Esc);
+    assert_eq!(app.history.len(), history);
+    assert_eq!(app.tab().editor.text(), statement);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), spid);
+    assert_eq!(app.tab().query.session.as_ref().unwrap().id(), id);
+    assert!(app.sources[0].profile == profile);
+    assert_eq!(run(&mut app), spid);
+    app.act(New);
+    app.active().editor.insert(statement);
+    app.active().query.session = Some(connect());
+    assert_ne!(run(&mut app), spid);
+    for (i, name) in ["first@RADVERK.TEST", "second@RADVERK.TEST"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            app.tabs[i]
+                .query
+                .session
+                .as_ref()
+                .unwrap()
+                .ticket_at_login(),
+            Some(name)
+        );
+        for json in [true, false] {
+            assert!(!crate::jobs::report(json).contains(name));
+        }
+    }
+    assert!(fs::read(path).unwrap() == second);
+    assert!(fs::read(dir.join("first")).unwrap() == first);
+    assert!(fs::read(dir.join("second")).unwrap() == second);
+}
