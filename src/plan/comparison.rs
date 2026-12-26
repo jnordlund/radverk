@@ -14,6 +14,27 @@ pub struct Choice {
     params: Vec<(String, String, String)>,
 }
 
+impl Choice {
+    fn write_parameters(&self, text: &mut String) {
+        fn captured(value: &str) -> &str {
+            if value.is_empty() {
+                "not captured"
+            } else {
+                value
+            }
+        }
+        for (name, compiled, runtime) in &self.params {
+            let _ = writeln!(
+                text,
+                "{} · compiled {} · runtime {}",
+                captured(name),
+                captured(compiled),
+                captured(runtime)
+            );
+        }
+    }
+}
+
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub enum Stage {
     #[default]
@@ -140,8 +161,29 @@ impl Comparison {
         }
     }
 
+    pub fn has_parameters(&self) -> bool {
+        self.pair
+            .iter()
+            .any(|&i| !self.choices[i].params.is_empty())
+    }
+
     fn fields(&mut self, tabs: &[Tab], side: usize) {
-        let change = &self.changes[self.selected];
+        let Some(change) = self.changes.get(self.selected) else {
+            let source = self.choices[self.pair[side]].clone();
+            self.show_fields(
+                side,
+                start(move || {
+                    let mut text = String::new();
+                    if source.params.is_empty() {
+                        text.push_str("No parameters captured for this side.");
+                    } else {
+                        source.write_parameters(&mut text);
+                    }
+                    Ok(Document::plain(&text, DETAIL_WIDTH, Format::Value))
+                }),
+            );
+            return;
+        };
         let Some(index) = [change.left, change.right][side] else {
             return;
         };
@@ -154,37 +196,45 @@ impl Comparison {
                 grid.rows[stmt.operators[index].row].clone(),
             )
         });
+        self.show_fields(
+            side,
+            start(move || {
+                let ops = &source.statement.operators;
+                let mut text = String::new();
+                if let Some(parent) = ops[index].parent {
+                    let _ = writeln!(text, "Parent   {}", ops[parent].name);
+                }
+                for (n, input) in ops.iter().filter(|o| o.parent == Some(index)).enumerate() {
+                    let _ = writeln!(text, "Input {}  {} {}", n + 1, input.name, input.object);
+                }
+                if let Some((names, row)) = captured {
+                    for (name, value) in names.iter().zip(row.iter()) {
+                        let _ = writeln!(text, "{name:<20} {}", value.detail());
+                    }
+                } else {
+                    let op = &ops[index];
+                    let _ = writeln!(
+                        text,
+                        "{} · {}\n{}\n{}",
+                        op.name, op.logical, op.object, source.statement.sql
+                    );
+                    text.push_str(op.argument());
+                    if !source.params.is_empty() {
+                        text.push('\n');
+                        source.write_parameters(&mut text);
+                    }
+                }
+                Ok(Document::plain(&text, DETAIL_WIDTH, Format::Value))
+            }),
+        );
+    }
+
+    fn show_fields(&mut self, side: usize, job: Job<Document>) {
         self.stage = Stage::Fields;
         self.side = side;
         self.scroll = 0;
         self.detail = None;
-        self.preparing = Some(start(move || {
-            let ops = &source.statement.operators;
-            let mut text = String::new();
-            if let Some(parent) = ops[index].parent {
-                let _ = writeln!(text, "Parent   {}", ops[parent].name);
-            }
-            for (n, input) in ops.iter().filter(|o| o.parent == Some(index)).enumerate() {
-                let _ = writeln!(text, "Input {}  {} {}", n + 1, input.name, input.object);
-            }
-            if let Some((names, row)) = captured {
-                for (name, value) in names.iter().zip(row.iter()) {
-                    let _ = writeln!(text, "{name:<20} {}", value.detail());
-                }
-            } else {
-                let op = &ops[index];
-                let _ = writeln!(
-                    text,
-                    "{} · {}\n{}\n{}",
-                    op.name, op.logical, op.object, source.statement.sql
-                );
-                text.push_str(op.argument());
-                for (name, compiled, runtime) in &source.params {
-                    let _ = writeln!(text, "{name} compiled {compiled} runtime {runtime}");
-                }
-            }
-            Ok(Document::plain(&text, DETAIL_WIDTH, Format::Value))
-        }));
+        self.preparing = Some(job);
     }
 
     // Only the dialog can change while comparing. Grid rows stay in their original tabs.
@@ -297,6 +347,9 @@ impl Comparison {
                 self.compare_pair();
             }
             C::Select(i) if i < count => self.selected = i,
+            C::Details if self.stage == Changes && count == 0 && self.has_parameters() => {
+                self.fields(tabs, 0)
+            }
             C::Details if count > 0 => match self.stage {
                 Baseline => {
                     self.pair[0] = self.selected;

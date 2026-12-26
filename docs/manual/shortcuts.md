@@ -317,6 +317,7 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>t</kbd> | Explore F9/F10 plan tree · c compares plans | Live |
 | <kbd>Ctrl+P</kbd> Compare saved plans | [Compare offline SQL Server plans](performance.md#compare-two-captured-plans) | All |
 | <kbd>i</kbd> | Import a local .sqlplan for A or B | Plan picker |
+| <kbd>Enter</kbd> / <kbd>← →</kbd> | Inspect local parameters and switch sides when operators match | Plan differences with captured parameters |
 | <kbd>m</kbd> / <kbd>a</kbd> | Copy a Markdown summary / review sharing A and B with a Rex agent | Plan differences |
 | <kbd>h</kbd> / <kbd>s</kbd> | Reveal highest cost in tree / swap plans in Differences | Plans |
 | <kbd>f</kbd> / <kbd>[</kbd> / <kbd>]</kbd> / <kbd>y</kbd> | Freeze or resume / previous / next / copy JSON series | Live stats |

@@ -477,3 +477,72 @@ fn plan_choices_follow_the_captured_result_index_for_each_statement() {
         }
     }
 }
+
+#[test]
+fn parameter_only_differences_are_local_and_follow_the_selected_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new();
+    app.act(ComparePlans);
+    for (side, params) in [
+        (
+            "a",
+            r#"<ColumnReference Column="@private" ParameterRuntimeValue="2316"/>"#,
+        ),
+        (
+            "b",
+            r#"<ColumnReference Column="@private" ParameterCompiledValue="1245" ParameterRuntimeValue="2317"/>"#,
+        ),
+    ] {
+        let path = dir.path().join(format!("{side}.sqlplan"));
+        let xml = format!(
+            r#"<ShowPlanXML xmlns="urn:sql"><StmtSimple StatementText="SELECT @private"><QueryPlan><RelOp PhysicalOp="Filter"/><ParameterList>{params}</ParameterList></QueryPlan></StmtSimple></ShowPlanXML>"#
+        );
+        std::fs::write(&path, xml).unwrap();
+        key(&mut app, Char('i'));
+        app.input(Event::Paste(path.display().to_string()));
+        for _ in 0..2 {
+            key(&mut app, Enter);
+            settle(&mut app);
+        }
+    }
+    for (first, second) in [("2316", "2317"), ("2317", "2316")] {
+        let page = paint(&mut app, 80, 24);
+        assert!(page.contains("Parameter captures differ"), "{page}");
+        let c = panel(&app).comparison.as_ref().unwrap();
+        assert!(c.changes.is_empty());
+        let report = c.report().unwrap();
+        assert!(!report.contains(".sqlplan"));
+        for secret in ["@private", first, second, "1245"] {
+            assert!(!report.contains(secret) && !page.contains(secret));
+        }
+        assert!(page.contains("Enter Parameters"), "{page}");
+        if first == "2316" {
+            key(&mut app, Enter);
+        } else {
+            click(&mut app, PlanCommand(C::Details));
+        }
+        settle(&mut app);
+        let a = paint(&mut app, 80, 24);
+        assert!(a.contains(first) && !a.contains(second), "{a}");
+        assert!(panel(&app).comparison.as_ref().unwrap().report().is_none());
+        click(&mut app, PlanCommand(C::Branch(true)));
+        settle(&mut app);
+        let b = paint(&mut app, 80, 24);
+        assert!(b.contains(second) && !b.contains(first), "{b}");
+        for page in [a, b] {
+            assert!(page.contains("@private"));
+            assert!(page.contains(if page.contains("2316") {
+                "not captured"
+            } else {
+                "1245"
+            }));
+        }
+        key(&mut app, Left);
+        settle(&mut app);
+        assert!(paint(&mut app, 80, 24).contains(first));
+        key(&mut app, Esc);
+        key(&mut app, Char('s'));
+        settle(&mut app);
+    }
+    assert!(app.history.is_empty() && app.tab().query.run.is_none());
+}
