@@ -1184,7 +1184,12 @@ def check_local_history(binary):
                     if step in ("private", "verify"):
                         t.expect("No queries yet")
                     else:
-                        t.expect("1 / 2", "Local time", "Duration", "DEV / Demo")
+                        t.expect("1 / 1", "×2 Simulated", "F2 Expand", "Local time", "Duration", "DEV / Demo")
+                        if step == "clear":
+                            t.click("F2 Expand")
+                        else:
+                            t.send("\x1bOQ")  # F2
+                        t.expect("1 / 2", "F2 Group", absent=("×2 Simulated",))
                     if step == "clear":
                         t.send("\x1b[<65;20;10M")
                         t.expect("2 / 2")
