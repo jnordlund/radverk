@@ -400,6 +400,10 @@ fn unique_agents(rows: Vec<Terminal>) -> Vec<Candidate> {
 }
 
 impl Candidate {
+    pub(in crate::collab) fn technical_label(&self) -> String {
+        format!("PID {} · Block {}", self.process.pid, self.block)
+    }
+
     #[cfg(test)]
     pub(super) fn fixture(name: &'static str, process: Process) -> Self {
         Self {

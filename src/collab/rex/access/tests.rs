@@ -714,6 +714,25 @@ fn clipped_target_blocks_confirmation_until_the_full_name_is_visible() {
 }
 
 #[test]
+fn session_details_follow_the_requested_session_without_granting_access() {
+    let mut app = App::new();
+    let _a = Agent::connect(&mut app);
+    let mut b = Agent::connect(&mut app);
+    app.act(Action::Agents);
+    key(&mut app, Home);
+    key(&mut app, Char('i'));
+    let text = crate::tests::paint(&mut app, 80, 24);
+    assert!(
+        text.contains("#1 · Rex Block API") && text.contains("Block block:fixture"),
+        "{text}"
+    );
+    assert!(!text.contains("#2 · Rex Block API"));
+    click(&mut app, 36, 2);
+    assert!(!crate::tests::paint(&mut app, 80, 24).contains("Block block:fixture"));
+    assert_eq!(b.call(&mut app, "current_sql")["error"], "not_shared");
+}
+
+#[test]
 fn click_session_row_then_revoke_and_disconnect_only_that_recipient() {
     let mut app = App::new();
     let mut first = allow_all(&mut app);

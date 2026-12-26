@@ -354,3 +354,7 @@ Press **Ctrl+E**, then **1**. Select the recipient and press **Shift+P** or clic
 Use **Shift+P** again to resume. Rex must still identify the same process in the original pane. If it changed, disconnect and review the new recipient separately. For MCP, the pause covers the paired workspace connection. Independent MCP database permissions remain separate.
 
 Use **r** to revoke access while keeping the connection, or **d** to disconnect. Press **3** for the [Inbox](agent-review.md#inbox).
+
+### Identify a session
+
+In **Sessions**, select a row and press `i` or click **Session details**. Compare the session number, start time, process ID and Rex block before granting access to similarly named agents. Press `i` again to restore the sharing status. MCP labels are supplied by the client and have no verified Rex identity. Viewing details grants no access.

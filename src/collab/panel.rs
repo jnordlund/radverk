@@ -50,6 +50,7 @@ pub(super) struct Panel {
     inbox_drafts: Vec<usize>,
     operation: Option<(usize, String)>,
     filter_client: Option<usize>,
+    technical: Option<usize>,
     detail: Option<usize>,
     scroll: usize,
     editor: Option<Editor>,
@@ -107,6 +108,7 @@ impl Panel {
     pub(super) fn page(&mut self, page: Page, len: usize) {
         self.hits.clear();
         self.page = page;
+        self.technical = None;
         self.choosing_recipient = false;
         self.pair = None;
         self.operation = None;
@@ -664,6 +666,10 @@ impl App {
             Enter if panel.page == Page::Sessions && i < len && hub.clients[i].rex.is_some() => {
                 hub.begin_access(i, &self.sources, &self.tabs[self.current], false);
             }
+            Char('i') if panel.page == Page::Sessions && i < len => {
+                let number = hub.clients[i].number;
+                panel.technical = (panel.technical != Some(number)).then_some(number);
+            }
             Char('r') if panel.page == Page::Sessions && i < len => {
                 if hub
                     .edit
@@ -1107,6 +1113,26 @@ impl Hub {
                 self.clients
                     .iter()
                     .map(|c| {
+                        if panel.technical == Some(c.number) {
+                            let identity =
+                                "MCP · Client-supplied label · PID and block unavailable"
+                                    .to_string();
+                            #[cfg(any(target_os = "macos", target_os = "linux"))]
+                            let identity = c
+                                .rex
+                                .as_ref()
+                                .map_or(identity, |agent| agent.technical_label());
+                            return (
+                                format!(
+                                    "#{} · {} · {} · {}",
+                                    c.number,
+                                    c.transport(),
+                                    if c.paused { "Paused" } else { "Connected" },
+                                    c.started
+                                ),
+                                identity,
+                            );
+                        }
                         let shared = c
                             .shared
                             .as_ref()
@@ -1209,8 +1235,9 @@ impl Hub {
         };
         line(f, 3, heading, GOLD);
         if panel.page == Page::Sessions && !panel.choosing_recipient {
-            line(f, 2, "a Activity for selected agent", CYAN);
-            panel.shortcuts(2, "a Activity for selected agent", area.width);
+            let shortcuts = "a Activity for selected agent   i Session details";
+            line(f, 2, shortcuts, CYAN);
+            panel.shortcuts(2, shortcuts, area.width);
         }
         if let Some(n) = panel.filter_client {
             line(f, 2, &format!("Session #{n} only"), GOLD);
