@@ -68,11 +68,27 @@ impl Places {
         {
             fs::create_dir_all(path.parent().unwrap())
                 .map_err(|_| "Cannot create preferences folder.")?;
-            super::save(
-                path.clone(),
-                old.clone(),
-                serde_json::to_string(self).map_err(|_| "Cannot save places.")?,
-            )?;
+            let json = serde_json::to_string(self).map_err(|_| "Cannot save places.")?;
+            if old.as_ref() == Some(&json) {
+                return Ok(());
+            }
+            if let Err(error) = super::save(path.clone(), old.clone(), json.clone()) {
+                if !super::conflict(error) {
+                    return Err(error);
+                }
+                // Two sessions may remember exactly the same paths on exit.
+                // Only accept an identical regular file, never overwrite a newer list.
+                const CHANGED: &str =
+                    "Another session saved different file locations. Its changes were kept.";
+                let file = radverk::storage::lock_replacement(path, CHANGED)?;
+                let mut current = Vec::new();
+                file.take(json.len() as u64 + 1)
+                    .read_to_end(&mut current)
+                    .map_err(|_| CHANGED)?;
+                if current != json.as_bytes() {
+                    return Err(CHANGED.into());
+                }
+            }
         }
         Ok(())
     }
@@ -687,6 +703,28 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn concurrent_places_accept_identical_saves_and_preserve_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("places.json");
+        for name in ["first.sql", "next.sql"] {
+            let previous = fs::read_to_string(&path).ok();
+            let session = |file: &str| {
+                let mut places = Places {
+                    store: Some((path.clone(), previous.clone())),
+                    ..Default::default()
+                };
+                places.remember("profile".into(), &dir.path().join(file));
+                places
+            };
+            session(name).persist().unwrap();
+            let first = fs::read(&path).unwrap();
+            session(name).persist().unwrap();
+            assert!(session("other.sql").persist().is_err());
+            assert_eq!(fs::read(&path).unwrap(), first);
+        }
+    }
+
     #[test]
     fn navigating_drops_late_listings_and_previews() {
         let mut app = App::new();
