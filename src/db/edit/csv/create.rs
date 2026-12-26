@@ -169,6 +169,9 @@ impl Kind {
                 Err("NULL is not allowed.".into())
             };
         };
+        if matches!(self, Self::Int | Self::Big | Self::Decimal(..)) && s.starts_with('+') {
+            return Err("Use nvarchar to preserve a leading plus sign.".into());
+        }
         if !matches!(self, Self::Text(_) | Self::Date) && leading_zero(s) {
             return Err("Use nvarchar to preserve leading zeroes.".into());
         }
@@ -548,6 +551,35 @@ mod tests {
         assert!(plan.definition().contains("[Column4] int NULL"));
         assert!(!plan.insert.contains("001"));
         assert!(plan.payload.contains("001"));
+    }
+
+    #[test]
+    fn leading_plus_requires_text_even_after_sampling_or_a_type_override() {
+        for (ty, ordinary, plus) in [
+            ("int", "0", "+1234"),
+            ("bigint", "5000000000", "+46701234567"),
+            ("decimal(2,1)", "-1.5", "+3.5"),
+        ] {
+            for before in [0, SAMPLE] {
+                let (s, mut d) = load(
+                    &format!("value\n{}{plus}\n", format!("{ordinary}\n").repeat(before)),
+                    ';',
+                    true,
+                )
+                .unwrap();
+                if before == 0 {
+                    assert!(d.columns[0].datatype.starts_with("nvarchar"));
+                    assert!(s.validate(&d).unwrap().payload.contains(plus));
+                    d.columns[0].datatype = ty.into();
+                }
+                assert_eq!(d.columns[0].datatype, ty);
+                let error = s.validate(&d).err().unwrap();
+                assert_eq!(error.cell, Some((before, 0)));
+                assert!(error.message.contains("nvarchar") && error.message.contains("plus"));
+                d.columns[0].datatype = "nvarchar(32)".into();
+                assert!(s.validate(&d).unwrap().payload.contains(plus));
+            }
+        }
     }
 
     #[test]
