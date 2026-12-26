@@ -523,7 +523,9 @@ fn compact_list_separates_selection_from_active_tab_and_opens_a_blank_query() {
         }
         let details = paint(&mut a, width, height);
         assert!(
-            details.contains("OtherDb") && details.contains("SQL password"),
+            details.contains("127.0.0.1:1433")
+                && details.contains("OtherDb")
+                && details.contains("SQL password"),
             "{details}"
         );
         key(&mut a, Esc);

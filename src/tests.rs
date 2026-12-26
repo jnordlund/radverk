@@ -230,3 +230,32 @@ fn parse_launch(args: &[String]) -> crate::cli::Launch {
     };
     launch
 }
+
+// Keep settings and profile favorites out of the parent test process.
+fn with_temporary_config(test: impl FnOnce(&std::path::Path)) {
+    use std::{env, process::Command};
+    const CHILD: &str = "RADVERK_TEMPORARY_CONFIG_TEST";
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    if env::var(CHILD).as_deref() == Ok(name) {
+        let root = std::path::PathBuf::from(env::var_os("RADVERK_CONFIG_DIR").unwrap());
+        assert_eq!(
+            std::fs::read_to_string(root.join("test-name")).unwrap(),
+            name
+        );
+        test(&root);
+        std::fs::write(root.join("passed"), name).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("test-name"), name).unwrap();
+    let status = Command::new(env::current_exe().unwrap())
+        .env(CHILD, name)
+        .env("RADVERK_CONFIG_DIR", dir.path())
+        .env("HOME", dir.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .args(["--exact", name])
+        .status()
+        .unwrap();
+    assert!(status.success() && dir.path().join("passed").exists());
+}

@@ -293,3 +293,120 @@ fn comparison_and_save_to_library_use_the_browsed_document() {
             .all(|tab| tab.editor.dirty() && tab.query.session.is_none())
     );
 }
+
+#[test]
+fn connection_menu_and_keys_agree_in_every_schema_state() {
+    use crate::workspace::{SchemaCheck::*, start_schema};
+    with_temporary_config(|dir| {
+        for (state, symbol) in [
+            (Disconnected, '○'),
+            (Connecting, '◌'),
+            (Connected, '✓'),
+            (Error, '!'),
+        ] {
+            for (shortcut, action) in [
+                (Char('n'), New),
+                (Char('d'), Sidebar(C::BrowseDatabases)),
+                (Char('t'), Sidebar(C::Test)),
+                (Char('e'), Sidebar(C::EditProfile)),
+                (F(3), Sidebar(C::Star)),
+            ] {
+                for pointer in [false, true] {
+                    let mut a = fixture();
+                    a.library_root = Ok(dir.to_owned());
+                    a.prompt_passwords = true;
+                    a.sources[1].profile.name = "warehouse".into();
+                    #[cfg(target_os = "macos")]
+                    {
+                        a.sources[1].profile.session_only = true;
+                    }
+                    let profile = a.sources[1].profile.clone();
+                    assert!(profile.session_password());
+                    radverk::storage::Profiles {
+                        profiles: vec![profile.clone()],
+                        ..Default::default()
+                    }
+                    .save()
+                    .unwrap();
+                    a.active().editor.insert("SELECT Original");
+                    a.act(Focus(Pane::Connections));
+                    if !matches!(state, Disconnected) {
+                        a.sources[1].job = Some(start_schema(move |_, _| {
+                            if matches!(state, Error) {
+                                Err("Fixture denied".into())
+                            } else {
+                                Ok(Default::default())
+                            }
+                        }));
+                        if !matches!(state, Connecting) {
+                            settle(&mut a);
+                        }
+                    }
+                    paint(&mut a, 100, 30);
+                    key(&mut a, Down);
+                    let view = paint(&mut a, 100, 30);
+                    let row = find(&a, SelectTarget(1));
+                    let line = view
+                        .chars()
+                        .skip(100 * usize::from(row.y))
+                        .take(usize::from(a.panels[0].width))
+                        .collect::<String>();
+                    assert!(
+                        line.contains("PROD") && line.contains(symbol) && !line.contains('●'),
+                        "{line}"
+                    );
+                    assert!(view.contains(state.label()), "{view}");
+                    assert_eq!((a.target, a.tab().target), (1, 0));
+                    if pointer {
+                        key(&mut a, Up);
+                        paint(&mut a, 100, 30);
+                        mouse(
+                            &mut a,
+                            Mouse::Down(crossterm::event::MouseButton::Right),
+                            row.x,
+                            row.y,
+                        );
+                        paint(&mut a, 100, 30);
+                        let Some(Dialog::Palette(menu)) = &a.dialog else {
+                            panic!()
+                        };
+                        let i = menu
+                            .entries
+                            .iter()
+                            .position(|e| e.action == action)
+                            .unwrap();
+                        click(&mut a, PickCommand(i));
+                    } else {
+                        key(&mut a, shortcut);
+                    }
+                    settle(&mut a);
+                    match action {
+                        New => assert!(
+                            a.tabs.len() == 2
+                                && a.tab().target == 1
+                                && a.tab().editor.text().is_empty()
+                        ),
+                        Sidebar(C::BrowseDatabases) => {
+                            assert!(matches!(a.dialog,Some(Dialog::Password(ref p)) if p.target==1))
+                        }
+                        Sidebar(C::EditProfile | C::Test) => {
+                            let Some(Dialog::Profiles(p)) = &a.dialog else {
+                                panic!()
+                            };
+                            let f = p.form.as_ref().unwrap();
+                            assert!(f.original.as_ref() == Some(&profile));
+                            assert_eq!(f.field == crate::profiles::PASSWORD, shortcut == Char('t'));
+                        }
+                        Sidebar(C::Star) => assert!(a.connections.stars.contains(&profile.id)),
+                        _ => unreachable!(),
+                    }
+                    assert_eq!(a.tabs[0].target, 0);
+                    assert_eq!(a.tabs[0].editor.text(), "SELECT Original");
+                    assert!(
+                        a.history.is_empty() && a.tabs.iter().all(|t| t.query.session.is_none())
+                    );
+                }
+            }
+        }
+    });
+}
