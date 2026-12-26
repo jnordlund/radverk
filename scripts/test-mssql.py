@@ -219,7 +219,7 @@ CREATE TABLE dbo.RowItems (id int IDENTITY PRIMARY KEY, label nvarchar(40) NOT N
   qty int NOT NULL DEFAULT 7, note nvarchar(40) NULL, calc AS qty+1, rv rowversion);
 GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.RowItems TO radverk_probe;
 CREATE TABLE dbo.Transfer (id int PRIMARY KEY, [n]]ote] nvarchar(max) NULL, qty int NOT NULL DEFAULT 7,
-  active bit NOT NULL DEFAULT 1, rv rowversion);
+  active bit NOT NULL DEFAULT 1, rv rowversion, amount decimal(5,2) NULL, booked date NULL);
 GRANT SELECT, INSERT ON dbo.Transfer TO radverk_probe;
 CREATE TABLE dbo.AutoRow (id int IDENTITY PRIMARY KEY, qty int DEFAULT 9);
 GRANT SELECT, INSERT, DELETE ON dbo.AutoRow TO radverk_probe;

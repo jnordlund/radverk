@@ -163,6 +163,7 @@ pub struct CsvForm {
     pub path: String,
     pub error: String,
     pub mapping: Option<CsvMapping>,
+    pub swedish: bool,
     pub errors: String,
     pub index: usize,
     inspect: bool,
@@ -189,6 +190,7 @@ impl CsvForm {
         let mapped = self.mapping.is_some();
         let c = match k.code {
             F(2) => C::Map,
+            F(6) => C::Swedish,
             F(8) if !self.errors.is_empty() => C::CopyErrors,
             Up | Down if mapped => C::Move(if k.code == Up { -1 } else { 1 }),
             Left | Right if mapped => C::Destination(k.code == Right),
@@ -242,8 +244,11 @@ impl Review {
 impl App {
     pub fn import_csv(&mut self) {
         let target = Target::capture(self).and_then(|target| {
-            target.table.input_columns()?;
-            Ok(target)
+            if target.table.can_insert() {
+                Ok(target)
+            } else {
+                Err("CSV insert unavailable.".into())
+            }
         });
         match target {
             Err(e) => self.notice = e.into(),
@@ -253,6 +258,7 @@ impl App {
                     target,
                     path: String::new(),
                     mapping: None,
+                    swedish: false,
                     errors: String::new(),
                     index: 0,
                     inspect: false,
@@ -284,6 +290,7 @@ impl App {
         }
         self.dialog_scroll = 0;
         match c {
+            C::Swedish => f.swedish = !f.swedish,
             C::Map => {
                 f.mapping = if f.mapping.is_some() {
                     None
@@ -323,6 +330,7 @@ impl App {
         form.error.clear();
         form.errors.clear();
         let mapping = form.mapping.clone();
+        let swedish = form.swedish;
         let inspect = std::mem::take(&mut form.inspect);
         let template = form.template.take();
         form.job = Some(start(move || {
@@ -362,10 +370,12 @@ impl App {
             }
             let mut report = String::new();
             Ok(Ok(
-                match target
-                    .table
-                    .check_csv(path.into(), mapping.as_ref(), &mut report)
-                {
+                match target.table.check_csv_format(
+                    path.into(),
+                    mapping.as_ref(),
+                    &mut report,
+                    swedish,
+                ) {
                     Ok(plan) => {
                         CsvStep::Review(Box::new(Review::new(target, Change::Import(plan))))
                     }

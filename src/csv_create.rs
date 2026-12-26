@@ -26,6 +26,7 @@ pub enum Command {
     CopyErrors,
     Template(bool),
     Map,
+    Swedish,
     Destination(bool),
     Create,
 }

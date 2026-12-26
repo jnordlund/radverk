@@ -40,7 +40,7 @@ SELECT o.object_id, CONVERT(nvarchar(23), o.modify_date, 121),
  HAS_PERMS_BY_NAME(@P1,'OBJECT','INSERT'), HAS_PERMS_BY_NAME(@P1,'OBJECT','DELETE'),
  OBJECTPROPERTY(o.object_id,'TableHasInsertTrigger'),
  OBJECTPROPERTY(o.object_id,'TableHasDeleteTrigger'),
- OBJECTPROPERTY(o.object_id,'TableHasForeignRef')
+ OBJECTPROPERTY(o.object_id,'TableHasForeignRef'), c.precision, c.scale
 FROM sys.tables o JOIN sys.columns c ON c.object_id=o.object_id
 JOIN sys.types ty ON ty.user_type_id=c.user_type_id
 WHERE o.object_id=OBJECT_ID(@P1,'U') AND o.is_memory_optimized=0
@@ -51,6 +51,8 @@ struct Field {
     name: String,
     kind: String,
     bytes: i16,
+    precision: u8,
+    scale: u8,
     nullable: bool,
     computed: bool,
     generated: bool,
@@ -167,6 +169,8 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
             name: row.get::<&str, _>(2).ok_or(METADATA)?.into(),
             kind: row.get::<&str, _>(3).ok_or(METADATA)?.into(),
             bytes: row.get(4).ok_or(METADATA)?,
+            precision: row.get(18).ok_or(METADATA)?,
+            scale: row.get(19).ok_or(METADATA)?,
             nullable: row.get(5).ok_or(METADATA)?,
             computed: row.get(6).ok_or(METADATA)?,
             generated: row.get(7).ok_or(METADATA)?,
@@ -189,7 +193,7 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
         if field.key && (!field.supported() || field.computed) {
             return Err("Unsupported primary key.".into());
         }
-        if table.version.is_none() && !field.computed && !field.supported() {
+        if table.version.is_none() && !field.computed && !field.csv_supported() {
             return Err("Cannot compare full row safely. No rowversion.".into());
         }
     }
@@ -199,6 +203,9 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
 type Param = Box<dyn ToSql>;
 
 impl Field {
+    fn csv_supported(&self) -> bool {
+        self.supported() || matches!(self.kind.as_str(), "date" | "decimal" | "numeric")
+    }
     fn supported(&self) -> bool {
         matches!(
             self.kind.as_str(),
@@ -328,7 +335,16 @@ impl Table {
     pub fn bit(&self, index: usize) -> bool {
         self.fields.get(index).is_some_and(|f| f.kind == "bit")
     }
+    // CSV appends need no optimistic row comparison. Continue rejecting
+    // individual row mutations if a full row cannot be compared safely.
+    fn require_comparable(&self) -> Result<()> {
+        if self.version.is_none() && self.fields.iter().any(|f| !f.computed && !f.supported()) {
+            return Err("Cannot compare full row safely. No rowversion.".into());
+        }
+        Ok(())
+    }
     pub fn column(&self, index: usize) -> Result<String> {
+        self.require_comparable()?;
         let f = self.fields.get(index).ok_or(STALE)?;
         if f.key {
             return Err("Primary key columns are read only.".into());
@@ -346,6 +362,7 @@ impl Table {
     }
 
     fn predicate(&self, row: &Row, replacements: Vec<Param>) -> Result<Predicate> {
+        self.require_comparable()?;
         if row.len() != self.fields.len() {
             return Err(STALE.into());
         }
@@ -389,6 +406,7 @@ impl Table {
         row: &Row,
         changes: &[(usize, Option<&str>)],
     ) -> Result<Plan> {
+        self.require_comparable()?;
         if row.len() != self.fields.len() {
             return Err(STALE.into());
         }
@@ -617,6 +635,8 @@ mod tests {
             name: name.into(),
             kind: kind.into(),
             bytes: 8,
+            precision: 5,
+            scale: 2,
             nullable: !key,
             key,
             computed: false,
@@ -644,6 +664,36 @@ mod tests {
             insert: Ok(()),
             delete: Ok(()),
         })
+    }
+
+    #[test]
+    fn swedish_append_respects_destination_scale_and_keeps_text_literal() {
+        let mut table = fixture();
+        let fields = &mut Arc::get_mut(&mut table).unwrap().fields;
+        fields[1].bytes = 24;
+        fields[2].kind = "decimal".into();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.csv");
+        std::fs::write(&path, "id;note;count\n1;001,20;12,50").unwrap();
+        assert!(table.column(1).is_err());
+        assert!(table.prepare_csv(path.clone()).is_err());
+        let check = || table.check_csv_format(path.clone(), None, &mut String::new(), true);
+        let plan = check().unwrap();
+        assert!(plan.review().contains("001,20") && plan.review().contains("12.50"));
+        for value in ["12,501", "+12,50", "1200,00", "001,20"] {
+            std::fs::write(&path, format!("id;count\n1;{value}")).unwrap();
+            assert!(check().is_err());
+        }
+        drop(plan);
+        Arc::get_mut(&mut table).unwrap().fields[2].kind = "date".into();
+        std::fs::write(&path, "id;count\n1;31/12/2026").unwrap();
+        assert!(
+            table
+                .check_csv_format(path, None, &mut String::new(), true)
+                .unwrap()
+                .review()
+                .contains("2026-12-31")
+        );
     }
 
     #[test]

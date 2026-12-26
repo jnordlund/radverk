@@ -77,7 +77,7 @@ fn digits(s: &str) -> Option<(usize, usize)> {
     Some((a.trim_start_matches('0').len(), b.len()))
 }
 
-fn localized(s: &str) -> String {
+pub(super) fn localized(s: &str) -> String {
     if s.len() == 10 && s.as_bytes()[2] == b'/' && s.as_bytes()[5] == b'/' && s.is_ascii() {
         let iso = format!("{}-{}-{}", &s[6..], &s[3..5], &s[..2]);
         if date(&iso) {
@@ -132,7 +132,7 @@ fn infer(rows: &[RowData], i: usize, swedish: bool) -> String {
     }
 }
 
-enum Kind {
+pub(super) enum Kind {
     Int,
     Big,
     Bit,
@@ -161,7 +161,7 @@ impl Kind {
             _ => return Err(TYPES.into()),
         })
     }
-    fn check(&self, value: Option<&str>, nullable: bool) -> Result<()> {
+    pub(super) fn check(&self, value: Option<&str>, nullable: bool) -> Result<()> {
         let Some(s) = value else {
             return if nullable {
                 Ok(())

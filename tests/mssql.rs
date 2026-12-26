@@ -309,6 +309,28 @@ mod microsoft {
         assert_eq!(grid.rows[2][1].raw(), "NULL");
         assert_eq!(grid.rows[3][1].raw(), "");
         assert_eq!(grid.rows[4][1].raw(), long);
+        let mut errors = String::new();
+        fs::write(&path, "id;amount;booked\n6;+1,25;31/02/2026")?;
+        assert!(
+            table
+                .check_csv_format(path.clone(), None, &mut errors, true)
+                .is_err()
+        );
+        assert_eq!(errors.lines().count(), 3);
+        assert_eq!(db::edit::load(&mut conn, object).await?.0.rows.len(), 5);
+        fs::write(
+            &path,
+            "id;amount;booked;n]ote\n6;1,25;31/12/2026;\"01,25\nX\"",
+        )?;
+        table
+            .check_csv_format(path, None, &mut errors, true)
+            .unwrap()
+            .apply(&mut conn)
+            .await?;
+        let (grid, _) = db::edit::load(&mut conn, object).await?;
+        assert_eq!(grid.rows[5][1].raw(), "01,25\nX");
+        assert_eq!(grid.rows[5][5].raw(), "1.25");
+        assert_eq!(grid.rows[5][6].raw(), "2026-12-31");
         Ok(())
     }
 

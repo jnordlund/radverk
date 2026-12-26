@@ -44,7 +44,7 @@ impl Table {
     }
 
     pub fn can_delete(&self) -> bool {
-        self.delete.is_ok()
+        self.delete.is_ok() && self.require_comparable().is_ok()
     }
 
     pub(super) fn writable_inputs(&self) -> impl Iterator<Item = &Field> {
@@ -85,6 +85,7 @@ impl Table {
     }
 
     pub fn input_columns(&self) -> Result<Vec<InputColumn>> {
+        self.require_comparable()?;
         self.insert?;
         let mut columns = vec![];
         for f in self.writable_inputs() {
@@ -109,6 +110,7 @@ impl Table {
         self: &Arc<Self>,
         values: &[InputColumn],
     ) -> std::result::Result<RowPlan, (usize, &'static str)> {
+        self.require_comparable().map_err(|e| (0, e.message()))?;
         self.insert.map_err(|e| (0, e.message()))?;
         let mut params = vec![];
         let mut columns = vec![];

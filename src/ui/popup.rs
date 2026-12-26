@@ -48,8 +48,14 @@ enum Buttons {
     Close,
     // Keep Review and the following confirmation at different click positions.
     OffsetConfirm,
-    Append { mapped: bool, errors: bool },
-    Cell { null: bool },
+    Append {
+        mapped: bool,
+        errors: bool,
+        swedish: bool,
+    },
+    Cell {
+        null: bool,
+    },
     Transactions(&'static [Transaction]),
     Scripts(&'static [Script]),
 }
@@ -137,7 +143,11 @@ impl Canvas<'_, '_> {
                     x += label.len() as u16 + 2;
                 }
             }
-            Buttons::Append { mapped, errors } => {
+            Buttons::Append {
+                mapped,
+                errors,
+                swedish,
+            } => {
                 use crate::csv_create::Command as C;
                 self.button(x, y, " Esc Cancel ", selected(), Dismiss);
                 self.button(
@@ -146,6 +156,17 @@ impl Canvas<'_, '_> {
                     if mapped { " F2 File " } else { " F2 Map " },
                     ink(CYAN),
                     CsvCommand(C::Map),
+                );
+                self.button(
+                    x + 39,
+                    y,
+                    if swedish {
+                        " F6 Swedish "
+                    } else {
+                        " F6 Standard "
+                    },
+                    ink(CYAN),
+                    CsvCommand(C::Swedish),
                 );
                 if mapped {
                     for (offset, label, cmd) in [
@@ -162,7 +183,7 @@ impl Canvas<'_, '_> {
                 }
                 if errors {
                     self.button(
-                        x + 42,
+                        x + 52,
                         y,
                         " F8 Copy report ",
                         ink(GOLD),

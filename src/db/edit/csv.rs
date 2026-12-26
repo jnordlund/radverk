@@ -169,7 +169,7 @@ impl Table {
         }
         let destinations: Vec<_> = self
             .writable_inputs()
-            .filter(|f| f.supported())
+            .filter(|f| f.csv_supported())
             .map(|f| f.name.clone())
             .collect();
         let choices = headers
@@ -201,6 +201,15 @@ impl Table {
         path: PathBuf,
         mapping: Option<&CsvMapping>,
         report: &mut String,
+    ) -> std::result::Result<CsvPlan, String> {
+        self.check_csv_format(path, mapping, report, false)
+    }
+    pub fn check_csv_format(
+        self: &Arc<Self>,
+        path: PathBuf,
+        mapping: Option<&CsvMapping>,
+        report: &mut String,
+        swedish: bool,
     ) -> std::result::Result<CsvPlan, String> {
         report.clear();
         self.insert?;
@@ -249,7 +258,7 @@ impl Table {
             }
             let field = self
                 .writable_inputs()
-                .find(|f| f.name == name && f.supported())
+                .find(|f| f.name == name && f.csv_supported())
                 .ok_or_else(|| {
                     format!(
                         "CSV column {} must match a writable column exactly.",
@@ -303,7 +312,22 @@ impl Table {
                 .filter_map(|(i, v)| indices.binary_search(&i).is_ok().then_some(v))
                 .collect();
             for ((field, value), index) in fields.iter().zip(&mut row).zip(&indices) {
-                if let Err(e) = field.bind(value.as_deref()) {
+                let kind = match field.kind.as_str() {
+                    "date" => Some(create::Kind::Date),
+                    "decimal" | "numeric" if field.scale <= field.precision => Some(
+                        create::Kind::Decimal(field.precision.into(), field.scale.into()),
+                    ),
+                    _ => None,
+                };
+                let valid = if let Some(kind) = kind {
+                    if swedish && let Some(s) = value {
+                        *s = create::localized(s);
+                    }
+                    kind.check(value.as_deref(), field.nullable)
+                } else {
+                    field.bind(value.as_deref()).map(drop)
+                };
+                if let Err(e) = valid {
                     if first.is_none() {
                         first = Some(format!("Data row {count}, {}: {e}", quote(&field.name)));
                         diagnostics.push_str("data_row,source_column,reason\n");
@@ -366,7 +390,8 @@ impl Table {
             format!("\nDefault or NULL: {}", omitted.join(", "))
         };
         let review = format!(
-            "File  {path:?}\n{detail}Columns  {columns}{defaults}\n\nSample ({} of {count}){sample}\n\n{statement}",
+            "File  {path:?}\nFormat  {}\n{detail}Columns  {columns}{defaults}\n\nSample ({} of {count}){sample}\n\n{statement}",
+            if swedish { "Swedish" } else { "Standard" },
             count.min(5)
         );
         Ok(CsvPlan {

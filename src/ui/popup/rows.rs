@@ -222,6 +222,7 @@ impl Message {
         } else {
             prompt.with_buttons(Buttons::Append {
                 mapped: form.mapping.is_some(),
+                swedish: form.swedish,
                 errors: !form.errors.is_empty(),
             })
         }
