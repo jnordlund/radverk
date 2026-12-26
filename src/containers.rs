@@ -26,6 +26,8 @@ pub enum Command {
     Start,
     Stop,
     Profile,
+    Sample,
+    Usage,
     Remove,
     Confirm,
     Purge,
@@ -99,7 +101,48 @@ impl Form {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct Installation {
+    docker: Docker,
+    server: Server,
+}
+
+impl Installation {
+    pub fn name(&self) -> &str {
+        &self.server.name
+    }
+    pub fn verify(&self) -> Result<()> {
+        self.docker.verify(&self.server)
+    }
+    fn matches(&self, source: &crate::workspace::Source) -> bool {
+        use radverk::storage::Environment;
+        let p = &source.profile;
+        self.server.ready
+            && self.server.state == "running"
+            && !source.retired
+            && matches!(p.environment, Environment::Local | Environment::Dev)
+            && p.host == "127.0.0.1"
+            && p.port.unwrap_or(1433) == self.server.port
+            && p.instance.is_none()
+    }
+    pub fn check_backup(name: &str) -> Result<()> {
+        if ["AdventureWorks", "AdventureWorksLT", "AdventureWorksDW"]
+            .iter()
+            .any(|prefix| {
+                name.strip_prefix(prefix).is_some_and(|v| {
+                    v.is_empty() || v.len() == 4 && v.bytes().all(|c| c.is_ascii_digit())
+                })
+            })
+        {
+            Ok(())
+        } else {
+            Err("Expected an AdventureWorks, LT or DW database backup.".into())
+        }
+    }
+}
+
 enum Update {
+    Usage(String, Result<String>),
     List(Docker, Vec<Server>, String),
     Created(Server, Secret),
     Started(String),
@@ -111,6 +154,7 @@ pub struct Panel {
     job: Option<Job<Update>>,
     credential: Option<(String, Secret)>,
     pub rows: Vec<Server>,
+    pub usage: std::collections::HashMap<String, String>,
     pub selected: usize,
     pub form: Option<Form>,
     pub removal: Option<bool>,
@@ -168,7 +212,19 @@ impl Panel {
                     self.status.push_str("  Press r to refresh.");
                 }
             }
+            Ok(Update::Usage(id, result)) => match result {
+                Ok(size) => {
+                    self.usage.insert(id, size);
+                    self.status = "Disk usage refreshed.".into();
+                }
+                Err(e) => {
+                    self.usage.remove(&id);
+                    self.error = true;
+                    self.status = e.into();
+                }
+            },
             Ok(Update::List(d, rows, message)) => {
+                self.usage.clear();
                 self.status = message;
                 if self
                     .credential
@@ -280,6 +336,8 @@ impl Panel {
                 Up => C::Step(-1),
                 Down => C::Step(1),
                 _ if k.kind != KeyEventKind::Press || !k.modifiers.is_empty() => return None,
+                Char('a') => C::Sample,
+                Char('u') => C::Usage,
                 Char('n') => C::New,
                 Char('r') => C::Refresh,
                 Char('s') => C::Start,
@@ -359,7 +417,11 @@ impl Panel {
         match cmd {
             New => {
                 self.form = Some(Form {
-                    port: "1433".into(),
+                    named: true,
+                    port: (1433..=65535u16)
+                        .find(|port| !self.rows.iter().any(|r| r.port == *port))
+                        .unwrap_or(1433)
+                        .to_string(),
                     ..Form::default()
                 })
             }
@@ -373,6 +435,12 @@ impl Panel {
             _ => {
                 if let Some(row) = self.current().cloned() {
                     match cmd {
+                        Usage if row.state == "running" => {
+                            self.launch("Measuring SQL storage…", move || {
+                                let result = d.usage(&row);
+                                Ok(Update::Usage(row.id, result))
+                            })
+                        }
                         Start if row.stopped() => self.start_server(d, row),
                         Stop if row.state == "running" => {
                             self.launch("Stopping SQL Server…", move || {
@@ -403,6 +471,32 @@ impl App {
         if p.form.is_none() && p.removal.is_none() {
             if cmd == Command::Back {
                 self.dialog = None;
+                return;
+            }
+            if cmd == Command::Sample {
+                let Some(server) = p.current().filter(|r| r.ready).cloned() else {
+                    return;
+                };
+                let Some(docker) = p.docker.clone() else {
+                    return;
+                };
+                let sample = Installation { docker, server };
+                if self.bacpac.is_some() {
+                    p.error = true;
+                    p.status = "Finish the current database operation first.".into();
+                } else if self
+                    .sources
+                    .get(self.target)
+                    .is_some_and(|s| sample.matches(s))
+                {
+                    self.begin_sample(sample);
+                } else {
+                    p.error = true;
+                    p.status = format!(
+                        "Select a LOCAL or DEV profile at 127.0.0.1:{} first. Press p to create one.",
+                        sample.server.port
+                    );
+                }
                 return;
             }
             if cmd == Command::Profile

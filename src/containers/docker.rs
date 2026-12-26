@@ -241,7 +241,25 @@ impl Docker {
         let s = self.call(&["container", "inspect", "--format", INSPECT, id], CHANGED)?;
         Ok(Server::parse(&s).filter(|v| v.id == id))
     }
-    fn verify(&self, server: &Server) -> Result<()> {
+    pub(super) fn usage(&self, server: &Server) -> Result<String> {
+        self.verify(server)?;
+        const ERROR: &str = "Cannot measure SQL storage. Check that the instance is running.";
+        let text = run(
+            self.command(&["exec", &server.id, "du", "-sk", "/var/opt/mssql"]),
+            10,
+            ERROR,
+        )?;
+        let kib = text
+            .split_whitespace()
+            .next()
+            .and_then(|n| n.parse::<u64>().ok())
+            .ok_or(ERROR)?;
+        Ok(format!(
+            "SQL directory · {:.1} MiB in /var/opt/mssql",
+            kib as f64 / 1024.
+        ))
+    }
+    pub(super) fn verify(&self, server: &Server) -> Result<()> {
         let mut current = self.inspect(&server.id)?.ok_or(CHANGED)?;
         current.ready = server.ready;
         current.password_changed = server.password_changed;
@@ -438,6 +456,47 @@ impl Docker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sample_requires_the_selected_loopback_server_and_a_known_backup_family() {
+        use crate::containers::Installation;
+        let line = format!(
+            "{}|{}|/dev-db|{}|running|127.0.0.1:1433|",
+            "f".repeat(64),
+            Uuid::new_v4(),
+            IMAGES[0]
+        );
+        let mut server = Server::parse(&line).unwrap();
+        server.ready = true;
+        let sample = Installation {
+            docker: Docker("unix:///test.sock".into()),
+            server,
+        };
+        let mut app = crate::tests::query_fixture("LOCAL");
+        assert!(sample.matches(&app.sources[0]));
+        app.sources[0].profile.port = Some(1450);
+        assert!(!sample.matches(&app.sources[0]));
+        app.sources[0].profile.port = Some(1433);
+        app.sources[0].profile.host = "remote.example".into();
+        assert!(!sample.matches(&app.sources[0]));
+        assert!(!sample.matches(&crate::tests::query_fixture("PROD").sources[0]));
+        for name in [
+            "AdventureWorks",
+            "AdventureWorks2025",
+            "AdventureWorksDW2019",
+            "AdventureWorksLT2022",
+        ] {
+            assert!(Installation::check_backup(name).is_ok())
+        }
+        for name in [
+            "Test",
+            "MyAdventureWorks2025",
+            "AdventureWorks2025_copy",
+            "AdventureWorks123",
+        ] {
+            assert!(Installation::check_backup(name).is_err())
+        }
+    }
+
     #[test]
     fn only_accept_expected_container_metadata() {
         let id = "f".repeat(64);

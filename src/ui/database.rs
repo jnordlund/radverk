@@ -21,6 +21,7 @@ fn title(form: &Form) -> &'static str {
         (_, Operation::Extract) => " Export DACPAC ",
         (_, Operation::Compare) => " Schema Compare ",
         (_, Operation::Backup) => " Back up database ",
+        (_, Operation::Restore) if form.sample.is_some() => " Install AdventureWorks · Docker ",
         (_, Operation::Restore) => " Restore database ",
         (State::Review { .. }, Operation::Rename) => " Confirm database rename ",
         (State::Review { .. }, Operation::Delete) => " Drop Database · SQL preview ",

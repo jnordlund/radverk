@@ -272,6 +272,27 @@ impl Canvas<'_, '_> {
                 }
                 if row.state == "running" {
                     buttons.push((" t Stop ", C::Stop));
+                    if !p.busy() {
+                        self.button(x, end - 5, " u Disk ", ink(CYAN), DockerCommand(C::Usage));
+                        if row.ready {
+                            self.button(
+                                x + 9,
+                                end - 5,
+                                " a AdventureWorks ",
+                                ink(CYAN),
+                                DockerCommand(C::Sample),
+                            );
+                        }
+                    }
+                    if let Some(size) = p.usage.get(&row.id) {
+                        self.put(
+                            x + 28,
+                            end - 5,
+                            width - 28,
+                            &clip(size, width - 28),
+                            ink(FG),
+                        );
+                    }
                 }
                 if row.ready {
                     buttons.push((" p LOCAL profile ", C::Profile));

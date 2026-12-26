@@ -203,14 +203,18 @@ impl Canvas<'_, '_> {
             x,
             y + 7,
             width,
-            if restore {
+            if form.sample.is_some() {
+                "Tab / ↑ ↓  Field   Enter  Inspect · New database only"
+            } else if restore {
                 "Tab / ↑ ↓  Field   Enter  Inspect · Blank name suggests a target"
             } else {
                 "Tab / ↑ ↓  Field    Ctrl+U  Clear    ~/  Home directory"
             },
             ink(DIM),
         );
-        if restore {
+        if form.sample.is_some() {
+            "Trusted AdventureWorks .bak inside this container. No download."
+        } else if restore {
             "Trusted .bak on SQL Server's local disk. Use a new database name."
         } else {
             "Choose an unused name. Radverk checks it before import."

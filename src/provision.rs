@@ -72,6 +72,7 @@ pub const DROP_CHOICES: [Command; 3] = [
 ];
 
 pub struct Form {
+    pub(crate) sample: Option<Box<crate::containers::Installation>>,
     package: Option<std::sync::Arc<crate::project::build::Artifact>>,
     pub(crate) typed_target: String,
     target_checked: bool,
@@ -142,6 +143,7 @@ impl Form {
             String::new()
         };
         Self {
+            sample: None,
             package: None,
             profile: source.profile.clone(),
             delete: provision::DeleteOptions {
@@ -280,10 +282,25 @@ impl Form {
                 &self.file,
             )?),
             Operation::Restore => {
+                let sample = self.sample.clone();
+                if sample.is_some() && (!self.file.starts_with('/') || self.name.is_empty()) {
+                    return Err("Enter an absolute container path and a new database name.".into());
+                }
                 let request = backup::RestoreRequest::new(&self.name, &self.file)?;
                 let profile = self.profile.clone();
                 return Ok(State::Inspecting(
-                    Some(start(move || request.inspect(profile, login))),
+                    Some(start(move || {
+                        if let Some(target) = &sample {
+                            target.verify()?
+                        }
+                        let restore = request.inspect(profile, login)?;
+                        if sample.is_some() {
+                            crate::containers::Installation::check_backup(
+                                restore.source_database(),
+                            )?
+                        }
+                        Ok(restore)
+                    })),
                     Instant::now(),
                 ));
             }
@@ -337,6 +354,7 @@ impl Form {
             return;
         };
         if (matches!(plan, Plan::Publish(_)) && self.needs_target_check())
+            || (self.sample.is_some() && source.retired)
             || self.profile != source.profile
             || self
                 .selected
@@ -368,7 +386,11 @@ impl Form {
         let cancel = stop.clone();
         let package = self.package.clone();
         let diagnostics = self.diagnostics.clone();
+        let sample = self.sample.clone();
         let job = start(move || {
+            if let Some(target) = sample {
+                target.verify()?
+            }
             if let Some(package) = package {
                 package.check()?;
             }
@@ -483,6 +505,14 @@ impl App {
                 self.databases = Some(Databases::load(&self.sources[self.target]));
             }
         }
+    }
+    pub(crate) fn begin_sample(&mut self, sample: crate::containers::Installation) {
+        let mut form = Form::new(&self.sources[self.target], Operation::Restore, None);
+        form.sample = Some(Box::new(sample));
+        form.name = "AdventureWorks".into();
+        self.dialog = Some(Dialog::Database(Box::new(form)));
+        self.last_click = None;
+        self.dialog_scroll = 0;
     }
     pub fn begin_database(&mut self, action: Action) {
         if self.bacpac.is_some() {
@@ -963,6 +993,15 @@ impl App {
             }
             (State::Edit, Cmd(DatabaseField(file))) if form.has_two_fields() => {
                 form.editing_file = file
+            }
+            (State::Edit, Action::Confirm)
+                if form.sample.is_some()
+                    && self
+                        .sources
+                        .get(self.target)
+                        .is_none_or(|s| s.retired || s.profile != form.profile) =>
+            {
+                form.error = "Target changed. Open Docker again.";
             }
             (State::Edit, Action::Confirm) => match form.review(self.sources[self.target].login) {
                 Ok(review) => {

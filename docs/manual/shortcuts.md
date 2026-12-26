@@ -149,6 +149,7 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>Space</kbd> / <kbd>← →</kbd> | Change image or storage | New Docker container |
 | <kbd>n</kbd> / <kbd>Ctrl+S</kbd> | New container / create and start after license acceptance | Docker |
 | <kbd>r</kbd> / <kbd>p</kbd> | Refresh containers / review LOCAL profile when ready | Docker |
+| <kbd>u</kbd> / <kbd>a</kbd> | Measure SQL directory usage / inspect an AdventureWorks backup for the selected instance | Docker |
 | <kbd>s</kbd> / <kbd>t</kbd> | Start / stop container | Docker |
 | <kbd>d</kbd> | Review removal of stopped container | Docker |
 | <kbd>Space</kbd> / <kbd>y</kbd> | Toggle volume deletion / confirm removal | Docker review |
@@ -314,6 +315,9 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>Arrows</kbd> | Move between cells | All |
 | <kbd>u</kbd> | Toggle live query statistics while running | Live |
 | <kbd>t</kbd> | Explore F9/F10 plan tree · c compares plans | Live |
+| <kbd>Ctrl+P</kbd> Compare saved plans | [Compare offline SQL Server plans](performance.md#compare-two-captured-plans) | All |
+| <kbd>i</kbd> | Import a local .sqlplan for A or B | Plan picker |
+| <kbd>m</kbd> / <kbd>a</kbd> | Copy a Markdown summary / review sharing A and B with a Rex agent | Plan differences |
 | <kbd>h</kbd> / <kbd>s</kbd> | Reveal highest cost in tree / swap plans in Differences | Plans |
 | <kbd>f</kbd> / <kbd>[</kbd> / <kbd>]</kbd> / <kbd>y</kbd> | Freeze or resume / previous / next / copy JSON series | Live stats |
 | <kbd>← →</kbd> | Plan tree · Collapse or expand branch | Live |
@@ -403,6 +407,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 | <kbd>k</kbd> / <kbd>F12</kbd> | Close review · Keep local draft or review transaction | Live |
 | <kbd>w</kbd> / <kbd>F6</kbd> / <kbd>Esc</kbd> | Close review · Toggle waiting, cancel query or return | All |
 | <kbd>F3</kbd> | Open SQL library | All |
+| <kbd>/</kbd> / <kbd>n</kbd> | Search saved scripts and references / open an object template | SQL project |
+| <kbd>Tab</kbd> / <kbd>Enter</kbd> | Cycle templates / open an unsaved SQL draft | New object |
 | <kbd>Tab</kbd> / <kbd>← →</kbd> | SQL project · Scripts or Diagnostics | All |
 | <kbd>Tab</kbd> / <kbd>← →</kbd> | Library · Change section | All |
 | <kbd>Ctrl+N</kbd> | Library · Add favorite or save copy | All |

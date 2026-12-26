@@ -175,7 +175,11 @@ impl Canvas<'_, '_> {
             ),
             Plan::Restore(plan) => (
                 format!(
-                    "Backup   {}\nFile     {}\nNew DB   {}\n\nVerify, then restore to new files in the server default folders.\nUse trusted backups only. A failure can leave a partial database.",
+                    "{}Backup   {}\nFile     {}\nNew DB   {}\n\nVerify, then restore to new files in the server default folders.\nUse trusted backups only. A failure can leave a partial database.",
+                    form.sample
+                        .as_ref()
+                        .map(|s| format!("Docker   {} · AdventureWorks\n", s.name()))
+                        .unwrap_or_default(),
                     plan.description(),
                     form.file,
                     form.name
