@@ -55,6 +55,9 @@ pub enum Command {
     Details,
     Compare,
     Swap,
+    Import,
+    SharePair,
+    CopyPair,
     Hottest,
     Back,
 }
@@ -87,6 +90,12 @@ pub struct Panel {
 }
 
 impl Panel {
+    pub fn offline() -> Self {
+        Self {
+            comparison: Some(Comparison::default()),
+            ..Self::default()
+        }
+    }
     pub fn open(tab: &Tab) -> Self {
         let plans = tab.captures();
         Self {
@@ -179,6 +188,9 @@ impl Panel {
             Char(']') => C::Statement(1),
             Enter => C::Details,
             Char('c') => C::Compare,
+            Char('i') => C::Import,
+            Char('a') => C::SharePair,
+            Char('m') => C::CopyPair,
             Char('s') => C::Swap,
             Char('h') => C::Hottest,
             _ => return None,
@@ -197,6 +209,7 @@ impl Panel {
         if let Some(c) = &mut self.comparison {
             if c.command(cmd, tabs, self.page) {
                 self.comparison = None;
+                return self.statements.is_empty();
             }
             return false;
         }

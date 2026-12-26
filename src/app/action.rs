@@ -92,6 +92,7 @@ pub enum Action {
     StoreCommand(crate::store::Command),
     LiveProfiler,
     OpenXel,
+    ComparePlans,
     ProfilerCommand(crate::profiler::Command),
 
     ScrollTabs(isize),

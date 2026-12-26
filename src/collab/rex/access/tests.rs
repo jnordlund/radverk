@@ -1058,3 +1058,32 @@ fn error_sharing_checks_the_run_recipient_scope_and_mask_through_delivery() {
     assert_eq!(agent.call(&mut app, "context")["error"], "not_shared");
     assert!(app.agents.clients[0].shared.is_none());
 }
+
+#[test]
+fn plan_pair_requires_preview_and_only_reaches_one_rex_session() {
+    use crate::tests::{message_fixture, paint};
+    let mut app = message_fixture();
+    let mut first = Agent::connect(&mut app);
+    let mut other = Agent::connect(&mut app);
+    app.share_pair("Plan A and B".into());
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    let share = Event::Key(KeyEvent::new(Char('s'), KeyModifiers::CONTROL));
+    app.input(share.clone());
+    assert_eq!(other.call(&mut app, "context")["error"], "not_shared");
+    key(&mut app, Char('1'));
+    key(&mut app, Char('3'));
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("Plan A and B") && !page.contains("submitted-secret"),
+        "{page}"
+    );
+    app.input(share);
+    assert_eq!(first.call(&mut app, "context")["error"], "not_shared");
+    assert_eq!(
+        other.call(&mut app, "context")["data"]["text"],
+        "Plan A and B"
+    );
+    key(&mut app, Char('r'));
+    assert_eq!(other.call(&mut app, "context")["error"], "not_shared");
+}

@@ -25,7 +25,7 @@ pub enum Decision {
 
 pub struct Preview {
     recipient: String,
-    error_only: bool,
+    restricted: bool,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     access: Option<super::rex::ErrorAccess>,
     parts: [Option<String>; 9],
@@ -61,6 +61,15 @@ impl Preview {
         preview
     }
 
+    pub(super) fn pair(recipient: &str, report: String) -> Self {
+        let mut preview = Self::empty(recipient);
+        preview.restricted = true;
+        preview.parts[2] = Some(report);
+        preview.included[2] = true;
+        preview.rebuild();
+        preview
+    }
+
     pub(super) fn error(
         tab: &crate::app::Tab,
         sources: &[crate::workspace::Source],
@@ -73,7 +82,7 @@ impl Preview {
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let _ = sources;
-        preview.error_only = true;
+        preview.restricted = true;
         preview.parts[6] = Some(format!(
             "Please analyze this error without running SQL.\nSelected error (unmasked)\n{}",
             content::visible(tab.selected_error()?)
@@ -107,6 +116,9 @@ impl Preview {
         sources: &[crate::workspace::Source],
         tab: &crate::app::Tab,
     ) -> Option<super::Snapshot> {
+        if self.restricted && self.included[2] && !client.accepts_pair() {
+            return None;
+        }
         let mut snapshot = super::Snapshot::new(std::time::Instant::now(), text);
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(access) = &self.access {
@@ -124,7 +136,7 @@ impl Preview {
     fn empty(recipient: &str) -> Self {
         Self {
             recipient: recipient.replace(char::is_control, "�"),
-            error_only: false,
+            restricted: false,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             access: None,
             parts: Default::default(),
@@ -181,7 +193,7 @@ impl Preview {
             }
             Char(c @ '1'..='9') if key.kind == KeyEventKind::Press && key.modifiers.is_empty() => {
                 let i = (c as u8 - b'1') as usize;
-                if self.parts[i].is_some() && (!self.error_only || i == 0) {
+                if self.parts[i].is_some() && (!self.restricted || i == 0) {
                     self.included[i] = !self.included[i];
                     if matches!(i, 0 | 7) {
                         self.mask = true;
@@ -191,7 +203,7 @@ impl Preview {
             }
             Char('r' | 'R')
                 if (self.included[0] || self.included[7])
-                    && (!self.error_only || self.raw_sql.is_some())
+                    && (!self.restricted || self.raw_sql.is_some())
                     && key.kind == KeyEventKind::Press
                     && key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
             {
@@ -240,7 +252,14 @@ impl Preview {
                 .set_stringn(b.x + 3, b.y + y, s, WIDTH as usize, style.fg(color));
         };
         line(1, &format!("To  {}", self.recipient), accent);
-        if self.error_only {
+        if self.restricted && self.included[2] {
+            line(
+                2,
+                "[x]  Selected plans A and B · structural summaries",
+                accent,
+            );
+            line(3, "No SQL, paths, object names or parameter values", fg);
+        } else if self.restricted {
             line(2, "[x]  Selected error · unmasked", accent);
             line(
                 3,
@@ -300,7 +319,7 @@ impl Preview {
                 line(2 + i as u16, &format!("{}  {title}", i + 1), color);
             }
         }
-        if !self.error_only && self.mask {
+        if !self.restricted && self.mask {
             line(
                 11,
                 "R  Mask selection and history SQL   ON",
@@ -310,7 +329,7 @@ impl Preview {
                     dim
                 },
             );
-        } else if !self.error_only {
+        } else if !self.restricted {
             line(
                 11,
                 "R  Mask selection and history SQL   OFF · Check all values",
@@ -318,7 +337,7 @@ impl Preview {
             );
         }
 
-        let preview_y = if self.error_only { 6 } else { 13 };
+        let preview_y = if self.restricted { 6 } else { 13 };
         self.page = (h - preview_y - 4) as usize;
         self.top = self.top.min(self.document.lines.saturating_sub(self.page));
         if self.payload.is_empty() {

@@ -993,6 +993,7 @@ impl Commands {
         if !app.live() {
             self.add(Connections, "c", "Connect to SQL Server", Connect);
         }
+        self.add(Files, "", "Compare saved plans (.sqlplan)", ComparePlans);
         self.add(Files, "", "Open offline XEL event file", OpenXel);
         self.add(
             General,

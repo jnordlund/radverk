@@ -38,7 +38,7 @@ pub(crate) struct PanelScreen {
     editing: bool,
     activity: bool,
     sharing: Option<usize>,
-    choosing_error_recipient: bool,
+    choosing_recipient: bool,
 }
 
 #[derive(Default)]
@@ -54,7 +54,8 @@ pub(super) struct Panel {
     scroll: usize,
     editor: Option<Editor>,
     sharing: Option<(usize, share::Preview)>,
-    choosing_error_recipient: bool,
+    pair: Option<String>,
+    choosing_recipient: bool,
     pub message: String,
     pub(super) hits: Vec<(Rect, PanelHit)>,
 }
@@ -106,7 +107,8 @@ impl Panel {
     pub(super) fn page(&mut self, page: Page, len: usize) {
         self.hits.clear();
         self.page = page;
-        self.choosing_error_recipient = false;
+        self.choosing_recipient = false;
+        self.pair = None;
         self.operation = None;
         self.filter_client = None;
         self.cursor = len.saturating_sub(1);
@@ -132,6 +134,24 @@ impl App {
         );
     }
 
+    pub(crate) fn share_pair(&mut self, report: String) {
+        let hub = &mut self.agents;
+        let Some(i) = hub.clients.iter().position(Client::accepts_pair) else {
+            if let Some(crate::app::Dialog::Plan(p)) = &mut self.dialog
+                && let Some(c) = &mut p.comparison
+            {
+                c.notice = "Connect an active Rex agent first. Nothing shared.";
+            }
+            return;
+        };
+        hub.panel.page(Page::Sessions, hub.clients.len());
+        hub.panel.cursor = i;
+        hub.panel.choosing_recipient = true;
+        hub.panel.pair = Some(report);
+        hub.panel.message.clear();
+        self.dialog = Some(crate::app::Dialog::Agents(()));
+    }
+
     pub(crate) fn ask_about_error(&mut self) {
         if self.tab().selected_error().is_none() {
             self.notice = "Select a completed error first.".into();
@@ -148,13 +168,13 @@ impl App {
         };
         hub.panel.page(Page::Sessions, hub.clients.len());
         hub.panel.cursor = i;
-        hub.panel.choosing_error_recipient = true;
+        hub.panel.choosing_recipient = true;
         hub.panel.message.clear();
         self.dialog = Some(crate::app::Dialog::Agents(()));
     }
 
     pub(crate) fn open_agents(&mut self) {
-        self.agents.panel.choosing_error_recipient = false;
+        self.agents.panel.choosing_recipient = false;
         self.dialog = Some(crate::app::Dialog::Agents(()));
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if rex::available()
@@ -441,12 +461,13 @@ impl App {
         };
         let last = len.saturating_sub(1);
         let i = panel.cursor;
-        if panel.choosing_error_recipient {
+        if panel.choosing_recipient {
             match k.code {
                 Up => panel.cursor = i.saturating_sub(1),
                 Down => panel.cursor = (i + 1).min(last),
                 Esc => {
-                    panel.choosing_error_recipient = false;
+                    panel.choosing_recipient = false;
+                    panel.pair = None;
                     self.dialog = None;
                 }
                 Enter if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => {
@@ -458,11 +479,18 @@ impl App {
                         panel.message = "Select an active agent.".into();
                         return;
                     };
-                    if let Some(preview) =
+                    if panel.pair.is_some() && !c.accepts_pair() {
+                        panel.message = "Select an active Rex agent.".into();
+                        return;
+                    }
+                    if let Some(report) = panel.pair.take() {
+                        panel.sharing = Some((c.number, share::Preview::pair(&c.label(), report)));
+                        panel.choosing_recipient = false;
+                    } else if let Some(preview) =
                         share::Preview::error(&self.tabs[self.current], &self.sources, c)
                     {
                         panel.sharing = Some((c.number, preview));
-                        panel.choosing_error_recipient = false;
+                        panel.choosing_recipient = false;
                     } else {
                         panel.message = "No access to this run’s messages. Nothing shared.".into();
                     }
@@ -744,7 +772,7 @@ impl Hub {
             detail: self.panel.detail,
             editing: self.panel.editor.is_some(),
             activity: self.panel.operation.is_some(),
-            choosing_error_recipient: self.panel.choosing_error_recipient,
+            choosing_recipient: self.panel.choosing_recipient,
             sharing: self.panel.sharing.as_ref().map(|(id, _)| *id),
         }
     }
@@ -1031,7 +1059,9 @@ impl Hub {
             "1 Sessions ({})   2 Activity   3 Inbox ({pending} pending){rex_tab}   Esc Close",
             self.clients.len()
         );
-        let tabs = if panel.choosing_error_recipient {
+        let tabs = if panel.pair.is_some() {
+            "Share plans · Select a Rex session".to_owned()
+        } else if panel.choosing_recipient {
             "Ask agent · Select a session to review the error".to_string()
         } else {
             tabs
@@ -1059,13 +1089,17 @@ impl Hub {
                 self.rex.rows(&self.clients),
             ),
             Page::Sessions => (
-                if panel.choosing_error_recipient {
+                if panel.choosing_recipient {
                     "Connected sessions · Check the recipient before sharing"
                 } else {
                     sessions_heading
                 },
-                if panel.choosing_error_recipient {
-                    "↑ ↓ Select   Enter Review error   Esc Cancel"
+                if panel.choosing_recipient {
+                    if panel.pair.is_some() {
+                        "↑ ↓ Select   Enter Review plans   Esc Cancel"
+                    } else {
+                        "↑ ↓ Select   Enter Review error   Esc Cancel"
+                    }
                 } else {
                     "p Invite   s Share   l Live   e Edit once   r Revoke   d Disconnect   P Pause"
                 },
@@ -1174,7 +1208,7 @@ impl Hub {
             ),
         };
         line(f, 3, heading, GOLD);
-        if panel.page == Page::Sessions && !panel.choosing_error_recipient {
+        if panel.page == Page::Sessions && !panel.choosing_recipient {
             line(f, 2, "a Activity for selected agent", CYAN);
             panel.shortcuts(2, "a Activity for selected agent", area.width);
         }
@@ -1184,7 +1218,7 @@ impl Hub {
         line(f, bottom - 3, keys, CYAN);
         panel.shortcuts(bottom - 3, keys, area.width);
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if panel.page == Page::Sessions && !panel.choosing_error_recipient && !rex_tab.is_empty() {
+        if panel.page == Page::Sessions && !panel.choosing_recipient && !rex_tab.is_empty() {
             panel
                 .hits
                 .push((Rect::new(13, 3, 18, 1), PanelHit::Key(Enter)));

@@ -21,16 +21,44 @@ impl Modal for kind::Plan {
     const SCREEN: ScreenKey<Self> = |p, _| {
         (
             p.comparison.as_ref().map(|c| c.stage),
-            p.detail.is_some(),
+            p.detail.is_some() || p.comparison.as_ref().is_some_and(|c| c.path.is_some()),
             p.current,
         )
     };
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
-    const KEY: Key<Self> = |p, k, _| p.key(k.code);
-    const PASTE: Paste<Self> = |_, _| {};
+    const KEY: Key<Self> = |p, k, scroll| {
+        if let Some(path) = p.comparison.as_mut().and_then(|c| c.path.as_mut()) {
+            return match input::text_key(k, scroll, || Some(path))? {
+                Confirm => Some(PlanCommand(C::Details)),
+                Dismiss => Some(PlanCommand(C::Back)),
+                _ => None,
+            };
+        }
+        p.key(k.code)
+    };
+    const PASTE: Paste<Self> = |p, text| {
+        if let Some(path) = p.comparison.as_mut().and_then(|c| c.path.as_mut()) {
+            input::paste_text(path, &text)
+        }
+    };
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(PlanCommand(crate::plan::Command::Move(d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let PlanCommand(cmd @ (C::SharePair | C::CopyPair)) = action
+            && let Some(Dialog::Plan(p)) = &mut app.dialog
+            && let Some(c) = &mut p.comparison
+        {
+            if let Some(report) = c.report() {
+                if cmd == C::SharePair {
+                    app.share_pair(report);
+                } else {
+                    app.copy_name(report);
+                }
+            } else {
+                c.notice = "Report unavailable or larger than 64 KiB."
+            }
+            return;
+        }
         if let PlanCommand(cmd) = action
             && let Some(Dialog::Plan(p)) = &mut app.dialog
             && p.command(cmd, &app.tabs, &app.sources, app.current)

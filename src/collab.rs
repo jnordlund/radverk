@@ -89,6 +89,16 @@ struct Client {
 }
 
 impl Client {
+    fn accepts_pair(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.rex.is_some() && !self.paused && !self.origin.is_empty() && !self.peer.closed()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            false
+        }
+    }
     fn transport(&self) -> &'static str {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.rex.is_some() {

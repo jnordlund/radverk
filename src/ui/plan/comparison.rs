@@ -48,7 +48,7 @@ impl Canvas<'_, '_> {
             b,
         );
         let back = match c.stage {
-            Baseline => " Esc Tree ",
+            Baseline => " Esc Back ",
             Candidate => " Esc Baseline ",
             Changes => " Esc Plans ",
             Fields => " Esc Differences ",
@@ -64,10 +64,60 @@ impl Canvas<'_, '_> {
             );
             return;
         }
+        if let Some(path) = &c.path {
+            self.put(
+                x,
+                y,
+                w,
+                "Import .sqlplan · local path · Ctrl+U clear",
+                ink(MINT),
+            );
+            self.put(
+                x,
+                y + 2,
+                w,
+                &input_tail(&display_text(path), w as usize - 1),
+                ink(FG),
+            );
+            self.put(x, y + 4, w, c.notice, ink(GOLD));
+            self.button(
+                x + 20,
+                bottom,
+                " Enter Import ",
+                selected(),
+                PlanCommand(C::Details),
+            );
+            return;
+        }
         if c.stage == Changes {
+            self.button(
+                x,
+                bottom - 1,
+                " m Markdown ",
+                ink(CYAN),
+                PlanCommand(C::CopyPair),
+            );
+            self.button(
+                x + 13,
+                bottom - 1,
+                " a Share pair ",
+                ink(CYAN),
+                PlanCommand(C::SharePair),
+            );
             self.button(x + 35, bottom, " s Swap ", ink(CYAN), PlanCommand(C::Swap));
         }
         if matches!(c.stage, Baseline | Candidate) {
+            self.button(
+                x,
+                bottom - 1,
+                " i Import .sqlplan ",
+                ink(CYAN),
+                PlanCommand(C::Import),
+            );
+            if c.choices.is_empty() {
+                self.put(x, y, w, "Import saved plans · No SQL runs", ink(FG));
+                return;
+            }
             let info = if c.stage == Baseline {
                 "Captured statements · R result · S statement".into()
             } else {
@@ -129,6 +179,17 @@ impl Canvas<'_, '_> {
                 ink(if i == 0 { CYAN } else { MINT }).bold(),
             );
         }
+        self.put(
+            x,
+            y + 2,
+            w,
+            if c.notice.is_empty() {
+                c.warning()
+            } else {
+                c.notice
+            },
+            ink(GOLD),
+        );
         if c.changes.is_empty() {
             self.put(
                 x,
@@ -283,10 +344,10 @@ impl Canvas<'_, '_> {
             );
         }
         self.put(
-            x,
+            x + 29,
             bottom - 1,
-            w,
-            "— unavailable   ? ambiguous match   Costs in optimizer units",
+            w - 29,
+            "— unknown   ? ambiguous   Cost in optimizer units",
             ink(DIM),
         );
         self.button(

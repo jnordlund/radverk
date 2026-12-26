@@ -124,6 +124,9 @@ impl App {
             CompareDatabases => self.compare_databases(),
             QueryStore => self.open_store(),
             LiveProfiler => self.profiler(),
+            ComparePlans => {
+                self.dialog = Some(Dialog::Plan(Box::new(crate::plan::Panel::offline())))
+            }
             OpenXel => self.open_xel(),
 
             ScrollTabs(delta) => self.scroll_tabs(delta),
