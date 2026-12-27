@@ -207,6 +207,8 @@ In **F12 TX**, check the target, tabs with open transactions and elapsed time si
 
 With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. For a source build, build the helper from the same checkout.
 
+The helper uses SQL Server 2025 syntax for diagnostics, formatting and statement selection. Try `SELECT 1 WHERE REGEXP_LIKE('abc', '^a');` in the offline editor. Press `Shift+F7` to preview formatting. On a connection, `F8` runs the statement at the cursor. Your server and database must support the syntax you run.
+
 A red **!** marks the line and an underline marks the reported column. The tab badge shows the number of local errors for the last checked revision, up to 100. Move the cursor to a marked position to see its message. Server errors stay in **Messages**, where `F4` jumps to the selected error when SQL Server reports a direct source line.
 
 1. Click **!** to jump to the first error on a line. Use `Alt+N` and `Alt+P` or **›** and **‹** to move through errors.

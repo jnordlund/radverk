@@ -10,7 +10,7 @@ using Kind = Microsoft.SqlServer.TransactSql.ScriptDom.TSqlTokenType;
 try
 {
     Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
-    var parser = new TSql160Parser(initialQuotedIdentifiers: true);
+    var parser = new TSql170Parser(initialQuotedIdentifiers: true);
     if (args is ["worker"])
         return Worker(parser, Console.OpenStandardInput(), Console.OpenStandardOutput());
 
@@ -173,7 +173,7 @@ static Result Run(TSqlParser parser, string operation, string sql, int firstPosi
         options.MultilineWherePredicatesList = style.predicates;
         options.MultilineHavingPredicatesList = style.predicates;
     }
-    var generator = new Sql160ScriptGenerator(options);
+    var generator = new Sql170ScriptGenerator(options);
     var before = Tokens(parser, part);
     // ScriptDom may move a comma ahead of a trailing line comment. Hide
     // just those comments from the layout pass and restore their original
@@ -303,7 +303,8 @@ static bool Inside(Token t, int i) => t.Offset < i && i < t.Offset + t.Text.Leng
 // Only borrow whitespace from these ScriptDom rewrites. The final check
 // still uses Same, including exact spelling of identifiers and literals.
 static bool LayoutMatch(Token a, Token b) => Same(a, b) ||
-    (a.TokenType == Kind.Identifier && b.TokenType == Kind.Identifier &&
+    // Vector index options such as METRIC = 'cosine' are uppercased by the generator.
+    (a.TokenType == b.TokenType && a.TokenType is Kind.Identifier or Kind.AsciiStringLiteral &&
         a.Text.Equals(b.Text, StringComparison.OrdinalIgnoreCase)) ||
     (a.TokenType, b.TokenType) is (Kind.Exec, Kind.Execute) or
         (Kind.Tran, Kind.Transaction) or (Kind.Proc, Kind.Procedure);
@@ -338,6 +339,8 @@ sealed class ReadGuard : TSqlFragmentVisitor
     public override void Visit(DataModificationTableReference node) => Denied = true;
     public override void Visit(SelectSetVariable node) => Denied = true;
     public override void Visit(NextValueForExpression node) => Denied = true;
+    // A SELECT can invoke an external model. Never send input on an agent read.
+    public override void Visit(AIGenerateEmbeddingsFunctionCall node) => Denied = true;
 }
 
 sealed class NestedStatement(TSqlStatement root, int position) : TSqlFragmentVisitor

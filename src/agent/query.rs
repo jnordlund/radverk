@@ -45,7 +45,7 @@ const BLOCKED: &[&str] = &[
     "COMMIT", "ROLLBACK", "DECLARE", "OPEN", "CLOSE", "SEND", "RECEIVE", "PRINT", "THROW",
     "RAISERROR", "CHECKPOINT", "RECONFIGURE", "SHUTDOWN", "UPDLOCK", "XLOCK", "TABLOCKX",
     "WRITETEXT", "UPDATETEXT", "READTEXT", "DISABLE", "ENABLE", "REVERT", "BREAK", "CONTINUE",
-    "WHILE", "IF", "GOTO", "RETURN", "MOVE", "DEALLOCATE",
+    "WHILE", "IF", "GOTO", "RETURN", "MOVE", "DEALLOCATE", "AI_GENERATE_EMBEDDINGS",
 ];
 
 /// Conservative guard against mistakes. SQL permissions on the dedicated login
@@ -550,7 +550,23 @@ mod tests {
         )
         .await
         .unwrap();
+        for sql in [
+            "SELECT * FROM dbo.T WHERE REGEXP_LIKE(n, '^a');",
+            "SELECT JSON_OBJECTAGG(n:v) FROM dbo.T;",
+            "SELECT JSON_ARRAYAGG(n ORDER BY n) FROM dbo.T;",
+        ] {
+            validate(sql).unwrap();
+            check_script(&path, sql).await.unwrap();
+        }
         for (sql, code) in [
+            (
+                "SELECT AI_GENERATE_EMBEDDINGS(N'text' USE MODEL model1);",
+                "forbidden",
+            ),
+            (
+                "SELECT (SELECT AI_GENERATE_EMBEDDINGS(n USE MODEL [m])) FROM dbo.T;",
+                "forbidden",
+            ),
             ("SELECT FROM t", "invalid_input"),
             ("SELECT 1; EXEC p", "forbidden"),
             ("SELECT 1 INTO #t", "forbidden"),
@@ -608,6 +624,7 @@ mod tests {
             "select next /* skip */ value for s",
             "with c as (select 1 n) update t set n = 1",
             "select * from openquery(server, 'x')",
+            "select ai_generate_embeddings(N'text' use model [m])",
         ] {
             assert_eq!(validate(sql).unwrap_err().code, "forbidden", "{sql}");
         }
