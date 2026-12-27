@@ -481,7 +481,14 @@ impl Grid {
         .to_lowercase();
         self.visible.extend((start..self.rows.len()).filter(|&id| {
             if let Some(p) = &predicate {
-                return p.matches(&self.rows[id]);
+                return match p.row_match(&self.rows[id], &self.cols) {
+                    local::RowMatch::None => false,
+                    local::RowMatch::Visible => true,
+                    local::RowMatch::Hidden => {
+                        self.hidden_match = true;
+                        true
+                    }
+                };
             }
             if needle.is_empty() {
                 return true;

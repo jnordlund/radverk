@@ -1,5 +1,5 @@
 //! Local predicates use source column numbers. No part of this grammar is sent to SQL Server.
-use super::{Grid, Row, Value};
+use super::{Column, Grid, Row, Value};
 
 struct Term<'a> {
     clause: &'a str,
@@ -54,6 +54,12 @@ impl Term<'_> {
     }
 }
 
+pub(super) enum RowMatch {
+    None,
+    Visible,
+    Hidden,
+}
+
 pub(super) struct Predicate<'a>(Vec<Vec<Term<'a>>>);
 impl<'a> Predicate<'a> {
     pub fn parse(text: &'a str, count: usize) -> Option<Self> {
@@ -92,10 +98,18 @@ impl<'a> Predicate<'a> {
         }
         Some(Self(groups))
     }
-    pub fn matches(&self, row: &Row) -> bool {
-        self.0
-            .iter()
-            .any(|g| g.iter().all(|term| term.matches(row)))
+    pub fn row_match(&self, row: &Row, cols: &[Column]) -> RowMatch {
+        let mut result = RowMatch::None;
+        for group in &self.0 {
+            if group.iter().all(|term| term.matches(row)) {
+                // A complete visible alternative explains the row regardless of OR order.
+                if group.iter().all(|term| !cols[term.col].hidden) {
+                    return RowMatch::Visible;
+                }
+                result = RowMatch::Hidden;
+            }
+        }
+        result
     }
 }
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]

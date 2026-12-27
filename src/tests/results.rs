@@ -187,6 +187,55 @@ fn showing_a_hidden_filter_hit_updates_the_warning_and_undo_restores_it() {
 }
 
 #[test]
+fn structured_filter_warns_only_for_rows_that_need_a_hidden_column() {
+    let mut app = App::new();
+    app.act(Preview(0));
+    let g = &mut app.active().grid;
+    g.toggle_column(1).unwrap();
+    g.filter = "Anna".into();
+    g.refresh();
+    let rows = g.visible.clone();
+    assert_eq!(rows.len(), 5);
+    g.filter = ":2 = Anna".into();
+    g.refresh();
+    assert_eq!(g.visible, rows);
+    assert!(paint(&mut app, 120, 34).contains("hidden match"));
+    let g = &mut app.active().grid;
+    g.filter = ":2 = Anna && 1 = 1 || 1 = 2".into();
+    g.refresh();
+    assert_eq!(g.visible, [0, 1]);
+    assert!(g.hidden_match);
+    g.toggle_column(1).unwrap();
+    assert!(!g.hidden_match);
+    g.toggle_column(1).unwrap();
+    assert!(g.hidden_match);
+    for expr in [
+        ":2 = Anna && 1 = 1 || 1 < 3",
+        ":1 < 3 || 2 = Anna && 1 = 1",
+        ":2 = Anna && 1 = 2 || 1 < 3",
+    ] {
+        g.filter = expr.into();
+        g.refresh();
+        assert_eq!(g.visible, [0, 1]);
+        assert!(!g.hidden_match, "{expr}");
+    }
+}
+
+#[test]
+fn streaming_structured_filter_keeps_hidden_matches_across_batches() {
+    let mut g = crate::grid::Grid::new(demo::schema(0), demo::rows(0, 0..1));
+    g.toggle_column(1).unwrap();
+    g.filter = ":2 = Johan".into();
+    g.refresh();
+    assert!(g.visible.is_empty() && !g.hidden_match);
+    g.append(demo::rows(0, 1..2));
+    assert!(g.hidden_match);
+    g.append(demo::rows(0, 2..4));
+    assert!(g.hidden_match);
+    assert_eq!(g.visible, [1]);
+}
+
+#[test]
 fn local_sort_explains_server_order_and_hidden_filter_matches_are_visible() {
     let mut app = App::new();
     app.focus(Pane::Results);

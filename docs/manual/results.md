@@ -24,7 +24,7 @@ This demo narrows 100 sample rows to the 17 containing Stockholm. It filters the
 </ol>
 </div>
 
-A filter searches hidden columns too. **hidden match** means that at least one row matched only in a hidden column. Press `v` to review hidden columns. Exports still include only visible columns.
+A filter searches hidden columns too. **hidden match** appears when at least one row needs a hidden column to match. For example, hiding column 2 and filtering with `:2 = Anna` shows the warning if any rows match. If every matching row also satisfies a complete `||` alternative using visible columns alone, the warning stays off. Press `v` to review hidden columns. Exports still include only visible columns.
 
 Local sorting compares numeric values across types in a `sql_variant` column. Local text and GUID order can differ from SQL Server collation and GUID ordering. Use `ORDER BY` in a query or `o` in a live preview for server order.
 
