@@ -55,6 +55,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 
 ## Find a shortcut
 
+Use the modifiers shown for each workspace shortcut. For example, press `F5` alone to run SQL. If your terminal reports `Ctrl+F5`, `Shift+F5` or `Alt+F5`, Radverk ignores that combination. Some terminals send the same key with and without a modifier. Use **Settings** → **Test key** to check what Radverk receives.
+
 **All** applies in both the demo and a connected workspace. **Live** requires a SQL Server connection. Keys can have different meanings in different panels and dialogs. In profile, Docker and CSV forms, clicking ◀ or ▶ focuses the field and has the same effect as pressing `←` or `→` on it.
 
 <div id="shortcut-filter"></div>

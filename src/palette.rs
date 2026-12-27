@@ -48,7 +48,10 @@ pub fn global_key(k: KeyEvent, live: bool) -> Option<Action> {
     if k.code == F(7) && k.modifiers == Mods::SHIFT {
         return Some(ReviewFormat);
     }
-    if matches!(k.code, Char(_)) && !k.modifiers.contains(Mods::CONTROL) {
+    if !matches!(
+        (k.code, k.modifiers),
+        (F(_), Mods::NONE) | (Char(_), Mods::CONTROL)
+    ) {
         return None;
     }
     GLOBAL_KEYS

@@ -123,6 +123,11 @@ impl App {
         if let Some(action) = crate::palette::global_key(k, self.live()) {
             return self.act(self.navigation(action));
         }
+        // An unbound Ctrl chord must not fall through to a pane's plain
+        // letter shortcut (for example Ctrl+Alt+S sorting the results).
+        if ctrl && k.modifiers != Mods::CONTROL && matches!(k.code, Char(_)) {
+            return;
+        }
         if self.editing {
             if ctrl && matches!(k.code, Char('z' | 'y')) {
                 return self.act(if k.code == Char('z') { Undo } else { Redo });

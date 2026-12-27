@@ -22,6 +22,75 @@ fn panel(app: &App) -> &Panel {
 }
 
 #[test]
+fn global_shortcuts_require_their_exact_modifiers() {
+    let action = |code, mods| crate::palette::global_key(KeyEvent::new(code, mods), true);
+    for (code, expected) in [
+        (F(5), Run),
+        (F(6), Cancel),
+        (F(8), RunStatement),
+        (F(9), Estimate),
+        (F(10), ProfileQuery),
+        (F(11), RunLarge),
+    ] {
+        assert_eq!(action(code, Mods::NONE), Some(expected));
+        for mods in [
+            Mods::CONTROL,
+            Mods::ALT,
+            Mods::SHIFT,
+            Mods::CONTROL | Mods::SHIFT,
+        ] {
+            assert_eq!(action(code, mods), None, "{code:?} {mods:?}");
+        }
+    }
+    assert_eq!(action(F(7), Mods::NONE), Some(FormatSql));
+    assert_eq!(action(F(7), Mods::SHIFT), Some(ReviewFormat));
+    assert_eq!(action(F(7), Mods::SHIFT | Mods::ALT), None);
+    assert_eq!(action(Char('s'), Mods::CONTROL), Some(Save));
+    assert_eq!(action(Char('g'), Mods::CONTROL), Some(SaveAs));
+    for code in [Char('s'), Char('S')] {
+        let all = Mods::CONTROL | Mods::SHIFT;
+        assert_eq!(action(code, all), Some(SaveAll));
+        assert_eq!(action(code, all | Mods::ALT), None);
+    }
+}
+
+#[test]
+fn extra_modifiers_neither_run_sql_nor_save_or_sort() {
+    let mut app = App::new();
+    app.act(New);
+    app.input(Event::Paste("SELECT 42;".into()));
+    for editing in [true, false] {
+        if !editing {
+            key(&mut app, Esc);
+        }
+        for mods in [
+            Mods::CONTROL,
+            Mods::ALT,
+            Mods::SHIFT,
+            Mods::CONTROL | Mods::SHIFT,
+        ] {
+            app.input(Event::Key(KeyEvent::new(F(5), mods)));
+            assert!(app.history.is_empty() && app.tab().last_sql.is_empty());
+        }
+        app.input(Event::Key(KeyEvent::new(
+            Char('s'),
+            Mods::CONTROL | Mods::ALT,
+        )));
+        assert!(app.dialog.is_none() && app.tab().saving.is_none());
+        assert_eq!(app.editing, editing);
+        assert_eq!(app.tab().editor.text(), "SELECT 42;");
+    }
+    key(&mut app, F(5));
+    assert_eq!(app.tab().last_sql, "SELECT 42;");
+    app.act(Focus(Pane::Results));
+    app.input(Event::Key(KeyEvent::new(
+        Char('s'),
+        Mods::CONTROL | Mods::ALT,
+    )));
+    assert!(app.dialog.is_none() && app.tab().grid.sort.is_none());
+}
+
+#[test]
 fn help_opens_for_the_active_panel_and_never_runs_sql() {
     let mut app = fixture();
     for (i, category) in [
