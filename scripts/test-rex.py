@@ -191,7 +191,7 @@ def check_export(t):
         for ext in ("csv", "json"):
             path = Path(directory) / f"result.{ext}"
             t.send("x")
-            t.expect("Export result", "1 of 1 rows")
+            t.expect("Export result", "1 of 1 row · 2 columns")
             t.send(f"\x1b[200~{path}\x1b[201~\r")
             t.expect("Exported 1 row", absent=("Export result",))
             with path.open(encoding="utf-8", newline="") as file:

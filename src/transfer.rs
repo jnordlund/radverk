@@ -7,6 +7,16 @@ use crate::{
 use clipboard::Clipboard;
 use radverk::export::{Destination, Options, Progress, Separator, View};
 
+fn row_count(n: usize) -> String {
+    let unit = if n == 1 { "row" } else { "rows" };
+    format!("{n} {unit}")
+}
+
+fn column_count(n: usize) -> String {
+    let unit = if n == 1 { "column" } else { "columns" };
+    format!("{n} {unit}")
+}
+
 pub struct Formats {
     pub presets: crate::settings::Local<[Option<Options>; 3]>,
     pub options: Options,
@@ -150,12 +160,17 @@ impl App {
         };
         if self.export_selection && !g.visible.is_empty() {
             let (rows, cols) = g.selection();
+            let first = rows.start() + 1;
+            let last = rows.end() + 1;
+            let position = if first == last {
+                format!("Visible row {first}")
+            } else {
+                format!("Visible rows {first}–{last}")
+            };
             return format!(
-                "{source}{status}\nSelection only · {} rows × {} columns · {filter}\nVisible rows {}–{} in current order",
-                rows.clone().count(),
-                cols.len(),
-                rows.start() + 1,
-                rows.end() + 1
+                "{source}{status}\nSelection only · {} × {} · {filter}\n{position} in current order",
+                row_count(rows.count()),
+                column_count(cols.len()),
             );
         }
         let columns = g.order().len();
@@ -166,9 +181,10 @@ impl App {
             format!(" · {hidden} hidden excluded")
         };
         format!(
-            "{source}{status}\n{} of {} rows · {columns} columns{excluded} · {filter}\nCurrent row and column order, including pinned columns",
+            "{source}{status}\n{} of {} · {}{excluded} · {filter}\nCurrent row and column order, including pinned columns",
             g.visible.len(),
-            g.rows.len()
+            row_count(g.rows.len()),
+            column_count(columns),
         )
     }
 
@@ -239,8 +255,7 @@ impl App {
         let options = self.formats.options;
         self.exporting = Some(start(move || {
             let n = dest.save_with(view, options, progress)?;
-            let unit = if n == 1 { "row" } else { "rows" };
-            Ok(format!("Exported {n} {unit}{warning}"))
+            Ok(format!("Exported {}{warning}", row_count(n)))
         }));
         self.notice = "Exporting…".into()
     }
@@ -269,7 +284,7 @@ impl App {
             self.notice = if n == usize::MAX {
                 "Cancelling export…".into()
             } else {
-                format!("Exporting · {n} rows")
+                format!("Exporting · {}", row_count(n))
             };
         }
         if let Some(result) = poll(&mut self.exporting) {

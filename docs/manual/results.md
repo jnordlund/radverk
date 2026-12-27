@@ -148,7 +148,7 @@ For an eligible live table preview, `i` opens a new row and `Delete` proposes de
 
 ### Export a selection or trace a difference
 
-Select a rectangle in Results, press `x`, then `F2` for **Selection only**. Check the dimensions, filter and **Partial** warning. The file contains just those visible cells in their current order, plus headers. CSV keeps spreadsheet formula protection. Press `F2` again to export the whole visible view.
+Select a rectangle in Results, press `x`, then `F2` for **Selection only**. Check the dimensions, filter and **Partial** warning. For example, **1 row × 2 columns** means two cells on the same row. The next line shows the row number or range in the current view. The file contains just those visible cells in their current order, plus headers. CSV keeps spreadsheet formula protection. Press `F2` again to export the whole visible view.
 
 To compare loaded results, press `d` in Results. A query needs a result set on each side. A SELECT that returns zero rows still counts. A batch that produces only messages or a row count cannot be compared. Only visible columns and filtered rows on the current pages are compared. In **Compare Data**, check the recorded profile and database for each side. **Mixed** marks a batch that may involve several sources. **Source unconfirmed** means that the original context is unavailable. Verify the script before relying on the comparison.
 

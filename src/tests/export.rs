@@ -175,6 +175,45 @@ fn overwrite_needs_explicit_consent_and_unchanged_destination() {
 }
 
 #[test]
+fn export_selection_labels_each_dimension_and_visible_row_range() {
+    for (row, col, dimensions, position) in [
+        (1, 0, "1 row × 1 column", "Visible row 2"),
+        (1, 1, "1 row × 2 columns", "Visible row 2"),
+        (2, 0, "2 rows × 1 column", "Visible rows 2–3"),
+        (2, 1, "2 rows × 2 columns", "Visible rows 2–3"),
+    ] {
+        let mut app = App::new();
+        let grid = &mut app.active().grid;
+        grid.select(1, 0, false);
+        grid.select(row, col, true);
+        app.act(Export);
+        key(&mut app, F(2));
+        let page = paint(&mut app, 120, 34);
+        assert!(page.contains(&format!("Selection only · {dimensions} ·")));
+        assert!(page.contains(&format!("{position} in current order")));
+    }
+}
+
+#[test]
+fn export_all_counts_total_rows_and_visible_columns_independently() {
+    use radverk::grid::Value::Number;
+    let mut app = App::new();
+    app.active().grid = super::compare::grid(&["Id"], vec![vec![Number(1)]]);
+    assert!(app.export_scope().contains("1 of 1 row · 1 column ·"));
+    let mut grid = super::compare::grid(
+        &["Id", "Other"],
+        vec![vec![Number(1), Number(2)], vec![Number(3), Number(4)]],
+    );
+    grid.filter = "1".into();
+    grid.toggle_column(1).unwrap();
+    app.active().grid = grid;
+    assert!(
+        app.export_scope()
+            .contains("1 of 2 rows · 1 column · 1 hidden excluded")
+    );
+}
+
+#[test]
 fn export_selection_keeps_partial_warning_and_spreadsheet_protection() {
     use radverk::grid::Value::*;
     let mut app = App::new();
