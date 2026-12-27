@@ -651,7 +651,7 @@ impl Canvas<'_, '_> {
         } else if t.editor.dirty() {
             self.file_diff(
                 Rect::new(x, y + 3, w, b.height - 7),
-                &t.editor.original,
+                t.editor.original(),
                 &t.editor.file_text(),
                 app.dialog_scroll,
             )

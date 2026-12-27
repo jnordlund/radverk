@@ -400,7 +400,7 @@ impl App {
                     )
                 };
                 let mut draft = self.blank(tab.target, "Related JOIN", &sql);
-                draft.editor.original.clear();
+                draft.editor.set_original("");
                 self.tabs.push(draft);
                 self.current = self.tabs.len() - 1;
                 self.tab_cursor = self.current;

@@ -185,7 +185,7 @@ impl Tab {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        doc.sql().clone_into(&mut self.editor.original);
+        self.editor.set_original(doc.sql());
         self.file = Some(doc);
         self.missing_file = None;
     }

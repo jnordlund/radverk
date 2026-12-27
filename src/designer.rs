@@ -159,7 +159,7 @@ impl App {
                     self.dialog = None;
                     let mut tab = self.blank(target, &name, &script.sql);
                     tab.designed = true;
-                    tab.editor.original.clear();
+                    tab.editor.set_original("");
                     self.tabs.push(tab);
                     self.current = self.tabs.len() - 1;
                     self.tab_cursor = self.current;

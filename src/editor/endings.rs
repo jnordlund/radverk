@@ -134,6 +134,26 @@ impl Endings {
         rows.splice(start..end, updated);
     }
 
+    /// Compare the on-disk representation without rebuilding the script.
+    pub fn matches(&self, lines: &edtui::Lines, original: &str) -> bool {
+        let mut chars = original.chars();
+        for (i, line) in lines.iter_row().enumerate() {
+            if i > 0 {
+                let ending = self.mixed.as_ref().map_or(self.default, |rows| rows[i - 1]);
+                if ending == Ending::CrLf && chars.next() != Some('\r') {
+                    return false;
+                }
+                if chars.next() != Some('\n') {
+                    return false;
+                }
+            }
+            if line.iter().any(|&c| chars.next() != Some(c)) {
+                return false;
+            }
+        }
+        chars.next().is_none()
+    }
+
     pub fn render(&self, text: String, first_row: usize) -> String {
         let Some(rows) = &self.mixed else {
             return match self.default {

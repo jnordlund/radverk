@@ -577,7 +577,7 @@ impl App {
             }
         };
         let mut tab = self.blank(self.tab().target, "Row SQL", &script);
-        tab.editor.original.clear();
+        tab.editor.set_original("");
         self.tabs.push(tab);
         self.dialog_scroll = 0;
         self.dialog = draft;

@@ -3,6 +3,7 @@ pub mod completion;
 mod context;
 pub(crate) use context::references;
 mod endings;
+mod lex;
 mod parentheses;
 pub(crate) mod reserved;
 pub mod search;
@@ -117,7 +118,9 @@ pub struct Editor {
     state: EditorState,
     view: Box<view::View>,
     anchor: Option<Index2>,
-    pub original: String,
+    original: String,
+    dirty: std::cell::Cell<Option<bool>>,
+    syntax: lex::Lines,
     pub catalog: Option<crate::workspace::Catalog>,
     endings: Endings,
     pub show_agent_change: bool,
@@ -191,6 +194,8 @@ impl Editor {
             view: Default::default(),
             anchor: None,
             original: sql.into(),
+            dirty: Default::default(),
+            syntax: Default::default(),
             catalog: None,
             endings: Endings::from_text(sql),
             show_agent_change: false,
@@ -265,7 +270,28 @@ impl Editor {
             .any(|c| !c.is_whitespace())
     }
     pub fn dirty(&self) -> bool {
-        self.file_text() != self.original
+        if let Some(value) = self.dirty.get() {
+            return value;
+        }
+        let value = !self.endings.matches(&self.state.lines, &self.original);
+        self.dirty.set(Some(value));
+        value
+    }
+
+    pub fn original(&self) -> &str {
+        &self.original
+    }
+
+    pub fn set_original(&mut self, sql: &str) {
+        // A background save may finish after another edit.
+        sql.clone_into(&mut self.original);
+        self.dirty.set(None);
+    }
+
+    fn changed(&mut self, row: usize) {
+        self.revision += 1;
+        self.dirty.set(None);
+        self.syntax.invalidate(row);
     }
     pub fn follows_preview(&self, sql: &str) -> bool {
         self.original == sql && self.redo.is_empty() && self.range() == (0..0) && !self.dirty()
@@ -564,7 +590,7 @@ impl Editor {
             bytes -= self.undo.pop_front().map_or(0, |s| s.old.len());
         }
         self.redo.clear();
-        self.revision += 1;
+        self.changed(start.row);
     }
 
     /// Record the smallest single range that turns `before` into `after`.
@@ -601,7 +627,7 @@ impl Editor {
         self.anchor = step.anchor;
         self.cancel_choices();
         self.placeholders.clear();
-        self.revision += 1;
+        self.changed(step.start.row);
         Some(Step {
             group: step.group,
             anchor: None,
@@ -854,6 +880,25 @@ impl Editor {
             .filter(|(a, b)| a.row == b.row && b.col - a.col <= 128)
             .and_then(|_| self.selected())
             .filter(|s| s.chars().all(|c| c.is_alphanumeric() || c == '_'));
+        // edtui checks every highlight for every character, including the
+        // off-screen suffix. Bound highlights to a screen either side of the
+        // caret. Count nonzero cells so combining marks cannot hide a token.
+        let width = usize::from(area.width);
+        let cursor = self.state.cursor;
+        let left = self
+            .state
+            .lines
+            .iter_row()
+            .nth(cursor.row)
+            .map_or(0, |line| {
+                line.iter()
+                    .take(cursor.col)
+                    .enumerate()
+                    .rev()
+                    .filter(|(_, c)| c.width().unwrap_or(1) > 0)
+                    .nth(width)
+                    .map_or(0, |(col, _)| col)
+            });
         let mut remaining = 256;
         for (r, line) in self
             .state
@@ -864,8 +909,25 @@ impl Editor {
             .filter(|(r, _)| !self.view.hidden(*r))
             .take(height)
         {
+            let (start_col, end_col) = if self.view.wrap {
+                let mut rows = self.view.rows.iter().filter(|row| row.line == r);
+                let Some(top) = rows.next() else { continue };
+                (top.start, rows.next_back().unwrap_or(top).end)
+            } else {
+                let right = if line.len() <= cursor.col + width {
+                    line.len()
+                } else {
+                    line.iter()
+                        .enumerate()
+                        .skip(cursor.col)
+                        .filter(|(_, c)| c.width().unwrap_or(1) > 0)
+                        .nth(width)
+                        .map_or(line.len(), |(col, _)| col)
+                };
+                (left, right)
+            };
             let mut add = |a: usize, b: usize, color| {
-                if a < b {
+                if a < b && a < end_col && b > start_col {
                     colors.push(Highlight::new(
                         Index2::new(r, a),
                         Index2::new(r, b - 1),
@@ -888,46 +950,42 @@ impl Editor {
             {
                 add(h.col, h.end, base.bg(Color::Rgb(102, 74, 24)));
             }
+            let mut state = self.syntax.start(&self.state.lines, r);
             let mut i = 0;
-            while i < line.len() {
+            while i < end_col {
                 let start = i;
                 let ch = line[i];
-                i += 1;
-                let color = if ch == '-' && line.get(i) == Some(&'-') {
-                    i = line.len();
-                    Color::Rgb(136, 158, 183)
-                } else if ch == '\'' {
-                    while i < line.len() {
-                        i += 1;
-                        if line[i - 1] == '\'' {
-                            break;
+                let color = match state.next(line, &mut i) {
+                    lex::Region::Comment => Color::Rgb(136, 158, 183),
+                    lex::Region::String => accent,
+                    lex::Region::Name => continue,
+                    lex::Region::Code if ch.is_alphanumeric() || ch == '_' => {
+                        while i < line.len() && (line[i].is_alphanumeric() || line[i] == '_') {
+                            i += 1
+                        }
+                        if i <= start_col && other_word.is_none() {
+                            continue;
+                        }
+                        let word: String = line[start..i].iter().collect();
+                        if remaining > 0
+                            && other_word
+                                .as_ref()
+                                .is_some_and(|s| word.eq_ignore_ascii_case(s))
+                            && !selected.is_some_and(|(a, _)| a.row == r && a.col == start)
+                        {
+                            remaining -= 1;
+                            add(start, i, base.bg(Color::Rgb(39, 77, 74)));
+                            continue;
+                        }
+                        if KEYWORDS.contains(&word.to_uppercase().as_str()) {
+                            Color::Rgb(213, 150, 250)
+                        } else if ch.is_ascii_digit() {
+                            Color::Rgb(243, 216, 113)
+                        } else {
+                            continue;
                         }
                     }
-                    accent
-                } else if ch.is_alphanumeric() || ch == '_' {
-                    while i < line.len() && (line[i].is_alphanumeric() || line[i] == '_') {
-                        i += 1
-                    }
-                    let word: String = line[start..i].iter().collect();
-                    if remaining > 0
-                        && other_word
-                            .as_ref()
-                            .is_some_and(|s| word.eq_ignore_ascii_case(s))
-                        && !selected.is_some_and(|(a, _)| a.row == r && a.col == start)
-                    {
-                        remaining -= 1;
-                        add(start, i, base.bg(Color::Rgb(39, 77, 74)));
-                        continue;
-                    }
-                    if KEYWORDS.contains(&word.to_uppercase().as_str()) {
-                        Color::Rgb(213, 150, 250)
-                    } else if ch.is_ascii_digit() {
-                        Color::Rgb(243, 216, 113)
-                    } else {
-                        continue;
-                    }
-                } else {
-                    continue;
+                    lex::Region::Code => continue,
                 };
                 add(start, i, base.fg(color));
             }
@@ -1185,6 +1243,117 @@ mod tests {
             assert_eq!(editor.text(), sql);
             assert!(!editor.has_selection());
         }
+    }
+
+    #[test]
+    fn dirty_tracks_content_and_completed_saves_independently() {
+        let mut editor = Editor::new("one\r\ntwo");
+        assert!(!editor.dirty());
+        editor.select_all();
+        editor.insert("one\ntwo");
+        assert!(editor.dirty());
+        ctrl(&mut editor, 'z');
+        assert!(!editor.dirty());
+        ctrl(&mut editor, 'y');
+        assert!(editor.dirty());
+        editor.set_original("one\ntwo");
+        assert!(!editor.dirty());
+        editor.apply_format("ONE\ntwo", 0).unwrap();
+        assert!(editor.dirty());
+        let saving = editor.file_text();
+        editor.insert("x");
+        editor.set_original(&saving);
+        assert!(editor.dirty());
+        ctrl(&mut editor, 'z');
+        assert!(!editor.dirty());
+        editor.set_original("");
+        assert!(editor.dirty());
+    }
+
+    fn draw_sql(editor: &mut Editor, height: u16) {
+        let mut term = Terminal::new(TestBackend::new(80, height)).unwrap();
+        term.draw(|f| {
+            editor.draw(
+                f,
+                Rect::new(6, 0, 74, height),
+                true,
+                Style::default(),
+                Color::Cyan,
+                &[],
+            )
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn syntax_resumes_above_the_viewport_and_follows_undo() {
+        let mut ed = Editor::new(
+            "/* Don't\n/* SELECT */\nSELECT */ SELECT 'a''\nSELECT' [a]]\nSELECT] \"x\"\"\nSELECT\" SELECT",
+        );
+        let fg = |ed: &Editor, row, col| {
+            ed.state
+                .highlights
+                .iter()
+                .find(|h| h.start.row == row && h.start.col <= col && h.end.col >= col)
+                .and_then(|h| h.style.fg)
+        };
+        let keyword = Some(Color::Rgb(213, 150, 250));
+        ed.set_cursor(Index2::new(2, 0), false);
+        draw_sql(&mut ed, 1);
+        assert_eq!(fg(&ed, 2, 1), Some(Color::Rgb(136, 158, 183)));
+        assert_eq!(fg(&ed, 2, 11), keyword);
+        ed.set_cursor(Index2::new(5, 0), false);
+        draw_sql(&mut ed, 3);
+        assert_eq!(fg(&ed, 3, 1), Some(Color::Cyan));
+        assert_eq!(fg(&ed, 4, 1), None);
+        assert_eq!(fg(&ed, 5, 1), None);
+        assert_eq!(fg(&ed, 5, 9), keyword);
+
+        let mut ed = Editor::new("header\nSELECT 1");
+        let is_code = |ed: &mut Editor| {
+            draw_sql(ed, 2);
+            fg(ed, 1, 0) == keyword
+        };
+        assert!(is_code(&mut ed));
+        ed.insert("/*");
+        assert!(!is_code(&mut ed));
+        ctrl(&mut ed, 'z');
+        assert!(is_code(&mut ed));
+        ctrl(&mut ed, 'y');
+        assert!(!is_code(&mut ed));
+    }
+
+    #[test]
+    fn long_line_highlights_stay_near_the_viewport() {
+        let sql = format!("SELECT 1 WHERE 1 IN ({}1)", "123456, ".repeat(10_000));
+        let mut ed = Editor::new(&sql);
+        for col in [0, 40_023, sql.len()] {
+            ed.set_cursor(Index2::new(0, col), false);
+            draw_sql(&mut ed, 2);
+            assert!(ed.state.highlights.len() < 30);
+            let left = ed.state.viewport_offset().0;
+            assert!(ed.state.highlights.iter().any(|h| h.start.col >= left
+                && h.start.col < left + 74
+                && h.style.fg == Some(Color::Rgb(243, 216, 113))));
+        }
+        assert!(
+            ed.state
+                .highlights
+                .iter()
+                .any(|h| h.start.col == sql.len() - 1 && h.style.bg.is_some())
+        );
+        let mut ed = Editor::new(&format!("{}\t好 SELECT 42", "x".repeat(300)));
+        ed.set_cursor(Index2::new(0, 311), false);
+        draw_sql(&mut ed, 2);
+        assert!(ed.state.highlights.iter().any(|h| h.start.col == 303));
+        ed.set_cursor(Index2::new(0, 303), true);
+        draw_sql(&mut ed, 2);
+        assert!(
+            ed.state
+                .highlights
+                .iter()
+                .any(|h| h.start.col == 303 && h.style.bg.is_some())
+        );
     }
 
     #[test]
