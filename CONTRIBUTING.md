@@ -22,6 +22,10 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
+Run these commands in sequence in a single checkout. Concurrent Cargo commands can wait on the same build directory lock. During iteration, select one test target, for example `cargo test --locked --test skill --quiet`. Use the full checks above before submitting. For a memory-constrained machine, set `CARGO_BUILD_JOBS=2` to limit parallel compiler processes.
+
+Development and test builds keep file and line numbers for backtraces. For a debugger session with local variables and type information, use `CARGO_PROFILE_DEV_DEBUG=full cargo build --locked` or `CARGO_PROFILE_TEST_DEBUG=full cargo test --locked`. Changing debug information rebuilds dependencies. Release builds use the standard Cargo release profile.
+
 With a matching SQL helper installed, run `cargo test --locked --bin radverk scriptdom -- --ignored` to check diagnostics, formatting and statement selection offline. To compare the median latency of seven one-shot invocations with seven requests to a warmed-up helper for each operation, run `cargo test --locked --bin radverk scriptdom_one_shot_parity_and_latency -- --ignored --nocapture`. The timing excludes the editor’s 400 ms pause.
 
 On Linux, install `dbus-run-session` and `gnome-keyring-daemon` for the isolated keyring test.

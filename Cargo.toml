@@ -63,3 +63,8 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # Keep terminal escape sequences intact across short Unix reads (see vendor/crossterm).
 [patch.crates-io]
 crossterm = { path = "vendor/crossterm" }
+
+# Keep source locations in development and test backtraces without emitting
+# full type and variable information for every dependency and test executable.
+[profile.dev]
+debug = "line-tables-only"
