@@ -37,6 +37,7 @@ With **Results** focused, `s` sorts loaded rows. In a live table preview, `f` fi
 Use the original column number in **v Columns**. Moving or hiding a column preserves its number. In the local `/` filter, enter `:2 starts Sa && 1 between 1,10 || 3 null`. This matches rows where column 2 starts with Sa and column 1 is in the inclusive range, plus rows with SQL NULL in column 3.
 
 - Operators are `contains`, `starts`, `=`, `!=`, `>`, `<`, `between`, `in` and `null`. Use commas for lists and ranges. Empty text and SQL NULL are different.
+- For numbers, `=`, `!=` and `in` use the same numeric comparison as `between`. For example, `:1 = 61.00` matches the integer 61. An invalid numeric operand cannot match a number, even with `!=`. For text, `61` and `61.00` remain distinct. Use `contains` or `starts` to search the text representation of a number.
 - Use spaces around `&&` and `||`. AND groups are evaluated before OR. Use `:!` for case-sensitive terms and `::` to search for text starting with a colon. Local conditions never become server SQL.
 - Click a column header or press `s` for one sort key. Shift-click another header or press `S` to add a key. Repeat to reverse that key. The arrows show direction and priority. A plain click starts a new sort.
 

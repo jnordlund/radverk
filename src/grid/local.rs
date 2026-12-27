@@ -26,6 +26,13 @@ impl Term<'_> {
                 if !frac.bytes().all(|b| b.is_ascii_digit()) || frac.len() > 38 {
                     return None;
                 }
+                // Trailing zeros must not overflow a 38-digit integer. Keep the
+                // fractional digits for inputs like .00 that have no whole part.
+                let frac = if matches!(whole, "" | "+" | "-") {
+                    frac
+                } else {
+                    frac.trim_end_matches('0')
+                };
                 let units = format!("{whole}{frac}").parse::<i128>().ok()?;
                 Some(v.sort_cmp(&Value::Decimal {
                     units,
@@ -38,13 +45,15 @@ impl Term<'_> {
             }
         };
         match self.op.as_str() {
-            "=" => text == arg,
-            "!=" => text != arg,
+            "=" => cmp(arg).is_some_and(|c| c.is_eq()),
+            "!=" => cmp(arg).is_some_and(|c| !c.is_eq()),
             ">" => cmp(arg).is_some_and(|c| c.is_gt()),
             "<" => cmp(arg).is_some_and(|c| c.is_lt()),
             "contains" => text.contains(arg),
             "starts" => text.starts_with(arg),
-            "in" => arg.split(',').any(|s| s.trim() == text),
+            "in" => arg
+                .split(',')
+                .any(|s| cmp(s.trim()).is_some_and(|c| c.is_eq())),
             "between" => arg.split_once(',').is_some_and(|(lo, hi)| {
                 cmp(lo.trim()).is_some_and(|c| !c.is_lt())
                     && cmp(hi.trim()).is_some_and(|c| !c.is_gt())

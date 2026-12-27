@@ -187,6 +187,72 @@ fn showing_a_hidden_filter_hit_updates_the_warning_and_undo_restores_it() {
 }
 
 #[test]
+fn local_numeric_equality_uses_the_range_comparison_without_coercing_text() {
+    use crate::grid::Value::{Decimal, Float, Null, Number, Real, Text};
+    let mut g = super::compare::grid(
+        &["value"],
+        vec![
+            vec![Number(61)],
+            vec![Decimal {
+                units: 6100,
+                scale: 2,
+            }],
+            vec![Real(61.0)],
+            vec![Float(61.0)],
+            vec![Text("61".into())],
+            vec![Text("61.00".into())],
+            vec![Null],
+            vec![Number(62)],
+        ],
+    );
+    for (expr, rows) in [
+        (":1 = 61.00", &[0, 1, 2, 3, 5][..]),
+        (":1 between 61.00,61.00", &[0, 1, 2, 3, 5]),
+        (":1 = 61", &[0, 1, 2, 3, 4]),
+        (":1 != 61.00", &[4, 7]),
+        (":1 in 62, 061.0", &[0, 1, 2, 3, 7]),
+        (":1 != abc", &[4, 5]),
+        (":1 null", &[6]),
+        (":1 starts 61.", &[1, 5]),
+    ] {
+        g.filter = expr.into();
+        g.refresh();
+        assert_eq!(g.visible, rows, "{expr}");
+    }
+}
+
+#[test]
+fn local_numeric_equality_preserves_exact_digits_and_sign() {
+    use crate::grid::Value::{Decimal, Number};
+    let mut g = super::compare::grid(
+        &["value"],
+        vec![
+            vec![Number(9_007_199_254_740_992)],
+            vec![Number(9_007_199_254_740_993)],
+            vec![Decimal {
+                units: 10_i128.pow(38) - 1,
+                scale: 0,
+            }],
+            vec![Decimal {
+                units: -1,
+                scale: 2,
+            }],
+            vec![Number(0)],
+        ],
+    );
+    for (expr, row) in [
+        (":1 = 9007199254740993.00", 1),
+        (":1 = 99999999999999999999999999999999999999.00", 2),
+        (":1 = -0.010", 3),
+        (":1 = .00", 4),
+    ] {
+        g.filter = expr.into();
+        g.refresh();
+        assert_eq!(g.visible, [row], "{expr}");
+    }
+}
+
+#[test]
 fn structured_filter_warns_only_for_rows_that_need_a_hidden_column() {
     let mut app = App::new();
     app.act(Preview(0));
