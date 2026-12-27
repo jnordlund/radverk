@@ -21,6 +21,40 @@ fn editor_shortcuts_and_paste_never_switch_panels() {
 }
 
 #[test]
+fn merged_escape_and_digit_navigate_without_editing_sql() {
+    for digit in '0'..='5' {
+        let mut app = App::new();
+        app.act(New);
+        app.input(Event::Paste("SELECT 12345;".into()));
+        let revision = app.tab().editor.revision;
+        let mut separate = App::new();
+        separate.act(New);
+        key(&mut separate, Esc);
+        key(&mut separate, Char(digit));
+
+        app.input(Event::Key(KeyEvent::new(Char(digit), Mods::ALT)));
+        assert_eq!(app.tab().editor.text(), "SELECT 12345;");
+        assert_eq!(app.tab().editor.revision, revision);
+        assert!(app.tab().query.run.is_none() && !app.editing);
+        assert_eq!(app.focus, separate.focus);
+        assert_eq!(app.sidebar_override, separate.sidebar_override);
+    }
+}
+
+#[test]
+fn merged_escape_and_digit_respect_completion_before_navigation() {
+    let mut app = App::new();
+    app.act(New);
+    app.active().editor.due = Some(Instant::now());
+    app.input(Event::Key(KeyEvent::new(Char('5'), Mods::ALT)));
+    assert!(app.tab().editor.due.is_none());
+    assert!(app.editing && app.tab().editor.text().is_empty());
+    assert_eq!(app.focus, Pane::Editor);
+    key(&mut app, Char('5'));
+    assert_eq!(app.tab().editor.text(), "5");
+}
+
+#[test]
 fn mouse_selection_survives_undo_and_runs_only_selected_text() {
     let mut a = App::new();
     a.act(New);

@@ -30,7 +30,7 @@ def send(fd, data):
         raise RuntimeError("Short PTY write")
 
 
-def check(binary, root, chunks, expected, standalone):
+def check(binary, root, chunks, expected, name):
     """Return the write duration only if the ESC timing precondition was missed."""
     path = root / "input.sql"
     path.write_bytes(ORIGINAL)
@@ -49,7 +49,7 @@ def check(binary, root, chunks, expected, standalone):
             # The first chunk ends in a bare ESC. A descheduled writer can
             # accidentally send standalone Escape instead of a split sequence.
             # With a 5 ms sleep these writes spanned 38-52 ms on hosted macOS.
-            # Spin only for this short gap (18 cases) and still check for overruns.
+            # Spin only for this short gap and still check for overruns.
             resume = time.monotonic_ns() + 5_000_000
             while time.monotonic_ns() < resume:
                 pass
@@ -62,14 +62,19 @@ def check(binary, root, chunks, expected, standalone):
             # Once the prefix is known, even a longer pause must be safe.
             time.sleep(0.04)
             send(fd, chunk)
-        if standalone:
+        if name == "Escape to Results":
+            expect(terminal, "┍━ [5] Results")
+            if path.read_bytes() != ORIGINAL:
+                raise AssertionError("Navigation saved the draft")
+            send(fd, b"4")
+        if name in ("Escape", "Escape to Results"):
             expect(terminal, "Enter Edit", timeout=0.5)
         send(fd, b"\x13")
         expect(terminal, "Saved input.sql")
         saved = path.read_bytes()
         if saved != expected:
             raise AssertionError(f"Saved {len(saved)} bytes, expected {len(expected)}{timing}")
-        if not standalone:
+        if name not in ("Escape", "Escape to Results"):
             send(fd, ESC)
             expect(terminal, "Enter Edit", timeout=0.5)
         send(fd, b"q")
@@ -81,6 +86,9 @@ def cases():
     # Twelve framing bytes and the next ESC fill a multiple of 1022 bytes on macOS.
     # A full Linux read can also end on ESC with no following bytes.
     yield "Escape", [paste(b"a" * 1011) + ESC], b"a" * 1011 + ORIGINAL
+    draft = b"SELECT 5; "
+    for chunks in ([paste(draft) + ESC + b"5"], [paste(draft) + ESC, b"5"]):
+        yield "Escape to Results", chunks, draft + ORIGINAL
     for boundary in (1009, 2031, 3053):
         for size in range(boundary - 1, boundary + 2):
             data = b"a" * size
@@ -104,7 +112,7 @@ def main(binary):
             case = f"Case {count} ({name}, first write {len(chunks[0])} bytes)"
             try:
                 for _ in range(3):
-                    late = check(binary, Path(home), chunks, expected, standalone=name == "Escape")
+                    late = check(binary, Path(home), chunks, expected, name)
                     if late is None:
                         break
                     print(f"{case}: ESC writes took {late / 1e6:.2f} ms, outside the ESC window",

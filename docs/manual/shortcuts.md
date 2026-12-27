@@ -61,6 +61,8 @@ Searching uses loaded metadata and local filenames. It never signs in or runs SQ
 
 ### Navigation
 
+In the SQL editor, press `Esc` and then `0`–`5` to navigate. Some terminals report the two keys as `Alt` plus the digit. Radverk treats that combination the same way. If `Esc` dismisses a suggestion or cancels an export and you are still editing, the combined key stops there. Press `Esc` to leave the editor before navigating. Plain digits and pasted text still enter SQL.
+
 | Key | Action | Context |
 | --- | --- | --- |
 | <kbd>1–5</kbd> | Focus a panel in navigation mode | All |
