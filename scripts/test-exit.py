@@ -13,7 +13,7 @@ import time
 import uuid
 
 
-def check(binary, root, how, workspace, port):
+def check(binary, root, how, workspace, port, *, fail_save=False):
     path = root / "exit.sql"
     path.write_text("SELECT 81234 AS token;")
     args = [binary, "--file", path]
@@ -36,6 +36,9 @@ user="test"
         args.append("--local-history")
     pid, fd = pty.fork()
     if not pid:
+        if how == "close-before-sighup":
+            # Force terminal I/O to notice the hangup before the signal thread.
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})
         termios.tcsetwinsize(0, (40, 132))
         os.chdir(root)
         os.execve(binary, args, dict(HOME=str(root), RADVERK_CONFIG_DIR=str(root),
@@ -68,7 +71,10 @@ user="test"
             output.clear()
             os.write(fd, b"\x1b[15~")
             expect(b"Simulated")
-        if how == "close":
+            if fail_save:
+                # The history lock cannot be opened as a file during shutdown.
+                (root / "history/demo.lock").mkdir(parents=True)
+        if how in ("close", "close-before-sighup"):
             os.close(fd)
             fd = None
         else:
@@ -79,7 +85,10 @@ user="test"
             child, status = os.waitpid(pid, os.WNOHANG)
             if child:
                 pid = None
-                assert os.waitstatus_to_exitcode(status) == 0, (how, status, output[-150:])
+                if fail_save:
+                    assert os.waitstatus_to_exitcode(status) == 1, (how, status)
+                    return
+                assert os.waitstatus_to_exitcode(status) == 0, (how, workspace, status, output[-150:])
                 break
             if time.monotonic() > deadline:
                 raise TimeoutError(how)
@@ -102,8 +111,14 @@ user="test"
 if __name__ == "__main__":
     with socket.socket() as guard:
         guard.bind(("127.0.0.1", 0))
-        for how in (signal.SIGHUP, signal.SIGTERM, "close"):
+        cases = [signal.SIGHUP, signal.SIGTERM, "close"]
+        if sys.platform == "darwin":
+            cases.append("close-before-sighup")
+        for how in cases:
             for workspace in (False, True):
                 with tempfile.TemporaryDirectory() as folder:
                     check(Path(sys.argv[1]).resolve(), Path(folder), how, workspace, guard.getsockname()[1])
+        with tempfile.TemporaryDirectory() as folder:
+            check(Path(sys.argv[1]).resolve(), Path(folder), "close", False,
+                  guard.getsockname()[1], fail_save=True)
     print("PASS  terminal close, SIGHUP and SIGTERM with workspace and local history")

@@ -269,11 +269,27 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
         std::mem::forget(terminal);
     }
     saved?;
+    // On macOS a closed PTY can fail a draw or flush before the signal
+    // thread sees SIGHUP. Check the terminal itself, after handling save errors.
+    let result = result.and(restored);
+    if result.is_err() && stdout_hung_up() {
+        TERMINATING.store(true, Ordering::Release);
+    }
     if TERMINATING.load(Ordering::Acquire) {
         return Ok(());
     }
-    result?;
-    restored
+    result
+}
+
+fn stdout_hung_up() -> bool {
+    let mut output = libc::pollfd {
+        fd: libc::STDOUT_FILENO,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: one initialized descriptor, borrowed for this nonblocking poll.
+    let ready = unsafe { libc::poll(&mut output, 1, 0) };
+    ready == 1 && output.revents & libc::POLLHUP != 0
 }
 
 fn save_workspace(app: &mut app::App) -> io::Result<()> {
