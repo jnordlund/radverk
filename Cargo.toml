@@ -62,7 +62,7 @@ base64 = "0.22"
 rsa = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
-# Preserve fragmented Unix input and ignore SGR wheel releases (see vendor/crossterm).
+# Preserve fragmented input and NO_COLOR styles, and ignore wheel releases (see vendor/crossterm).
 [patch.crates-io]
 crossterm = { path = "vendor/crossterm" }
 # Allow long, cancellable NOCOUNT batches (see vendor/mssql-tds/RADVERK.md).

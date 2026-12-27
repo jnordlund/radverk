@@ -69,6 +69,8 @@ Press `Enter` to see the row with types and full values. Scroll details with `Al
 
 Drag across cells or use `Shift+Arrows` to select a range. Check the size below the column headings before copying. **2 × 3 selected** means two rows and three columns, including any selected cells scrolled out of view. The active cell is bold and the other selected cells are underlined. Click a single cell to clear the range.
 
+To turn off color for one session, start Radverk with `NO_COLOR=1 radverk`. The selection still uses bold and underline if your terminal supports them.
+
 Press `y` to copy as tab-separated text or `=` to sum selected numbers. Pin a column with `p`, fit it with `a` or use `v` to hide and reorder columns.
 
 Inside **Row detail**, click a field heading or use the arrow keys. Press `G` to find the next visible field by name or original value, ignoring case. A match selects just that cell, even in expanded view. Press `y` to copy it or choose **Selection only** when exporting. If no field matches, the previous selection stays intact.

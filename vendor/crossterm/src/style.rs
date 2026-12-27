@@ -192,6 +192,15 @@ pub fn force_color_output(enabled: bool) {
     Colored::set_ansi_color_disabled(!enabled)
 }
 
+// An empty SGR parameter resets all attributes. With NO_COLOR, omit the
+// entire command so the terminal keeps bold, underline and other styles.
+fn write_color(f: &mut impl fmt::Write, color: Colored) -> fmt::Result {
+    if Colored::ansi_color_disabled_memoized() {
+        return Ok(());
+    }
+    write!(f, csi!("{}m"), color)
+}
+
 /// A command that sets the the foreground color.
 ///
 /// See [`Color`](enum.Color.html) for more info.
@@ -207,7 +216,7 @@ pub struct SetForegroundColor(pub Color);
 
 impl Command for SetForegroundColor {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}m"), Colored::ForegroundColor(self.0))
+        write_color(f, Colored::ForegroundColor(self.0))
     }
 
     #[cfg(windows)]
@@ -231,7 +240,7 @@ pub struct SetBackgroundColor(pub Color);
 
 impl Command for SetBackgroundColor {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}m"), Colored::BackgroundColor(self.0))
+        write_color(f, Colored::BackgroundColor(self.0))
     }
 
     #[cfg(windows)]
@@ -255,7 +264,7 @@ pub struct SetUnderlineColor(pub Color);
 
 impl Command for SetUnderlineColor {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}m"), Colored::UnderlineColor(self.0))
+        write_color(f, Colored::UnderlineColor(self.0))
     }
 
     #[cfg(windows)]
@@ -300,6 +309,9 @@ impl Command for SetColors {
         // chars) vs `Esc[38;5;<fg>;48;5;<bg>m` (14 chars)
         match (self.0.foreground, self.0.background) {
             (Some(fg), Some(bg)) => {
+                if Colored::ansi_color_disabled_memoized() {
+                    return Ok(());
+                }
                 write!(
                     f,
                     csi!("{};{}m"),
@@ -307,8 +319,8 @@ impl Command for SetColors {
                     Colored::BackgroundColor(bg)
                 )
             }
-            (Some(fg), None) => write!(f, csi!("{}m"), Colored::ForegroundColor(fg)),
-            (None, Some(bg)) => write!(f, csi!("{}m"), Colored::BackgroundColor(bg)),
+            (Some(fg), None) => write_color(f, Colored::ForegroundColor(fg)),
+            (None, Some(bg)) => write_color(f, Colored::BackgroundColor(bg)),
             (None, None) => Ok(()),
         }
     }

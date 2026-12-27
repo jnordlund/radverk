@@ -170,6 +170,38 @@ def check_wheel(binary, root):
             raise RuntimeError("Demo failed to exit")
 
 
+def check_selection(binary, root, no_color):
+    path = root / "selection.sql"
+    path.write_text("SELECT * FROM dbo.People;")
+    args = ["--cwd", root, "--env", f"HOME={root}", "--env", f"RADVERK_CONFIG_DIR={root}/config",
+            "--env", f"NO_COLOR={no_color}", "--", binary, "--file", path]
+    with session(args, wait_for_cleanup=False) as (terminal, _):
+        def verify(active, selected):
+            lines = terminal.screen.display
+            for name in ("Anna", "Lind", "Johan", "Berg"):
+                y = next(i for i, line in enumerate(lines) if name in line)
+                cell = terminal.screen.buffer[y][lines[y].index(name)]
+                if (cell.bold, cell.underscore) != (name == active, name in selected):
+                    raise AssertionError(f"Incorrect selection style for {name} with NO_COLOR={no_color}")
+                if no_color and (cell.fg, cell.bg) != ("default", "default"):
+                    raise AssertionError(f"Unexpected color on {name}")
+                if not no_color and name == active and cell.bg == "default":
+                    raise AssertionError("Missing active cell background with color enabled")
+
+        expect(terminal, "dbo.People")
+        terminal.send("\x1b[15~")
+        expect(terminal, "100 rows")
+        terminal.send("5z\x1b[C\x1b[1;2C\x1b[1;2B")
+        expect(terminal, "2 × 2 selected")
+        verify("Berg", {"Anna", "Lind", "Johan"})
+        terminal.send("\x1b[A")
+        expect(terminal, "Row 1 of 100")
+        verify("Lind", set())
+        terminal.send("q")
+        if terminal.wait(timeout=3):
+            raise RuntimeError("Demo failed to exit")
+
+
 def main(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="input-") as home:
         for count, (name, chunks, expected) in enumerate(cases(), 1):
@@ -189,6 +221,10 @@ def main(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="wheel-") as home:
         check_wheel(binary, Path(home))
     print("PASS  SGR wheel presses, releases and consecutive steps")
+    for no_color in ("", "1"):
+        with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="selection-") as home:
+            check_selection(binary, Path(home), no_color)
+    print("PASS  Single cell and range styles with and without color")
 
 
 if __name__ == "__main__":
