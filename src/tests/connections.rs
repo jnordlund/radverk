@@ -321,6 +321,7 @@ fn check_late_keychain_login(stop: StopLogin) {
             "{screen}"
         );
         assert!(!screen.contains("u Live stats"));
+        assert!(!screen.contains("Objects may still connect"));
     }
     let outcome = match stop {
         StopLogin::F6 => {
@@ -372,6 +373,7 @@ fn check_late_keychain_login(stop: StopLogin) {
         assert_ne!(app.target, app.tab().target);
         let screen = paint(&mut app, 80, 24);
         assert!(screen.contains("Copy SQL to new tab"), "{screen}");
+        assert!(!screen.contains("Objects pending"));
         if matches!(stop, StopLogin::F6) {
             let id = app.tab().id;
             click(&mut app, CopyStoppedSql(id));
@@ -390,6 +392,67 @@ fn check_late_keychain_login(stop: StopLogin) {
         assert!(app.tab().editor.text().is_empty());
         assert!(app.tab().query.session.is_none());
     }
+}
+
+#[test]
+fn cancelling_a_query_keeps_its_pending_schema_visible_until_it_finishes() {
+    static PROMPT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let prompt = PROMPT.lock().unwrap();
+    let mut app = saved_login_app();
+    app.sources[0].login = |_| {
+        let _reply = PROMPT.lock().unwrap();
+        Err("Schema login denied".into())
+    };
+    app.sources[0].refresh();
+    let profile = app.sources[0].profile.clone();
+    app.active().query.session = Some(radverk::db::execution::Session::with_login(profile, |_| {
+        let _reply = PROMPT.lock().unwrap();
+        Err("Query login denied".into())
+    }));
+    app.active().editor.insert("SELECT 42;");
+    key(&mut app, F(5));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while app.tab().status != crate::query::WAITING_FOR_KEYCHAIN
+        || app.sources[0].credential_wait().is_none()
+    {
+        app.tick();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Browsing another profile must not hide this tab's schema job.
+    app.sources.push(query_fixture("PROD").sources.remove(0));
+    app.select_target(1);
+    assert_ne!(app.target, app.tab().target);
+    for (w, h) in [(80, 24), (100, 30), (140, 40)] {
+        let screen = paint(&mut app, w, h);
+        assert!(
+            screen.contains("F6 cancels only this run")
+                && screen.contains("Objects may still connect"),
+            "{screen}"
+        );
+    }
+    click(&mut app, Cancel);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while app.tab().query.run.is_some() {
+        app.tick();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(app.tab().status, "Cancelled");
+    assert!(app.tab().query.messages.contains("No SQL sent"));
+    assert!(app.sources[0].credential_wait().is_some());
+    for (w, h) in [(80, 24), (100, 30), (140, 40)] {
+        let screen = paint(&mut app, w, h);
+        assert!(
+            screen.contains("Objects pending") && screen.contains("Copy SQL to new tab"),
+            "{screen}"
+        );
+    }
+    drop(prompt);
+    settle(&mut app);
+    assert!(!paint(&mut app, 80, 24).contains("Objects pending"));
+    assert_eq!(app.tab().status, "Cancelled");
+    assert_eq!(app.tab().editor.text(), "SELECT 42;");
 }
 
 #[test]

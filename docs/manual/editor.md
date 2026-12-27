@@ -62,7 +62,8 @@ SELECT DB_NAME() AS current_database, SYSDATETIME() AS server_time;
 **Waiting for Keychain** on macOS or **Waiting for Secret Service** on Linux means the editor is still signing in. **Results** shows the profile and elapsed time out of 60 seconds. No SQL from this run has been sent. You can keep editing or switch tabs. Approval during the wait continues the run you requested, using the SQL you submitted.
 
 - On macOS, check the system prompt for Radverk and `radverk.sql-login`. Only approve a request you recognize. On Linux, check that your desktop keyring is unlocked.
-- To stop the run, click **Cancel F6** or press `F6` in its tab. A system prompt may remain open. A late reply cannot start a cancelled or timed-out run.
+- To stop the run, click **Cancel F6** or press `F6` in its tab. This cancels only that run. A system prompt may remain open. A late reply cannot start a cancelled or timed-out run.
+- **Objects pending** means the same profile is still loading its schema. If both jobs share a password prompt, approving it after you cancel the query can still let **Objects** connect.
 - To try again after a failed sign-in, click **Copy SQL to new tab** in **Results** or press `D` in navigation mode. This copies the current editor contents, including edits made while waiting, into an unsaved tab for the same target. Review the target and SQL before pressing `F5`.
 - If **Objects** also needs a retry, choose **Reload schema** or press `R` in navigation mode. This reloads only the selected profile’s schema. A brief **Connected · Schema loaded** confirms recovery.
 

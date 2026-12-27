@@ -154,16 +154,22 @@ impl Canvas<'_, '_> {
         let sx = r.right() - 4 - status.width() as u16;
         self.put(sx, r.y, r.width - 28, &format!(" {status} "), ink(GOLD));
         if t.status == crate::query::WAITING_FOR_KEYCHAIN {
+            let source = &app.sources[t.target];
+            let hint = if source.job.is_some() {
+                "F6 cancels only this run.\nObjects may still connect."
+            } else {
+                "Approval continues this run. F6 cancels."
+            };
             self.f.render_widget(
                 Paragraph::new(format!(
-                    "{} · {} / 60 s · {}\nNo SQL sent. Approval continues this run. F6 cancels.",
+                    "{} · {} / 60 s · {}\nNo SQL sent. {hint}",
                     crate::query::WAITING_FOR_KEYCHAIN,
                     t.query
                         .run
                         .as_ref()
                         .and_then(|run| run.credential_wait())
                         .map_or(0, |time| time.as_secs()),
-                    clip(&app.sources[t.target].profile.name, 20)
+                    clip(&source.profile.name, 20)
                 ))
                 .style(ink(GOLD))
                 .wrap(Wrap { trim: true }),
@@ -179,6 +185,15 @@ impl Canvas<'_, '_> {
                 ink(GOLD).bold(),
                 CopyStoppedSql(t.id),
             );
+            if app.sources[t.target].job.is_some() {
+                self.put(
+                    r.x + 26,
+                    r.bottom() - 1,
+                    r.width.saturating_sub(28),
+                    " Objects pending ",
+                    ink(GOLD).bold(),
+                );
+            }
         }
         if t.query.sets.len() > 1 {
             let x = r.right() - 29;
