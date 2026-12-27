@@ -175,9 +175,16 @@ dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radve
 
 ### Before upgrading or rolling back
 
-Close Radverk and back up the entire configuration directory privately before changing versions. Keep the executable and matching helpers together. The separate `interface.json` holds interface preferences. A configuration backup does not include credentials stored in the system keyring.
+Before upgrading, close Radverk and its MCP servers. Make a private copy of the entire [settings directory](connections.md#choose-a-settings-directory), including `config.toml` and `interface.json`. Keep the old executable with its matching helpers. The backup does not include credentials in the system keyring.
 
-A previous executable such as 0.8.0 can reject newer profile fields, including `editor` and macOS `session_only`. For rollback, preserve the newer configuration separately and restore the matching pre-upgrade backup before opening profiles. Do not remove individual fields to make the file load. This could discard read-only restrictions or change how a password is stored. Verify the environment, server, database and access policy before reconnecting. Use a restricted database login for enforceable read-only access.
+Radverk 0.8.1 can reject newer profiles with `Invalid Radverk config.toml`. It does not understand `[profiles.editor]` or the macOS `session_only` field, even when explicitly set to `false`. **Do not remove these fields to make the file load.** That can change the password policy or discard a read-only restriction.
+
+1. Close Radverk and its MCP servers. Move the entire newer settings directory to a separate private location. Keep it intact, including any changes made since the upgrade.
+2. Copy the pre-upgrade backup into the now vacant location. Never merge the two directories. If you have no matching backup, keep using the newer version until you can reconstruct the required settings safely.
+3. Switch back to the old executable and helpers. Check `radverk --version` and `radverk profile list` before connecting. Verify the target, credential policy and permissions independently. A restored profile can refer to an outdated keyring entry. Use a restricted database login to enforce read-only access.
+4. To return to the newer version, close both clients and servers, preserve any changes made during rollback separately and restore a copy of the newer directory with its matching executable and helpers.
+
+### Update the installation
 
 **Linux** — Run the [Linux installation command](#linux) to update or switch to stable. To opt into previews, run the following command. Both channels use the same installation and profiles.
 
