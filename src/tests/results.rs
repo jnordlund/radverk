@@ -1168,3 +1168,44 @@ fn isolated_document_results() {
         assert_eq!(tab.query.sets[1].rows[0][0].raw(), "42");
     }
 }
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_query_bursts_and_full_queue_cancel() {
+    let mut app = isolated_sources();
+    let mut run = |sql: String, cancel: bool| {
+        app.active().editor = crate::editor::Editor::new(&sql);
+        app.act(Run);
+        // Deliberately withhold UI ticks. Small results must finish on the worker.
+        let query = app.tab().query.run.as_ref().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while if cancel {
+            query.events.capacity() != 0
+        } else {
+            query.finished_at().is_none()
+        } {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let finished = query.finished_at();
+        if cancel {
+            assert!(finished.is_none());
+            key(&mut app, F(6));
+        }
+        settle_with_timeout(&mut app, Duration::from_secs(15));
+        let tab = app.tab();
+        if let Some(end) = finished {
+            assert_eq!(tab.ms, end.saturating_duration_since(tab.start).as_millis());
+            assert_eq!(tab.status, "Done", "{}", tab.query.messages);
+            assert_eq!(tab.query.sets.len(), 120);
+        } else {
+            assert_eq!(tab.status, "Cancelled", "{}", tab.query.messages);
+        }
+    };
+    run("SELECT 1;".repeat(120), false);
+    run(
+        "SELECT 1;".repeat(127)
+            + "SELECT value FROM GENERATE_SERIES(1,100000); WAITFOR DELAY '00:00:20';",
+        true,
+    );
+}

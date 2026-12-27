@@ -985,7 +985,6 @@ impl Tab {
         let Some(run) = &mut self.query.run else {
             return false;
         };
-        self.ms = self.start.elapsed().as_millis();
         if matches!(self.status, "Running" | WAITING_FOR_KEYCHAIN) {
             self.status = if run.waiting_for_keychain() {
                 WAITING_FOR_KEYCHAIN
@@ -995,6 +994,11 @@ impl Tab {
         }
         let mut refresh = false;
         let (events, disconnected) = receive_tick(&mut run.events);
+        self.ms = run
+            .finished_at()
+            .unwrap_or_else(Instant::now)
+            .saturating_duration_since(self.start)
+            .as_millis();
         for event in events {
             if let Event::Finished(result) = &event {
                 refresh = self.designed
@@ -1019,13 +1023,20 @@ impl Tab {
 // per-batch loop. Never move rows across a result or status boundary.
 fn receive_tick(receiver: &mut tokio::sync::mpsc::Receiver<Event>) -> (Vec<Event>, bool) {
     let mut events = Vec::new();
-    for _ in 0..8 {
+    // Bound both tiny events and the amount of grid work. A batch that
+    // crosses the cell budget stays intact, and even a wide batch progresses.
+    let mut cells = 0;
+    for _ in 0..receiver.max_capacity() {
         match receiver.try_recv() {
             Ok(Event::Rows(rows)) => {
+                cells += rows.len() * rows.first().map_or(0, Vec::len);
                 if let Some(Event::Rows(pending)) = events.last_mut() {
                     pending.extend(rows);
                 } else {
                     events.push(Event::Rows(rows));
+                }
+                if cells >= 16 * 1024 {
+                    break;
                 }
             }
             Ok(event) => events.push(event),
@@ -1040,6 +1051,26 @@ fn receive_tick(receiver: &mut tokio::sync::mpsc::Receiver<Event>) -> (Vec<Event
 mod tests {
     use super::*;
     use radverk::grid::Value::Number;
+
+    #[test]
+    fn tick_drains_more_than_eight_batches_but_leaves_excess_work_queued() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+        for n in 0..24 {
+            tx.try_send(Event::Rows((0..1024).map(|_| vec![Number(n)]).collect()))
+                .unwrap();
+        }
+        let (events, closed) = receive_tick(&mut rx);
+        assert!(!closed);
+        assert!(
+            matches!(events.as_slice(), [Event::Rows(rows)] if rows.len()==16384 && rows.last().unwrap()[0]==Number(15))
+        );
+        assert_eq!(rx.len(), 8);
+        let (events, _) = receive_tick(&mut rx);
+        assert!(
+            matches!(events.as_slice(), [Event::Rows(rows)] if rows.len()==8192 && rows[0][0]==Number(16))
+        );
+        assert!(rx.is_empty());
+    }
 
     #[test]
     fn one_append_per_result_keeps_filter_selection_and_partial_boundary() {

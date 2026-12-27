@@ -246,6 +246,7 @@ impl Report {
 
 #[derive(Default)]
 struct Progress {
+    finished: std::sync::OnceLock<std::time::Instant>,
     batch: AtomicUsize,
     total: AtomicUsize,
     connecting: std::sync::atomic::AtomicBool,
@@ -259,6 +260,11 @@ pub struct Run {
     stop: CancellationToken,
 }
 impl Run {
+    /// Time on the worker, independent of when the UI drains the last rows.
+    pub fn finished_at(&self) -> Option<std::time::Instant> {
+        self.progress.finished.get().copied()
+    }
+
     pub fn batch(&self) -> usize {
         self.progress.batch.load(Ordering::Relaxed)
     }
@@ -407,7 +413,7 @@ impl Session {
                     report.outcome = if request.stop.is_cancelled() { Outcome::Cancelled } else { Outcome::Failed };
                     report.diagnostic(false, reason);
                     report.log("No SQL sent.");
-                    let _ = request.tx.blocking_send(Event::Finished(report));
+                    request.finish(report);
                     continue;
                 }
                 if let Some(get) = login.take() {
@@ -439,7 +445,7 @@ impl Session {
                             report.login_failed = true;
                             report.outcome = Outcome::Failed;
                             report.diagnostic(false, "Unexpected database after login. No SQL sent. Check the profile and open a new tab.");
-                            let _ = request.tx.blocking_send(Event::Finished(report));
+                            request.finish(report);
                             break;
                         }
                         Ok(db) => {
@@ -459,7 +465,7 @@ impl Session {
                             };
                             report.diagnostic(false, e.to_string());
                             report.log("No SQL sent. Open a new tab to reconnect.");
-                            let _ = request.tx.blocking_send(Event::Finished(report));
+                            request.finish(report);
                             break;
                         }
                     }
@@ -478,7 +484,7 @@ impl Session {
                 // Stop observers before this connection can accept another submission.
                 request.stop.cancel();
                 let lost = report.outcome == Outcome::Disconnected;
-                if request.tx.blocking_send(Event::Finished(report)).is_err() || lost {
+                if !request.finish(report) || lost {
                     break;
                 }
             }
@@ -541,7 +547,9 @@ impl Session {
         params: Vec<Parameter>,
     ) -> Result<Run> {
         let progress = Arc::new(Progress::default());
-        let (tx, events) = mpsc::channel(8);
+        // Let a burst of small result sets finish between UI ticks. Rows
+        // still share the per-run byte budget, independent of queue depth.
+        let (tx, events) = mpsc::channel(2 * MAX_RESULTS);
         let stop = CancellationToken::new();
         let login = LoginWait::default();
         self.tx
@@ -569,6 +577,11 @@ impl Session {
 }
 
 impl Request {
+    fn finish(&self, report: Report) -> bool {
+        let _ = self.progress.finished.set(std::time::Instant::now());
+        self.tx.blocking_send(Event::Finished(report)).is_ok()
+    }
+
     async fn send(&self, event: Event) -> bool {
         tokio::select! {
             biased;

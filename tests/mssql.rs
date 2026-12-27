@@ -1452,7 +1452,9 @@ FROM (VALUES
         run.cancel();
         let (_, r) = collect(run).await;
         assert_eq!(r.outcome, Outcome::Cancelled, "{r:?}");
-        let run = db.submit(super::MILLION.into(), 1, SECONDS).unwrap();
+        // Fill the enlarged queue without exceeding the per-result row limit.
+        let sql = "SELECT 1;".repeat(127) + super::MILLION;
+        let run = db.submit(sql, 1, SECONDS).unwrap();
         timeout(Duration::from_secs(4), async {
             while run.events.capacity() != 0 {
                 sleep(Duration::from_millis(10)).await
@@ -1464,7 +1466,7 @@ FROM (VALUES
         sleep(Duration::from_millis(100)).await;
         let (sets, r) = collect(run).await;
         assert_eq!(r.outcome, Outcome::Cancelled, "{r:?}");
-        assert!(r.transaction && !sets[0].is_empty());
+        assert!(r.transaction && sets.len() == 128 && !sets[127].is_empty());
         let (sets, r) = collect(
             db.submit("ROLLBACK; SELECT COUNT(*) FROM #t".into(), 1, SECONDS)
                 .unwrap(),
