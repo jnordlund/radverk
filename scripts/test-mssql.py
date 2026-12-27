@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from cargo_build import test_binary
+from cargo_build import build_release, test_binary
 
 ROOT = Path(__file__).resolve().parents[1]
 LINUX = sys.platform.startswith("linux")
@@ -441,7 +441,7 @@ def main():
         sys.exit("Usage: python3 scripts/test-mssql.py [--interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --scripts-2025 | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
     linux_ui = LINUX and (databases or installed or trusted)
     if profiles or agents or large_bacpac or linux_ui:
-        run("cargo", "build", "--locked", "--release")
+        build_release()
     elif packages:
         exe = test_binary("test", "packages")
     elif not (installed or databases or trusted):
