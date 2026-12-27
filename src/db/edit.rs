@@ -800,6 +800,53 @@ mod tests {
     }
 
     #[test]
+    fn bigint_and_nullable_bit_bind_at_their_boundaries() {
+        let mut table = fixture();
+        let field = &mut Arc::get_mut(&mut table).unwrap().fields[2];
+        field.kind = "bigint".into();
+        for n in [i64::MIN, i64::MAX] {
+            field.bind(Some(&n.to_string())).unwrap();
+        }
+        assert!(field.bind(Some("9223372036854775808")).is_err());
+        field.kind = "bit".into();
+        for value in [None, Some("0"), Some("false")] {
+            field.bind(value).unwrap();
+        }
+        assert!(field.bind(Some("2")).is_err());
+    }
+
+    #[test]
+    fn generated_and_computed_fields_are_independently_read_only() {
+        let mut table = fixture();
+        let table = Arc::get_mut(&mut table).unwrap();
+        assert!(table.column(1).is_ok());
+        table.fields[1].generated = true;
+        assert!(table.column(1).is_err());
+        table.fields[1].generated = false;
+        table.fields[1].computed = true;
+        assert!(table.column(1).is_err());
+    }
+
+    #[test]
+    fn preview_columns_must_match_in_order_and_count() {
+        let table = fixture();
+        let mut grid = Grid::new(
+            table
+                .fields
+                .iter()
+                .map(|f| crate::grid::Column::new(&f.name, &f.kind, 8))
+                .collect(),
+            vec![],
+        );
+        assert!(table.matches(&grid));
+        grid.cols.swap(0, 1);
+        assert!(!table.matches(&grid));
+        grid.cols.swap(0, 1);
+        grid.cols.pop();
+        assert!(!table.matches(&grid));
+    }
+
+    #[test]
     fn binds_values_and_guards_nulls_and_exact_text() {
         let table = fixture();
         let row = vec![Value::Number(4), Value::Text("old ".into()), Value::Null];
