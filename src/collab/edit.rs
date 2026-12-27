@@ -83,6 +83,10 @@ impl Edit {
             && self.range == tab.editor.range()
     }
 
+    pub(super) fn matches_request(&self, client: usize, msg: &Value) -> bool {
+        self.client == client && self.id.as_ref().is_some_and(|id| msg["edit_id"] == *id)
+    }
+
     pub fn replace(
         pending: &mut Option<Self>,
         client: usize,
@@ -93,11 +97,7 @@ impl Edit {
     ) -> Reply {
         let edit = pending
             .as_ref()
-            .filter(|e| {
-                e.client == client
-                    && e.id.as_ref().is_some_and(|id| msg["edit_id"] == *id)
-                    && e.current(sources, tab)
-            })
+            .filter(|e| e.matches_request(client, msg) && e.current(sources, tab))
             .ok_or("edit_unavailable")?;
         let sql = msg["sql"]
             .as_str()

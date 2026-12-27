@@ -72,29 +72,42 @@ impl Fixture {
         }
     }
 
-    // Shut down both halves before polling the UI again. This also closes
-    // the connection if a concurrent fork briefly inherited the descriptor.
-    async fn disconnect_replacement(&mut self, read: Value, session: bool) {
+    async fn one_time_selection(&mut self) -> Value {
+        self.app.active().editor.select_all();
+        self.app.act(Action::Agents);
+        key(&mut self.app, Char('e'));
+        key(&mut self.app, Char('y'));
+        let selection = self.routed(json!({"type":"selection"})).await;
+        self.app.poll_agents();
+        receive(selection).await
+    }
+
+    async fn disconnect_replacement(&mut self, read: Value, session: bool, keep_copy: bool) {
         assert!(read["edit_id"].is_string());
-        let stream = self
-            .routed(json!({"type":"replace", "edit_id":read["edit_id"],
-                                       "sql":"SELECT Region"}))
-            .await;
+        let msg = json!({"type":"replace","edit_id":read["edit_id"],"sql":"SELECT Region"});
+        let stream = self.routed(msg).await;
         if session {
             self.app.poll_agents();
             let op = self.app.agents.activity.last().unwrap();
             assert!(op.tool == "replace" && op.duration.is_none());
         }
-        stream
-            .into_std()
-            .unwrap()
-            .shutdown(std::net::Shutdown::Both)
-            .unwrap();
+        let revision = self.app.tab().editor.revision;
+        let range = self.app.tab().editor.range();
+        let stream = stream.into_std().unwrap();
+        // Keep a duplicate open through the UI poll, as a concurrent fork can do.
+        let duplicate = keep_copy.then(|| stream.try_clone().unwrap());
+        stream.shutdown(std::net::Shutdown::Both).unwrap();
+        drop(stream);
         self.app.poll_agents();
         if session {
             self.enqueue();
         }
         assert_eq!(self.app.tab().editor.text(), "SELECT City");
+        assert_eq!(self.app.tab().editor.revision, revision);
+        assert_eq!(self.app.tab().editor.range(), range);
+        assert!(self.app.history.is_empty() && self.app.tab().saving.is_none());
+        assert!(self.app.agents.edit.is_none());
+        drop(duplicate);
     }
 
     async fn send(&self, mut msg: Value) -> UnixStream {
@@ -184,10 +197,13 @@ async fn interrupted_session_replacement_consumes_the_read_id() {
 
 #[tokio::test]
 async fn closed_request_socket_prevents_application_even_before_transport_resumes() {
-    let mut f = Fixture::new();
-    let stream = f.pending(json!({"type":"current_sql"})).await;
-    f.enqueue();
-    f.disconnect_replacement(receive(stream).await, true).await;
+    for keep_copy in [true, false] {
+        let mut f = Fixture::new();
+        let stream = f.pending(json!({"type":"current_sql"})).await;
+        f.enqueue();
+        f.disconnect_replacement(receive(stream).await, true, keep_copy)
+            .await;
+    }
 }
 
 fn child() -> tokio::process::Child {
@@ -599,13 +615,51 @@ async fn saved_policy_is_checked_again_after_queueing() {
 
 #[tokio::test]
 async fn disconnected_one_time_replacement_never_changes_the_selection() {
+    for keep_copy in [true, false] {
+        let mut f = Fixture::new();
+        let selection = f.one_time_selection().await;
+        f.disconnect_replacement(selection, false, keep_copy).await;
+    }
+}
+
+#[tokio::test]
+async fn cancellation_before_ui_dispatch_only_consumes_the_matching_edit() {
+    for stale in [false, true] {
+        let mut f = Fixture::new();
+        let read = f.one_time_selection().await;
+        assert!(read["edit_id"].is_string());
+        if stale {
+            let next = f.routed(json!({"type":"selection"})).await;
+            f.app.poll_agents();
+            let latest = receive(next).await;
+            assert!(latest["edit_id"].is_string() && latest["edit_id"] != read["edit_id"]);
+        }
+        let msg = json!({"type":"replace","edit_id":read["edit_id"],"sql":"SELECT Region"});
+        let _stream = f.routed(msg).await;
+        assert!(f.app.agents.clients[0].database.link.cancel(None));
+        f.app.poll_agents();
+        assert_eq!(f.app.agents.edit.is_some(), stale);
+        assert_eq!(f.app.tab().editor.text(), "SELECT City");
+    }
+}
+
+#[tokio::test]
+async fn half_closed_clients_can_read_but_cannot_apply_an_edit() {
     let mut f = Fixture::new();
-    f.app.active().editor.select_all();
-    f.app.act(Action::Agents);
-    key(&mut f.app, Char('e'));
-    key(&mut f.app, Char('y'));
-    let selection = f.routed(json!({"type":"selection"})).await;
+    let mut stream = f.routed(json!({"type":"current_sql"})).await;
+    stream.shutdown().await.unwrap();
     f.app.poll_agents();
-    f.disconnect_replacement(receive(selection).await, false)
-        .await;
+    f.enqueue();
+    assert_eq!(receive(stream).await["text"], "SELECT City");
+    let selection = f.one_time_selection().await;
+    let msg = json!({"type":"replace","edit_id":selection["edit_id"],"sql":"SELECT Region"});
+    let mut stream = f.routed(msg.clone()).await;
+    stream.shutdown().await.unwrap();
+    f.app.poll_agents();
+    assert_eq!(receive(stream).await["error"], "cancelled");
+    assert!(f.app.agents.edit.is_none());
+    let stream = f.routed(msg).await;
+    f.app.poll_agents();
+    assert_eq!(receive(stream).await["error"], "edit_unavailable");
+    assert_eq!(f.app.tab().editor.text(), "SELECT City");
 }

@@ -224,7 +224,9 @@ Radverk checks the saved policy for each protected operation and again before se
 
 Each call has up to five seconds from socket acceptance through delivery, including queue time. A lost heartbeat can shorten this window. The SQL timeout above runs within that limit. The plugin allows six seconds for the local command, including startup and the reply, and three seconds for a heartbeat.
 
-If the caller disconnects before Radverk applies a replacement, the editor stays unchanged. If the acknowledgement is lost after the change, **check the editor first**. Never automatically repeat a draft, edit or query. A new edit requires a fresh read and a new `edit_id`.
+Use the bundled Rex bridge for edits. It keeps both directions of the connection open until the reply. Older bridges that close their sending side early can still read, but Radverk cancels their replacements.
+
+If Radverk detects a disconnect before applying a replacement, the editor stays unchanged. If the acknowledgement is lost after the change, **check the editor first**. Never automatically repeat a draft, edit or query. A new edit requires a fresh read and a new `edit_id`. For a one-time edit, ask the operator to approve it again.
 
 ### Privacy and limits
 

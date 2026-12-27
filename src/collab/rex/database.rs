@@ -89,10 +89,10 @@ impl Permissions {
         }
     }
 
-    pub(in crate::collab) fn valid(&self, msg: &Value) -> bool {
+    pub(in crate::collab) fn can_apply_edit(&self, msg: &Value) -> bool {
         msg["request"]
             .as_str()
-            .is_some_and(|id| self.link.valid(id))
+            .is_some_and(|id| self.link.can_apply_edit(id))
     }
 
     pub(super) fn for_scope(&self, scope: &Scope) -> Option<&Grant> {
@@ -343,6 +343,16 @@ impl Hub {
         };
         let Some(permit) = client.database.link.admit(id) else {
             // The caller left while the request was waiting for the UI.
+            if msg["type"] == "replace" {
+                for pending in [&mut self.edit, &mut client.database.edit] {
+                    if pending
+                        .as_ref()
+                        .is_some_and(|e| e.matches_request(client.number, msg))
+                    {
+                        *pending = None;
+                    }
+                }
+            }
             return Ok(true);
         };
         if client.paused {
@@ -556,14 +566,14 @@ impl Hub {
                 sources,
                 &mut app.tabs[app.current],
                 || {
-                    if job.stop.is_cancelled()
-                        || Instant::now() >= job.until
-                        || !db.link.valid(&job.id)
-                    {
-                        return Err("cancelled");
-                    }
                     if watch.as_ref().is_some_and(|guard| !guard.unchanged()) {
                         return Err("forbidden");
+                    }
+                    if job.stop.is_cancelled()
+                        || Instant::now() >= job.until
+                        || !db.link.can_apply_edit(&job.id)
+                    {
+                        return Err("cancelled");
                     }
                     Ok(())
                 },

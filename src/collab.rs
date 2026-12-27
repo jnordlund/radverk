@@ -400,7 +400,11 @@ impl Hub {
                 Edit::replace(&mut self.edit, client.number, msg, sources, tab, || {
                     #[cfg(any(target_os = "macos", target_os = "linux"))]
                     if client.rex.is_some() {
-                        return client.database.valid(msg).then_some(()).ok_or("cancelled");
+                        return client
+                            .database
+                            .can_apply_edit(msg)
+                            .then_some(())
+                            .ok_or("cancelled");
                     }
                     (!client.peer.closed()
                         && wire::monotonic_ms()
