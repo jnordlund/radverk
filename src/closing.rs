@@ -119,13 +119,11 @@ impl App {
         let mut unnamed = std::collections::VecDeque::new();
         for i in indices {
             let t = &mut self.tabs[i];
-            if t.saving.is_some() || !t.editor.dirty() {
+            if t.saving.is_none() && !t.editor.dirty() {
                 continue;
             }
             self.closing.discard.remove(&t.id);
-            if let Some(d) = &t.file {
-                t.save(d.path.clone(), Some(d.original.clone()))
-            } else {
+            if !t.save_current() {
                 unnamed.push_back(t.id)
             }
         }
@@ -182,13 +180,9 @@ impl App {
                 self.keep_draft(i)
             }
             SaveAll => self.save_all(ids),
-            Save if t.editor.dirty() && t.saving.is_none() => {
+            Save if t.editor.dirty() || t.saving.is_some() => {
                 self.closing.discard.remove(&t.id);
-                if let Some(doc) = &t.file {
-                    let path = doc.path.clone();
-                    let original = doc.original.clone();
-                    self.tabs[i].save(path, Some(original))
-                } else {
+                if !self.tabs[i].save_current() {
                     self.dialog = None;
                     self.act(Switch(i));
                     self.act(SaveAs)

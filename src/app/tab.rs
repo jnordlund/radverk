@@ -42,6 +42,7 @@ pub struct Tab {
     pub saving_path: Option<PathBuf>,
     pub save_error: Option<radverk::storage::Error>,
     pub saving: Option<Job<Document>>,
+    queued_save: Option<String>,
 }
 
 impl super::App {
@@ -146,6 +147,7 @@ impl Tab {
             saving_path: None,
             save_error: None,
             saving: None,
+            queued_save: None,
         }
     }
     pub fn can_arrange(&self) -> bool {
@@ -187,8 +189,24 @@ impl Tab {
         self.file = Some(doc);
         self.missing_file = None;
     }
+    /// False means the caller needs to ask for a destination.
+    pub(crate) fn save_current(&mut self) -> bool {
+        if self.saving.is_some() {
+            // Coalesce requests, never edits made after the last request.
+            self.queued_save = Some(self.editor.file_text());
+        } else if let Some(doc) = &self.file {
+            self.save(doc.path.clone(), Some(doc.original.clone()));
+        } else {
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn save(&mut self, path: PathBuf, expected: Option<String>) {
-        let mut text = self.editor.file_text();
+        self.write_snapshot(path, expected, self.editor.file_text());
+    }
+
+    fn write_snapshot(&mut self, path: PathBuf, expected: Option<String>, mut text: String) {
         let bom = self.file.as_ref().is_some_and(Document::has_bom);
         self.saving_path = Some(path.clone());
         self.save_error = None;
@@ -245,10 +263,21 @@ impl Tab {
     }
 
     pub(super) fn poll_save(&mut self) -> Option<String> {
-        Some(match poll(&mut self.saving)? {
+        let result = poll(&mut self.saving)?;
+        let queued = self.queued_save.take();
+        Some(match result {
             Ok(doc) => {
                 self.document(doc);
-                format!("Saved {}", self.name)
+                if let (Some(text), Some(doc)) = (queued, &self.file) {
+                    // Recheck the exact bytes just written, including the BOM.
+                    self.write_snapshot(doc.path.clone(), Some(doc.original.clone()), text);
+                    return None;
+                }
+                if self.editor.dirty() {
+                    format!("Newer edits unsaved · Saved {}", self.name)
+                } else {
+                    format!("Saved {}", self.name)
+                }
             }
             Err(e) => {
                 self.save_error = Some(e);

@@ -25,14 +25,7 @@ impl App {
         }
     }
     pub(super) fn save_document(&mut self, save_as: bool) {
-        if self.tab().saving.is_some() {
-            return;
-        }
-        if !save_as && let Some(doc) = &self.tab().file {
-            let path = doc.path.clone();
-            let original = doc.original.clone();
-            self.active().save(path, Some(original))
-        } else {
+        if save_as || !self.active().save_current() {
             self.picker(true, false, None)
         }
     }

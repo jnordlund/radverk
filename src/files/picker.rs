@@ -509,6 +509,11 @@ impl Picker {
                     self.folder.join(&self.suggested)
                 };
                 if save {
+                    if app.tab().saving.is_some() {
+                        self.status =
+                            "Save in progress. Press Enter again when it finishes.".into();
+                        return true;
+                    }
                     let mut path = path;
                     if path.extension().is_none() {
                         path.set_extension("sql");

@@ -185,6 +185,120 @@ fn recovery_keeps_disk_and_draft_separate_and_skips_another_live_session() {
     assert!(load().copies.is_empty());
 }
 
+fn editing_file(path: &std::path::Path) -> App {
+    fs::write(path, "\u{feff}SELECT 0;\r\n").unwrap();
+    let mut app = App::new();
+    app.tabs[0] = app.file_tab(0, crate::files::load(path.to_owned()).unwrap());
+    app.act(Editor);
+    ctrl(&mut app, 'a');
+    app.input(Event::Paste("SELECT 1;".into()));
+    app
+}
+
+#[test]
+fn rapid_saves_keep_the_last_requested_text_not_later_edits() {
+    for action in [Save, SaveAll] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.sql");
+        let mut app = editing_file(&path);
+        ctrl(&mut app, 's');
+        key(&mut app, Char('2'));
+        ctrl(&mut app, 's');
+        key(&mut app, Char('3'));
+        app.act(action);
+        key(&mut app, Char('4'));
+        settle(&mut app);
+        assert_eq!(fs::read_to_string(path).unwrap(), "\u{feff}SELECT 1;23");
+        assert_eq!(app.tab().editor.text(), "SELECT 1;234");
+        assert!(app.tab().editor.dirty());
+        assert!(app.notice.contains("unsaved"), "{}", app.notice);
+    }
+}
+
+#[test]
+fn queued_save_rechecks_the_first_write_and_stops_on_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.sql");
+    let mut app = editing_file(&path);
+    ctrl(&mut app, 's');
+    // Hold the first completion until another writer has changed the file.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let first = app.active().saving.replace(rx).unwrap();
+    key(&mut app, Char('2'));
+    ctrl(&mut app, 's');
+    app.tick();
+    assert!(app.tab().busy());
+    let result = first.recv().unwrap().unwrap();
+    fs::write(&path, "external").unwrap();
+    tx.send(Ok(result)).unwrap();
+    settle(&mut app);
+    assert!(matches!(app.dialog, Some(Dialog::Conflict(_))));
+    assert_eq!(fs::read_to_string(path).unwrap(), "external");
+    assert_eq!(app.tab().editor.text(), "SELECT 1;2");
+    assert!(app.tab().editor.dirty());
+}
+
+#[test]
+fn failed_first_save_drops_the_queued_write_before_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.sql");
+    let mut app = editing_file(&path);
+    fs::write(&path, "external").unwrap();
+    ctrl(&mut app, 's');
+    key(&mut app, Char('2'));
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert!(matches!(app.dialog, Some(Dialog::Conflict(_))));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+    key(&mut app, Esc);
+    key(&mut app, Char('3'));
+    let copy = dir.path().join("retry.sql");
+    ctrl(&mut app, 'g');
+    app.input(Event::Paste(copy.display().to_string()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(copy).unwrap(), "\u{feff}SELECT 1;23");
+    assert_eq!(fs::read_to_string(path).unwrap(), "external");
+}
+
+#[test]
+fn save_all_includes_undo_during_a_pending_write_even_after_switching_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.sql");
+    let mut app = editing_file(&path);
+    ctrl(&mut app, 's');
+    ctrl(&mut app, 'z');
+    assert!(!app.tab().editor.dirty());
+    app.act(New);
+    app.act(SaveAll);
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(path).unwrap(), "\u{feff}SELECT 0;\r\n");
+    assert!(!app.tabs[0].editor.dirty());
+    assert!(app.tab().file.is_none());
+}
+
+#[test]
+fn save_as_during_a_write_keeps_the_picker_and_the_original_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.sql");
+    let copy = dir.path().join("copy.sql");
+    let mut app = editing_file(&path);
+    ctrl(&mut app, 's');
+    key(&mut app, Char('2'));
+    ctrl(&mut app, 'g');
+    assert!(matches!(app.dialog, Some(Dialog::Path((true, _)))));
+    app.input(Event::Paste(copy.display().to_string()));
+    key(&mut app, Enter);
+    assert!(matches!(app.dialog, Some(Dialog::Path((true, _)))));
+    settle(&mut app);
+    assert!(!copy.exists());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "\u{feff}SELECT 1;");
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(copy).unwrap(), "\u{feff}SELECT 1;2");
+    assert!(!app.tab().editor.dirty());
+}
+
 #[test]
 fn save_all_and_wait_for_exit_never_close_a_new_revision() {
     let mut a = query_fixture("DEV");
