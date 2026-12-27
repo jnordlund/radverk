@@ -34,6 +34,8 @@ With **Results** focused, `s` sorts loaded rows. In a live table preview, `f` fi
 
 ### Combine local conditions and sort keys
 
+You can sort while rows are arriving. Radverk updates the order once per refresh and keeps the cursor and range endpoints on the same rows, even when new rows sort ahead of them.
+
 Use the original column number in **v Columns**. Moving or hiding a column preserves its number. In the local `/` filter, enter `:2 starts Sa && 1 between 1,10 || 3 null`. This matches rows where column 2 starts with Sa and column 1 is in the inclusive range, plus rows with SQL NULL in column 3.
 
 - Operators are `contains`, `starts`, `=`, `!=`, `>`, `<`, `between`, `in` and `null`. Use commas for lists and ranges. Empty text and SQL NULL are different.

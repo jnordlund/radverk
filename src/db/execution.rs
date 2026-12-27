@@ -1042,6 +1042,9 @@ async fn rows(
                 );
                 report.partial = true;
                 keep = false;
+                if !group.is_empty() && !req.send(Event::Rows(std::mem::take(&mut group))).await {
+                    return Ok(false);
+                }
                 if !req.send(Event::Partial).await {
                     return Ok(false);
                 }
@@ -1050,8 +1053,7 @@ async fn rows(
         if !document
             && (count == 1
                 || group.len() >= group_size
-                || group_start - budget.remaining >= 256 * 1024
-                || !keep)
+                || group_start - budget.remaining >= 256 * 1024)
             && !group.is_empty()
         {
             if !req.send(Event::Rows(std::mem::take(&mut group))).await {
