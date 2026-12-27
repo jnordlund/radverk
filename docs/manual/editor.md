@@ -128,7 +128,7 @@ Press `Ctrl+W` to close the active tab or `Esc` then `q` to quit. When there is 
 
 - Press `s` to save, `a` to save all affected files, `d` to mark or unmark a discard, or `k` to keep a local draft on a live profile. If asked for a path, finish saving and start the close again.
 - Press `c` to finish your choices. **y** discards all remaining unsaved changes in the review. Check the list first.
-- Press `w` to wait for active jobs and finish once all choices are resolved. Press it again to stop waiting. `F6` requests cancellation of the selected query. Wait for confirmation.
+- Press `w` to wait for active jobs. Press `F6` or click **Cancel query** to request cancellation of the selected query. Once the last job finishes or confirms cancellation, Radverk closes the tab or exits automatically if all choices are resolved. Press `w` again before cancellation to stop waiting and keep the review open.
 - For each **TX**, review the recent SQL submissions and available row counts. This summary can be truncated and cannot confirm which statements completed inside a batch. Press `F12` to choose **Commit** or **Rollback** for that tab, confirm separately, then start the close again.
 - Agent requests pause during review. Press `e` to leave the review and [inspect pending drafts](agent-tui.md). Open a draft and save it from its tab. Quitting disconnects the agents and leaves their terminals running.
 

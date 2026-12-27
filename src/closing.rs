@@ -132,6 +132,14 @@ impl App {
             self.next_save_as(unnamed)
         }
     }
+    pub(crate) fn finish_waiting_close(&mut self) {
+        if let Some(Dialog::Discard(quit)) = self.dialog
+            && self.closing.waiting
+            && !self.closing_busy(quit)
+        {
+            self.close_action(Cmd::Finish.into());
+        }
+    }
     pub fn close_action(&mut self, a: Action) {
         use Action::*;
         let Some(Dialog::Discard(quit)) = self.dialog else {
@@ -202,7 +210,9 @@ impl App {
                     run.cancel();
                     self.tabs[i].status = "Cancelling"
                 } else {
-                    self.stop_demo(i)
+                    self.stop_demo(i);
+                    // Dropping the last demo job can leave no further tick to finish the plan.
+                    self.finish_waiting_close();
                 }
             }
             Closing(Cmd::Wait) if busy => self.closing.waiting = !self.closing.waiting,

@@ -110,6 +110,78 @@ fn collision_requires_paint_and_rechecks_disk_before_overwrite() {
 }
 
 #[test]
+fn waiting_close_finishes_on_demo_cancellation_without_a_tick() {
+    for quit in [false, true] {
+        for mouse in [false, true] {
+            let mut app = App::new();
+            app.act(Switch(2));
+            app.act(Run);
+            let id = app.tab().id;
+            if quit {
+                key(&mut app, Char('q'));
+            } else {
+                ctrl(&mut app, 'w');
+            }
+            key(&mut app, Char('w'));
+            assert!(paint(&mut app, 120, 34).contains("W Stop waiting"));
+            if mouse {
+                click(&mut app, Cancel);
+            } else {
+                key(&mut app, F(6));
+            }
+            assert!(app.dialog.is_none() && !app.closing.waiting);
+            assert_eq!(app.quit, quit);
+            assert_eq!(app.tabs.iter().any(|t| t.id == id), quit);
+            assert_eq!(app.history.front().unwrap().outcome, "Cancelled · Partial");
+        }
+    }
+}
+
+#[test]
+fn cancelling_demo_respects_stop_waiting_and_unresolved_choices() {
+    for stop_waiting in [false, true] {
+        let mut app = App::new();
+        app.act(Switch(2));
+        if !stop_waiting {
+            app.active().editor.insert("-- draft\n");
+        }
+        app.act(Run);
+        app.act(Quit);
+        key(&mut app, Char('w'));
+        if stop_waiting {
+            key(&mut app, Char('w'));
+        }
+        key(&mut app, F(6));
+        assert!(matches!(app.dialog, Some(Dialog::Discard(true))));
+        assert!(!app.quit && !app.closing.waiting && !app.tab().query_running());
+        if !stop_waiting {
+            assert!(app.tab().editor.dirty());
+            assert!(app.closing.message.contains("Choose Save"));
+        }
+        key(&mut app, Esc);
+        assert!(!app.quit && app.dialog.is_none());
+    }
+}
+
+#[test]
+fn waiting_exit_only_finishes_after_the_last_demo_job_is_cancelled() {
+    let mut app = App::new();
+    for i in [0, 2] {
+        app.act(Switch(i));
+        app.execute_demo("SELECT * FROM dbo.Wide;".into());
+    }
+    app.act(Quit);
+    key(&mut app, Char('w'));
+    key(&mut app, F(6));
+    assert!(app.closing.waiting && !app.quit);
+    assert!(!app.tabs[0].query_running() && app.tabs[2].query_running());
+    key(&mut app, Down);
+    key(&mut app, Down);
+    key(&mut app, F(6));
+    assert!(app.quit && !app.closing.waiting);
+}
+
+#[test]
 fn cancel_exit_keeps_edits_jobs_and_transactions_then_wait_rechecks() {
     let mut a = query_fixture("PROD");
     a.active().editor.insert("SELECT 1;");

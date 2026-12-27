@@ -515,17 +515,7 @@ impl Modal for kind::Discard {
         )
     };
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
-    const JOBS: Jobs<Self::State> = Jobs::AfterTabs(
-        |_| false,
-        |app| {
-            if let Some(Dialog::Discard(q)) = app.dialog
-                && app.closing.waiting
-                && !app.closing_busy(q)
-            {
-                app.close_action(Closing(X::Finish))
-            }
-        },
-    );
+    const JOBS: Jobs<Self::State> = Jobs::AfterTabs(|_| false, App::finish_waiting_close);
     const KEY: Key<Self> = |_, k, s| {
         use crossterm::event::{KeyCode::*, KeyModifiers as M};
         Some(match k.code {
