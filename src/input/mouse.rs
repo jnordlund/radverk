@@ -172,7 +172,11 @@ impl App {
                     self.act(Focus(Pane::Queries));
                 }
             }
-            ScrollLeft | ScrollRight if self.panels[4].contains((x, y).into()) => {
+            ScrollLeft | ScrollRight
+                if self.panels[4].contains((x, y).into())
+                    && !self.tab().grid.messages
+                    && self.tab().query.stats.is_none() =>
+            {
                 self.act(Move(if m.kind == ScrollLeft { -1 } else { 1 }, 0))
             }
             ScrollUp | ScrollDown => {

@@ -68,6 +68,44 @@ fn result_range_counts_visible_columns_and_rows_outside_the_viewport() {
 }
 
 #[test]
+fn scrolling_messages_keeps_the_hidden_grid_selection() {
+    for maximized in [false, true] {
+        let mut app = App::new();
+        app.focus(Pane::Results);
+        let grid = &mut app.active().grid;
+        grid.detail = false;
+        grid.select(0, 1, false);
+        grid.select(1, 2, true);
+        let before = grid.copy().unwrap();
+        if maximized {
+            key(&mut app, Char('z'));
+        }
+        key(&mut app, Char('m'));
+        paint(&mut app, 120, 34);
+        assert!(app.tab().grid.messages);
+        let area = app.panels[4];
+        let (x, y) = (area.x + 5, area.y + 2);
+        for wheel in [
+            Mouse::ScrollRight,
+            Mouse::ScrollLeft,
+            Mouse::ScrollDown,
+            Mouse::ScrollUp,
+        ] {
+            mouse(&mut app, wheel, x, y);
+            let grid = &app.tab().grid;
+            assert_eq!((grid.row, grid.col, grid.anchor), (1, 2, Some((0, 1))));
+            assert_eq!(grid.copy().unwrap(), before);
+        }
+        key(&mut app, Char('m'));
+        assert!(paint(&mut app, 120, 34).contains("2 × 2 selected"));
+        mouse(&mut app, Mouse::ScrollRight, x, y);
+        assert_eq!(app.tab().grid.selection(), (1..=1, vec![3]));
+        mouse(&mut app, Mouse::ScrollLeft, x, y);
+        assert_eq!(app.tab().grid.selection(), (1..=1, vec![2]));
+    }
+}
+
+#[test]
 fn showing_only_marked_columns_never_adds_cells_to_a_copy_or_export() {
     use radverk::export::{RowFormat, View};
     let mut app = App::new();
