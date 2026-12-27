@@ -1090,25 +1090,6 @@ mod tests {
         vault::remove(&account).unwrap();
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    #[ignore = "requires an unlocked private test keyring"]
-    fn changed_keyring_password_updates_the_original_item() {
-        assert_eq!(
-            std::env::var("RADVERK_PRIVATE_KEYRING_TEST").as_deref(),
-            Ok("replace")
-        );
-        let (mut p, original) =
-            imported("Server=localhost;Database=One;UID=test;Pwd=original").unwrap();
-        p.secret_service = true;
-        let new = Secret::new("changed".into());
-        p.save_password(&original).unwrap();
-        p.replace_password(&new).unwrap();
-        assert!(!vault::contains(&p.account()));
-        assert!(p.password().is_ok_and(|value| value == new));
-        p.remove_password().unwrap();
-    }
-
     #[test]
     fn named_instances_round_trip_without_a_port_or_shared_credentials() {
         for prefix in ["", "tcp:", "TCP:"] {

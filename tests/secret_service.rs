@@ -2,6 +2,8 @@
 //! Run the same test binary on private buses to verify persistence across logins.
 #[path = "support/grant.rs"]
 mod grant;
+#[path = "support/keyring.rs"]
+mod keyring;
 use grant::grant;
 use radverk::agent::policy::{self, Access};
 use radverk::storage::Environment;
@@ -19,44 +21,7 @@ fn desktop_credentials() {
         Ok("remove") => return remove(),
         _ => {}
     }
-    let private_dir = || {
-        tempfile::Builder::new()
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir()
-            .unwrap()
-    };
-    let home = private_dir();
-    let dir = home.path();
-    for phase in ["save", "reload", "remove"] {
-        let runtime = private_dir();
-        let status = Command::new("dbus-run-session")
-            .env_clear()
-            .env("PATH", env::var_os("PATH").unwrap())
-            .env(
-                "LD_LIBRARY_PATH",
-                env::var_os("LD_LIBRARY_PATH").unwrap_or_default(),
-            )
-            .env("HOME", dir)
-            .env("XDG_RUNTIME_DIR", runtime.path())
-            .env("GNOME_KEYRING_CONTROL", runtime.path().join("keyring"))
-            .env("RADVERK_CONFIG_DIR", dir.join("config"))
-            .env("RADVERK_PRIVATE_KEYRING_TEST", phase)
-            .args([
-                "--",
-                "sh",
-                "-ec",
-                r#"
-                printf temporary | gnome-keyring-daemon --unlock --components=secrets \
-                    --control-directory="$GNOME_KEYRING_CONTROL" >/dev/null
-                exec "$1" --ignored --exact desktop_credentials
-            "#,
-                "keyring-test",
-            ])
-            .arg(env::current_exe().unwrap())
-            .status()
-            .unwrap();
-        assert!(status.success(), "Secret Service {phase} failed");
-    }
+    keyring::run(&["save", "reload", "remove"]);
 }
 
 fn save() {
