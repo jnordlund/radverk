@@ -1,13 +1,6 @@
-# Radverk 0.9.0-rc2
+# Radverk 0.9.0
 
-This second release candidate includes the redesigned SQL Server workspace for macOS and Linux.
-
-## Fixes since RC1
-
-- **Large scripts.** Typing and scrolling stay responsive on long lines such as generated IN lists. Unchanged tabs no longer rebuild the script to check for unsaved edits.
-- **SQL highlighting.** Nested block comments, multiline strings and quoted names keep their colors as you scroll and edit.
-- **Formatting.** F7 and Shift+F7 now handle more common statements, including SET NOCOUNT, DECLARE, LEFT JOIN, DELETE FROM, EXEC and BEGIN TRAN. Radverk keeps your identifiers and literals intact.
-- **Profile commands.** A reader that closes its pipe early no longer causes a panic or turns a successful profile change into a reported failure.
+Radverk 0.9.0 brings a redesigned SQL Server workspace to macOS and Linux.
 
 ## Before you upgrade
 
@@ -22,6 +15,13 @@ Close Radverk and its MCP servers. Back up your entire settings directory and ke
 - **Track background work.** Open running jobs from the status bar and stop a specific query, even in another tab. Cancelling a query during sign-in can leave **Objects** loading independently.
 - **Review agent activity.** Pause one session, inspect proposed changes and undo an applied edit while the document still matches.
 - **Linux credentials.** When you change an expired password saved in Secret Service, Radverk saves the new password for the current environment before removing the older entry.
+
+## Fixes and performance
+
+- **Large scripts.** Typing and scrolling stay responsive on long lines such as generated IN lists. Unchanged tabs no longer rebuild the script to check for unsaved edits.
+- **SQL highlighting.** Nested block comments, multiline strings and quoted names keep their colors as you scroll and edit.
+- **Formatting.** F7 and Shift+F7 now handle more common statements, including SET NOCOUNT, DECLARE, LEFT JOIN, DELETE FROM, EXEC and BEGIN TRAN. Radverk keeps your identifiers and literals intact.
+- **Profile commands.** A reader that closes its pipe early no longer causes a panic or turns a successful profile change into a reported failure.
 
 # Radverk 0.8.1
 
