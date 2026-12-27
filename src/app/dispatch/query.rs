@@ -34,7 +34,12 @@ impl App {
     }
 
     pub(crate) fn execute_demo(&mut self, sql: String) {
-        self.active().execute(sql);
+        let tab = &mut self.tabs[self.current];
+        tab.execute(sql);
+        // Streaming results restore their layout in tick_tabs when the job finishes.
+        if !tab.query_running() && !self.result_layouts.data.is_empty() {
+            crate::columns::recall(tab, &self.sources, &self.result_layouts.data);
+        }
         self.remember();
     }
 

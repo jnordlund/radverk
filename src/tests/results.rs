@@ -760,6 +760,72 @@ fn message_levels_keep_original_error_offsets_and_copy_the_submitted_text_only()
 }
 
 #[test]
+fn demo_file_recalls_matching_columns_on_rerun_and_restart_until_forgotten() {
+    with_temporary_config(|dir| {
+        let open = |name: &str, sql: &str| {
+            let mut app = App::new();
+            let path = dir.join(name);
+            std::fs::write(&path, sql).unwrap();
+            app.tabs[0] = app.file_tab(app.target, crate::files::load(path).unwrap());
+            app.load_settings();
+            key(&mut app, F(5));
+            app
+        };
+        let sql = "SELECT * FROM dbo.People;";
+        let mut app = open("people.sql", sql);
+        let grid = &mut app.active().grid;
+        grid.select(0, 2, false);
+        grid.cols[0].set_width(25);
+        grid.toggle_pin(1);
+        key(&mut app, Char('v'));
+        key(&mut app, Char(' '));
+        key(&mut app, F(4));
+        settle(&mut app);
+        assert_eq!(app.result_layouts.status, "Saved");
+        key(&mut app, Esc);
+        let layout = app.tab().grid.layout_snapshot();
+        assert_eq!(app.tab().grid.order(), [1, 0, 3, 4, 5, 6]);
+        key(&mut app, F(5));
+        assert!(app.tab().grid.layout_snapshot() == layout);
+        drop(app);
+
+        assert!(!open("other.sql", sql).tab().grid.cols[2].hidden);
+        let changed = open("people.sql", "SELECT * FROM dbo.Accounts;");
+        assert_eq!(changed.tab().grid.order(), [0, 1, 2, 3]);
+        let mut app = open("people.sql", sql);
+        assert!(app.tab().grid.layout_snapshot() == layout);
+        key(&mut app, Char('v'));
+        key(&mut app, F(5));
+        settle(&mut app);
+        assert_eq!(app.result_layouts.status, "Saved");
+        key(&mut app, Esc);
+        assert!(app.tab().grid.layout_snapshot() == layout);
+        key(&mut app, F(5));
+        assert_eq!(app.tab().grid.order(), [0, 1, 2, 3, 4, 5, 6]);
+        assert!(!open("people.sql", sql).tab().grid.cols[2].hidden);
+    });
+}
+
+#[test]
+fn streaming_demo_waits_for_completion_before_restoring_columns() {
+    let mut app = App::new();
+    app.act(Switch(2));
+    app.active().file = Some(crate::files::Document {
+        path: "wide.sql".into(),
+        original: "SELECT * FROM dbo.Wide;".into(),
+    });
+    app.active().grid.toggle_column(2).unwrap();
+    let tab = app.tab();
+    let key = crate::columns::scope(tab, &app.sources, &tab.grid, 0).unwrap();
+    let layout = tab.grid.layout_snapshot();
+    app.result_layouts.data.insert(key, layout);
+    app.act(Run);
+    assert!(app.tab().query_running() && !app.tab().grid.cols[2].hidden);
+    settle_with_timeout(&mut app, Duration::from_secs(8));
+    assert!(app.tab().grid.cols[2].hidden);
+}
+
+#[test]
 fn remembered_layout_requires_matching_target_file_and_schema_and_safe_indices() {
     use crate::columns::{recall, scope};
     let mut app = query_fixture("DEV");
