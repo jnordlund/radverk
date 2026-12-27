@@ -254,6 +254,13 @@ impl Default for Parser {
 impl Parser {
     fn advance(&mut self, buffer: &[u8]) {
         for byte in buffer {
+            // Two consecutive ESC bytes are separate events. Emit the first
+            // and keep one pending: it may start a key or bracketed paste.
+            if *byte == 0x1b && self.buffer == [0x1b] {
+                self.internal_events
+                    .push_back(InternalEvent::Event(Event::Key(KeyCode::Esc.into())));
+                continue;
+            }
             self.buffer.push(*byte);
 
             match parse_event(&self.buffer, true) {

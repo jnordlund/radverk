@@ -10,6 +10,8 @@ from pty_terminal import session
 ROOT = Path(__file__).resolve().parents[1]
 ORIGINAL = b"-- original"
 ESC = b"\x1b"
+F5 = ESC + b"[15~"
+F6 = ESC + b"[17~"
 # Match ESCAPE_WAIT in vendor/crossterm/src/event/source/unix/tty.rs.
 ESCAPE_WAIT_NS = 25_000_000
 
@@ -62,19 +64,25 @@ def check(binary, root, chunks, expected, name):
             # Once the prefix is known, even a longer pause must be safe.
             time.sleep(0.04)
             send(fd, chunk)
-        if name == "Escape to Results":
+        leaves_editor = name in ("Escape", "Escape to Results", "Escape before paste",
+                                 "Escape before F5", "Escape before F6")
+        if name in ("Escape to Results", "Escape before paste"):
             expect(terminal, "┍━ [5] Results")
+            send(fd, b"4")
+        elif name == "Escape before F5":
+            expect(terminal, "100 rows")
+        elif name == "Escape before F6":
+            expect(terminal, "Cancelled")
+        if leaves_editor:
+            expect(terminal, "Enter Edit", timeout=0.5)
             if path.read_bytes() != ORIGINAL:
                 raise AssertionError("Navigation saved the draft")
-            send(fd, b"4")
-        if name in ("Escape", "Escape to Results"):
-            expect(terminal, "Enter Edit", timeout=0.5)
         send(fd, b"\x13")
         expect(terminal, "Saved input.sql")
         saved = path.read_bytes()
         if saved != expected:
             raise AssertionError(f"Saved {len(saved)} bytes, expected {len(expected)}{timing}")
-        if name not in ("Escape", "Escape to Results"):
+        if not leaves_editor:
             send(fd, ESC)
             expect(terminal, "Enter Edit", timeout=0.5)
         send(fd, b"q")
@@ -89,6 +97,20 @@ def cases():
     draft = b"SELECT 5; "
     for chunks in ([paste(draft) + ESC + b"5"], [paste(draft) + ESC, b"5"]):
         yield "Escape to Results", chunks, draft + ORIGINAL
+    # A standalone Escape immediately before another ESC-prefixed event.
+    # Split on either side of the second ESC as well as sending both at once.
+    wide = b"SELECT * FROM dbo.Wide; "
+    for name, sql, start, event in [
+        # If the paste opens as plain input, these can discard or save a draft.
+        # Only the trailing 5 outside the paste should navigate to Results.
+        ("Escape before paste", draft, b"", paste(b"qty") + b"5"),
+        ("Escape before paste", draft, b"", paste(b"quantity") + b"5"),
+        ("Escape before F5", draft, b"", F5),
+        ("Escape before F6", wide, F5, F6),
+    ]:
+        prefix = paste(sql) + start + ESC
+        for chunks in ([prefix + event], [prefix, event], [prefix + ESC, event[1:]]):
+            yield name, chunks, sql + ORIGINAL
     for boundary in (1009, 2031, 3053):
         for size in range(boundary - 1, boundary + 2):
             data = b"a" * size

@@ -7,6 +7,7 @@ Radverk uses the Unix `use-dev-tty` backend. A short read ending with ESC can sp
 ## Local changes
 
 - [tty.rs](src/event/source/unix/tty.rs) polls before each read and gives a lone ESC up to 25 ms for a continuation. Incomplete sequences and paste contents survive subsequent polls. The application can still wake earlier for its own deadlines.
+- When a second ESC follows a pending ESC, the same backend emits the first and keeps the second as a possible key or paste prefix. This also applies across read boundaries.
 - [unix.rs](src/terminal/sys/unix.rs) removes redundant parentheses flagged by the compiler.
 - The copy includes `src/`, `LICENSE` and `Cargo.toml.orig` as `Cargo.toml`, with line endings and trailing whitespace normalized. Publishing is disabled and the example targets are omitted.
 
