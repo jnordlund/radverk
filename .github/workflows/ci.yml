@@ -69,6 +69,7 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo test --locked --test secret_service -- --ignored
+      - run: cargo test --locked --lib storage::secret_service:: -- --ignored
       - name: Check local Rex sharing with synthetic agent processes
         run: |
           cargo build --locked
