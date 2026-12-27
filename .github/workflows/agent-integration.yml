@@ -2,8 +2,18 @@ name: End-to-end tests
 
 on:
   pull_request:
+    paths-ignore: &documentation
+      - README.md
+      - CONTRIBUTING.md
+      - CHANGELOG.md
+      - assets/**
+      - docs/manual/**
+      - website/**
+      - zensical.toml
+      - requirements-docs.txt
   push:
     branches: [main]
+    paths-ignore: *documentation
   schedule:
     - cron: '27 2 * * *'
   workflow_dispatch:
