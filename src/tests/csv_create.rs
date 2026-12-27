@@ -132,3 +132,28 @@ fn csv_create_rejects_changes_before_connecting() {
     key(&mut app, Esc);
     assert!(app.dialog.is_none());
 }
+
+#[test]
+fn template_restores_skips_but_never_contains_samples_or_replaces_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.csv");
+    let mut app = review(&path);
+    key(&mut app, Esc);
+    key(&mut app, Char('x'));
+    key(&mut app, F(3));
+    settle(&mut app);
+    let file = path.with_extension("csv.create.json");
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(!saved.contains("first") && !saved.contains("New]Items"));
+    key(&mut app, Char('x'));
+    key(&mut app, F(3));
+    settle(&mut app);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+    key(&mut app, F(4));
+    settle(&mut app);
+    assert!(
+        matches!(&app.dialog,Some(Dialog::NewCsv(p)) if p.table.columns[1].dropped && p.error.contains("Loaded")),
+        "{}",
+        paint(&mut app, 100, 30)
+    );
+}

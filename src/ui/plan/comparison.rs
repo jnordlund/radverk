@@ -37,6 +37,7 @@ impl Canvas<'_, '_> {
             Baseline => " Compare plans · Choose baseline A ",
             Candidate => " Compare plans · Choose comparison B ",
             Changes => " Compare plans · Differences ",
+            Fields if c.changes.is_empty() => " Compare plans · Parameters · Local only ",
             Fields => " Compare plans · Operator details ",
         };
         self.f.render_widget(Clear, b);
@@ -48,7 +49,7 @@ impl Canvas<'_, '_> {
             b,
         );
         let back = match c.stage {
-            Baseline => " Esc Tree ",
+            Baseline => " Esc Back ",
             Candidate => " Esc Baseline ",
             Changes => " Esc Plans ",
             Fields => " Esc Differences ",
@@ -64,7 +65,60 @@ impl Canvas<'_, '_> {
             );
             return;
         }
+        if let Some(path) = &c.path {
+            self.put(
+                x,
+                y,
+                w,
+                "Import .sqlplan · local path · Ctrl+U clear",
+                ink(MINT),
+            );
+            self.put(
+                x,
+                y + 2,
+                w,
+                &input_tail(&display_text(path), w as usize - 1),
+                ink(FG),
+            );
+            self.put(x, y + 4, w, c.notice, ink(GOLD));
+            self.button(
+                x + 20,
+                bottom,
+                " Enter Import ",
+                selected(),
+                PlanCommand(C::Details),
+            );
+            return;
+        }
+        if c.stage == Changes {
+            self.button(
+                x,
+                bottom - 1,
+                " m Markdown ",
+                ink(CYAN),
+                PlanCommand(C::CopyPair),
+            );
+            self.button(
+                x + 13,
+                bottom - 1,
+                " a Share pair ",
+                ink(CYAN),
+                PlanCommand(C::SharePair),
+            );
+            self.button(x + 35, bottom, " s Swap ", ink(CYAN), PlanCommand(C::Swap));
+        }
         if matches!(c.stage, Baseline | Candidate) {
+            self.button(
+                x,
+                bottom - 1,
+                " i Import .sqlplan ",
+                ink(CYAN),
+                PlanCommand(C::Import),
+            );
+            if c.choices.is_empty() {
+                self.put(x, y, w, "Import saved plans · No SQL runs", ink(FG));
+                return;
+            }
             let info = if c.stage == Baseline {
                 "Captured statements · R result · S statement".into()
             } else {
@@ -126,14 +180,38 @@ impl Canvas<'_, '_> {
                 ink(if i == 0 { CYAN } else { MINT }).bold(),
             );
         }
-        if c.changes.is_empty() {
+        self.put(
+            x,
+            y + 2,
+            w,
+            if c.notice.is_empty() {
+                c.warning()
+            } else {
+                c.notice
+            },
+            ink(GOLD),
+        );
+        if c.changes.is_empty() && c.detail.is_none() {
             self.put(
                 x,
                 y + 4,
                 w,
-                "No operator differences in captured data.",
+                if c.includes_file() {
+                    "No operator differences in imported fields. Check seek predicates in XML."
+                } else {
+                    "No operator differences in captured data."
+                },
                 ink(MINT).bold(),
             );
+            if c.has_parameters() {
+                self.button(
+                    b.right() - 21,
+                    bottom,
+                    " Enter Parameters ",
+                    selected(),
+                    PlanCommand(C::Details),
+                );
+            }
             return;
         }
         let ops = |change: &radverk::db::plan::diff::Change| {
@@ -142,13 +220,12 @@ impl Canvas<'_, '_> {
                 change.right.map(|i| &d.statement.operators[i]),
             ]
         };
-        let change = &c.changes[c.selected];
-        let pair = ops(change);
+        let change = c.changes.get(c.selected);
         if let Some(doc) = &c.detail {
             let side = if c.side == 0 { "A" } else { "B" };
             let heading = format!(
                 "{side} · {} · Line {} / {}",
-                label(pair[c.side]),
+                change.map_or_else(|| "Parameters".into(), |item| label(ops(item)[c.side])),
                 c.scroll + 1,
                 doc.lines
             );
@@ -159,7 +236,7 @@ impl Canvas<'_, '_> {
                 self.put(x, y + 5 + i as u16, w, line, ink(FG));
             }
             for (i, text) in [" ← A Baseline ", " → B Comparison "].iter().enumerate() {
-                if pair[i].is_some() {
+                if change.is_none_or(|item| ops(item)[i].is_some()) {
                     self.button(
                         x + 19 + 16 * i as u16,
                         bottom,
@@ -172,6 +249,8 @@ impl Canvas<'_, '_> {
             self.put(x + 54, bottom, w - 54, "↑ ↓ Scroll", ink(DIM));
             return;
         }
+        let Some(change) = change else { return };
+        let pair = ops(change);
         let half = (w - 12) / 2;
         self.put(x, y + 3, 11, "Change", ink(DIM).bold());
         self.put(x + 12, y + 3, half, "A · Baseline", ink(CYAN).bold());
@@ -280,10 +359,10 @@ impl Canvas<'_, '_> {
             );
         }
         self.put(
-            x,
+            x + 29,
             bottom - 1,
-            w,
-            "— unavailable   ? ambiguous match   Costs in optimizer units",
+            w - 29,
+            "— unknown   ? ambiguous   Cost in optimizer units",
             ink(DIM),
         );
         self.button(

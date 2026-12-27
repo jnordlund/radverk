@@ -261,6 +261,7 @@ impl Tab {
             grid.inherit_columns(&self.grid);
             if self.cell.page.sorts == page.sorts {
                 grid.sort = self.grid.sort;
+                grid.secondary.clone_from(&self.grid.secondary);
             }
             grid.filter.clone_from(&self.grid.filter);
             grid.refresh();

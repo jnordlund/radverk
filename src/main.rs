@@ -1,9 +1,11 @@
+mod about;
 mod agent_cli;
 mod app;
 mod browse;
 mod cell;
 mod change_password;
 mod cli;
+mod closing;
 mod collab;
 mod columns;
 mod compare;
@@ -18,13 +20,13 @@ mod editor;
 mod files;
 mod help;
 mod history;
+mod jobs;
 mod layout;
 mod library;
 mod mcp;
 mod metadata;
 mod object_search;
 mod palette;
-#[cfg(target_os = "linux")]
 mod password;
 mod plan;
 mod profiler;
@@ -32,17 +34,22 @@ mod profiles;
 mod project;
 mod provision;
 mod query;
+mod recovery;
 mod relations;
 mod restore;
 mod rows;
 mod schema_compare;
+mod script_review;
 mod scripting;
+mod settings;
+mod sidebar;
 mod sql_tools;
 mod store;
 mod syntax;
 mod transfer;
 mod workspace;
 use radverk::grid;
+mod identity;
 mod input;
 mod inspector;
 mod ui;
@@ -54,21 +61,27 @@ use crossterm::{
     execute,
 };
 use std::{
-    io,
+    io::{self, Write},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
 struct Capture;
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
+        let _ = execute!(
+            io::stdout(),
+            DisableMouseCapture,
+            DisableBracketedPaste,
+            event::DisableFocusChange
+        );
     }
 }
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(code) => code.into(),
         Err(error) => {
-            eprintln!("Error: {error}");
+            let _ = writeln!(io::stderr(), "Error: {error}");
             if error.kind() == io::ErrorKind::InvalidInput {
                 2.into()
             } else {
@@ -79,8 +92,7 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run() -> io::Result<u8> {
-    #[cfg(target_os = "linux")]
-    let _session = radverk::storage::vault::Session;
+    let _session = radverk::storage::session::Session;
     let args: Vec<_> = std::env::args_os()
         .skip(1)
         .map(|arg| {
@@ -120,9 +132,25 @@ fn run() -> io::Result<u8> {
     run_ui(app).map(|()| 0)
 }
 
+static TERMINATING: AtomicBool = AtomicBool::new(false);
+
 fn run_ui(mut app: app::App) -> io::Result<()> {
+    // Wake Crossterm's existing resize pipe instead of shortening idle polls.
+    // The signal iterator runs outside the async-signal context.
+    let mut signals = signal_hook::iterator::Signals::new([libc::SIGHUP, libc::SIGTERM])?;
+    std::thread::Builder::new()
+        .name("terminal-exit".into())
+        .spawn(move || {
+            if signals.forever().next().is_some() {
+                TERMINATING.store(true, Ordering::Release);
+                let _ = signal_hook::low_level::raise(libc::SIGWINCH);
+            }
+        })?;
     loop {
         run_workspace(&mut app)?;
+        if TERMINATING.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let Some(launch) = app.next_launch.take() else {
             return Ok(());
         };
@@ -133,15 +161,27 @@ fn run_ui(mut app: app::App) -> io::Result<()> {
 }
 
 fn run_workspace(app: &mut app::App) -> io::Result<()> {
+    about::remember_binary();
+    app.load_settings();
+    app.load_profile_stars();
+    app.init_recovery();
     app.load_shortcuts();
-    ratatui::run(|terminal| -> io::Result<()> {
-        let _capture = Capture;
-        execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+    app.places = files::picker::Places::read();
+    app.styles = sql_tools::styles::Styles::load();
+    let mut terminal = ratatui::try_init()?;
+    let capture = Capture;
+    let result = (|| -> io::Result<()> {
+        execute!(
+            io::stdout(),
+            EnableMouseCapture,
+            EnableBracketedPaste,
+            event::EnableFocusChange
+        )?;
         let mut next = Instant::now();
         let mut agent_poll = next;
         app.poll_syntax(next);
         terminal.draw(|f| ui::draw(f, app))?;
-        while !app.quit {
+        while !app.quit && !TERMINATING.load(Ordering::Acquire) {
             let timeout = if app.busy() {
                 next.saturating_duration_since(Instant::now())
             } else if app.restoring() {
@@ -155,11 +195,27 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
             } else {
                 timeout
             };
-            let mut dirty = false;
+            let watch_ticket =
+                matches!(&app.dialog,Some(app::Dialog::Identity(p)) if p.ticket.is_some());
+            let timeout = if watch_ticket {
+                timeout.min(Duration::from_secs(15))
+            } else {
+                timeout
+            };
+            let mut dirty = watch_ticket;
+            let expiry = app.sources.iter().filter_map(|s| s.recovered_until).min();
+            let timeout = expiry.map_or(timeout, |until| {
+                timeout.min(until.saturating_duration_since(Instant::now()))
+            });
             // Crossterm's Unix poll backend skips input entirely at zero.
             // Keep keys responsive even when a slow frame ran past the next tick.
+            let timeout = timeout.min(app.recovery.timeout(Instant::now()));
             let timeout = timeout.min(app.syntax.timeout(Instant::now()));
-            if event::poll(timeout.max(Duration::from_millis(1)))? {
+            let ready = event::poll(timeout.max(Duration::from_millis(1)))?;
+            if TERMINATING.load(Ordering::Acquire) {
+                break;
+            }
+            if ready {
                 let input = event::read()?;
                 if !matches!(input,Event::Mouse(m) if m.kind==MouseEventKind::Moved) {
                     app.input(input);
@@ -169,6 +225,9 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
             if app.agents.active() && Instant::now() >= agent_poll {
                 dirty |= app.poll_agents();
                 agent_poll = Instant::now() + Duration::from_millis(100);
+            }
+            if app.recovery.timeout(Instant::now()).is_zero() {
+                app.recovery_tick(Instant::now());
             }
             if app.busy() && Instant::now() >= next {
                 app.tick();
@@ -181,12 +240,61 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
             if !app.quit {
                 dirty |= app.poll_syntax(Instant::now());
             }
+            if expiry.is_some_and(|until| Instant::now() >= until) {
+                for source in &mut app.sources {
+                    if source
+                        .recovered_until
+                        .is_some_and(|until| Instant::now() >= until)
+                    {
+                        source.recovered_until = None;
+                        dirty = true;
+                    }
+                }
+            }
             if dirty && !app.quit {
                 terminal.draw(|f| ui::draw(f, app))?;
             }
         }
         Ok(())
-    })?;
+    })();
+    // A disconnected PTY may fail on any write, even during Drop. Persist
+    // references and opted-in history first. Keep existing recovery copies
+    // unless the user completed the ordinary close flow.
+    let saved = save_workspace(app);
+    drop(capture);
+    let restored = ratatui::try_restore();
+    if terminal.show_cursor().is_err() {
+        // Terminal::drop would retry and panic printing to the same dead PTY.
+        // This is the final terminal of a terminating process.
+        std::mem::forget(terminal);
+    }
+    saved?;
+    // On macOS a closed PTY can fail a draw or flush before the signal
+    // thread sees SIGHUP. Check the terminal itself, after handling save errors.
+    let result = result.and(restored);
+    if result.is_err() && stdout_hung_up() {
+        TERMINATING.store(true, Ordering::Release);
+    }
+    if TERMINATING.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    result
+}
+
+fn stdout_hung_up() -> bool {
+    let mut output = libc::pollfd {
+        fd: libc::STDOUT_FILENO,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: one initialized descriptor, borrowed for this nonblocking poll.
+    let ready = unsafe { libc::poll(&mut output, 1, 0) };
+    ready == 1 && output.revents & libc::POLLHUP != 0
+}
+
+fn save_workspace(app: &mut app::App) -> io::Result<()> {
+    let cleanup = app.quit.then(|| app.recovery.finish()).transpose();
+    let places = app.places.persist();
     let history = app
         .history_store
         .as_ref()
@@ -194,7 +302,10 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
         .transpose();
     if let Some(workspace) = &app.workspace {
         workspace.save(app)?;
+        let _ = workspace.remember();
     }
+    cleanup?;
+    places?;
     history?;
     Ok(())
 }

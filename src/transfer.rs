@@ -5,7 +5,118 @@ use crate::{
     workspace::{poll, start},
 };
 use clipboard::Clipboard;
-use radverk::export::{Destination, View};
+use radverk::export::{Destination, Options, Progress, Separator, View};
+
+fn row_count(n: usize) -> String {
+    let unit = if n == 1 { "row" } else { "rows" };
+    format!("{n} {unit}")
+}
+
+fn column_count(n: usize) -> String {
+    let unit = if n == 1 { "column" } else { "columns" };
+    format!("{n} {unit}")
+}
+
+pub struct Formats {
+    pub presets: crate::settings::Local<[Option<Options>; 3]>,
+    pub options: Options,
+    pub slot: usize,
+    pub progress: Progress,
+    pub running: bool,
+    pub suggestion: String,
+}
+impl Default for Formats {
+    fn default() -> Self {
+        Self {
+            presets: crate::settings::Local::new("exports.json"),
+            options: Options::default(),
+            slot: 0,
+            progress: Progress::default(),
+            running: false,
+            suggestion: String::new(),
+        }
+    }
+}
+
+impl App {
+    pub fn format_option(&mut self, key: u8) {
+        let f = &mut self.formats;
+        let o = &mut f.options;
+        match key {
+            3 => {
+                o.separator = match o.separator {
+                    Separator::Comma => Separator::Semicolon,
+                    Separator::Semicolon => Separator::Tab,
+                    Separator::Tab => Separator::Comma,
+                }
+            }
+            4 => o.omit_headers ^= true,
+            5 => o.bom ^= true,
+            6 => o.compact ^= true,
+            7 => f.slot = (f.slot + 1) % 3,
+            8 => {
+                let mut all = *f.presets.latest();
+                all[f.slot] = Some(*o);
+                f.presets.save(all)
+            }
+            9 => {
+                if let Some(v) = f.presets.data[f.slot] {
+                    *o = v;
+                    f.presets.status = "Loaded"
+                } else {
+                    f.presets.status = "Empty profile"
+                }
+            }
+            _ => {}
+        }
+    }
+    pub fn export_options(&self) -> String {
+        let f = &self.formats;
+        let o = f.options;
+        let sep = match o.separator {
+            Separator::Comma => "comma",
+            Separator::Semicolon => "semicolon",
+            Separator::Tab => "tab",
+        };
+        let g = &self.tab().grid;
+        let (cols, count, first) = if self.export_selection && !g.visible.is_empty() {
+            let (rows, cols) = g.selection();
+            (cols, rows.clone().count(), *rows.start())
+        } else {
+            (g.order(), g.visible.len(), 0)
+        };
+        // Bound the sample independently of the size of the result or LOBs.
+        let mut bytes = 0;
+        for &r in g.visible.iter().skip(first).take(count.min(16)) {
+            for &i in cols.iter().take(128) {
+                bytes += match &g.rows[r][i] {
+                    radverk::grid::Value::Text(s) => s.len() + 3,
+                    v => v.raw().len() + 1,
+                };
+            }
+        }
+        let estimate = bytes as u64 * count as u64 * cols.len() as u64
+            / (count.clamp(1, 16) * cols.len().clamp(1, 128)) as u64;
+        format!(
+            "Estimated data ~{} KiB (sample, before format overhead)\nCSV · {sep} · {} · UTF-8{}    JSON · {}\nProfile {} · {}  {}",
+            estimate.div_ceil(1024),
+            if o.omit_headers {
+                "no header"
+            } else {
+                "header"
+            },
+            if o.bom { " BOM" } else { "" },
+            if o.compact { "compact" } else { "indented" },
+            f.slot + 1,
+            if f.presets.data[f.slot].is_some() {
+                "used"
+            } else {
+                "empty"
+            },
+            f.presets.status
+        )
+    }
+}
 
 impl App {
     pub fn export_scope(&self) -> String {
@@ -47,6 +158,21 @@ impl App {
         } else {
             "filtered rows"
         };
+        if self.export_selection && !g.visible.is_empty() {
+            let (rows, cols) = g.selection();
+            let first = rows.start() + 1;
+            let last = rows.end() + 1;
+            let position = if first == last {
+                format!("Visible row {first}")
+            } else {
+                format!("Visible rows {first}–{last}")
+            };
+            return format!(
+                "{source}{status}\nSelection only · {} × {} · {filter}\n{position} in current order",
+                row_count(rows.count()),
+                column_count(cols.len()),
+            );
+        }
         let columns = g.order().len();
         let hidden = g.cols.len() - columns;
         let excluded = if hidden == 0 {
@@ -55,9 +181,10 @@ impl App {
             format!(" · {hidden} hidden excluded")
         };
         format!(
-            "{source}{status}\n{} of {} rows · {columns} columns{excluded} · {filter}\nCurrent row and column order, including pinned columns",
+            "{source}{status}\n{} of {} · {}{excluded} · {filter}\nCurrent row and column order, including pinned columns",
             g.visible.len(),
-            g.rows.len()
+            row_count(g.rows.len()),
+            column_count(columns),
         )
     }
 
@@ -82,14 +209,28 @@ impl App {
     }
 
     pub fn begin_export(&mut self) {
+        self.export_selection = false;
         if let Some(error) = self.export_error() {
             self.notice = error.into();
         } else {
+            let name: String = self
+                .tab_label(self.current)
+                .chars()
+                .take(48)
+                .map(|c| if c.is_alphanumeric() { c } else { '_' })
+                .collect();
+            self.formats.suggestion =
+                format!("~/{name}-{}.csv", chrono::Local::now().format("%Y-%m-%d"));
             self.dialog = Some(Dialog::Export(Default::default()));
         }
     }
 
     pub fn check_export(&mut self, path: String) {
+        let path = if path.is_empty() {
+            self.formats.suggestion.clone()
+        } else {
+            path
+        };
         self.dialog = Some(Dialog::Checking(Some(start(move || {
             Destination::check(path.into())
         }))));
@@ -97,13 +238,24 @@ impl App {
 
     pub fn save_export(&mut self, dest: Destination) {
         let grid = &self.tab().grid;
-        let view = View::all(grid);
+        let view = if self.export_selection {
+            let Some(view) = View::selection(grid) else {
+                self.notice = "Selection unavailable.".into();
+                return;
+            };
+            view
+        } else {
+            View::all(grid)
+        };
         // The user may switch results while the file is being written.
         let warning = if grid.partial { " · Partial" } else { "" };
+        self.formats.progress = Progress::default();
+        self.formats.running = true;
+        let progress = self.formats.progress.clone();
+        let options = self.formats.options;
         self.exporting = Some(start(move || {
-            let n = dest.save(view)?;
-            let unit = if n == 1 { "row" } else { "rows" };
-            Ok(format!("Exported {n} {unit}{warning}"))
+            let n = dest.save_with(view, options, progress)?;
+            Ok(format!("Exported {}{warning}", row_count(n)))
         }));
         self.notice = "Exporting…".into()
     }
@@ -121,12 +273,42 @@ impl App {
         }
     }
 
+    pub fn export_active(&self) -> bool {
+        self.exporting.is_some() && self.formats.running
+    }
+
     pub fn poll_transfer(&mut self) {
+        self.formats.presets.tick();
+        if self.formats.running {
+            let n = self.formats.progress.rows();
+            self.notice = if n == usize::MAX {
+                "Cancelling export…".into()
+            } else {
+                format!("Exporting · {}", row_count(n))
+            };
+        }
         if let Some(result) = poll(&mut self.exporting) {
+            self.formats.running = false;
             self.notice = result.unwrap_or_else(String::from);
         }
         if let Some(result) = poll(&mut self.clipboard) {
             self.notice = result.map_or_else(String::from, |_| "Copied".into())
+        }
+    }
+
+    pub fn copy_secret(&mut self, secret: radverk::storage::Secret) {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(start(move || Clipboard::Secret(secret).copy()));
+        }
+    }
+    pub fn copy_report(&mut self, report: impl FnOnce() -> String + Send + 'static) {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(start(move || Clipboard::Sql(report()).copy()));
+        }
+    }
+    pub fn copy_name(&mut self, name: String) {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(start(move || Clipboard::Sql(name).copy()));
         }
     }
 
@@ -141,6 +323,14 @@ impl App {
         };
         if let Some(data) = data {
             self.clipboard = Some(start(move || data.copy()));
+        }
+    }
+}
+
+impl App {
+    pub fn copy_row(&mut self, view: View, format: radverk::export::RowFormat) {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(start(move || Clipboard::Sql(view.row_text(format)?).copy()))
         }
     }
 }

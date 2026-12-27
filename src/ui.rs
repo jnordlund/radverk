@@ -1,3 +1,4 @@
+mod about;
 mod activity;
 mod browse;
 mod columns;
@@ -7,6 +8,7 @@ mod containers;
 mod csv_create;
 mod database;
 mod designer;
+mod documents;
 mod drop_database;
 mod editor;
 mod editor_tools;
@@ -15,6 +17,7 @@ mod grid;
 mod help;
 mod history;
 mod insert;
+mod jobs;
 mod layout;
 mod library;
 mod live;
@@ -30,7 +33,13 @@ mod project;
 mod results;
 mod review;
 mod schema_compare;
+mod security;
+mod settings;
+mod sidebar;
+mod sql_review;
 mod store;
+mod target;
+use target::TargetLine;
 
 use crate::{
     app::{
@@ -75,12 +84,19 @@ const RED: Color = Color::Rgb(255, 123, 128);
 const ROW: Color = Color::Rgb(35, 56, 75);
 const RANGE: Color = Color::Rgb(37, 76, 88);
 
+// Shared workspace roles. Colour always accompanies text or a distinct border.
+const FOCUS: Color = MINT;
+const SHORTCUT: Color = CYAN;
+const CAUTION: Color = GOLD;
+const DANGER: Color = RED;
+const COMPACT_WIDTH: u16 = 100;
+
 fn env_color(env: Environment) -> Color {
     match env {
         Environment::Local => MINT,
         Environment::Dev => CYAN,
-        Environment::Stage => GOLD,
-        Environment::Prod => RED,
+        Environment::Stage => CAUTION,
+        Environment::Prod => DANGER,
     }
 }
 fn ink(c: Color) -> Style {
@@ -148,6 +164,16 @@ impl HitTargets {
 }
 
 impl Canvas<'_, '_> {
+    fn dialog_frame(&mut self, b: Rect, title: &str) {
+        self.f.render_widget(Clear, b);
+        self.f.render_widget(
+            Block::bordered()
+                .style(ink(FG))
+                .border_style(ink(FOCUS))
+                .title(title),
+            b,
+        );
+    }
     fn diagnostic_toggle(&mut self, x: u16, y: u16, enabled: bool, action: Action) {
         let (label, style) = if enabled {
             (" F2  [x] Diagnostics ", selected())
@@ -201,6 +227,9 @@ impl Canvas<'_, '_> {
     }
     fn button(&mut self, x: u16, y: u16, label: &str, style: Style, a: impl Into<Action>) {
         let w = label.width() as u16;
+        if x.saturating_add(w) > self.f.area().right() || y >= self.f.area().bottom() {
+            return;
+        }
         self.put(x, y, w, label, style);
         self.hits.push((Rect::new(x, y, w, 1), a))
     }
@@ -217,17 +246,48 @@ impl Canvas<'_, '_> {
             command(1),
         );
     }
-    fn panel(&mut self, r: Rect, pane: Pane, focus: Pane, title: &str) {
-        let color = if pane == focus { MINT } else { EDGE };
-        self.f
-            .render_widget(Block::bordered().style(ink(FG)).border_style(ink(color)), r);
+    fn panel(
+        &mut self,
+        r: Rect,
+        pane: Pane,
+        focus: Pane,
+        title: &str,
+        accent: Color,
+        rounded: bool,
+    ) {
+        let frame = Block::bordered().style(ink(FG));
+        let frame = if rounded {
+            frame.border_type(ratatui::widgets::BorderType::Rounded)
+        } else {
+            frame
+        };
+        let frame = if pane == focus {
+            if rounded {
+                frame.border_style(ink(accent).bold())
+            } else {
+                frame
+                    .border_set(ratatui::symbols::border::Set {
+                        horizontal_top: "━",
+                        horizontal_bottom: "━",
+                        top_left: "┍",
+                        top_right: "┑",
+                        bottom_left: "┕",
+                        bottom_right: "┙",
+                        ..ratatui::symbols::border::PLAIN
+                    })
+                    .border_style(ink(accent))
+            }
+        } else {
+            frame.border_style(ink(EDGE))
+        };
+        self.f.render_widget(frame, r);
         self.hits.push((r, Focus(pane)));
         self.put(
             r.x + 2,
             r.y,
             r.width - 4,
             &format!(" [{}] {} ", pane.index() + 1, title),
-            ink(if pane == focus { MINT } else { FG }).bold(),
+            ink(if pane == focus { accent } else { FG }).bold(),
         )
     }
     fn item(&mut self, r: Rect, y: u16, s: &str, style: Style, a: impl Into<Action>) {
@@ -265,6 +325,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     };
     let main = h - 3;
     app.arrange(Rect::new(0, 0, w, main));
+    use crate::settings::Item;
+    let accent = if app.appearance(Item::Accent) {
+        CYAN
+    } else {
+        FOCUS
+    };
+    let rounded = app.appearance(Item::Corners);
     for pane in Pane::ALL {
         let area = app.panels[pane.index()];
         if !area.is_empty() {
@@ -276,7 +343,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 Pane::Editor => "Query",
                 Pane::Results => "Results",
             };
-            canvas.panel(area, pane, app.focus, title);
+            canvas.panel(area, pane, app.focus, title, accent, rounded);
         }
     }
     let [connections, objects, queries, editor, results] = app.panels;
@@ -292,7 +359,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     if !queries.is_empty() {
         canvas.queries(app, queries);
     }
-    if !editor.is_empty() {
+    // Do not echo :setvar literals behind a masked review.
+    let masked = matches!(&app.dialog, Some(Dialog::Approve(p)) if p.script.is_some() && !p.inspector.revealed);
+    if !editor.is_empty() && !masked {
         canvas.editor(app);
     }
     if !results.is_empty() {
@@ -301,4 +370,51 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     canvas.footer(app, Rect::new(0, main, w, 3));
     canvas.popup(app, area);
     app.hits = canvas.hits.0;
+    let paper = app.light_theme();
+    let contrast = app.appearance(Item::Contrast);
+    if paper || contrast {
+        let map = |color| match (contrast, color) {
+            (true, BG) => {
+                if paper {
+                    Color::White
+                } else {
+                    Color::Black
+                }
+            }
+            (true, FG | DIM | EDGE | LINE) => {
+                if paper {
+                    Color::Black
+                } else {
+                    Color::White
+                }
+            }
+            _ if paper => light(color),
+            _ => color,
+        };
+        for cell in &mut f.buffer_mut().content {
+            cell.fg = map(cell.fg);
+            cell.bg = map(cell.bg);
+        }
+    }
+}
+
+// Apply after all overlays so syntax, data grids and modal dialogs switch together.
+fn light(color: Color) -> Color {
+    match color {
+        BG => Color::Rgb(249, 250, 253),
+        FG => Color::Rgb(24, 33, 45),
+        DIM => Color::Rgb(75, 90, 110),
+        MINT => Color::Rgb(0, 94, 63),
+        CYAN => Color::Rgb(0, 76, 121),
+        RED => Color::Rgb(170, 19, 34),
+        GOLD => Color::Rgb(120, 74, 0),
+        Color::Rgb(r, g, b) => {
+            let invert = |x: u8| {
+                x.saturating_add(255 - r.max(g).max(b))
+                    .saturating_sub(r.min(g).min(b))
+            };
+            Color::Rgb(invert(r), invert(g), invert(b))
+        }
+        _ => color,
+    }
 }

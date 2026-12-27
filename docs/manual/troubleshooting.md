@@ -53,7 +53,7 @@ If your keyboard intercepts `F1`, open **Commands** with `Ctrl+P` or a click. Se
 </ol>
 </div>
 
-Press `Esc` to return to the workspace. Use `r` inside the layout dialog to restore the default sizes.
+Press `Esc` to return to the workspace. Use `r` inside the layout dialog to restore the default sizes, Auto and an unpinned sidebar. See [workspace search](shortcuts.md#search-the-workspace) for search prefixes and the context menu.
 
 ## A feature is missing
 
@@ -61,9 +61,9 @@ Check [your version](index.md#which-version-am-i-using). If **SIMULATED** appear
 
 ## My tab says Missing or Loading
 
-**Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. Unsaved text and result rows are excluded.
+**Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. The workspace excludes unsaved text and result rows. For unsaved SQL, see [optional local recovery copies](editor.md#recover-a-workspace).
 
-Files on an unresponsive network drive show **Loading** during workspace restoration. You can switch tabs and open local files while you wait. When the drive responds, untouched tabs load automatically. If you edited a waiting tab, Radverk keeps your changes as a **Draft** and asks for a path when you save. An unmounted drive normally produces **Missing** tabs. Remount the drive and reopen the workspace to retry.
+Files on an unresponsive network drive show **Loading** during workspace restoration. You can switch tabs and open local files while you wait. When the drive responds, untouched tabs load automatically. If you edited a waiting tab, Radverk keeps your changes as a **Draft** and asks for a path when you save. An unmounted drive normally produces **Missing** tabs. Remount the drive, choose **Restore previous workspace** in `Ctrl+P`, highlight the missing file and press `r` to retry. Use `l` to locate a moved file or `s` to skip it.
 
 ## Linux asks for my password again
 
@@ -74,6 +74,8 @@ See [session passwords and SSH](connections.md#save-a-linux-password-or-connect-
 Install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Press `y` in **Results** to copy a cell or selection. In **Query**, select SQL and press `Ctrl+C`. Paste with your terminal's paste shortcut. Without a display or clipboard helper, press `x` in **Results** to export a file.
 
 ## Entra MFA sign-in fails
+
+For a saved profile, press `F2` in **Connections** to [check the identity and request a new code](connections.md#manage-a-saved-sign-in). If sign-in succeeds, use `t` to check database access separately. For integrated authentication, [check the local Kerberos ticket](connections.md#check-the-local-ticket) before testing SQL access.
 
 Open **Connections** (`1`), press `p`, select the profile and press `e`. Check [Entra MFA settings](connections.md#entra-mfa) and press `Ctrl+T` to try again.
 
@@ -89,11 +91,16 @@ Check write access to the settings directory and close other settings editors. O
 
 ## Troubleshoot a SQL password connection
 
-On macOS, if **Objects** or **Results** shows [Waiting for Keychain](editor.md#waiting-for-keychain-on-macos), check the system prompt. The 60-second limit for this wait is separate from network and query timeouts.
+If a [password change](connections.md#change-an-expired-sql-password) stopped partway through, check the **Server**, **Login** and **Storage** steps before retrying. Use the recovery action shown for the failed step.
 
-- Press `F6` to stop a waiting query. A prompt may stay open after cancellation or timeout. Answering it later cannot start that query.
-- After unlocking Keychain, focus **Objects** and press `r` to reload a failed object list. If the query session closed, open a new tab, check the target and review the SQL before pressing `F5` again.
+If **Objects** or **Results** shows a [saved password wait](editor.md#waiting-for-a-saved-password), check the macOS Keychain prompt or unlock your Linux desktop keyring. The 60-second limit is independent of the connection and query timeouts.
+
+- To cancel a waiting query, press `F6` in that tab. Answering a system prompt after cancellation or timeout cannot start that query.
+- To recover a failed schema lookup, select the affected profile and click **Reload schema** or press `R` in navigation mode. This never repeats your SQL.
+- To recover a stopped query, choose **Copy SQL to new tab** or press `D` in navigation mode. Check the target and script before running it again.
 - A Rex agent cannot open a Keychain prompt. If it reports that the saved password is unavailable while Radverk is using Keychain, finish or dismiss the system prompt and retry the agent request.
+
+After two seconds the test expands to show elapsed time and whether it is waiting for credentials or connecting. A failure immediately shows the stage when available. Press `Esc` or click **Cancel** to keep your draft, then `Ctrl+T` to retry. A system password dialog may remain open. Its late reply cannot start the cancelled login or approve a save. Adjust the connection and query timeouts separately in [Advanced settings](connections.md#advanced-settings-and-review).
 
 After a failed test in setup or **Profiles**, press `F2` for the stage and up to four SQL Server error numbers when available. The details exclude the raw driver message and connection string. The form still shows your profile settings.
 
@@ -132,3 +139,24 @@ See [Agent troubleshooting](agent-troubleshooting.md) for client setup, saved cr
 ## Still stuck?
 
 [Open an issue](https://github.com/jnordlund/radverk/issues) with your version, operating system, terminal, steps and expected result. Reproduce with synthetic data. Remove credentials, private hostnames and query results before sharing logs.
+
+## Jobs and notifications
+
+Click **Run**, **!** or **New** on the status bar (compact labels **R**, **!** and **N**) to see running jobs, items needing attention or unread notices. The counters stay visible with the sidebar hidden. Open **Jobs and notifications** in `Ctrl+P` for the whole list. In the list use `a` for all, `r` for running, `!` for attention and `u` for unread. Use the arrow keys to select a job. Press `Enter` or click its row to open the source. Closed tabs cannot redirect you to another query.
+
+Press `m` to mark just the selected notice read or `Shift+M` to mark all read. Errors and pending reviews stay visible. The latest 50 query completions are kept in memory.
+
+Use **F6 Stop** on the selected row when available. It targets that run, including a query in a different tab or an agent query. A cancellation request is not confirmation. Check the final status under **All** and inspect possible partial changes before retrying. If a row leaves the filter, select a job again before acting.
+
+For optional desktop alerts, set **Queries · notify after** to a positive threshold and enable **Queries · system alerts** in the Session layer of Settings. Apply with `Ctrl+S`. Alerts are off on each launch and excluded from settings files. The terminal must report loss of focus. Radverk requests at most one generic completion alert per ten seconds via macOS notifications or `/usr/bin/notify-send` on Linux. No query or connection details are included. If desktop delivery is unavailable, check Jobs.
+
+Press `d` for **Doctor**. Use `s` to include or remove system details and `t` for tool checks. Review the exact report before pressing `y` to copy. The report uses fixed labels, version and platform information and local presence checks. It excludes paths, SQL, query results, profiles, credentials and error text. Nothing is submitted. The same checks work outside the interface.
+
+```sh
+radverk doctor
+radverk doctor --json
+```
+
+The system section shows the installation method and counts distinct Radverk files in absolute PATH directories. Multiple copies may explain an unexpected version. On macOS, Doctor uses Security.framework to check the current executable against an Apple signing anchor offline. A local or ad hoc build may be unverified. This check does not establish notarization, revocation status or the identity of a particular publisher. After replacing the executable, restart before checking.
+
+A detected helper or clipboard tool may still need configuration. These checks do not run the tools, open a keyring, log in or test a server. Use `radverk --profile doctor` for a profile named `doctor`.

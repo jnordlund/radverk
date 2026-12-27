@@ -30,13 +30,24 @@ impl View {
         sheet.set_row_height(0, 22)?;
         for (i, name) in self.names.iter().enumerate() {
             let col = i as u16;
-            sheet.set_column_width(col, (name.width() + 5).clamp(18, 48) as f64)?;
+            let widest = self
+                .rows
+                .iter()
+                .take(32)
+                .map(|row| match &row[self.cols[i]] {
+                    Value::Text(s) => s.chars().take(48).count(),
+                    _ => 16,
+                })
+                .max()
+                .unwrap_or_default();
+            sheet.set_column_width(col, (name.width().max(widest) + 5).clamp(18, 48) as f64)?;
             sheet.write_string_with_format(0, col, name, &heading)?;
         }
         if !self.rows.is_empty() {
             sheet.autofilter(0, 0, self.rows.len() as u32, self.cols.len() as u16 - 1)?;
         }
         for (i, row) in self.rows.iter().enumerate() {
+            self.progress.check(i)?;
             let r = i as u32 + 1;
             for (j, &source) in self.cols.iter().enumerate() {
                 let c = j as u16;

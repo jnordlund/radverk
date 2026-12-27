@@ -1,5 +1,6 @@
 mod activity;
 mod approval;
+mod baselines;
 mod cell;
 mod compare;
 mod completion;
@@ -9,6 +10,7 @@ mod csv_import;
 mod database;
 mod designer;
 mod diagnostics;
+mod documents;
 mod editor;
 mod editor_tools;
 mod export;
@@ -29,10 +31,12 @@ mod profiles;
 mod project;
 mod relations;
 mod results;
+pub(crate) use results::message_fixture;
 mod rows;
 mod schema_compare;
 mod scripting;
 mod shortcuts;
+mod sidebar;
 mod sql_tools;
 mod sqlcmd;
 mod store;
@@ -88,7 +92,7 @@ fn assert_no_modified_arrow_actions(app: &mut App, arrows: [KeyCode; 2]) {
     }
 }
 
-fn ctrl(app: &mut App, c: char) {
+pub(crate) fn ctrl(app: &mut App, c: char) {
     app.input(Event::Key(KeyEvent::new(Char(c), Mods::CONTROL)))
 }
 fn find(app: &App, a: Action) -> Rect {
@@ -106,7 +110,7 @@ fn mouse(app: &mut App, kind: Mouse, x: u16, y: u16) {
         modifiers: Mods::empty(),
     }))
 }
-fn click(app: &mut App, a: impl Into<Action>) {
+pub(crate) fn click(app: &mut App, a: impl Into<Action>) {
     let r = find(app, a.into());
     mouse(app, Mouse::Down(L), r.x, r.y);
     mouse(app, Mouse::Up(L), r.x, r.y);
@@ -165,6 +169,9 @@ pub(crate) fn query_fixture(environment: &str) -> App {
         color: None,
         environment,
         id: uuid::Uuid::new_v4().to_string(),
+        editor: Default::default(),
+        #[cfg(target_os = "macos")]
+        session_only: false,
         #[cfg(target_os = "linux")]
         secret_service: false,
         trust_server_certificate: environment == Environment::Local,
@@ -223,4 +230,33 @@ fn parse_launch(args: &[String]) -> crate::cli::Launch {
         panic!("expected a workspace launch")
     };
     launch
+}
+
+// Keep settings and profile favorites out of the parent test process.
+fn with_temporary_config(test: impl FnOnce(&std::path::Path)) {
+    use std::{env, process::Command};
+    const CHILD: &str = "RADVERK_TEMPORARY_CONFIG_TEST";
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    if env::var(CHILD).as_deref() == Ok(name) {
+        let root = std::path::PathBuf::from(env::var_os("RADVERK_CONFIG_DIR").unwrap());
+        assert_eq!(
+            std::fs::read_to_string(root.join("test-name")).unwrap(),
+            name
+        );
+        test(&root);
+        std::fs::write(root.join("passed"), name).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("test-name"), name).unwrap();
+    let status = Command::new(env::current_exe().unwrap())
+        .env(CHILD, name)
+        .env("RADVERK_CONFIG_DIR", dir.path())
+        .env("HOME", dir.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .args(["--exact", name])
+        .status()
+        .unwrap();
+    assert!(status.success() && dir.path().join("passed").exists());
 }

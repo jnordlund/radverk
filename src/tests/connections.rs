@@ -52,6 +52,9 @@ fn separate_live_targets_and_failed_refresh() {
             id: uuid::Uuid::new_v4().to_string(),
             name: db.into(),
             host: "fixture.invalid".into(),
+            editor: Default::default(),
+            #[cfg(target_os = "macos")]
+            session_only: false,
             #[cfg(target_os = "linux")]
             secret_service: false,
             trust_server_certificate: false,
@@ -251,38 +254,44 @@ fn keychain_denied() {
     }
 }
 
-#[cfg(target_os = "macos")]
+fn saved_login_app() -> App {
+    let app = query_fixture("DEV");
+    #[cfg(target_os = "linux")]
+    let app = {
+        let mut app = app;
+        app.sources[0].profile.secret_service = true;
+        app
+    };
+    app
+}
+
 #[test]
 fn keychain_wait_is_visible_and_f6_finishes_before_the_prompt_returns() {
     check_late_keychain_login(StopLogin::F6);
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn dropping_a_tab_discards_its_pending_keychain_login() {
     check_late_keychain_login(StopLogin::DropTab);
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "waits for the full 60-second Keychain deadline"]
 fn keychain_deadline_discards_a_successful_login_without_connecting() {
     check_late_keychain_login(StopLogin::Deadline);
 }
 
-#[cfg(target_os = "macos")]
 enum StopLogin {
     F6,
     DropTab,
     Deadline,
 }
 
-#[cfg(target_os = "macos")]
 fn check_late_keychain_login(stop: StopLogin) {
     use radverk::db::execution::{Event as QueryEvent, Outcome, Session};
     use std::{net::TcpListener, sync::mpsc};
 
-    let mut app = query_fixture("DEV");
+    let mut app = saved_login_app();
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     app.sources[0].profile.port = Some(server.local_addr().unwrap().port());
@@ -306,10 +315,13 @@ fn check_late_keychain_login(stop: StopLogin) {
     for (width, height) in [(80, 24), (140, 40)] {
         let screen = paint(&mut app, width, height);
         assert!(
-            screen.contains("Waiting for Keychain") && screen.contains("No SQL sent"),
+            screen.contains(crate::query::WAITING_FOR_KEYCHAIN)
+                && screen.contains("60 s")
+                && screen.contains("No SQL sent"),
             "{screen}"
         );
         assert!(!screen.contains("u Live stats"));
+        assert!(!screen.contains("Objects may still connect"));
     }
     let outcome = match stop {
         StopLogin::F6 => {
@@ -353,17 +365,100 @@ fn check_late_keychain_login(stop: StopLogin) {
         assert!(app.tab().query.messages.contains("No SQL sent"));
         assert_eq!(app.tab().editor.text(), "SELECT 42;");
         assert!(app.tab().query.run.is_none() && app.tab().query.lost);
+        let original = app.current;
+        let mut other = query_fixture("PROD").sources.remove(0);
+        other.profile.name = "other".into();
+        app.sources.push(other);
+        app.select_target(1);
+        assert_ne!(app.target, app.tab().target);
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains("Copy SQL to new tab"), "{screen}");
+        assert!(!screen.contains("Objects pending"));
+        if matches!(stop, StopLogin::F6) {
+            let id = app.tab().id;
+            click(&mut app, CopyStoppedSql(id));
+        } else {
+            key(&mut app, Esc);
+            key(&mut app, Char('D'));
+        }
+        assert_ne!(original, app.current);
+        assert_eq!(app.tabs[original].editor.text(), "SELECT 42;");
+        assert_eq!(app.tab().target, app.tabs[original].target);
+        assert_eq!(app.tab().editor.text(), "SELECT 42;");
+        assert!(app.editing && app.tab().editor.dirty());
+        assert!(app.tab().query.run.is_none() && app.tab().query.session.is_none());
+        assert!(app.sources[0].job.is_none());
     } else {
         assert!(app.tab().editor.text().is_empty());
         assert!(app.tab().query.session.is_none());
     }
 }
 
-#[cfg(target_os = "macos")]
+#[test]
+fn cancelling_a_query_keeps_its_pending_schema_visible_until_it_finishes() {
+    static PROMPT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let prompt = PROMPT.lock().unwrap();
+    let mut app = saved_login_app();
+    app.sources[0].login = |_| {
+        let _reply = PROMPT.lock().unwrap();
+        Err("Schema login denied".into())
+    };
+    app.sources[0].refresh();
+    let profile = app.sources[0].profile.clone();
+    app.active().query.session = Some(radverk::db::execution::Session::with_login(profile, |_| {
+        let _reply = PROMPT.lock().unwrap();
+        Err("Query login denied".into())
+    }));
+    app.active().editor.insert("SELECT 42;");
+    key(&mut app, F(5));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while app.tab().status != crate::query::WAITING_FOR_KEYCHAIN
+        || app.sources[0].credential_wait().is_none()
+    {
+        app.tick();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Browsing another profile must not hide this tab's schema job.
+    app.sources.push(query_fixture("PROD").sources.remove(0));
+    app.select_target(1);
+    assert_ne!(app.target, app.tab().target);
+    for (w, h) in [(80, 24), (100, 30), (140, 40)] {
+        let screen = paint(&mut app, w, h);
+        assert!(
+            screen.contains("F6 cancels only this run")
+                && screen.contains("Objects may still connect"),
+            "{screen}"
+        );
+    }
+    click(&mut app, Cancel);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while app.tab().query.run.is_some() {
+        app.tick();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(app.tab().status, "Cancelled");
+    assert!(app.tab().query.messages.contains("No SQL sent"));
+    assert!(app.sources[0].credential_wait().is_some());
+    for (w, h) in [(80, 24), (100, 30), (140, 40)] {
+        let screen = paint(&mut app, w, h);
+        assert!(
+            screen.contains("Objects pending") && screen.contains("Copy SQL to new tab"),
+            "{screen}"
+        );
+    }
+    drop(prompt);
+    settle(&mut app);
+    assert!(!paint(&mut app, 80, 24).contains("Objects pending"));
+    assert_eq!(app.tab().status, "Cancelled");
+    assert_eq!(app.tab().editor.text(), "SELECT 42;");
+}
+
 #[test]
 fn schema_shows_keychain_wait_until_the_lookup_finishes() {
     static PROMPT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let mut app = query_fixture("DEV");
+    let mut app = saved_login_app();
     let prompt = PROMPT.lock().unwrap();
     app.sources[0].login = |_| {
         let _approved = PROMPT.lock().unwrap();
@@ -371,21 +466,68 @@ fn schema_shows_keychain_wait_until_the_lookup_finishes() {
     };
     app.sources[0].refresh();
     let deadline = Instant::now() + Duration::from_secs(2);
-    while !app.sources[0].status.starts_with("Waiting for Keychain") {
+    while !app.sources[0]
+        .status
+        .starts_with(crate::query::WAITING_FOR_KEYCHAIN)
+    {
         app.tick();
         assert!(Instant::now() < deadline, "{}", app.sources[0].status);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(paint(&mut app, 140, 40).contains("Waiting for Keychain"));
+    assert!(paint(&mut app, 140, 40).contains(crate::query::WAITING_FOR_KEYCHAIN));
     drop(prompt);
     settle(&mut app);
     assert_eq!(app.sources[0].status, "Keychain access denied");
+    assert!(paint(&mut app, 80, 24).contains("Reload schema"));
+    app.act(Editor);
+    for width in [80, 120] {
+        let screen = paint(&mut app, width, 24);
+        assert!(
+            screen.contains("Reload schema") && screen.contains("Esc Done"),
+            "{screen}"
+        );
+    }
+    key(&mut app, Char('R'));
+    key(&mut app, Char('D'));
+    assert_eq!(app.tab().editor.text(), "RD");
+    assert!(app.sources[0].job.is_none());
+    key(&mut app, Esc);
+    for width in [80, 120] {
+        let screen = paint(&mut app, width, 24);
+        assert!(screen.contains("Enter Edit"), "{screen}");
+    }
+    key(&mut app, Char('R'));
+    assert!(app.sources[0].job.is_some());
+    settle(&mut app);
+    paint(&mut app, 140, 40);
+    click(&mut app, RetrySchema(0));
+    assert!(app.sources[0].job.is_some());
+    app.sources[0].job = Some(crate::workspace::start_schema(
+        |_, _| Ok(Default::default()),
+    ));
+    settle(&mut app);
+    assert!(!app.sources[0].retry_credentials());
+    let screen = paint(&mut app, 140, 40);
+    assert!(screen.contains("Connected · Schema loaded"), "{screen}");
+    assert!(app.tab().query.session.is_none());
 }
 
-#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "interactive terminal check with a simulated credential prompt"]
+fn interactive_credential_wait() {
+    let mut app = saved_login_app();
+    app.sources[0].login = |_| {
+        std::thread::sleep(Duration::from_secs(4));
+        Err("Test credential denied.".into())
+    };
+    app.sources[0].refresh();
+    app.active().editor.insert("SELECT 42;");
+    crate::run_ui(app).unwrap();
+}
+
 #[test]
 fn keychain_timeout_leaves_the_sql_unsent_and_requires_a_new_session() {
-    let mut app = query_fixture("DEV");
+    let mut app = saved_login_app();
     app.sources[0].login = |_| Err(radverk::storage::Error::Timeout("Keychain timed out."));
     app.active().editor.insert("SELECT 42;");
     key(&mut app, F(5));
@@ -396,4 +538,359 @@ fn keychain_timeout_leaves_the_sql_unsent_and_requires_a_new_session() {
     key(&mut app, F(5));
     assert!(app.tab().query.run.is_none());
     assert_eq!(app.notice, "Session closed. Open a new tab.");
+}
+
+#[test]
+fn compact_list_separates_selection_from_active_tab_and_opens_a_blank_query() {
+    for (width, height, pointer) in [
+        (80, 24, false),
+        (99, 30, true),
+        (100, 30, false),
+        (120, 34, true),
+        (132, 40, false),
+        (160, 46, true),
+    ] {
+        let mut a = query_fixture("DEV");
+        let mut other = query_fixture("PROD").sources.remove(0);
+        other.profile.name = "orders".into();
+        other.profile.database = "OtherDb".into();
+        a.sources.push(other);
+        a.active().editor.insert("SELECT 17");
+        a.act(Focus(Pane::Connections));
+        paint(&mut a, width, height);
+        if pointer {
+            click(&mut a, SelectTarget(1));
+        } else {
+            key(&mut a, Down);
+        }
+        let text = paint(&mut a, width, height);
+        let list = a.panels[0];
+        let row = |y: u16| {
+            text.chars()
+                .skip(usize::from(y) * usize::from(width))
+                .take(usize::from(list.width))
+                .collect::<String>()
+        };
+        assert!(row(1).contains("DEV   fixture") && row(1).contains('●'));
+        assert!(!row(2).contains('●'));
+        assert!(
+            text.contains("› PROD  orders") && text.contains("Disconnected"),
+            "{text}"
+        );
+        assert_eq!((a.target, a.tab().target), (1, 0));
+        assert!(a.dialog.is_none() && !a.busy());
+        if pointer {
+            mouse(&mut a, Mouse::Down(L), list.right() - 6, list.bottom() - 1);
+        } else {
+            key(&mut a, Char('i'));
+        }
+        let details = paint(&mut a, width, height);
+        assert!(
+            details.contains("127.0.0.1:1433")
+                && details.contains("OtherDb")
+                && details.contains("SQL password"),
+            "{details}"
+        );
+        key(&mut a, Esc);
+        let text = paint(&mut a, width, height);
+        assert!(text.contains("n New"), "{text}");
+        if pointer {
+            let button = a
+                .hits
+                .iter()
+                .find(|(r, id)| *id == New && r.y == height - 2)
+                .unwrap()
+                .0;
+            mouse(&mut a, Mouse::Down(L), button.x, button.y);
+        } else {
+            key(&mut a, Char('n'));
+        }
+        assert_eq!(a.tabs.len(), 2);
+        assert!(a.editing && a.tab().target == 1 && a.tab().editor.text().is_empty());
+        assert_eq!(a.tabs[0].editor.text(), "SELECT 17");
+        assert_eq!(a.tabs[0].target, 0);
+        assert!(
+            a.tabs
+                .iter()
+                .all(|t| t.query.session.is_none() && t.saving.is_none())
+        );
+        assert!(a.history.is_empty() && !a.busy());
+    }
+}
+
+#[test]
+fn connection_status_follows_schema_even_when_the_catalog_is_empty() {
+    use crate::workspace::start_schema;
+    let mut a = query_fixture("LOCAL");
+    a.act(Focus(Pane::Connections));
+    a.sources[0].job = Some(start_schema(|_, _| Ok(Default::default())));
+    assert!(paint(&mut a, 80, 24).contains("Connecting"));
+    settle(&mut a);
+    let text = paint(&mut a, 80, 24);
+    assert!(
+        text.contains("Connected") && text.contains("No visible objects"),
+        "{text}"
+    );
+    a.sources[0].job = Some(start_schema(|_, _| Err("Test denied".into())));
+    settle(&mut a);
+    let text = paint(&mut a, 80, 24);
+    assert!(
+        text.contains("Error") && text.contains("Test denied"),
+        "{text}"
+    );
+    a.sources[0].install(Default::default());
+    assert!(paint(&mut a, 80, 24).contains("Disconnected"));
+}
+
+#[test]
+fn explicit_connect_uses_selected_profile_and_keeps_the_editor_after_denial() {
+    for double_click in [false, true] {
+        let mut a = query_fixture("DEV");
+        let mut other = query_fixture("LOCAL").sources.remove(0);
+        other.profile.name = "warehouse".into();
+        other.login = |_| Err("Synthetic denial".into());
+        a.sources.push(other);
+        a.active().editor.insert("SELECT 17");
+        paint(&mut a, 120, 34);
+        click(&mut a, SelectTarget(1));
+        assert!(a.focus == Pane::Connections && !a.busy());
+        paint(&mut a, 120, 34);
+        if double_click {
+            click(&mut a, SelectTarget(1));
+        } else {
+            key(&mut a, Enter);
+        }
+        assert!(a.focus == Pane::Objects && a.sources[1].job.is_some());
+        settle(&mut a);
+        assert!(paint(&mut a, 120, 34).contains("Synthetic denial"));
+        assert_eq!((a.target, a.tab().target), (1, 0));
+        assert_eq!(a.tab().editor.text(), "SELECT 17");
+        assert!(a.history.is_empty() && a.tab().query.session.is_none());
+    }
+}
+
+#[test]
+#[ignore = "requires the loopback HTTPS provider from scripts/test-entra.py --renewal"]
+fn isolated_device_code_renewal() {
+    use crate::{
+        grid::{Column, Grid, Value},
+        identity::Command as I,
+    };
+    use radverk::entra::{self, Entra, Method};
+    let proxy = std::env::var("HTTPS_PROXY").unwrap();
+    assert!(
+        proxy
+            .strip_prefix("http://127.0.0.1:")
+            .unwrap()
+            .parse::<u16>()
+            .is_ok()
+    );
+    let mut app = query_fixture("DEV");
+    let source = &mut app.sources[0];
+    source.profile.host = "synthetic.database.windows.net".into();
+    source.profile.user = "dev@example.test".into();
+    source.profile.entra = Some(Entra {
+        method: Method::DeviceCode,
+        tenant: "11111111-2222-4333-8444-555555555555".into(),
+        client_id: Some("22222222-2222-4333-8444-555555555555".parse().unwrap()),
+    });
+    source.login = |_| panic!("renewal must not log in to SQL");
+    let profile = source.profile.clone();
+    app.active().editor.insert("SELECT 193;");
+    app.active().grid = Grid::new(
+        vec![Column::new("Previous", "int", 10)],
+        vec![vec![Value::Number(192)]],
+    );
+    let tab = app.tab().id;
+    let reports = || [crate::jobs::report(false), crate::jobs::report(true)];
+    let clean = |text: &str| {
+        for marker in [
+            "FIRST123",
+            "NEXT4567",
+            "private-device",
+            "private-fixture",
+            "private-diagnostic",
+            "eyJ",
+        ] {
+            assert!(
+                !text
+                    .as_bytes()
+                    .windows(marker.len())
+                    .any(|b| b == marker.as_bytes())
+            );
+        }
+    };
+    let before = reports();
+    let check = |a: &App| {
+        assert_eq!(a.tab().id, tab);
+        assert!(a.tabs.len() == 1 && a.history.is_empty());
+        assert_eq!(a.tab().editor.text(), "SELECT 193;");
+        assert_eq!(a.tab().grid.rows[0][0], Value::Number(192));
+        assert!(a.tab().query.run.is_none() && a.tab().query.session.is_none());
+        let current = reports();
+        for r in &current {
+            clean(r);
+        }
+        assert!(before == current);
+    };
+    app.act(Focus(Pane::Connections));
+    key(&mut app, F(2));
+    for (index, marker) in ["FIRST123", "NEXT4567"].into_iter().enumerate() {
+        if index == 0 {
+            key(&mut app, Char('r'));
+        } else {
+            click(&mut app, Identity(I::SignInAgain));
+        }
+        let start = Instant::now();
+        loop {
+            app.tick();
+            let screen = paint(&mut app, 80, 24);
+            if screen.contains(marker) {
+                if index == 1 {
+                    assert!(!screen.contains("FIRST123"));
+                }
+                break;
+            }
+            assert!(
+                app.busy() && start.elapsed() < Duration::from_secs(8),
+                "No active challenge"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        check(&app);
+        settle_with_timeout(&mut app, Duration::from_secs(12));
+        key(&mut app, F(2));
+        let screen = paint(&mut app, 80, 24);
+        clean(&screen);
+        let Some(Dialog::Identity(p)) = &app.dialog else {
+            panic!()
+        };
+        assert!(p.flow.challenge().is_none());
+        if index == 0 {
+            assert!(screen.contains("Device code expired") && screen.contains("Sign in again"));
+            assert!(!entra::signed_in(&profile));
+            clean(&format!("{:?}", p.flow.diagnostics.detail().unwrap()));
+        } else {
+            assert!(screen.contains("Signed in") && entra::signed_in(&profile));
+            assert!(p.flow.diagnostics.detail().is_none());
+        }
+        check(&app);
+    }
+    key(&mut app, Char('s'));
+    assert!(!entra::signed_in(&profile));
+    key(&mut app, Esc);
+    check(&app);
+}
+
+#[test]
+#[ignore = "requires scripts/test-kerberos.py --sessions with two disposable MIT tickets"]
+fn isolated_ticket_change_with_open_session() {
+    use radverk::db::execution::Session;
+    use std::{
+        fs,
+        io::{Seek, Write},
+        path::PathBuf,
+    };
+    let dir = PathBuf::from(std::env::var_os("RADVERK_CONFIG_DIR").unwrap());
+    let path = dir.join("active");
+    assert_eq!(
+        std::env::var("KRB5CCNAME").unwrap(),
+        format!("FILE:{}", path.display())
+    );
+    let first = fs::read(dir.join("first")).unwrap();
+    let second = fs::read(dir.join("second")).unwrap();
+    let mut cache = fs::File::create_new(&path).unwrap();
+    cache.write_all(&first).unwrap();
+
+    // Real ticket observations and real SQL sessions, but no domain controller.
+    // The test transport explicitly authenticates as the isolated SQL reader.
+    let mut app = isolated_sources();
+    let sql = app.sources[0].profile.clone();
+    let login = app.sources[0].login;
+    let profile = &mut app.sources[0].profile;
+    profile.kerberos = true;
+    profile.host = "test.example.invalid".into();
+    profile.user.clear();
+    profile.validate().unwrap();
+    let profile = profile.clone();
+    let connect = || {
+        let sql = sql.clone();
+        Session::with_config(profile.clone(), move |_| login(&sql))
+    };
+    app.sources[0].login = |_| panic!("local checks must never attempt SQL login");
+    let run = |app: &mut App| {
+        app.act(Focus(Pane::Editor));
+        key(app, F(5));
+        settle_with_timeout(app, Duration::from_secs(30));
+        assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+        let row = &app.tab().grid.rows[0];
+        assert_eq!(row[1].raw(), "radverk_probe");
+        assert_eq!(row[2].raw(), "SQL");
+        row[0].raw()
+    };
+    let statement =
+        "SELECT @@SPID, ORIGINAL_LOGIN(), CONVERT(nvarchar(40),CONNECTIONPROPERTY('auth_scheme'));";
+    app.active().editor.insert(statement);
+    app.active().query.session = Some(connect());
+    let spid = run(&mut app);
+    let id = app.tab().query.session.as_ref().unwrap().id();
+    let history = app.history.len();
+    app.act(Focus(Pane::Connections));
+    key(&mut app, F(2));
+    settle_with_timeout(&mut app, Duration::from_secs(10));
+    let before = paint(&mut app, 80, 24);
+    assert!(
+        before.contains("At SQL login   first@RADVERK.TEST")
+            && before.contains("Local cache    first@RADVERK.TEST")
+            && !before.contains("Account changed"),
+        "{before}"
+    );
+    assert!(fs::read(&path).unwrap() == first);
+    // Only the fixture changes the active cache, while the dialog stays open.
+    cache.rewind().unwrap();
+    cache.write_all(&second).unwrap();
+    cache.set_len(second.len() as u64).unwrap();
+    key(&mut app, Char('r'));
+    settle_with_timeout(&mut app, Duration::from_secs(10));
+    let changed = paint(&mut app, 80, 24);
+    for marker in [
+        "At SQL login   first@RADVERK.TEST",
+        "Local cache    second@RADVERK.TEST",
+        "Account changed",
+        "minutes left",
+        "credential delegation",
+    ] {
+        assert!(changed.contains(marker), "{changed}");
+    }
+    key(&mut app, Esc);
+    assert_eq!(app.history.len(), history);
+    assert_eq!(app.tab().editor.text(), statement);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), spid);
+    assert_eq!(app.tab().query.session.as_ref().unwrap().id(), id);
+    assert!(app.sources[0].profile == profile);
+    assert_eq!(run(&mut app), spid);
+    app.act(New);
+    app.active().editor.insert(statement);
+    app.active().query.session = Some(connect());
+    assert_ne!(run(&mut app), spid);
+    for (i, name) in ["first@RADVERK.TEST", "second@RADVERK.TEST"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            app.tabs[i]
+                .query
+                .session
+                .as_ref()
+                .unwrap()
+                .ticket_at_login(),
+            Some(name)
+        );
+        for json in [true, false] {
+            assert!(!crate::jobs::report(json).contains(name));
+        }
+    }
+    assert!(fs::read(path).unwrap() == second);
+    assert!(fs::read(dir.join("first")).unwrap() == first);
+    assert!(fs::read(dir.join("second")).unwrap() == second);
 }

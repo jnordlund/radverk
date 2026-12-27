@@ -414,3 +414,172 @@ fn extreme_splits_keep_controls_inside_the_window() {
         }
     }
 }
+
+#[test]
+fn results_keep_the_run_origin_when_the_editor_and_target_change() {
+    use radverk::db::execution::Origin;
+    let mut app = query_fixture("PROD");
+    app.sources.push(query_fixture("DEV").sources.remove(0));
+    app.sources[1].profile.host = "other.local".into();
+    app.select_target(1);
+    app.focus(Pane::Editor);
+    let mut origin = Origin::new(&app.sources[0].profile, "FirstDb");
+    origin.sets.push("FirstDb".into());
+    let t = app.active();
+    t.query.origin = Some(Box::new(origin));
+    t.query.database = Some("NextDb".into());
+    t.query.document = Some(t.editor.document_id);
+    t.query.revision = t.editor.revision;
+    t.editor.insert(" -- changed");
+    for (w, h) in [(80, 24), (160, 46)] {
+        let screen = paint(&mut app, w, h);
+        let row = app.panels[4].y as usize + 1;
+        let source: String = screen
+            .chars()
+            .skip(row * w as usize)
+            .take(w as usize)
+            .collect();
+        assert!(source.contains("From PROD / FirstDb"));
+        assert!(source.contains("Changed") && source.contains("127.0.0.1"));
+        assert!(screen.contains("PROD / NextDb"));
+        assert!(!source.contains("other.local"));
+    }
+}
+
+#[test]
+fn auto_pin_and_temporary_sidebar_keep_focus_splits_and_sql() {
+    for (w, h) in [
+        (80, 24),
+        (99, 30),
+        (100, 30),
+        (120, 34),
+        (132, 40),
+        (160, 46),
+    ] {
+        let mut a = App::new();
+        a.focus(Pane::Results);
+        paint(&mut a, w, h);
+        let visible = w >= 100;
+        assert_eq!(!a.panels[0].is_empty(), visible);
+        for show in [!visible, visible] {
+            key(&mut a, Char('0'));
+            paint(&mut a, w, h);
+            assert_eq!(!a.panels[0].is_empty(), show);
+        }
+        assert_eq!(a.sidebar_override, None);
+        key(&mut a, Char('3'));
+        key(&mut a, Down);
+        let cursor = a.tab_cursor;
+        let id = a.tab().id;
+        paint(&mut a, w, h);
+        let border = a.panels[0].right() - 1;
+        mouse(&mut a, Mouse::Down(L), border, 2);
+        mouse(&mut a, Mouse::Drag(L), border + 2, 2);
+        mouse(&mut a, Mouse::Up(L), border + 2, 2);
+        paint(&mut a, w, h);
+        let panels = a.panels;
+        assert_eq!(panels[0].width, border + 3);
+        key(&mut a, Char('0'));
+        paint(&mut a, w, h);
+        assert!(a.panels[0].is_empty());
+        key(&mut a, Char('0'));
+        for _ in 0..2 {
+            key(&mut a, Char('z'));
+            paint(&mut a, w, h);
+        }
+        assert_eq!(a.panels, panels);
+        assert_eq!(
+            (a.focus, a.tab_cursor, a.tab().id),
+            (Pane::Queries, cursor, id)
+        );
+        key(&mut a, F(1));
+        paint(&mut a, w, h);
+        click(&mut a, SetPreset(crate::layout::Preset::Compact));
+        paint(&mut a, w, h);
+        click(&mut a, PinSidebar);
+        key(&mut a, Esc);
+        a.act(New);
+        for c in "012345M".chars() {
+            key(&mut a, Char(c));
+        }
+        assert_eq!(a.tab().editor.text(), "012345M");
+        assert!(a.dialog.is_none() && a.layout.pinned);
+        paint(&mut a, w, h);
+        assert_eq!(a.panels[0].width, panels[0].width);
+        key(&mut a, Esc);
+        key(&mut a, Char('0'));
+        paint(&mut a, w, h);
+        assert!(a.panels[0].is_empty() && a.layout.pinned);
+    }
+}
+
+#[test]
+fn saved_proportions_scale_without_saving_visibility_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let mut a = query_fixture("DEV");
+    Workspace::load(path.clone(), &mut a).unwrap();
+    a.focus(Pane::Results);
+    paint(&mut a, 120, 33);
+    a.act(Layout);
+    a.act(SetPreset(crate::layout::Preset::Results));
+    a.act(PinSidebar);
+    key(&mut a, Esc);
+    a.resize_split(Split::Sidebar, 36);
+    a.resize_split(Split::Query, 12);
+    key(&mut a, Char('0'));
+    a.workspace.as_ref().unwrap().save(&a).unwrap();
+    let mut restored = query_fixture("DEV");
+    restored.sources = a.sources;
+    Workspace::load(path, &mut restored).unwrap();
+    restored.focus(Pane::Editor);
+    paint(&mut restored, 160, 43);
+    assert_eq!(restored.layout, a.layout);
+    assert_eq!(restored.panels[0].width, 48);
+    assert_eq!(restored.panels[3].height, 16);
+    paint(&mut restored, 80, 24);
+    assert_eq!(restored.panels[0].width, 24);
+    paint(&mut restored, 120, 33);
+    assert_eq!(restored.panels[0].width, 36);
+}
+
+#[test]
+fn mixed_and_unknown_sources_do_not_claim_the_active_database() {
+    use radverk::db::execution::{Origin, Outcome};
+    let mut a = query_fixture("PROD");
+    let mut origin = Origin::new(&a.sources[0].profile, "Start");
+    origin.mixed = true;
+    origin.sets.push("BeforeUse".into());
+    a.active().query.origin = Some(Box::new(origin));
+    a.active().query.database = Some("AfterUse".into());
+    assert!(paint(&mut a, 80, 24).contains("Mixed · set context PROD / BeforeUse"));
+    a.act(Messages);
+    assert!(paint(&mut a, 80, 24).contains("Mixed · started on PROD / Start"));
+    a.active().query.origin = None;
+    a.active().query.outcome = Some(Outcome::Failed);
+    assert!(paint(&mut a, 80, 24).contains("Source unconfirmed"));
+}
+
+#[test]
+fn clipped_targets_have_an_offline_mouse_and_keyboard_review() {
+    let mut a = query_fixture("PROD");
+    a.sources[0].profile.name = format!("{} Tail", "Long".repeat(24));
+    a.sources.push(query_fixture("DEV").sources.remove(0));
+    a.select_target(1);
+    a.act(Focus(Pane::Editor));
+    paint(&mut a, 80, 24);
+    click(&mut a, TargetDetails);
+    for _ in 0..2 {
+        let view = paint(&mut a, 80, 24);
+        assert!(view.contains("Run target and result origin") && view.contains("Tail"));
+        assert!(view.contains("PROD / radverk_test") && view.contains("DEV / radverk_test"));
+        key(&mut a, Esc);
+        assert!(a.dialog.is_none() && a.tab().query.session.is_none());
+        if a.focus == Pane::Editor {
+            key(&mut a, Char('5'));
+            ctrl(&mut a, 'p');
+            a.input(Event::Paste(">target".into()));
+            key(&mut a, Enter);
+        }
+    }
+}

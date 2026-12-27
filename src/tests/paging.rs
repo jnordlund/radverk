@@ -172,7 +172,7 @@ fn isolated_paging() {
     assert_eq!(app.tab().grid.rows[99][0].raw(), "100");
     assert!(app.tab().editor.text().ends_with("ORDER BY [id];"));
     app.active().grid.cols[1].pinned = true;
-    app.active().grid.cols[1].width = 22;
+    app.active().grid.cols[1].set_width(22);
     assert!(paint(&mut app, 80, 24).contains("Page 1"));
     click(&mut app, Page(true));
     key(&mut app, Char(']'));
@@ -180,6 +180,7 @@ fn isolated_paging() {
     assert_eq!(app.tab().grid.rows.len(), 5);
     assert_eq!(app.tab().grid.rows[0][0].raw(), "101");
     assert!(app.tab().grid.cols[1].pinned);
+    assert!(paint(&mut app, 80, 24).contains("Page 2"));
     assert_eq!(app.tab().grid.cols[1].width, 22);
     assert!(app.tab().editor.text().contains("OFFSET 100 ROWS"));
     assert!(app.export_scope().contains("Page 2 only"));
@@ -242,6 +243,16 @@ fn isolated_paging() {
     assert_eq!(app.tab().grid.rows.len(), 3);
     assert_eq!(app.tab().grid.rows[0][0].raw(), "5");
     assert_eq!(app.tab().grid.rows[2][0].raw(), "3");
+    let server_sql = app.tab().last_sql.clone();
+    app.active().grid.filter = ":1 = 4".into();
+    app.active().grid.refresh();
+    assert_eq!(app.tab().grid.visible, [1]);
+    assert!(app.export_scope().contains("Server filter"));
+    app.act(Clear);
+    assert_eq!(app.tab().grid.visible, [0, 1, 2]);
+    assert_eq!(app.tab().cell.page.filters.len(), 2);
+    assert_eq!(app.tab().last_sql, server_sql);
+    assert!(!app.busy());
     assert!(
         app.tab()
             .editor

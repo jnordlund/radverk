@@ -30,11 +30,11 @@ For builds that include `radverk.lua`, you can [connect a local agent in Rex on 
 
 ## Start the demo
 
-Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, **Connect to SQL Server** is highlighted. Press `↓` twice, then `Enter` to try the demo. You can also press `c` to connect, `i` to import a connection string or `d` to start the demo directly.
+Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, **Connect to SQL Server** is highlighted. Press `↓` twice, then `Enter` to try the demo. You can also press `c` to connect, `i` to import a connection string or `d` to start the demo directly. Press `l` to manage local SQL Server containers in Docker or `F1` for help.
 
-To connect, fill in the fields marked `*`. You can type a database name or press `F3` to [choose one after entering your login details](connections.md#connect-to-sql-server). Press `F4` for certificate settings, group and color. For an ADO.NET string, paste it into the hidden field and press `Ctrl+S` to parse it. Check the target, press `Ctrl+T` to test, then `y` to **Save and open**.
+To connect, fill in the fields marked `*`. You can type a database name or press `F3` to [choose one after entering your login details](connections.md#connect-to-sql-server). Press `F4` for certificate settings, group and color. For an ADO.NET string, use `i` or press `F8` in the new profile form. Pasting the string fills the fields immediately without connecting. Check the target, press `Ctrl+T` to test, then `y` to **Save and open**.
 
-With saved profiles, `radverk` shows **Open a saved profile**. Use `↑` and `↓` or click a row to check the environment, server and database. Press `Enter` or click **Open** to connect. Highlighting a row never starts sign-in. You can also add a profile (`a`), import one (`i`) or try the demo (`d`). To open `lab` directly, run `radverk lab`.
+With saved profiles, `radverk` shows **Open a saved profile**. Press `/` to search, then type a name, server, group, database or environment. Press `Esc` to leave search. Use `↑` and `↓` or click a row to check the environment, server and database. Press `F2` to [preview saved tabs and their databases](connections.md#open-a-saved-profile), then `Esc` to return. Right-click a row or press `F4` for profile actions. Press `Enter` or click **Open** to connect. Highlighting a row never starts sign-in. You can also add a profile (`a`), import one (`i`) or try the demo (`d`). To open `lab` directly, run `radverk lab`.
 
 In the demo, click **Connect** or press `c` in navigation mode to choose a saved profile or set up a new one. Save or close edited tabs, finish running tasks and disconnect agents first. Radverk restores the selected profile’s workspace or starts a blank query. Demo tabs and history stay behind.
 
@@ -43,6 +43,24 @@ Double-click a table in **Objects** to open a tab with its SQL and up to 100 row
 The demo uses sample rows even if you change the SQL. Profile changes and connection tests are real.
 
 When you see **SIMULATED**, try the [five-panel tour](index.md). To work with real data, [create a profile](connections.md) and [run a query](editor.md).
+
+## Arrange the workspace
+
+In the demo, press `Esc` to leave text input, then `2` to focus Objects. Select a table with the arrow keys. Press `0` twice to hide the sidebar and return to the same selection. While editing SQL, digits always enter text.
+
+Open **F1 Layout**. Click a preset or press its number.
+
+| Key | Preset | Behaviour |
+| --- | --- | --- |
+| `1` | Auto | Below 100 columns, give Query and Results the full width until you focus a sidebar panel. |
+| `2` | Classic | Keep all five panels visible. |
+| `3` | Editor | Give more height to Query. |
+| `4` | Results | Give more height to Results. |
+| `5` | Compact | Show the sidebar on demand at any width. |
+
+Press `p` for **Pin sidebar** to keep it visible even in Compact. Close the dialog with `Esc`. The `0` shortcut temporarily overrides visibility and leaves the pin intact. Press `1`, `2` or `3` to bring a sidebar panel into focus.
+
+Drag a border or choose a divider in **F1 Layout** with `↑` and `↓`, then resize with `←` and `→`. A saved workspace remembers the preset, pin and adjusted proportions on normal exit. The demo keeps them for the current session. Choosing a preset resets the Query height. Press `r` inside the dialog to reset the entire layout.
 
 ## Switch between query tabs
 
@@ -155,6 +173,19 @@ dotnet publish tools/bacpac -c Release --no-restore -o "$HOME/.local/share/radve
 
 ## Update or uninstall
 
+### Before upgrading or rolling back
+
+Before upgrading, close Radverk and its MCP servers. Make a private copy of the entire [settings directory](connections.md#choose-a-settings-directory), including `config.toml` and `interface.json`. Keep the old executable with its matching helpers. The backup does not include credentials in the system keyring.
+
+Radverk 0.8.1 can reject newer profiles with `Invalid Radverk config.toml`. It does not understand `[profiles.editor]` or the macOS `session_only` field, even when explicitly set to `false`. **Do not remove these fields to make the file load.** That can change the password policy or discard a read-only restriction.
+
+1. Close Radverk and its MCP servers. Move the entire newer settings directory to a separate private location. Keep it intact, including any changes made since the upgrade.
+2. Copy the pre-upgrade backup into the now vacant location. Never merge the two directories. If you have no matching backup, keep using the newer version until you can reconstruct the required settings safely.
+3. Switch back to the old executable and helpers. Check `radverk --version` and `radverk profile list` before connecting. Verify the target, credential policy and permissions independently. A restored profile can refer to an outdated keyring entry. Use a restricted database login to enforce read-only access.
+4. To return to the newer version, close both clients and servers, preserve any changes made during rollback separately and restore a copy of the newer directory with its matching executable and helpers.
+
+### Update the installation
+
 **Linux** — Run the [Linux installation command](#linux) to update or switch to stable. To opt into previews, run the following command. Both channels use the same installation and profiles.
 
 ```sh
@@ -193,3 +224,19 @@ For [clipboard access](troubleshooting.md#copy-and-paste-on-linux), install `wl-
 macOS packages require **Apple Silicon**. There are no release packages for Intel Macs or Windows.
 
 On Omarchy, use the [Linux command](#linux). In Foot, press `y` to copy a result cell or selection and `Super+V` to paste into the SQL editor.
+
+## Interface settings
+
+Press `Ctrl+P`, search for **Settings** and press `Enter`. Use `/` to search, then `Enter` to finish. Use `Tab` to select **Global**, **Profile** (the active query tab’s saved profile) or **Session**. A session override applies to every tab until exit. The effective value shows its source. Session wins over Profile, then Global, then the built-in default. Explicit `RADVERK_TX_WARN_SECONDS` and `RADVERK_NOTIFY_SECONDS` environment values take precedence.
+
+Select the transaction warning or query notification delay. Press `Enter` to cycle values, including **Off**. Press `r` to inherit again. `Ctrl+S` applies the draft. `Esc` discards it. Global and profile choices live in `interface.json` beside the profile configuration.
+
+Use `x` to export the selected draft layer to a new JSON file. Use `i` to replace the selected layer in the draft and review before applying. Exports contain only interface preferences. They omit profile IDs, credentials, permissions, SQL and history. Unknown fields and future versions are rejected.
+
+Under **Appearance**, choose square or rounded frames, mint or blue panel focus and normal or high contrast. High contrast strengthens text and borders while retaining environment labels and warning colors. These choices follow the same layer and preview rules as the theme. Select **Appearance · theme** and press `Enter` to preview Light or Dark across the workspace, including dialogs. Check the effective layer if another choice takes precedence. Press `Esc` to discard the preview. Select **Keys · Layout / Project** to swap `F1` and `Ctrl+B` as a pair. This keeps both actions reachable. Use `t` to inspect a key before applying the draft.
+
+## About and updates
+
+Search for **About and updates** with `Ctrl+P`. Read the running version, platform, installation hint and bundled release notes offline. Use the arrow keys, page keys or mouse wheel to browse history. Local development builds can share a version number with a release.
+
+Press `c` or click **Check stable version** to contact the public GitHub Releases API. For a detected Homebrew installation this also reads the public tap formula. No profile, query or report is sent. The check never installs anything. A newer stable version can precede the formula. Check `brew info jnordlund/radverk/radverk` before upgrading. If the running file was replaced, restart and verify `radverk --version`. On Linux keep your choice of minimal installation or `--with-tools`.

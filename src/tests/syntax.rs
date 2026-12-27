@@ -109,3 +109,76 @@ fn scriptdom_offline_invalid_then_corrected_batches() {
     ctrl(&mut app, 'z');
     assert_eq!(app.tab().editor.text(), SQL);
 }
+
+#[test]
+fn local_diagnostic_counts_follow_revisions_and_session_delay() {
+    let mut a = App::new();
+    let now = Instant::now();
+    a.act(SyntaxDelay);
+    a.poll_syntax(now);
+    assert_eq!(a.syntax.timeout(now), Duration::from_millis(800));
+    a.syntax.errors.push(Diagnostic {
+        line: 1,
+        column: 1,
+        message: "Unexpected token".into(),
+    });
+    assert_eq!(a.syntax.count(a.tab()), 1);
+    a.active().editor.insert("x");
+    assert_eq!(a.syntax.count(a.tab()), 0);
+    a.act(SyntaxDetails);
+    assert!(a.dialog.is_none());
+}
+
+#[test]
+#[ignore = "requires the current ScriptDom helper"]
+fn scriptdom_quick_fix_needs_a_draw_and_a_fresh_revision() {
+    use crate::sql_tools::review::Command as C;
+    let sql = "select N'🌲, FROM', /* comment */ from dbo.T;";
+    for change in 0..3 {
+        let mut a = query_fixture("PROD");
+        a.active().editor.insert(sql);
+        let now = Instant::now();
+        a.poll_syntax(now);
+        let ready = now + Duration::from_secs(1);
+        while a.syntax.timeout(ready) != Duration::MAX {
+            a.poll_syntax(ready);
+            assert!(now.elapsed() < Duration::from_secs(15));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(a.syntax.errors.len(), 1);
+        a.act(SyntaxDetails);
+        settle_with_timeout(&mut a, Duration::from_secs(15));
+        a.act(C::Apply);
+        assert_eq!(a.tab().editor.text(), sql);
+        let screen = paint(&mut a, 80, 24);
+        assert!(screen.contains("F Quick Fix"), "{screen}");
+        if change == 2 {
+            click(&mut a, C::Ask);
+            assert!(
+                a.tab()
+                    .editor
+                    .selected()
+                    .unwrap()
+                    .starts_with("-- Explain this local")
+            );
+            assert!(a.notice.contains("Nothing shared"));
+            continue;
+        }
+        if change == 1 {
+            // A fresh revision invalidates even byte-identical text.
+            a.active().editor.revision += 1;
+        }
+        click(&mut a, C::Apply);
+        assert!(a.dialog.is_none());
+        if change == 0 {
+            assert_eq!(a.tab().editor.text(), sql.replace(", /*", " /*"));
+            a.poll_syntax(Instant::now());
+            assert!(a.syntax.errors.is_empty() && a.syntax.checking());
+            ctrl(&mut a, 'z');
+        }
+        assert_eq!(a.tab().editor.text(), sql);
+        assert!(
+            a.tab().query.session.is_none() && a.history.is_empty() && a.tab().saving.is_none()
+        );
+    }
+}

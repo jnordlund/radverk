@@ -19,6 +19,11 @@ struct Login(Profile);
 
 impl Drop for Login {
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        if self.0.session_only {
+            radverk::storage::session::remove(&self.0.account()).unwrap();
+            return;
+        }
         vault::remove(&self.0.account()).unwrap();
     }
 }
@@ -40,6 +45,12 @@ fn login(cert: Option<&str>, local_bypass: bool) -> Login {
             Some(ServerCertificate::from_file(&env::var(var).unwrap()).unwrap());
     }
     let password = Secret::new(env::var("RADVERK_TEST_PASSWORD").unwrap());
+    #[cfg(target_os = "macos")]
+    if env::var("RADVERK_TEST_SESSION_ONLY").as_deref() == Ok("1") {
+        profile.session_only = true;
+        radverk::storage::session::set(&profile.account(), &password).unwrap();
+        return Login(profile);
+    }
     vault::set(&profile.account(), &password).unwrap();
     Login(profile)
 }
@@ -100,10 +111,14 @@ fn package_round_trip() {
         )
     };
     assert!(review(wrong, "radverk_rejected").is_err());
-    review(profile, "radverk_published")
-        .unwrap()
-        .publish(stop, progress)
-        .unwrap();
+    let deployment = review(profile, "radverk_published").unwrap();
+    assert!(
+        deployment
+            .preview_sql()
+            .is_some_and(|sql| sql.contains("radverk_published"))
+    );
+    assert!(deployment.filtered_report("SqlTable").contains("SqlTable"));
+    deployment.publish(stop, progress).unwrap();
     let mut restored = profile.clone();
     restored.database = "radverk_restored".into();
     assert!(live(profile, &restored));

@@ -173,3 +173,99 @@ fn diagnostics_toggle_is_local_to_each_package_or_live_comparison() {
     click(&mut app, SchemaCommand(Command::Diagnostics));
     assert!(paint(&mut app, 80, 24).contains("[ ] Diagnostics"));
 }
+
+#[test]
+fn filters_keep_worker_indices_and_cannot_hide_included_changes_from_review() {
+    let mut app = fixture();
+    key(&mut app, Char('l'));
+    let Some(Dialog::Schema(p)) = &mut app.dialog else {
+        panic!()
+    };
+    p.stage = Stage::Changes;
+    p.changes = ["Add", "Delete"]
+        .into_iter()
+        .map(|action| radverk::db::provision::compare::Change {
+            action: action.into(),
+            name: format!("dbo.{action}"),
+            kind: "Table".into(),
+            included: true,
+            selectable: true,
+        })
+        .collect();
+    p.command(Command::Risk);
+    assert_eq!(p.selected, 1);
+    assert_eq!(p.visible, [1]);
+    p.command(Command::Generate);
+    assert!(p.message.contains("F4 Clear"));
+    p.command(Command::Filter);
+    p.paste("missing");
+    p.command(Command::Accept);
+    assert!(paint(&mut app, 80, 24).contains("No matches"));
+    key(&mut app, Esc);
+    key(&mut app, End);
+    let Some(Dialog::Schema(p)) = &app.dialog else {
+        panic!()
+    };
+    assert_eq!(p.visible, [0, 1]);
+    assert_eq!(p.selected, 1);
+}
+
+#[test]
+fn publish_history_and_preflight_never_apply_a_change() {
+    let mut a = fixture();
+    a.databases.as_mut().unwrap().entries[0].change_key = Some("A".repeat(64));
+    for (keycode, op) in [
+        (F(7), crate::provision::Operation::Backup),
+        (F(8), crate::provision::Operation::Compare),
+    ] {
+        a.act(PublishDacpac);
+        key(&mut a, F(3));
+        a.input(Event::Paste("/private/test.dacpac".into()));
+        let Some(Dialog::Database(f)) = &a.dialog else {
+            panic!()
+        };
+        a.inbox.record_publish(f, false);
+        assert!(paint(&mut a, 80, 24).contains("F4 History"));
+        click(&mut a, PublicationHistory);
+        let screen = paint(&mut a, 80, 24);
+        assert!(
+            screen.contains("test.dacpac")
+                && screen.contains("Not confirmed")
+                && !screen.contains("/private"),
+            "{screen}"
+        );
+        key(&mut a, Enter);
+        key(&mut a, Esc);
+        key(&mut a, keycode);
+        assert!(
+            matches!(&a.dialog,Some(Dialog::Database(f)) if f.operation==op && f.selected.is_some() && !f.running() && (if keycode==F(8){f.file=="/private/test.dacpac"}else{f.file.is_empty()}))
+        );
+        key(&mut a, Esc);
+    }
+}
+
+#[test]
+fn interactive_package_setup_is_directional_and_requires_current_target() {
+    let mut a = fixture();
+    a.act(CompareSchema(0));
+    a.input(Event::Paste("source.dacpac".into()));
+    let prior = a.databases.as_ref().unwrap().entries[0].clone();
+    a.databases.as_mut().unwrap().entries[0].name = "elsewhere".into();
+    key(&mut a, F(4));
+    assert!(paint(&mut a, 80, 24).contains("Target changed"));
+    a.databases.as_mut().unwrap().entries[0] = prior;
+    assert!(paint(&mut a, 80, 24).contains("F4 Select objects"));
+    click(&mut a, InteractiveCompare);
+    for c in ['a', 'b', 'w'] {
+        key(&mut a, Char(c));
+    }
+    let screen = paint(&mut a, 80, 24);
+    assert!(
+        screen.contains("source.dacpac")
+            && screen.contains("sample")
+            && screen.contains("Enter Compare")
+            && !screen.contains("Swap")
+            && !a.busy(),
+        "{screen}"
+    );
+}

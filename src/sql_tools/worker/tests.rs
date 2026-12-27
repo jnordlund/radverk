@@ -29,7 +29,10 @@ while True:
         dst.flush()
         continue
     data = {'diagnostics': [], 'statement': {'start': 0, 'end': 1},
-            'format': {'formatted': 'X', 'cursor': 0}}[request['operation']]
+            'format': {'formatted': 'X', 'cursor': 0},
+            'styled': {'formatted': 'X', 'cursor': 0}}[request['operation']]
+    if action == 'mismatch':
+        data['style'] = dict(request['style'], lower=True)
     reply = dict(id=request['id'], status=0, data=data)
     if action == 'stale': reply['id'] -= 1
     if action == 'wrong': reply['data'] = []
@@ -195,5 +198,23 @@ fn scriptdom_one_shot_parity_and_latency() {
             "{name} median of 7: one-shot {:?}, warm {:?}",
             cold[3], warm[3]
         );
+    }
+}
+
+#[test]
+fn older_worker_cannot_silently_substitute_standard_for_requested_style() {
+    let (_dir, mut worker) = fixture(DEADLINE);
+    let style = crate::sql_tools::styles::BUILTINS[1].1;
+    for action in ["legacy", "mismatch"] {
+        let err = worker
+            .styled(action.into(), 0..0, 0, style)
+            .blocking_recv()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err, SETUP.into());
+        assert!(matches!(
+            ask(&mut worker, Operation::Format, "x"),
+            Ok(Output::Format { .. })
+        ));
     }
 }

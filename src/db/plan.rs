@@ -1,5 +1,6 @@
 //! Read captured SHOWPLAN_ALL / STATISTICS PROFILE rows without touching a session.
 pub mod diff;
+pub mod xml;
 use crate::grid::{Column, Row, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -24,6 +25,13 @@ pub struct Operator {
     pub subtree: Option<f64>,
     pub expensive: bool,
     pub skew: bool,
+}
+
+impl Operator {
+    /// Local inspection only. May include literals and object names.
+    pub fn argument(&self) -> &str {
+        &self.argument
+    }
 }
 
 pub struct Statement {

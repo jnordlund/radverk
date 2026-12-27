@@ -92,7 +92,7 @@ fn allow_all_enables_masked_session_edits_only_after_confirmation() {
     key(&mut app, Char('e'));
     assert!(app.agents.access.as_ref().unwrap().grant.allows(EDIT | SQL));
     key(&mut app, Char('r'));
-    click(&mut app, 7, 4);
+    click(&mut app, 58, 4);
     assert_eq!(agent.call(&mut app, "current_sql")["error"], "not_shared");
     click(&mut app, 50, 22);
     assert!(app.dialog.is_none() && app.agents.edit.is_none());
@@ -116,7 +116,7 @@ fn allow_all_enables_masked_session_edits_only_after_confirmation() {
     settle(&mut app);
     click(&mut app, 26, 4);
     assert_eq!(app.agents.access.as_ref().unwrap().grant.bits, DRAFT);
-    click(&mut app, 48, 4);
+    click(&mut app, 73, 4);
     assert_eq!(app.agents.access.as_ref().unwrap().grant.bits, 0);
     click(&mut app, 33, 22);
     assert_eq!(agent.call(&mut app, "current_sql")["data"]["masked"], true);
@@ -330,7 +330,7 @@ fn selection_only_is_local_to_one_target_and_one_recipient() {
     key(&mut app, Enter);
     assert_eq!(
         agent.call(&mut app, "selection")["data"],
-        json!({"text":"SELECT N?;\n","masked":true})
+        json!({"text":"SELECT N?;\r\n","masked":true})
     );
     // Measure UTF-8 bytes before a comment can collapse to one mask.
     let original = std::mem::replace(
@@ -714,6 +714,25 @@ fn clipped_target_blocks_confirmation_until_the_full_name_is_visible() {
 }
 
 #[test]
+fn session_details_follow_the_requested_session_without_granting_access() {
+    let mut app = App::new();
+    let _a = Agent::connect(&mut app);
+    let mut b = Agent::connect(&mut app);
+    app.act(Action::Agents);
+    key(&mut app, Home);
+    key(&mut app, Char('i'));
+    let text = crate::tests::paint(&mut app, 80, 24);
+    assert!(
+        text.contains("#1 · Rex Block API") && text.contains("Block block:fixture"),
+        "{text}"
+    );
+    assert!(!text.contains("#2 · Rex Block API"));
+    click(&mut app, 36, 2);
+    assert!(!crate::tests::paint(&mut app, 80, 24).contains("Block block:fixture"));
+    assert_eq!(b.call(&mut app, "current_sql")["error"], "not_shared");
+}
+
+#[test]
 fn click_session_row_then_revoke_and_disconnect_only_that_recipient() {
     let mut app = App::new();
     let mut first = allow_all(&mut app);
@@ -742,4 +761,386 @@ fn target_width_includes_replacements_for_hidden_characters() {
     key(&mut app, Enter);
     assert!(app.agents.access.is_some());
     assert!(crate::tests::paint(&mut app, 100, 24).contains("��X"));
+}
+
+#[test]
+fn presets_never_grant_before_enter_and_cancel_preserves_original_scope() {
+    let mut app = App::new();
+    let tab_count = app.tabs.len();
+    let mut agent = Agent::connect(&mut app);
+    app.act(Action::Agents);
+    key(&mut app, Enter);
+    for (column, rights) in [
+        (7, DRAFT),
+        (25, DRAFT),
+        (43, RESULTS | MESSAGES | PLAN),
+        (58, ALL & !(META | QUERY | EXPLAIN)),
+    ] {
+        click(&mut app, column, 4);
+        let access = app.agents.access.as_ref().unwrap();
+        assert_eq!(access.grant.bits, rights);
+        assert!(access.grant.mask);
+    }
+    key(&mut app, Char('v'));
+    assert!(!app.agents.access.as_ref().unwrap().details);
+    key(&mut app, Esc);
+    assert_eq!(agent.call(&mut app, "current_sql")["error"], "not_shared");
+    assert_eq!(
+        agent.request(&mut app, json!({"type":"draft","sql":"SELECT 1"}))["error"],
+        "forbidden"
+    );
+    assert!(app.agents.clients[0].draft.is_none());
+    assert_eq!(app.tabs.len(), tab_count);
+}
+
+#[test]
+fn pause_only_blocks_one_recipient_and_cancels_pending_edits() {
+    let mut app = App::new();
+    let mut first = allow_all(&mut app);
+    let mut second = Agent::connect(&mut app);
+    app.act(Action::Agents);
+    key(&mut app, End);
+    key(&mut app, Enter);
+    key(&mut app, Char('t'));
+    key(&mut app, Enter);
+    let id = first.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    app.act(Action::Agents);
+    key(&mut app, Home);
+    app.input(Event::Key(KeyEvent::new(Char('P'), KeyModifiers::SHIFT)));
+    assert!(app.agents.clients[0].paused);
+    assert_eq!(first.call(&mut app, "current_sql")["error"], "forbidden");
+    assert_eq!(
+        first.replace(&mut app, &id, "SELECT 0")["error"],
+        "forbidden"
+    );
+    assert_eq!(
+        second.request(&mut app, json!({"type":"draft","sql":"SELECT 1"}))["data"]["pending"],
+        true
+    );
+    key(&mut app, Char('r'));
+    key(&mut app, Char('d'));
+    let mut replacement = Agent::connect(&mut app);
+    assert_eq!(
+        replacement.call(&mut app, "current_sql")["error"],
+        "not_shared"
+    );
+}
+
+#[test]
+fn activity_retains_only_the_applied_editor_change() {
+    let mut app = App::new();
+    let mut agent = allow_all(&mut app);
+    app.active().editor = Editor::new("SELECT City");
+    let id = agent.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    assert_eq!(
+        agent.replace(&mut app, &id, "SELECT Region")["data"]["applied"],
+        true
+    );
+    let op = app.agents.activity.last().unwrap();
+    assert!(op.body().contains("− SELECT City") && op.body().contains("+ SELECT Region"));
+
+    assert!(app.agents.edit_label(app.tab()).is_some());
+    app.act(Action::ReviewAgentChange);
+    key(&mut app, Char('u'));
+    assert_eq!(app.tab().editor.text(), "SELECT City");
+    key(&mut app, Esc);
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none());
+    let id = agent.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    assert_eq!(
+        agent.replace(&mut app, &id, "SELECT State")["data"]["applied"],
+        true
+    );
+    app.active().editor.insert(" local");
+    let edited = app.tab().editor.text();
+    app.act(Action::ReviewAgentChange);
+    key(&mut app, Char('u'));
+    assert_eq!(app.tab().editor.text(), edited);
+}
+
+#[test]
+fn tab_lock_blocks_even_allow_all_and_undo_stays_in_the_other_document() {
+    let mut app = App::new();
+    let mut agent = allow_all(&mut app);
+    let history = app.history.len();
+    let locked = app.current;
+    app.active().editor = Editor::new("SELECT City");
+    app.active().editor.select_all();
+    let old = agent.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    assert!(old.is_string());
+    app.act(Action::Editor);
+    key(&mut app, F(2));
+    for _ in 0..3 {
+        key(&mut app, Up);
+    }
+    key(&mut app, Enter);
+    assert!(app.tab().agent_edits_locked);
+    assert!(app.sharing_label().unwrap().contains("Edits locked"));
+    for method in ["current_sql", "selection"] {
+        let data = agent.call(&mut app, method);
+        assert_eq!(data["data"]["text"], "SELECT City");
+        assert!(data["data"].get("edit_id").is_none());
+    }
+    assert_eq!(
+        agent.replace(&mut app, &old, "SELECT blocked")["error"],
+        "edit_unavailable"
+    );
+    app.act(Action::New);
+    app.active().editor = Editor::new("SELECT Other");
+    let id = agent.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    assert!(id.is_string());
+    assert_eq!(
+        agent.replace(&mut app, &id, "SELECT Region")["data"]["applied"],
+        true
+    );
+    assert_eq!(app.tab().editor.text(), "SELECT Region");
+    app.act(Action::Editor);
+    app.input(Event::Key(KeyEvent::new(Char('z'), KeyModifiers::CONTROL)));
+    assert_eq!(app.tab().editor.text(), "SELECT Other");
+    assert!(!app.tab().editor.dirty());
+    app.act(Action::Switch(locked));
+    assert_eq!(app.tab().editor.text(), "SELECT City");
+    assert!(app.tab().agent_edits_locked && !app.tab().editor.dirty());
+    app.act(Action::EditorCommand(
+        crate::editor::commands::Command::AgentLock,
+    ));
+    assert_eq!(
+        agent.replace(&mut app, &old, "SELECT stale")["error"],
+        "edit_unavailable"
+    );
+    let new = agent.call(&mut app, "current_sql")["data"]["edit_id"].clone();
+    assert!(new.is_string() && new != old);
+    assert_eq!(history, app.history.len());
+    assert!(
+        app.tabs
+            .iter()
+            .all(|t| t.query.run.is_none() && t.saving.is_none())
+    );
+}
+
+#[test]
+fn editing_one_word_preserves_file_endings_and_undo() {
+    for mode in ["crlf", "mixed", "lf"] {
+        for method in ["current_sql", "selection"] {
+            for mask in [true, false] {
+                for literal in [false, true] {
+                    if mask && literal {
+                        continue;
+                    }
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("probe.sql");
+                    let mut sql = String::new();
+                    for (i, s) in [
+                        "SELECT City,",
+                        if literal { " N'Hello" } else { " County," },
+                        if literal { "World' AS Val" } else { " Region" },
+                        "FROM Places",
+                        "WHERE City",
+                        "IS NOT NULL",
+                        ";",
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if i != 0 {
+                            sql.push_str(if mode == "lf" || (mode == "mixed" && i % 3 == 0) {
+                                "\n"
+                            } else {
+                                "\r\n"
+                            });
+                        }
+                        sql.push_str(s);
+                    }
+                    std::fs::write(&path, &sql).unwrap();
+                    let mut app = App::new();
+                    app.tabs[0] =
+                        app.file_tab(app.tab().target, crate::files::load(path.clone()).unwrap());
+                    assert_eq!(app.tab().editor.file_text(), sql);
+                    let mut agent = Agent::connect(&mut app);
+                    app.act(Action::Agents);
+                    key(&mut app, Enter);
+                    key(&mut app, Char('a'));
+                    if !mask {
+                        key(&mut app, Char('r'));
+                    }
+                    key(&mut app, Enter);
+                    if method == "selection" {
+                        app.active().editor.select_all();
+                    }
+                    let d = agent.call(&mut app, method);
+                    let raw = d["data"]["text"].as_str().unwrap();
+                    assert_eq!(raw, sql);
+                    let changed = raw.replacen("City", "Town", 1);
+                    let result = agent.replace(&mut app, &d["data"]["edit_id"], &changed);
+                    assert_eq!(result["data"]["applied"], true);
+                    let after = app.tab().editor.file_text();
+                    assert_eq!(after, sql.replacen("City", "Town", 1));
+                    assert_eq!(std::fs::read_to_string(path).unwrap(), sql);
+                    assert!(app.history.is_empty() && app.tab().query.run.is_none());
+                    app.act(Action::Editor);
+                    app.input(Event::Key(KeyEvent::new(Char('z'), KeyModifiers::CONTROL)));
+                    assert_eq!(app.tab().editor.file_text(), sql);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn masking_only_rejects_question_marks_that_could_stand_for_hidden_text() {
+    // Hidden text was read, but the replacement contains no placeholder.
+    let mut app = App::new();
+    let mut agent = allow_all(&mut app);
+    app.active().editor = Editor::new("SELECT City FROM Places WHERE Id = 42;");
+    let read = agent.call(&mut app, "current_sql");
+    let reply = agent.replace(
+        &mut app,
+        &read["data"]["edit_id"],
+        "SELECT Region FROM Places;",
+    );
+    assert_eq!(reply["data"]["applied"], true);
+    // Nothing was hidden, so a question mark is ordinary text.
+    app.active().editor = Editor::new("SELECT City FROM Places;");
+    let read = agent.call(&mut app, "current_sql");
+    let reply = agent.replace(&mut app, &read["data"]["edit_id"], "SELECT 'Why?';");
+    assert_eq!(reply["data"]["applied"], true);
+}
+
+#[test]
+fn a_live_selection_blocks_editor_sql_for_other_sessions_only() {
+    let mut app = App::new();
+    let _agents = [Agent::connect(&mut app), Agent::connect(&mut app)];
+    let live = app.agents.clients[0].number;
+    app.agents.live = Some(live);
+    for (i, sql, after) in [(1, false, Some(live)), (0, true, None)] {
+        app.act(Action::Agents);
+        app.agents
+            .begin_access(i, &app.sources, &app.tabs[app.current], false);
+        settle(&mut app);
+        key(&mut app, Char('a'));
+        let grant = &app.agents.access.as_ref().unwrap().grant;
+        assert_eq!(grant.bits & (SQL | EDIT | SELECTION) != 0, sql);
+        assert!(grant.allows(RESULTS));
+        key(&mut app, Enter);
+        // A session grant replaces that recipient's own live selection.
+        assert_eq!(app.agents.live, after);
+    }
+}
+
+#[test]
+fn removing_all_access_also_withdraws_the_shared_snapshot() {
+    let mut app = App::new();
+    let _agent = allow_all(&mut app);
+    for (choice, kept) in [('a', true), ('N', false)] {
+        app.agents.clients[0].shared = Some(crate::collab::Snapshot::new(
+            Instant::now(),
+            "snapshot".into(),
+        ));
+        app.act(Action::Agents);
+        app.agents
+            .begin_access(0, &app.sources, &app.tabs[app.current], false);
+        settle(&mut app);
+        key(&mut app, Char(choice));
+        key(&mut app, Enter);
+        assert!(app.agents.access.is_none());
+        assert_eq!(app.agents.clients[0].shared.is_some(), kept, "{choice}");
+    }
+}
+
+#[test]
+fn error_sharing_checks_the_run_recipient_scope_and_mask_through_delivery() {
+    use crate::tests::{message_fixture, paint};
+    let mut app = message_fixture();
+    let mut agent = Agent::connect(&mut app);
+    let scope = Scope::current(&app.sources, app.tab()).unwrap();
+    let grant = |bits| Grant {
+        scope: scope.clone(),
+        bits,
+        mask: true,
+    };
+    app.agents.clients[0].database.apply(grant(SQL));
+    key(&mut app, Char('a'));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("No access to this run"));
+    app.agents.clients[0].database.apply(grant(MESSAGES));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("No access to this run"));
+    let p = &app.sources[0].profile;
+    let origin = radverk::db::execution::Origin::new(p, &p.database);
+    app.active().query.origin = Some(Box::new(origin));
+    key(&mut app, Enter);
+    key(&mut app, Char('1'));
+    assert!(paint(&mut app, 80, 24).contains("Submitted SQL unavailable"));
+    key(&mut app, Esc);
+    key(&mut app, Esc);
+    app.agents.clients[0].database.apply(grant(MESSAGES | SQL));
+    key(&mut app, Char('a'));
+    key(&mut app, Enter);
+    key(&mut app, Char('1'));
+    key(&mut app, Char('r'));
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("Masking required") && !page.contains("submitted-secret"),
+        "{page}"
+    );
+    app.input(Event::Key(KeyEvent::new(Char('s'), KeyModifiers::CONTROL)));
+    assert!(app.agents.clients[0].shared.is_some());
+    app.active().query.database = Some("different".into());
+    assert_eq!(agent.call(&mut app, "context")["error"], "not_shared");
+    assert!(app.agents.clients[0].shared.is_none());
+}
+
+#[test]
+fn plan_pair_requires_preview_and_only_reaches_one_rex_session() {
+    use crate::tests::{message_fixture, paint};
+    let mut app = message_fixture();
+    let mut first = Agent::connect(&mut app);
+    let mut other = Agent::connect(&mut app);
+    app.share_pair("Plan A and B".into());
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    let share = Event::Key(KeyEvent::new(Char('s'), KeyModifiers::CONTROL));
+    app.input(share.clone());
+    assert_eq!(other.call(&mut app, "context")["error"], "not_shared");
+    key(&mut app, Char('1'));
+    key(&mut app, Char('3'));
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("Plan A and B") && !page.contains("submitted-secret"),
+        "{page}"
+    );
+    app.input(share);
+    assert_eq!(first.call(&mut app, "context")["error"], "not_shared");
+    assert_eq!(
+        other.call(&mut app, "context")["data"]["text"],
+        "Plan A and B"
+    );
+    key(&mut app, Char('r'));
+    assert_eq!(other.call(&mut app, "context")["error"], "not_shared");
+}
+
+#[test]
+fn selected_operator_requires_plan_access_through_delivery() {
+    let mut app = App::new();
+    let mut agent = Agent::connect(&mut app);
+    let mut other = Agent::connect(&mut app);
+    app.share_plan("Selected operator: Sort".into(), true);
+    key(&mut app, Enter);
+    assert!(crate::tests::paint(&mut app, 80, 24).contains("Plan access required"));
+    let scope = Scope::current(&app.sources, app.tab()).unwrap();
+    app.agents.clients[0].database.apply(Grant {
+        scope,
+        bits: PLAN,
+        mask: true,
+    });
+    key(&mut app, Enter);
+    assert!(crate::tests::paint(&mut app, 80, 24).contains("Selected operator only"));
+    app.input(Event::Key(KeyEvent::new(Char('s'), KeyModifiers::CONTROL)));
+    assert_eq!(other.call(&mut app, "context")["error"], "not_shared");
+    assert_eq!(
+        agent.call(&mut app, "context")["data"]["text"],
+        "Selected operator: Sort"
+    );
+    app.agents.clients[0].database.revoke();
+    assert_eq!(agent.call(&mut app, "context")["error"], "not_shared");
 }

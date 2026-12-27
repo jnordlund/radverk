@@ -46,6 +46,9 @@ def exercise(t, name, other, owned, purge):
         if purge:
             t.click("Image")
             t.expect("2025-latest")
+        t.expect("Named volume")
+        t.click("Storage")
+        t.expect("Container only")
         t.click("Storage")
         t.expect("Named volume")
         t.click("Ctrl+S Create")
@@ -56,6 +59,10 @@ def exercise(t, name, other, owned, purge):
         t.expect("Cannot bind", timeout=15)
     t.click("Ctrl+S Create")
     t.expect("p LOCAL profile", name, "Ready", absent=(password, other), timeout=160)
+    t.click("u Disk")
+    t.expect("MiB", "Disk usage refreshed", timeout=20)
+    t.click("a AdventureWorks")
+    t.expect("Select a LOCAL or DEV profile", "p LOCAL profile")
     cid = inspect(name, "{{.Id}}")
     volume = "radverk-" + inspect(cid, '{{index .Config.Labels "' + LABEL + '"}}')
     owned.append((cid, volume))
@@ -98,7 +105,9 @@ def exercise(t, name, other, owned, purge):
     if purge:
         t.send(" ")
         t.expect("[x] Permanently")
-    t.send("y")
+        t.send("y")
+        t.expect("D Remove and erase volume")
+    t.send("D" if purge else "y")
     t.expect("Removed container", "n New", absent=(name, other), timeout=30)
     assert cid not in docker("ps", "-aq", "--no-trunc").splitlines()
     assert (volume in docker("volume", "ls", "-q").splitlines()) != purge

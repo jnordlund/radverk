@@ -14,16 +14,105 @@ use std::{
     time::SystemTime,
 };
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Separator {
+    #[default]
+    Comma,
+    Semicolon,
+    Tab,
+}
+#[derive(Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Options {
+    pub separator: Separator,
+    pub omit_headers: bool,
+    pub bom: bool,
+    pub compact: bool,
+}
+
+#[derive(Default, Clone)]
+pub struct Progress(Arc<std::sync::atomic::AtomicUsize>);
+impl Progress {
+    pub fn cancel(&self) {
+        self.0
+            .store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn rows(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn check(&self, n: usize) -> io::Result<()> {
+        if self.0.fetch_max(n, std::sync::atomic::Ordering::Relaxed) == usize::MAX {
+            return Err(io::Error::other("Export cancelled"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowFormat {
+    Csv,
+    Json,
+    Insert,
+}
 pub struct View {
+    options: Options,
+    progress: Progress,
     rows: Vec<Arc<Row>>,
     cols: Vec<usize>,
     names: Vec<String>,
 }
 
 impl View {
+    pub fn current_row(grid: &Grid) -> Option<Self> {
+        let cols = grid.order();
+        Some(Self {
+            rows: vec![grid.rows[*grid.visible.get(grid.row)?].clone()],
+            names: cols.iter().map(|&i| grid.cols[i].name.clone()).collect(),
+            cols,
+            options: Default::default(),
+            progress: Progress::default(),
+        })
+    }
+    pub fn row_text(&self, format: RowFormat) -> Result<String> {
+        if self.rows.len() != 1 {
+            return Err("Select one row.".into());
+        }
+        let mut buf = Vec::new();
+        match format {
+            RowFormat::Csv => self.delimited(&mut buf, true),
+            RowFormat::Json => self.json(&mut buf),
+            RowFormat::Insert => {
+                let names = self
+                    .names
+                    .iter()
+                    .map(|s| crate::db::quote(s))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let values = self
+                    .cols
+                    .iter()
+                    .map(|&i| match &self.rows[0][i] {
+                        Value::Null => "NULL".into(),
+                        Value::Bit(v) => u8::from(*v).to_string(),
+                        v if v.is_numeric() => v.raw(),
+                        v => format!("N'{}'", v.raw().replace('\'', "''")),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Ok(format!(
+                    "INSERT INTO [target_table] ({names}) VALUES ({values});"
+                ));
+            }
+        }
+        .io_context("Cannot format row.")?;
+        String::from_utf8(buf).map_err(|_| "Cannot format row.".into())
+    }
+
     pub fn all(grid: &Grid) -> Self {
         let cols = grid.order();
         Self {
+            options: Default::default(),
+            progress: Default::default(),
             rows: grid.visible.iter().map(|&i| grid.rows[i].clone()).collect(),
             names: cols.iter().map(|&i| grid.cols[i].name.clone()).collect(),
             cols,
@@ -36,6 +125,8 @@ impl View {
         }
         let (range, cols) = grid.selection();
         Some(Self {
+            options: Default::default(),
+            progress: Default::default(),
             rows: range.map(|r| grid.rows[grid.visible[r]].clone()).collect(),
             names: cols.iter().map(|&i| grid.cols[i].name.clone()).collect(),
             cols,
@@ -94,8 +185,15 @@ impl View {
     }
 
     fn delimited(&self, out: &mut impl Write, csv: bool) -> io::Result<()> {
-        let delimiter = if csv { b"," } else { b"\t" };
-        if csv {
+        let delimiter = match (csv, self.options.separator) {
+            (false, _) | (_, Separator::Tab) => b"\t",
+            (_, Separator::Comma) => b",",
+            (_, Separator::Semicolon) => b";",
+        };
+        if csv && self.options.bom {
+            out.write_all(b"\xef\xbb\xbf")?
+        }
+        if csv && !self.options.omit_headers {
             for (i, name) in self.names.iter().enumerate() {
                 if i > 0 {
                     out.write_all(delimiter)?;
@@ -105,6 +203,7 @@ impl View {
             out.write_all(b"\r\n")?;
         }
         for (r, row) in self.rows.iter().enumerate() {
+            self.progress.check(r)?;
             if !csv && r > 0 {
                 out.write_all(b"\n")?;
             }
@@ -138,7 +237,8 @@ impl View {
             if r > 0 {
                 out.write_all(b",")?;
             }
-            out.write_all(b"\n  {")?;
+            self.progress.check(r)?;
+            out.write_all(if self.options.compact { b"{" } else { b"\n  {" })?;
             for (i, &col) in self.cols.iter().enumerate() {
                 if i > 0 {
                     out.write_all(b",")?;
@@ -154,7 +254,7 @@ impl View {
             }
             out.write_all(b"}")?;
         }
-        out.write_all(b"\n]\n")
+        out.write_all(if self.options.compact { b"]" } else { b"\n]\n" })
     }
 }
 
@@ -272,6 +372,19 @@ impl Destination {
     }
 
     pub fn save(self, view: View) -> Result<usize> {
+        self.save_with(view, Options::default(), Progress::default())
+    }
+
+    pub fn save_with(self, mut view: View, options: Options, progress: Progress) -> Result<usize> {
+        view.options = options;
+        view.progress = progress.clone();
+        let written = self.write(view);
+        match written {
+            Err(_) if progress.rows() == usize::MAX => Err("Export cancelled.".into()),
+            other => other,
+        }
+    }
+    fn write(self, view: View) -> Result<usize> {
         let dir = self
             .path
             .parent()
@@ -289,6 +402,7 @@ impl Destination {
             }
             out.flush().io_context(err)?;
         }
+        view.progress.check(view.rows.len()).io_context(err)?;
         if self.exists() {
             const CHANGED: &str = "File changed. Export again.";
             let _locked = crate::storage::lock_replacement(&self.path, CHANGED)?;
@@ -415,6 +529,8 @@ mod tests {
             writer.lock().unwrap();
             let error = check().save(View::all(&grid)).unwrap_err();
             assert_eq!(error.message(), "File changed. Export again.");
+            // Release explicitly. A concurrent fork may briefly retain the descriptor.
+            writer.unlock().unwrap();
             drop(writer);
             assert_eq!(fs::read(&path).unwrap(), b"original");
             check().save(View::all(&grid)).unwrap();

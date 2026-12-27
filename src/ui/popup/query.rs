@@ -2,7 +2,6 @@ use super::*;
 use crate::{library, sql_tools};
 use radverk::storage::Profile;
 
-#[cfg(target_os = "linux")]
 impl Modal for kind::Password {
     type State = crate::password::Prompt;
     type Screen = ();
@@ -18,6 +17,127 @@ impl Modal for kind::Password {
     };
 }
 
+impl Modal for kind::TargetDetails {
+    type State = ();
+    type Screen = ();
+    const SCREEN: ScreenKey<Self> = |_, _| ();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::Idle;
+    const KEY: Key<Self> = |_, k, scroll| {
+        use crossterm::event::{KeyCode::Char, KeyEventKind};
+        if k.kind == KeyEventKind::Press && k.modifiers.is_empty() {
+            match k.code {
+                Char('m') => return Some(Messages),
+                Char('p') => return Some(PlanTree),
+                Char('h') => return Some(History),
+                Char('r') => return Some(ReviewRerun),
+                _ => {}
+            }
+        }
+        input::message_key(k, scroll)
+    };
+    const PASTE: Paste<Self> = |_, _| {};
+    const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if matches!(action, Messages | History | PlanTree | ReviewRerun) {
+            if app.tab().query.outcome.is_some()
+                && (action != PlanTree || app.tab().has_plan())
+                && (action != ReviewRerun || app.can_rerun())
+            {
+                app.dialog = None;
+                app.act(action);
+            }
+        } else {
+            app.prompt_action(action)
+        }
+    });
+    const DRAW: Draw<Self> = |_, ui, app, r| {
+        let target = TargetLine::active(app);
+        let source =
+            TargetLine::result(app).map_or_else(|| "No recorded result".into(), |s| s.text);
+        let mut body = format!("Active SQL tab\n{}\n\nResults\n{source}", target.text);
+        let t = &app.tabs[app.current];
+        if t.query.outcome.is_some() {
+            let rows = t.query.sets.iter().map(|g| g.rows.len()).sum::<usize>()
+                + if t.query.sets.is_empty() {
+                    0
+                } else {
+                    t.grid.rows.len()
+                };
+            let size = t.query.origin.as_ref().map_or_else(
+                || "Size unknown".into(),
+                |o| format!("{} bytes retained", o.retained_bytes),
+            );
+            let warnings = t.query.review.warning_count();
+            body.push_str(&format!(
+                "\n{} · {} ms · {rows} rows · {size}\n{warnings} warnings · {}",
+                t.status, t.ms, t.query.submitted_scope
+            ));
+            if t.query.lost || t.query.transaction {
+                body.push_str(if t.query.lost {
+                    " · Session lost"
+                } else {
+                    " · Open transaction"
+                });
+            }
+        }
+        if let Some(selected) = app.sources.get(app.target) {
+            let p = &selected.profile;
+            body.push_str(&format!(
+                "\n\nSelected connection for new tabs\n{}\n{}\nObjects · {} · {}",
+                TargetLine::new(p, &p.database).text,
+                crate::profiles::authentication(p),
+                selected.schema_check().label(),
+                selected.status
+            ));
+        }
+        if let Some(s) = app.sources.get(app.target) {
+            let p = &s.profile;
+            let tls = if p.server_certificate.is_some() {
+                "Pinned leaf"
+            } else if p.trust_server_certificate {
+                "Certificate unchecked"
+            } else {
+                "System verification"
+            };
+            body.push_str(&format!("\nTLS · {tls} · F4 View certificate"));
+            if p.kerberos {
+                body.push_str("\nKerberos · F2 Check local ticket and account");
+            }
+            if p.entra.is_some() {
+                body.push_str(if radverk::entra::signed_in(p) {
+                    "\nEntra · Signed in"
+                } else {
+                    "\nEntra · Sign-in needed · F2 in Connections"
+                });
+            }
+        }
+        let sharing = app
+            .sharing_label()
+            .unwrap_or_else(|| format!("Check session access with {}", app.assigned_keys()[3]));
+        body.push_str(&format!("\n\nAgents · {}", display_text(&sharing)));
+        let message = Message::new(
+            " Run target and result origin ",
+            body,
+            " Enter Close ",
+            target.color,
+        )
+        .with_buttons(Buttons::Close);
+        ui.message(r, &mut app.dialog_scroll, message);
+        if t.query.outcome.is_some() {
+            let x = r.x + r.width.saturating_sub(72) / 2;
+            let y = r.bottom() - 1;
+            ui.button(x, y, " m Messages ", ink(CYAN), Messages);
+            ui.button(x + 14, y, " h History ", ink(CYAN), History);
+            if t.has_plan() {
+                ui.button(x + 27, y, " p Plan ", ink(CYAN), PlanTree);
+            }
+            if app.can_rerun() {
+                ui.button(x + 37, y, " r Review rerun ", ink(GOLD), ReviewRerun);
+            }
+        }
+    };
+}
+
 impl Modal for kind::Transactions {
     type State = ();
     type Screen = crate::query::TransactionState;
@@ -28,6 +148,10 @@ impl Modal for kind::Transactions {
         use crossterm::event::{KeyCode::Char, KeyEventKind};
         if k.kind == KeyEventKind::Press && k.modifiers.is_empty() {
             match k.code {
+                crossterm::event::KeyCode::Left => return Some(TxStep(-1)),
+                crossterm::event::KeyCode::Right => return Some(TxStep(1)),
+                Char('o') => return Some(TxOpen),
+                Char('x') => return Some(TxCopy),
                 Char('b') => return Some(ReviewTransaction(Transaction::Begin)),
                 Char('c') => return Some(ReviewTransaction(Transaction::Commit)),
                 Char('r') => return Some(ReviewTransaction(Transaction::Rollback)),
@@ -38,7 +162,32 @@ impl Modal for kind::Transactions {
     };
     const PASTE: Paste<Self> = |_, _| {};
     const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
-        if let ReviewTransaction(cmd) = action {
+        if let TxStep(d) = action {
+            let tab = app.active();
+            tab.query.tx_cursor = tab
+                .query
+                .tx_cursor
+                .saturating_add_signed(d)
+                .min(tab.tx_log.len().saturating_sub(1));
+            app.dialog_scroll = 0;
+        } else if matches!(action, TxOpen | TxCopy) {
+            let t = app.tab();
+            if let Some(sql) = t
+                .tx_log
+                .iter()
+                .rev()
+                .nth(t.query.tx_cursor)
+                .and_then(|e| e.sql.clone())
+            {
+                let target = t.target;
+                app.dialog = None;
+                if action == TxCopy {
+                    app.copy_name(sql)
+                } else {
+                    app.sidebar_draft(target, "Transaction SQL", &sql)
+                }
+            }
+        } else if let ReviewTransaction(cmd) = action {
             app.review_transaction(cmd);
         } else {
             app.prompt_action(action);
@@ -47,6 +196,17 @@ impl Modal for kind::Transactions {
     const DRAW: Draw<Self> = |_, ui, app, r| {
         let message = Message::transactions(app);
         ui.message(r, &mut app.dialog_scroll, message);
+        let t = app.tab();
+        if let Some(entry) = t.tx_log.iter().rev().nth(t.query.tx_cursor) {
+            let x = (r.width - 72) / 2;
+            let y = r.bottom() - 1;
+            ui.button(x, y, " ← Newer ", ink(CYAN), TxStep(-1));
+            ui.button(x + 10, y, " → Older ", ink(CYAN), TxStep(1));
+            if entry.sql.is_some() {
+                ui.button(x + 21, y, " o Open copy ", ink(CYAN), TxOpen);
+                ui.button(x + 36, y, " x Copy SQL ", ink(CYAN), TxCopy);
+            }
+        }
     };
 }
 
@@ -132,10 +292,22 @@ impl Modal for kind::Quick {
     type Screen = ();
     const SCREEN: ScreenKey<Self> = |_, _| ();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
-    const JOBS: Jobs<Self::State> = Jobs::Workspace(|_| true, App::poll_quick);
-    const KEY: Key<Self> = |_, k, scroll| input::message_key(k, scroll);
-    const PASTE: Paste<Self> = |_, _| {};
+    const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.busy(), App::poll_quick);
+    const KEY: Key<Self> = |p, k, _| p.key(k);
+    const PASTE: Paste<Self> = |p, s| p.paste(&s);
+    const ACTION: Actions<Self::State> = Actions::Local(|p, a| {
+        if let QuickField(i) = a
+            && i < p.fields.len()
+        {
+            p.cursor = i;
+        }
+        ModalOutcome::prompt(a)
+    });
+    const SUBMIT: fn(&mut App, Self::State) = |app, p| app.prepare_quick(*p);
     const DRAW: Draw<Self> = |p, ui, app, r| {
+        if !p.busy() {
+            return ui.parameters(p, r);
+        }
         let message = Message::quick(p);
         ui.message(r, &mut app.dialog_scroll, message);
     };
@@ -172,7 +344,6 @@ impl Modal for kind::FindDatabase {
 }
 
 impl Message {
-    #[cfg(target_os = "linux")]
     pub(super) fn password(p: &crate::password::Prompt, profile: &Profile) -> Self {
         Self::new(
             " SQL password · This session only ",
@@ -212,8 +383,56 @@ impl Message {
             app.current + 1,
             app.tab_label(app.current)
         );
-        Self::new(" Transaction status ", body, " Esc Close ", color)
-            .with_buttons(Buttons::Transactions(state.actions()))
+        use std::fmt::Write;
+        let mut body = body;
+        if let Some(start) = t.query.tx_since {
+            let _ = write!(
+                body,
+                "\n{}Open for {} s · depth and XACT_STATE checked on Commit",
+                if t.tx_overdue(
+                    app.settings
+                        .seconds(app.settings_id(), crate::settings::Item::Warn)
+                ) {
+                    "LONG · "
+                } else {
+                    ""
+                },
+                start.elapsed().as_secs()
+            );
+        }
+        let open = app
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.query.transaction)
+            .map(|(i, _)| (i + 1).to_string())
+            .collect::<Vec<_>>();
+        if !open.is_empty() {
+            let _ = write!(body, "\nOpen in tabs  {}", open.join(", "));
+        }
+        if let Some(entry) = t.tx_log.iter().rev().nth(t.query.tx_cursor) {
+            let _ = write!(
+                body,
+                "\n\nRecent submissions · {} of {} · newest first\n{}",
+                t.query.tx_cursor + 1,
+                t.tx_log.len(),
+                display_text(&entry.summary)
+            );
+        }
+        Self::new(
+            " Transaction status ",
+            body,
+            " Esc Close ",
+            if t.tx_overdue(
+                app.settings
+                    .seconds(app.settings_id(), crate::settings::Item::Warn),
+            ) {
+                RED
+            } else {
+                color
+            },
+        )
+        .with_buttons(Buttons::Transactions(state.actions()))
     }
 
     pub(super) fn scripts(menu: &scripting::Menu, p: &Profile) -> Self {
@@ -265,7 +484,7 @@ impl Message {
 
     pub(super) fn sqlcmd() -> Self {
         Self::new(
-            " SQLCMD ",
+            " Checking SQL ",
             "Reading scripts… No SQL sent.".into(),
             " Enter Cancel ",
             CYAN,
@@ -274,7 +493,11 @@ impl Message {
 
     pub(super) fn sqlcmd_error(error: &str) -> Self {
         Self::new(
-            " SQLCMD · No SQL sent ",
+            if error.starts_with("Quick Query") {
+                " Quick Query · No SQL sent "
+            } else {
+                " SQLCMD · No SQL sent "
+            },
             display_text(error),
             " Enter Close ",
             RED,

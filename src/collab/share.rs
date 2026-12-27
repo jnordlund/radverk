@@ -25,6 +25,9 @@ pub enum Decision {
 
 pub struct Preview {
     recipient: String,
+    restricted: bool,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    access: Option<super::rex::SnapshotAccess>,
     parts: [Option<String>; 9],
     raw_sql: Option<String>,
     raw_history: Option<String>,
@@ -41,21 +44,133 @@ impl Preview {
     pub fn new(app: &App, recipient: &str) -> Self {
         let (sql, raw_sql) = content::selection(&app.tab().editor).unzip();
         let (history, raw_history) = content::history(app).unzip();
+        let mut preview = Self::empty(recipient);
+        preview.parts = [
+            sql,
+            content::schema(app),
+            content::plan(app.tab()),
+            content::cells(app),
+            content::connection(app),
+            content::databases(app),
+            content::messages(app),
+            history,
+            content::profiles(app),
+        ];
+        preview.raw_sql = raw_sql;
+        preview.raw_history = raw_history;
+        preview
+    }
+
+    pub(super) fn pair(recipient: &str, report: String) -> Self {
+        let mut preview = Self::empty(recipient);
+        preview.restricted = true;
+        preview.parts[2] = Some(report);
+        preview.included[2] = true;
+        preview.rebuild();
+        preview
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) fn operator(
+        client: &super::Client,
+        report: &str,
+        sources: &[crate::workspace::Source],
+        tab: &crate::app::Tab,
+    ) -> Option<Self> {
+        let access = client.database.operator_access(sources, tab)?;
+        let mut preview = Self::pair(&client.label(), report.to_owned());
+        preview.access = Some(access);
+        Some(preview)
+    }
+
+    pub(super) fn error(
+        tab: &crate::app::Tab,
+        sources: &[crate::workspace::Source],
+        recipient: &super::Client,
+    ) -> Option<Self> {
+        let mut preview = Self::empty(&recipient.label());
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if recipient.rex.is_some() {
+            preview.access = Some(recipient.database.error_access(sources, tab)?);
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let _ = sources;
+        preview.restricted = true;
+        preview.parts[6] = Some(format!(
+            "Please analyze this error without running SQL.\nSelected error (unmasked)\n{}",
+            content::visible(tab.selected_error()?)
+        ));
+        preview.included[6] = true;
+        if let Some(sql) = tab.submitted_sql().filter(|s| s.len() <= LIMIT) {
+            let masked = content::masked(sql, 0..sql.chars().count());
+            preview.parts[0] = Some(format!(
+                "Submitted SQL (masked)\n{}",
+                content::visible(&masked)
+            ));
+            preview.raw_sql = Some(format!("Submitted SQL\n{}", content::visible(sql)));
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(access) = &preview.access {
+            if !access.sql {
+                preview.parts[0] = None;
+            }
+            if !access.sql || access.mask {
+                preview.raw_sql = None;
+            }
+        }
+        preview.rebuild();
+        Some(preview)
+    }
+
+    pub(super) fn snapshot(
+        &self,
+        text: String,
+        client: &super::Client,
+        sources: &[crate::workspace::Source],
+        tab: &crate::app::Tab,
+    ) -> Option<super::Snapshot> {
+        if self.restricted && self.included[2] && !client.accepts_pair() {
+            return None;
+        }
+        let mut snapshot = super::Snapshot::new(std::time::Instant::now(), text);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(access) = &self.access {
+            let current = if access.operator {
+                client.database.operator_access(sources, tab)
+            } else {
+                client.database.error_access(sources, tab)
+            };
+            if current.as_ref() != Some(access) {
+                return None;
+            }
+            let mut required = access.clone();
+            required.sql = self.included[0];
+            required.mask = self.mask;
+            snapshot.access = Some(required);
+        }
+        Some(snapshot)
+    }
+
+    fn operator_summary(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.access.as_ref().is_some_and(|a| a.operator)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            false
+        }
+    }
+
+    fn empty(recipient: &str) -> Self {
         Self {
             recipient: recipient.replace(char::is_control, "�"),
-            parts: [
-                sql,
-                content::schema(app),
-                content::plan(app.tab()),
-                content::cells(app),
-                content::connection(app),
-                content::databases(app),
-                content::messages(app),
-                history,
-                content::profiles(app),
-            ],
-            raw_sql,
-            raw_history,
+            restricted: false,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            access: None,
+            parts: Default::default(),
+            raw_sql: None,
+            raw_history: None,
             included: [false; 9],
             mask: true,
             payload: String::new(),
@@ -107,7 +222,7 @@ impl Preview {
             }
             Char(c @ '1'..='9') if key.kind == KeyEventKind::Press && key.modifiers.is_empty() => {
                 let i = (c as u8 - b'1') as usize;
-                if self.parts[i].is_some() {
+                if self.parts[i].is_some() && (!self.restricted || i == 0) {
                     self.included[i] = !self.included[i];
                     if matches!(i, 0 | 7) {
                         self.mask = true;
@@ -117,6 +232,7 @@ impl Preview {
             }
             Char('r' | 'R')
                 if (self.included[0] || self.included[7])
+                    && (!self.restricted || self.raw_sql.is_some())
                     && key.kind == KeyEventKind::Press
                     && key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
             {
@@ -165,39 +281,78 @@ impl Preview {
                 .set_stringn(b.x + 3, b.y + y, s, WIDTH as usize, style.fg(color));
         };
         line(1, &format!("To  {}", self.recipient), accent);
-        for (i, (name, hint)) in [
-            ("SQL selection", "Select SQL in this tab (up to 64 KiB)"),
-            ("Schema object", "Focus an object in this tab's database"),
-            ("Plan summary", "Open a completed estimate or profile tab"),
-            (
-                "Result cells · unmasked",
-                "Select up to 100 cells in Results",
-            ),
-            ("Tab connection", "Choose an active profile"),
-            ("Database names", "Open Databases for this tab’s profile"),
-            (
-                "Errors & messages · unmasked",
-                "No diagnostics for this tab",
-            ),
-            (
-                "Query history · last 5",
-                "No runs for this profile and database",
-            ),
-            ("Profile names", "No loaded profiles"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (title, color) = if self.parts[i].is_none() {
-                (format!("[-]  {name} · {hint}"), dim)
-            } else if self.included[i] {
-                (format!("[x]  {name}"), accent)
-            } else {
-                (format!("[ ]  {name}"), fg)
-            };
-            line(2 + i as u16, &format!("{}  {title}", i + 1), color);
+        if self.restricted && self.included[2] {
+            line(
+                2,
+                if self.operator_summary() {
+                    "[x]  Selected operator only"
+                } else {
+                    "[x]  Selected plans A and B · structural summaries"
+                },
+                accent,
+            );
+            line(3, "No SQL, paths, object names or parameter values", fg);
+        } else if self.restricted {
+            line(2, "[x]  Selected error · unmasked", accent);
+            line(
+                3,
+                if self.parts[0].is_none() {
+                    "Submitted SQL unavailable for this run"
+                } else if self.included[0] {
+                    "1  [x] Submitted SQL"
+                } else {
+                    "1  [ ] Submitted SQL"
+                },
+                fg,
+            );
+            line(
+                4,
+                if !self.included[0] {
+                    "Check the error for secrets before sharing."
+                } else if self.raw_sql.is_none() {
+                    "Submitted SQL · Masking required"
+                } else if self.mask {
+                    "R  Mask submitted SQL   ON"
+                } else {
+                    "R  Mask submitted SQL   OFF · Check all values"
+                },
+                warn,
+            );
+        } else {
+            for (i, (name, hint)) in [
+                ("SQL selection", "Select SQL in this tab (up to 64 KiB)"),
+                ("Schema object", "Focus an object in this tab's database"),
+                ("Plan summary", "Open a completed estimate or profile tab"),
+                (
+                    "Result cells · unmasked",
+                    "Select up to 100 cells in Results",
+                ),
+                ("Tab connection", "Choose an active profile"),
+                ("Database names", "Open Databases for this tab’s profile"),
+                (
+                    "Errors & messages · unmasked",
+                    "No diagnostics for this tab",
+                ),
+                (
+                    "Query history · last 5",
+                    "No runs for this profile and database",
+                ),
+                ("Profile names", "No loaded profiles"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (title, color) = if self.parts[i].is_none() {
+                    (format!("[-]  {name} · {hint}"), dim)
+                } else if self.included[i] {
+                    (format!("[x]  {name}"), accent)
+                } else {
+                    (format!("[ ]  {name}"), fg)
+                };
+                line(2 + i as u16, &format!("{}  {title}", i + 1), color);
+            }
         }
-        if self.mask {
+        if !self.restricted && self.mask {
             line(
                 11,
                 "R  Mask selection and history SQL   ON",
@@ -207,7 +362,7 @@ impl Preview {
                     dim
                 },
             );
-        } else {
+        } else if !self.restricted {
             line(
                 11,
                 "R  Mask selection and history SQL   OFF · Check all values",
@@ -215,19 +370,20 @@ impl Preview {
             );
         }
 
-        self.page = (h - 17) as usize;
+        let preview_y = if self.restricted { 6 } else { 13 };
+        self.page = (h - preview_y - 4) as usize;
         self.top = self.top.min(self.document.lines.saturating_sub(self.page));
         if self.payload.is_empty() {
             line(13, "Choose what to include with 1–9.", dim);
         } else if self.payload.len() > LIMIT {
             line(
-                13,
+                preview_y,
                 "Over 64 KiB. Choose fewer items or a smaller selection.",
                 warn,
             );
         } else {
             line(
-                12,
+                preview_y - 1,
                 &format!(
                     "Exact preview · {} bytes · lines {}–{} of {}",
                     self.payload.len(),
@@ -238,7 +394,7 @@ impl Preview {
                 accent,
             );
             for (i, (_, text)) in self.document.page(self.top, self.page).enumerate() {
-                line(13 + i as u16, text, fg);
+                line(preview_y + i as u16, text, fg);
             }
             self.shown = true;
         }

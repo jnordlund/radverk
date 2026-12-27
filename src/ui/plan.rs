@@ -21,20 +21,60 @@ impl Modal for kind::Plan {
     const SCREEN: ScreenKey<Self> = |p, _| {
         (
             p.comparison.as_ref().map(|c| c.stage),
-            p.detail.is_some(),
+            p.detail.is_some() || p.comparison.as_ref().is_some_and(|c| c.path.is_some()),
             p.current,
         )
     };
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
-    const KEY: Key<Self> = |p, k, _| p.key(k.code);
-    const PASTE: Paste<Self> = |_, _| {};
+    const KEY: Key<Self> = |p, k, scroll| {
+        if let Some(path) = p.comparison.as_mut().and_then(|c| c.path.as_mut()) {
+            return match input::text_key(k, scroll, || Some(path))? {
+                Confirm => Some(PlanCommand(C::Details)),
+                Dismiss => Some(PlanCommand(C::Back)),
+                _ => None,
+            };
+        }
+        p.key(k.code)
+    };
+    const PASTE: Paste<Self> = |p, text| {
+        if let Some(path) = p.comparison.as_mut().and_then(|c| c.path.as_mut()) {
+            input::paste_text(path, &text)
+        }
+    };
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(PlanCommand(crate::plan::Command::Move(d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(|app, action| {
+        if let PlanCommand(C::ShareOperator) = action
+            && let Some(Dialog::Plan(p)) = &app.dialog
+            && p.comparison.is_none()
+        {
+            if let Some(report) = p.operator_report() {
+                app.share_plan(report, true);
+            }
+            return;
+        }
+        if let PlanCommand(cmd @ (C::SharePair | C::CopyPair)) = action
+            && let Some(Dialog::Plan(p)) = &mut app.dialog
+            && let Some(c) = &mut p.comparison
+        {
+            if let Some(report) = c.report() {
+                if cmd == C::SharePair {
+                    app.share_pair(report);
+                } else {
+                    app.copy_name(report);
+                }
+            } else {
+                c.notice = "Report unavailable or larger than 64 KiB."
+            }
+            return;
+        }
         if let PlanCommand(cmd) = action
             && let Some(Dialog::Plan(p)) = &mut app.dialog
-            && p.command(cmd, &app.tabs, &app.sources, app.current)
+            && p.command(cmd, &app.tabs, app.current)
         {
+            if let Some(position) = p.position() {
+                app.tabs[app.current].query.plan_position = Some(position);
+            }
             app.dialog = None;
         }
     });
@@ -161,6 +201,20 @@ impl Canvas<'_, '_> {
             &clip(&display_text(&stmt.sql), width),
             ink(DIM),
         );
+        self.button(
+            x,
+            y + 2,
+            " h Highest cost ",
+            ink(CYAN),
+            PlanCommand(C::Hottest),
+        );
+        self.button(
+            x + 18,
+            y + 2,
+            " a Share operator ",
+            ink(CYAN),
+            PlanCommand(C::ShareOperator),
+        );
         let name_width = width - 33;
         self.put(
             x,
@@ -257,7 +311,17 @@ impl Canvas<'_, '_> {
             panel.selected + 1,
             panel.visible.len()
         );
-        self.put(x, bottom - 4, width, &info, ink(DIM));
+        self.put(
+            x,
+            bottom - 4,
+            width,
+            if panel.share_notice.is_empty() {
+                &info
+            } else {
+                panel.share_notice
+            },
+            ink(DIM),
+        );
         self.put(
             x,
             bottom - 2,

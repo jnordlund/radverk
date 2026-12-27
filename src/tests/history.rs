@@ -198,11 +198,15 @@ fn local_history_preserves_corrupt_files_and_concurrent_changes() {
     submit(&mut a, "SELECT 1");
     submit(&mut b, "SELECT 2");
     a.history_store.as_ref().unwrap().save(&a.history).unwrap();
-    assert!(b.history_store.as_ref().unwrap().save(&b.history).is_err());
+    b.history_store.as_ref().unwrap().save(&b.history).unwrap();
     let mut c = App::new();
     Store::open(dir.path(), &mut c, 0).unwrap();
-    assert_eq!(c.history[0].sql, "SELECT 1");
+    assert_eq!(c.history.len(), 2);
+    assert_eq!(c.history[0].sql, "SELECT 2");
+    assert_eq!(c.history[1].sql, "SELECT 1");
+    submit(&mut c, "SELECT 3");
     fs::write(&path, "oops").unwrap();
+    assert!(c.history_store.as_ref().unwrap().save(&c.history).is_err());
     let mut d = App::new();
     assert!(Store::open(dir.path(), &mut d, 0).is_err());
     assert!(d.history_store.is_none());
@@ -288,4 +292,214 @@ fn history_keeps_live_database_and_prod_guard_without_reconnecting() {
     key(&mut app, Esc);
     assert_eq!(app.history.len(), 1);
     assert!(app.tab().query.session.is_none());
+}
+
+#[test]
+fn history_groups_only_adjacent_runs_on_the_same_database() {
+    let mut app = query_fixture("DEV");
+    submit(&mut app, "SELECT 1;");
+    submit(&mut app, "SELECT 1;");
+    app.active().query.database = Some("other_db".into());
+    submit(&mut app, "SELECT 1;");
+    app.act(History);
+    let page = paint(&mut app, 120, 34);
+    assert!(page.contains("×2") && page.contains("1 / 2"), "{page}");
+    key(&mut app, F(2));
+    assert!(paint(&mut app, 120, 34).contains("1 / 3"));
+    key(&mut app, F(2));
+    app.input(Event::Paste("select".into()));
+    assert!(paint(&mut app, 120, 34).contains("1 / 3"));
+}
+
+#[test]
+fn comparing_history_keeps_the_editor_and_never_submits() {
+    let mut app = query_fixture("DEV");
+    submit(&mut app, "SELECT 1;");
+    submit(&mut app, "SELECT 2;");
+    app.act(History);
+    for k in [F(3), Down, F(3)] {
+        key(&mut app, k);
+    }
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("SELECT 1;") && page.contains("SELECT 2;") && page.contains("SQL by line")
+    );
+    key(&mut app, Enter);
+    key(&mut app, Esc);
+    assert!(paint(&mut app, 80, 24).contains("Mark A"));
+    assert_eq!(app.tabs.len(), 1);
+    assert!(!app.busy());
+}
+
+#[test]
+fn shared_history_merges_new_entries_only_and_respects_clears() {
+    for clear_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            let mut app = App::new();
+            Store::open(dir.path(), &mut app, 0).unwrap();
+            app
+        };
+        let save = |app: &App| {
+            app.history_store
+                .as_ref()
+                .unwrap()
+                .save(&app.history)
+                .unwrap()
+        };
+        let mut seed = open();
+        submit(&mut seed, "old");
+        save(&seed);
+        let mut a = open();
+        let mut b = open();
+        submit(&mut a, "A");
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        submit(&mut b, "B");
+        save(&b);
+        save(&a);
+        let mut clear = open();
+        assert_eq!(
+            clear
+                .history
+                .iter()
+                .map(|e| e.sql.as_str())
+                .collect::<Vec<_>>(),
+            ["B", "A", "old"]
+        );
+        let mut other = open();
+        submit(&mut other, "new");
+        clear.act(History);
+        ctrl(&mut clear, 'x');
+        key(&mut clear, Char('y'));
+        if clear_first {
+            save(&clear);
+            save(&other);
+        } else {
+            save(&other);
+            save(&clear);
+        }
+        let result = open();
+        assert_eq!(result.history.len(), 1);
+        assert_eq!(result.history[0].sql, "new");
+    }
+}
+
+#[test]
+fn shared_history_limits_apply_after_concurrent_saves() {
+    for size in [8, 100_000] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = App::new();
+        let mut b = App::new();
+        Store::open(dir.path(), &mut a, 0).unwrap();
+        Store::open(dir.path(), &mut b, 0).unwrap();
+        for app in [&mut a, &mut b] {
+            for _ in 0..60 {
+                submit(app, &"x".repeat(size));
+            }
+            app.history_store
+                .as_ref()
+                .unwrap()
+                .save(&app.history)
+                .unwrap();
+        }
+        let mut c = App::new();
+        Store::open(dir.path(), &mut c, 0).unwrap();
+        assert_eq!(c.history.len(), 100.min(8 * 1024 * 1024 / size));
+    }
+}
+
+#[test]
+fn simultaneous_history_saves_keep_both_submissions() {
+    let dir = tempfile::tempdir().unwrap();
+    let ready = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for sql in ["SELECT 1", "SELECT 2"] {
+            let mut app = App::new();
+            Store::open(dir.path(), &mut app, 0).unwrap();
+            submit(&mut app, sql);
+            let store = app.history_store.take().unwrap();
+            let history = std::mem::take(&mut app.history);
+            let ready = &ready;
+            scope.spawn(move || {
+                ready.wait();
+                store.save(&history).unwrap();
+            });
+        }
+    });
+    let mut result = App::new();
+    Store::open(dir.path(), &mut result, 0).unwrap();
+    assert_eq!(result.history.len(), 2);
+    assert_ne!(result.history[0].sql, result.history[1].sql);
+}
+
+#[test]
+fn history_filters_keep_individual_outcomes_and_original_targets() {
+    let mut app = query_fixture("DEV");
+    submit(&mut app, "SELECT 9");
+    app.active().query.database = Some("different".into());
+    submit(&mut app, "SELECT 7");
+    app.history[0].outcome = "Failed".into();
+    submit(&mut app, "SELECT 7");
+    app.act(History);
+    assert!(paint(&mut app, 80, 24).contains("×2 Done"));
+    click(&mut app, crate::history::Command::FilterDatabase);
+    key(&mut app, F(7));
+    assert!(paint(&mut app, 80, 24).contains("1 / 1"));
+    key(&mut app, F(6));
+    let page = paint(&mut app, 80, 24);
+    assert!(page.contains("F6 Success") && !page.contains("×2 Done"));
+    key(&mut app, F(6));
+    app.input(Event::Paste("select".into()));
+    assert!(paint(&mut app, 80, 24).contains("F6 Failed"));
+    key(&mut app, F(6));
+    assert!(paint(&mut app, 80, 24).contains("No matching queries"));
+    key(&mut app, F(8));
+    key(&mut app, F(6));
+    assert!(paint(&mut app, 80, 24).contains("1 / 3"));
+    key(&mut app, End);
+    key(&mut app, Enter);
+    assert_eq!(app.tab().editor.text(), "SELECT 9");
+}
+
+#[test]
+fn history_compares_the_entire_editor_and_saves_only_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new();
+    app.library_root = Ok(dir.path().join("library"));
+    app.active().editor.select_all();
+    app.active().editor.insert("SELECT 123\n-- current buffer");
+    app.active().agent_revision = Some(app.tab().editor.revision);
+    submit(&mut app, "SELECT N'Å';");
+    let revision = app.tab().editor.revision;
+    app.act(History);
+    assert!(paint(&mut app, 80, 24).contains("Run by You · agent edit"));
+    click(&mut app, crate::history::Command::CompareEditor);
+    let page = paint(&mut app, 80, 24);
+    assert!(
+        page.contains("Editor · not run")
+            && page.contains("current buffer")
+            && page.contains("SELECT N'Å';"),
+        "{page}"
+    );
+    key(&mut app, Esc);
+    paint(&mut app, 80, 24);
+    click(&mut app, crate::history::Command::SaveRun);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("selected history run"));
+    app.input(Event::Paste("Saved run".into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("library/queries/Saved run.sql")).unwrap(),
+        "SELECT N'Å';"
+    );
+    key(&mut app, Esc);
+    app.act(History);
+    key(&mut app, F(9));
+    key(&mut app, Esc);
+    settle(&mut app);
+    assert!(!paint(&mut app, 80, 24).contains("selected history run"));
+    assert_eq!(app.tab().editor.revision, revision);
+    assert_eq!(app.history.len(), 1);
+    assert!(!app.tab().query_running());
 }

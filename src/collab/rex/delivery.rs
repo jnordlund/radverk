@@ -27,20 +27,35 @@ impl Link {
         self.0.lock().unwrap().upgrade().is_some()
     }
 
+    pub(super) fn delivering(&self, id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .upgrade()
+            .is_some_and(|call| call.id == id && !call.permit.stop.is_cancelled())
+    }
     pub(super) fn valid(&self, id: &str) -> bool {
         self.admit(id).is_some()
+    }
+
+    pub(super) fn can_apply_edit(&self, id: &str) -> bool {
+        self.checked(id, Call::ready_for_edit).is_some()
     }
 
     // The worker gets the call's deadline and cancellation state but never
     // owns the socket. Dropping the worker must not cancel a queued reply.
     pub(super) fn admit(&self, id: &str) -> Option<Permit> {
+        self.checked(id, |_| true)
+    }
+
+    fn checked(&self, id: &str, extra: impl FnOnce(&Call) -> bool) -> Option<Permit> {
         #[cfg(test)]
         if id.starts_with("test-") {
             // Channel-only unit fixtures have no transport.
             return Some(Permit::new(Instant::now() + LIMIT));
         }
         let call = self.0.lock().unwrap().upgrade()?;
-        (call.id == id && call.valid()).then(|| call.permit.clone())
+        (call.id == id && call.valid() && extra(&call)).then(|| call.permit.clone())
     }
 
     pub(super) fn cancel(&self, id: Option<&str>) -> bool {
@@ -83,9 +98,7 @@ struct Call {
 }
 
 impl Call {
-    // Older plugin clients may half-close after sending the request.
-    // A zero-byte send checks the reply half
-    // synchronously, including just before a local edit, without exporting data.
+    // Older clients may half-close after sending a read request.
     fn connected(&self) -> bool {
         // SAFETY: stream owns the fd throughout this nonblocking call. No
         // bytes are read from the buffer and a broken pipe cannot signal us.
@@ -106,6 +119,20 @@ impl Call {
 
     fn valid(&self) -> bool {
         !self.permit.stop.is_cancelled() && Instant::now() < self.permit.until && self.connected()
+    }
+
+    fn ready_for_edit(&self) -> bool {
+        // On macOS a zero-byte send can succeed after shutdown while another
+        // descriptor is open. The bridge sends one request and waits with both
+        // halves open. Require a writable socket with no EOF, extra input or error.
+        let mut fd = libc::pollfd {
+            fd: self.stream.as_raw_fd(),
+            events: libc::POLLIN | libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: one initialized descriptor borrowed for this nonblocking poll.
+        let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+        ready == 1 && fd.revents == libc::POLLOUT
     }
 
     async fn response(

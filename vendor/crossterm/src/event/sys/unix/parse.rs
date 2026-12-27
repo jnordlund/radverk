@@ -746,6 +746,13 @@ pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEv
     let kind = if buffer.last() == Some(&b'm') {
         match kind {
             MouseEventKind::Down(button) => MouseEventKind::Up(button),
+            // Xterm also reports releases for horizontal wheel buttons. A
+            // release is not a second step. Discard this complete sequence
+            // like other unsupported mouse events (None would await more bytes).
+            MouseEventKind::ScrollLeft
+            | MouseEventKind::ScrollRight
+            | MouseEventKind::ScrollUp
+            | MouseEventKind::ScrollDown => return Err(could_not_parse_event_error()),
             other => other,
         }
     } else {

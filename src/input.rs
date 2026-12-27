@@ -2,7 +2,7 @@ mod keyboard;
 mod mouse;
 
 use crate::app::{Action::*, App};
-use crossterm::event::{Event, KeyCode::*, KeyEventKind};
+use crossterm::event::{Event, KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
 
 impl App {
     pub fn input(&mut self, event: Event) {
@@ -13,6 +13,11 @@ impl App {
             self.agents.cancel_edit();
         }
         match event {
+            Event::FocusLost => {
+                self.inbox.background = true;
+                self.invalidate_controls()
+            }
+            Event::FocusGained => self.inbox.background = false,
             Event::Resize(..) => {
                 self.column_offset = 0;
                 self.invalidate_controls();
@@ -31,6 +36,17 @@ impl App {
                 self.last_click = None;
                 self.drag = None;
                 self.notice.clear();
+                // Legacy terminals encode a quick Esc then digit as Alt+digit.
+                // Let Escape dismiss a completion or export before navigating.
+                if self.editing && k.modifiers == Mods::ALT && matches!(k.code, Char('0'..='5')) {
+                    if k.kind == KeyEventKind::Press {
+                        self.workspace_key(KeyEvent::new(Esc, Mods::NONE));
+                        if !self.editing {
+                            self.workspace_key(KeyEvent::new(k.code, Mods::NONE));
+                        }
+                    }
+                    return;
+                }
                 self.workspace_key(k);
             }
             Event::Mouse(m) => self.mouse(m),

@@ -31,19 +31,49 @@ impl Canvas<'_, '_> {
         if rows.is_empty() {
             self.button(a.x + 2, a.y + 1, " p Profiles ", ink(CYAN), Profiles);
         }
-        // The narrow query header can clip the server after the database.
-        if app.viewport.width < 100
-            && rows.len() < height
-            && let Some(Row::Source(i)) = rows.get(selected_row)
-        {
-            let endpoint = app.sources[*i].profile.endpoint();
+        if let Some(Row::Source(i)) = rows.get(selected_row) {
+            use crate::workspace::SchemaCheck;
+            let source = &app.sources[*i];
+            let check = source.schema_check();
+            let color = match check {
+                SchemaCheck::Disconnected => DIM,
+                SchemaCheck::Connecting => CAUTION,
+                SchemaCheck::Connected => MINT,
+                SchemaCheck::Error => DANGER,
+            };
+            // Leave all list rows available for navigation and the divider draggable.
+            let y = a.bottom() - 1;
             self.put(
                 a.x + 2,
-                a.bottom() - 2,
-                a.width - 4,
-                &clip(&endpoint, a.width - 4),
-                ink(DIM),
+                y,
+                a.width - 10,
+                &format!(" {} ", check.label()),
+                ink(color),
             );
+            self.button(a.right() - 9, y, " i Info ", ink(SHORTCUT), TargetDetails);
+            let p = &source.profile;
+            let endpoint = p.endpoint();
+            let login = if p.entra.is_some() {
+                if radverk::entra::signed_in(p) {
+                    "Entra · Signed in"
+                } else {
+                    "Entra · Sign-in needed"
+                }
+            } else {
+                crate::profiles::authentication(p)
+            };
+            let details = [endpoint.as_str(), &p.database, login];
+            let count = height.saturating_sub(rows.len()).min(details.len());
+            for (offset, line) in details[..count].iter().enumerate() {
+                let row = y - (count - offset) as u16;
+                self.put(
+                    a.x + 2,
+                    row,
+                    a.width - 4,
+                    &clip(line, a.width - 4),
+                    ink(DIM),
+                );
+            }
         }
         for (index, row) in rows.iter().enumerate().skip(start).take(height) {
             let y = a.y + 1 + (index - start) as u16;
@@ -85,40 +115,43 @@ impl Canvas<'_, '_> {
             let indent = indent_unit.repeat(connections::paths(&p.group).count().min(5));
             let marker = app.connections.marker(p);
             let color = env_color(p.environment);
-            let mark = if s.job.is_some() {
-                "◌"
-            } else if app.target == i {
-                "●"
-            } else {
-                "○"
-            };
+            let mark = if active { "›" } else { " " };
             let badge = if marker.is_some() { "◆ " } else { "" };
-            let mut line = format!(
-                "{indent}{mark} {badge}{:<5} {} / {}",
-                p.environment, p.name, p.database
-            );
-            if line.width() > (a.width - 4) as usize
-                && app
-                    .sources
-                    .iter()
-                    .any(|other| other.profile.id == p.id && other.profile.database != p.database)
-            {
-                line = format!(
-                    "{indent}{mark} {badge}{} {} · {}",
-                    p.environment, p.database, p.name
-                );
-            }
+            // One profile may have several database targets in the tree.
+            let name = if app.sources.iter().any(|other| {
+                !other.retired && other.profile.id == p.id && other.profile.database != p.database
+            }) {
+                format!("{} · {}", p.database, p.name)
+            } else {
+                p.name.clone()
+            };
+            let star = if app.connections.stars.contains(&p.id) {
+                "★ "
+            } else {
+                ""
+            };
+            let state = match s.schema_check() {
+                crate::workspace::SchemaCheck::Connected => "✓",
+                crate::workspace::SchemaCheck::Connecting => "◌",
+                crate::workspace::SchemaCheck::Disconnected => "○",
+                crate::workspace::SchemaCheck::Error => "!",
+            };
+            let style = if active {
+                selected().fg(color)
+            } else {
+                ink(color)
+            };
             self.item(
                 a,
                 y,
-                &line,
-                if active {
-                    selected().fg(color)
-                } else {
-                    ink(color)
-                },
-                Target(i),
+                &format!("{indent}{mark} {badge}{:<5} {star}{name}", p.environment),
+                style,
+                SelectTarget(i),
             );
+            self.put(a.right() - 3, y, 1, state, style.bold());
+            if app.tab().target == i {
+                self.put(a.right() - 2, y, 1, "●", style.bold());
+            }
             self.profile_marker(a.x + 4 + indent.len() as u16, y, marker);
         }
     }

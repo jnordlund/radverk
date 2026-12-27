@@ -11,7 +11,7 @@ use super::LIMIT;
 
 // Normalize the payload itself, so no invisible terminal commands, tabs or
 // directional overrides can be sent behind a different visible representation.
-fn visible(text: &str) -> String {
+pub(super) fn visible(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         match c {
@@ -50,7 +50,24 @@ pub(in crate::collab) fn masked(text: &str, range: Range<usize>) -> String {
     while let Some((i, c)) = chars.next() {
         let mut eat = |ch| chars.next_if(|&(_, next)| next == ch).is_some();
         match c {
-            '-' if eat('-') => while chars.next_if(|&(_, v)| v != '\n').is_some() {},
+            '-' if eat('-') => {
+                // Leave the entire CRLF visible, but a bare CR must not
+                // expose the rest of a comment.
+                let mut cr = false;
+                while let Some((_, v)) = chars.next_if(|&(_, v)| v != '\n') {
+                    cr = v == '\r';
+                }
+                if let Some(&(end, '\n')) = chars.peek()
+                    && cr
+                    && end > range.start
+                {
+                    if end - 1 > range.start {
+                        out.push('?');
+                    }
+                    out.push('\r');
+                    continue;
+                }
+            }
             '/' if eat('*') => {
                 let mut depth = 1;
                 while let Some((_, v)) = chars.next() {

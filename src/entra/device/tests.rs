@@ -133,7 +133,7 @@ async fn signed_identity_is_required_before_caching() {
         };
         let stop = CancellationToken::new();
         let (result, ()) = tokio::join!(
-            device.acquire(&stop, |code| assert_eq!(*code, "DEMO1234")),
+            device.acquire(&stop, |code, _| assert_eq!(*code, "DEMO1234")),
             server
         );
         assert_eq!(result.and_then(|t| save(&p, CLOUDS[0], t)), expected);
@@ -203,7 +203,7 @@ async fn cancellation_interrupts_a_stalled_request_and_the_poll_delay() {
                 reply(&listener, "devicecode", challenge).await;
             }
         };
-        let work = device.acquire(&stop, |_| {
+        let work = device.acquire(&stop, |_, _| {
             assert!(!before_code);
             stop.cancel();
         });
@@ -257,10 +257,22 @@ async fn device_deadline_precedes_default_poll_interval() {
     challenge["expires_in"] = json!(1);
     let stop = CancellationToken::new();
     let (result, ()) = tokio::join!(
-        device.acquire(&stop, |_| {}),
+        device.acquire(&stop, |_, _| {}),
         reply(&listener, "devicecode", challenge)
     );
     assert!(matches!(result, Err(CODE_EXPIRED)));
+
+    let mut next = grant();
+    next["user_code"] = json!("NEW-CODE");
+    let (result, ()) = tokio::join!(
+        device.acquire(&stop, |code, _| {
+            assert!(code.as_str() == "NEW-CODE");
+            stop.cancel();
+        }),
+        reply(&listener, "devicecode", next)
+    );
+    assert!(matches!(result, Err(CANCELLED)));
+    assert!(device.diagnostics.detail().is_none());
 }
 
 #[tokio::test]
@@ -270,7 +282,7 @@ async fn expired_access_token_and_unsafe_challenges_are_rejected() {
     challenge["user_code"] = json!("BAD\u{1b}CODE");
     let stop = CancellationToken::new();
     let (result, ()) = tokio::join!(
-        device.acquire(&stop, |_| panic!()),
+        device.acquire(&stop, |_, _| panic!()),
         reply(&listener, "devicecode", challenge)
     );
     assert!(matches!(result, Err(DEVICE)));
@@ -278,7 +290,7 @@ async fn expired_access_token_and_unsafe_challenges_are_rejected() {
         reply(&listener, "devicecode", grant()).await;
         reply(&listener, "token", json!({"access_token":"opaque","expires_in":0,"id_token":"unused","token_type":"Bearer"})).await;
     };
-    let (result, ()) = tokio::join!(device.acquire(&stop, |_| {}), server);
+    let (result, ()) = tokio::join!(device.acquire(&stop, |_, _| {}), server);
     assert!(matches!(result, Err(EXPIRED)));
 }
 
@@ -295,7 +307,7 @@ async fn diagnostic_device_failure_retains_only_recognized_codes() {
             "access_token": "private-token"
         });
         let (result, ()) = tokio::join!(
-            device.authorize(|_| panic!()),
+            device.authorize(|_, _| panic!()),
             reply(&listener, "devicecode", response)
         );
         assert!(matches!(result, Err(DEVICE)));

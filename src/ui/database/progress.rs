@@ -92,6 +92,22 @@ impl Canvas<'_, '_> {
             ),
         };
         self.put(x, y + 7, width, hint, ink(GOLD));
+        if matches!(form.operation, Operation::Import | Operation::Export) {
+            self.button(
+                area.right() - 27,
+                area.y + 4,
+                " m Minimize ",
+                ink(CYAN),
+                crate::provision::Command::Minimize,
+            );
+            self.button(
+                area.right() - 14,
+                area.y + 4,
+                " y Copy log ",
+                ink(CYAN),
+                crate::provision::Command::CopyActivity,
+            );
+        }
         if !cancelling {
             self.button(x, area.bottom(), button, ink(CYAN), Cancel);
         }
@@ -209,6 +225,15 @@ impl Canvas<'_, '_> {
                 " r  Review delete options ",
                 ink(CYAN).bold(),
                 DeleteOptions,
+            );
+        }
+        if form.activity.is_some() {
+            self.button(
+                area.right() - 14,
+                area.y + 4,
+                " y Copy log ",
+                ink(CYAN),
+                crate::provision::Command::CopyActivity,
             );
         }
         self.button(x, area.bottom(), " Enter  Close ", selected(), Dismiss);

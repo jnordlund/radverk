@@ -12,10 +12,9 @@ impl App {
 
     pub(super) fn open_columns(&mut self) {
         self.focus(Pane::Results);
-        self.dialog = Some(Dialog::Columns(crate::columns::Panel {
-            column: self.tab().grid.col,
-            message: "",
-        }));
+        self.dialog = Some(Dialog::Columns(crate::columns::Panel::new(
+            self.tab().grid.col,
+        )));
     }
 
     pub(super) fn sum_selection(&mut self) {
@@ -39,8 +38,8 @@ impl App {
 
     pub(super) fn adjust_width(&mut self, n: i16) {
         let g = &mut self.active().grid;
-        let w = &mut g.cols[g.col].width;
-        *w = w.saturating_add_signed(n).clamp(5, 60)
+        let col = &mut g.cols[g.col];
+        col.set_width(col.width.saturating_add_signed(n));
     }
 
     pub(super) fn toggle_detail(&mut self) {

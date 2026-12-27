@@ -105,3 +105,105 @@ fn isolated_diagnostics() {
     settle(&mut app);
     assert!(app.tab().query.messages.contains("one batch"));
 }
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_message_levels() {
+    use crate::query::messages::Command as M;
+    let mut app = isolated_app();
+    app.input(Event::Paste(
+        "PRINT 'fake-error';\nRAISERROR('warning-marker', 9, 1);\nTHROW 51011, 'real-error', 1;"
+            .into(),
+    ));
+    key(&mut app, F(5));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_eq!(app.tab().status, "Failed", "{}", app.tab().query.messages);
+    assert!(app.tab().grid.messages);
+    assert_eq!(app.tab().query.error_line(), Some(3));
+    app.focus(Pane::Results);
+    paint(&mut app, 80, 24);
+    click(&mut app, MessageCommand(M::Filter));
+    let view = app.tab().query.message_display(String::new(), "");
+    assert!(
+        view.text.contains("SQL 51011")
+            && !view.text.contains("fake-error")
+            && !view.text.contains("warning-marker"),
+        "{}",
+        view.text
+    );
+    assert!(app.tab().error_copy(false).unwrap().ends_with("real-error"));
+    key(&mut app, Char('f'));
+    assert_eq!(
+        app.tab()
+            .query
+            .message_display(String::new(), "")
+            .text
+            .trim(),
+        "warning-marker"
+    );
+    key(&mut app, Char('f'));
+    let info = app.tab().query.message_display(String::new(), "").text;
+    assert!(
+        info.contains("fake-error") && !info.contains("real-error"),
+        "{info}"
+    );
+    app.active().editor.select_all();
+    app.active().editor.insert("SELECT 17 AS value;");
+    key(&mut app, F(5));
+    settle(&mut app);
+    assert_eq!(app.tab().status, "Done");
+    assert!(!app.tab().grid.messages && app.tab().query.review.position().is_none());
+    assert_eq!(app.tab().query.review.label(), "All");
+}
+
+fn marked_file(sql: &str) -> (tempfile::TempDir, App) {
+    let mut app = isolated_sources();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("marked.sql");
+    std::fs::write(&path, format!("\u{feff}{sql}")).unwrap();
+    app.open(path);
+    settle(&mut app);
+    app.focus(Pane::Editor);
+    (dir, app)
+}
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_bom_file() {
+    let (_dir, mut app) = marked_file("SELECT 42 AS v;\r\n");
+    key(&mut app, F(5));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "42");
+    app.focus(Pane::Editor);
+    key(&mut app, F(9));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_eq!(
+        app.tab().status,
+        "Estimated plan",
+        "{}",
+        app.tab().query.messages
+    );
+    assert!(app.tab().has_plan());
+    let (_dir, mut app) = marked_file("-- line one\r\nTHROW 51001, 'marker', 1;");
+    key(&mut app, F(5));
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    assert_eq!(app.tab().query.error_line(), Some(2));
+}
+
+#[test]
+#[ignore = "requires an isolated SQL Server and the SQL helper"]
+fn isolated_bom_statement() {
+    let (_dir, mut app) = marked_file("SELECT 42 AS v;\r\nSELECT 43 AS v;");
+    key(&mut app, F(8));
+    settle_with_timeout(&mut app, Duration::from_secs(20));
+    assert_eq!(
+        app.tab().status,
+        "Done",
+        "{} {}",
+        app.notice,
+        app.tab().query.messages
+    );
+    assert_eq!(app.tab().query.sets.len(), 1);
+    assert_eq!(app.tab().grid.rows[0][0].raw(), "42");
+}

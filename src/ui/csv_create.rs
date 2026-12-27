@@ -146,6 +146,19 @@ impl Canvas<'_, '_> {
                 } else {
                     radverk::db::edit::create::TYPES
                 };
+                if file {
+                    self.button(
+                        x,
+                        y + 12,
+                        if p.swedish {
+                            " F6 Swedish · 12,34 · DD/MM/YYYY "
+                        } else {
+                            " F6 Standard · 12.34 · YYYY-MM-DD "
+                        },
+                        ink(CYAN),
+                        CsvCommand(C::Field(5)),
+                    );
+                }
                 self.put(x, y + 13, width, hint, ink(FG));
                 self.put(
                     x,
@@ -182,10 +195,24 @@ impl Canvas<'_, '_> {
                     y + 3,
                     width,
                     &format!(
-                        "Sample    Types inferred from {} rows    Empty → NULL    ↑↓ / ←→ Column",
+                        "Sample · {} rows   Empty → NULL",
                         snapshot.count().min(radverk::db::edit::create::SAMPLE)
                     ),
                     ink(CYAN).bold(),
+                );
+                self.button(
+                    x + 32,
+                    y + 3,
+                    " F3 Save template ",
+                    ink(CYAN),
+                    CsvCommand(C::Template(true)),
+                );
+                self.button(
+                    x + 51,
+                    y + 3,
+                    " F4 Load template ",
+                    ink(CYAN),
+                    CsvCommand(C::Template(false)),
                 );
                 for (i, c) in p.table.columns.iter().enumerate().skip(left).take(shown) {
                     let xx = x + 6 + (i - left) as u16 * col_width;
@@ -242,7 +269,17 @@ impl Canvas<'_, '_> {
                     let yy = y + 11 + (i - start) as u16;
                     let style = if i == first { selected() } else { ink(FG) };
                     self.put(x, yy, width, &" ".repeat(width as usize), style);
-                    self.put(x, yy, 5, &format!("{:>4}", i + 1), style);
+                    self.put(
+                        x,
+                        yy,
+                        5,
+                        &if c.dropped {
+                            "Skip".to_string()
+                        } else {
+                            format!("{:>4}", i + 1)
+                        },
+                        style,
+                    );
                     self.put(x + 5, yy, 25, &clip(&c.name, 25), style);
                     self.put(x + 32, yy, 20, &c.datatype, style);
                     self.put(x + 53, yy, 5, if c.nullable { "Yes" } else { "No" }, style);
@@ -250,12 +287,32 @@ impl Canvas<'_, '_> {
                         .push((Rect::new(x, yy, width, 1), CsvCommand(C::Select(i))));
                 }
                 self.button(
-                    x + 16,
+                    x + 12,
                     end,
                     " Enter Edit ",
                     ink(CYAN),
                     CsvCommand(C::Accept),
                 );
+                self.button(
+                    x + 25,
+                    end,
+                    if p.table.columns[first].dropped {
+                        "x Include"
+                    } else {
+                        "x Skip"
+                    },
+                    ink(CYAN),
+                    CsvCommand(C::Toggle),
+                );
+                if !p.report.is_empty() {
+                    self.button(
+                        x + 36,
+                        end,
+                        "y Errors",
+                        ink(GOLD),
+                        CsvCommand(C::CopyErrors),
+                    );
+                }
                 self.button(
                     x + width - 24,
                     end,

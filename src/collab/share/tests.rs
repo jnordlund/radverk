@@ -342,6 +342,7 @@ fn diagnostics_are_a_separate_snapshot_without_editor_or_submitted_sql() {
     assert!(content::messages(&app).is_none());
     app.active().last_sql = "submitted-secret".into();
     app.active().apply_event(Event::Finished(Report {
+        diagnostics: vec![],
         origin: None,
         outcome: Outcome::Failed,
         login_failed: false,

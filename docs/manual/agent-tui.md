@@ -2,6 +2,8 @@
 
 For two local Rex panes, [start the block prototype](#try-the-two-pane-prototype-in-rex). For other terminals, follow the MCP setup below.
 
+Check **Sessions** before granting access. **MCP** precedes the name supplied by a paired client, even when the client calls itself Rex or Codex. A local **Rex** session identifies the process and pane. **Activity** retains the actual transport for each call after disconnect. A process visible in the picker has no access until you confirm.
+
 ## Pair through MCP
 
 First [connect an MCP client](agent-mcp.md). Pairing is optional. It lets you review proposed SQL, share selected text and monitor the paired MCP process. It grants no database permissions. Each MCP process can pair with one TUI. A TUI can host up to eight local sessions.
@@ -81,7 +83,7 @@ Run `rex config check`. Confirm that it lists `dev.radverk` as enabled with the 
 ### Connect an agent
 
 1. In a local Rex terminal, allow at least 80 × 24 cells for Radverk. Run `radverk`, `./radverk` from the extracted archive or `./target/debug/radverk` from the Linux checkout and press **d** for synthetic data. This demo needs no database grant. For an approved test profile, use `radverk --profile billing` with your own profile name. Source builders can use a [signed build](#use-a-signed-build-with-keychain).
-2. Press **Ctrl+E**. With no sessions connected, Radverk opens the Rex picker. Otherwise press **4**. Match the window, pane ID suffix and PID. Click a Rex row to review that agent, or click **New Codex** or **Refresh**. Select Codex or Claude Code with the arrow keys and **Enter**, or press **n** to review [starting a dedicated Codex pane](#start-a-dedicated-codex-pane). Choose **y Start Codex** to proceed or **Esc** to return without launching it.
+2. Press **Ctrl+E**. With no sessions connected, Radverk opens the Rex picker. Otherwise press **4**. Even one discovered process stays in the picker until you choose it. Match the window, pane ID suffix and PID. Click a Rex row to review that agent, or click **New Codex** or **Refresh**. Select Codex or Claude Code with the arrow keys and **Enter**, or press **n** to review [starting a dedicated Codex pane](#start-a-dedicated-codex-pane). Choose **y Start Codex** to proceed or **Esc** to return without launching it.
 3. **Agent access** opens with drafts preselected. Nothing is shared yet. Check the pane, PID, environment, profile and database. Widen the terminal if any of them are cut off. Confirmation stays disabled until the details fit. To share only the selection, press **N** to clear the choices, then **L** for **Read selection**. For broader access, **A** selects **Allow all**, including repeated edits when **E** is checked. Review the checked rows and press **Enter** or click **Connect**. **Esc** cancels a new connection.
 4. Select a few lines of SQL. Switch to the approved pane and ask “Use the Radverk Rex block to explain only my selection.” For a dedicated Linux Codex pane, try “Use `radverk_rex` to call `guide`, then `selection`. Explain just that SQL without running it.” Change the selection and ask again. The agent can request fresh content without another snapshot. Clearing the selection returns empty text.
 5. Click the access indicator in the footer or choose **Ctrl+P → Manage agent access**. Both open the same review. To choose another agent, use **Ctrl+E → 1 Sessions**, select the session number and press **Enter**. Press **r** in Sessions to revoke all access or **d** to disconnect. With the mouse, select the session row first and click **Revoke** or **Disconnect**. Use **s** for a [one-time snapshot](#share-selected-context).
@@ -140,7 +142,7 @@ rex do -s "$REX_BLOCK" -e 'local db=assert(rex.block("radverk")); return assert(
 | Block method | What it returns or changes |
 | --- | --- |
 | `guide` | The running Radverk version and its [Rex instructions](agent-skill.md#how-the-agent-chooses-a-connection). Requires a connected agent. Reads no workspace or database content. |
-| `current_sql`, `selection` | Current editor or selected text, with a `masked` flag. An empty selection returns an empty string. With edit access, an idle editor also returns a single-use `edit_id` for the requested range. |
+| `current_sql`, `selection` | Current editor or selected text, with a `masked` flag. An empty selection returns an empty string. Preserve the returned LF and CRLF line endings when editing, including inside multi-line strings. With edit access, an idle, unlocked editor also returns a single-use `edit_id` for the requested range. |
 | `results` | Up to 100 rows in grid order, visible columns only. Check `partial`, `simulated` and `editor_changed`. |
 | `messages`, `history` | Diagnostics from the last run or up to five recent submissions for the target, newest first. |
 | `connection`, `plan` | Current profile, environment, database and transaction status, or a plan summary. |
@@ -173,14 +175,16 @@ Use a dedicated restricted SQL login and check the [saved agent permissions](age
 | Agent access | Effect after **Enter** |
 | --- | --- |
 | **A** Allow all | Selects all available reads, drafts and [direct editing](#edit-sql-for-a-rex-session). Restores SQL masking. Editing never saves or executes SQL. |
-| **M** Metadata only | Selects schema access when available and allows drafts. No workspace reads or custom queries. |
+| **T** Drafts | Receive SQL drafts only. |
+| **O** Read only | Select available schema, read-only queries, estimates, result rows, messages and plan summaries. Excludes drafts, editor access, connection details and history. |
+| **M** Schema + drafts | Selects schema access when available and allows drafts. No workspace reads or custom queries. |
 | **N** None | Clears permissions for this target and removes the session's shared snapshot. Other target grants remain active. |
 | **1–9**, **D** | Toggle individual permissions by key, click or arrow keys and **Space**. **D** controls drafts. |
 | **L** | Read the current selection on this target. **4** includes **L** and also shares the entire editor. Clearing **L** clears **4** and **E**. |
 | **R** | Toggle masking for editor SQL, selections and history. Results, names, errors and plan details can contain unmasked values. |
 | **E** | Toggle direct editing for this session and target. Enabling it selects **4** for SQL access. Clearing **4** also clears **E**. |
 
-Review the checked rows before pressing **Enter**. **Esc** discards changes. Unavailable options show a dash. Saved `metadata` makes schema, editor SQL, history, connection details and session editing available in this dialog. The **Metadata only** preset leaves editing off. Saved `read` also permits results, messages, plan summaries, custom SELECTs and estimated plans. Custom reads are blocked on PROD and for `sa`. Masking can miss sensitive identifiers. Use a snapshot when you need to preview the exact content.
+Use **V** to expand **Review permissions** or return to the summary. Each preset restores masking and opens the detailed list. **A** then **Enter** selects and confirms all available rights. Review the checked rows before pressing **Enter**. **Esc** discards changes. Unavailable options show a dash. Saved `metadata` makes schema, editor SQL, history, connection details and session editing available in this dialog. The **Schema + drafts** preset leaves editing off. Saved `read` also permits results, messages, plan summaries, custom SELECTs and estimated plans. Custom reads are blocked on PROD and for `sa`. Masking can miss sensitive identifiers. Use a snapshot when you need to preview the exact content.
 
 Workspace calls read the active tab only on an approved target. Each response is limited to 64 KiB. Switching tabs keeps previous database permissions. To add or change a target, open its tab and select the session in **Ctrl+E → 1 Sessions → Enter**. Each database call uses an independent connection outside the editor transaction. The agent receives its own results directly without another prompt. SQL Server permissions determine what the login can read.
 
@@ -220,7 +224,9 @@ Radverk checks the saved policy for each protected operation and again before se
 
 Each call has up to five seconds from socket acceptance through delivery, including queue time. A lost heartbeat can shorten this window. The SQL timeout above runs within that limit. The plugin allows six seconds for the local command, including startup and the reply, and three seconds for a heartbeat.
 
-If the caller disconnects before Radverk applies a replacement, the editor stays unchanged. If the acknowledgement is lost after the change, **check the editor first**. Never automatically repeat a draft, edit or query. A new edit requires a fresh read and a new `edit_id`.
+Use the bundled Rex bridge for edits. It keeps both directions of the connection open until the reply. Older bridges that close their sending side early can still read, but Radverk cancels their replacements.
+
+If Radverk detects a disconnect before applying a replacement, the editor stays unchanged. If the acknowledgement is lost after the change, **check the editor first**. Never automatically repeat a draft, edit or query. A new edit requires a fresh read and a new `edit_id`. For a one-time edit, ask the operator to approve it again.
 
 ### Privacy and limits
 
@@ -250,7 +256,7 @@ The MCP response contains the exact selection in `data.text`, including lines ou
 
 ## Edit SQL for a Rex session
 
-Choose **Allow all** in **Agent access**, or select **E** for editing and SQL access. Press **Enter** once. The footer shows **EDIT SQL**. The agent can change unsaved SQL in any active tab on this approved profile and database. Click the indicator and clear **E** to stop editing while keeping reads. Press **Enter** to apply.
+Choose **Allow all** in **Agent access**, or select **E** for editing and SQL access. Press **Enter** once. The footer shows **EDIT SQL**. The agent can change unsaved SQL in an active, unlocked tab on this approved profile and database. To prevent replacements in just one tab, choose **Lock agent edits for this tab** in `F2` or `Ctrl+P`. Reads remain available under the existing permissions. Unlocking requires a fresh read before replacement. Click the indicator and clear **E** to stop editing while keeping reads. Press **Enter** to apply.
 
 Try this in a blank demo tab. Ask “Write a query for City from Places directly in this editor.” Then ask “Add Region and sort by City.” Both changes appear in the same editor without an intermediate draft or confirmation. In edit mode, **Ctrl+Z** undoes one change at a time. Review the SQL before saving or running it.
 
@@ -337,4 +343,24 @@ The example has one query in a maximized editor and one paired client. Start in 
 
 Press **2** to view the 128 most recent tool calls with the session number, target when authorized, local start time, duration and outcome. Press **End** to select the latest call. Press **c** to request cancellation, or select a row and click **Request cancellation**. Wait for the final outcome. A cancellation request can race with completion. A lost session can leave the outcome unknown. The activity list omits SQL, credentials and result values.
 
+Select a session and press **a** to show just that recipient's calls. Press **Enter** on a call to inspect it. Successful in-process Rex queries and estimates can show the submitted SQL and returned row count. Applied edits show the changed text before and after the edit. Details can contain unmasked values. Radverk retains up to 64 KiB per fragment in session memory only. External MCP telemetry supplies no SQL.
+
+Press **y** to copy SQL or the replacement text, or **o** to put it in a new unsaved tab on the active target. Verify the destination yourself. Press **u** to undo an applied edit in its original tab while that document and revision are still current and idle. After any intervening edit, use the displayed difference to review your own work. Undo never runs SQL or saves a file.
+
 Use **3** to [review proposals](agent-review.md) from paired clients. If an invitation fails or a share is unavailable, see [Agent troubleshooting](agent-troubleshooting.md).
+
+## Pause one session
+
+Press **Ctrl+E**, then **1**. Select the recipient and press **Shift+P** or click **P Pause**. Lowercase **p** still creates an MCP invitation. A paused session retains its permissions. Radverk blocks new workspace requests, cancels pending Rex calls and clears snapshots and outstanding edit approvals. Other sessions continue. Copies already delivered cannot be recalled.
+
+Use **Shift+P** again to resume. Rex must still identify the same process in the original pane. If it changed, disconnect and review the new recipient separately. For MCP, the pause covers the paired workspace connection. Independent MCP database permissions remain separate.
+
+Use **r** to revoke access while keeping the connection, or **d** to disconnect. Press **3** for the [Inbox](agent-review.md#inbox).
+
+### Identify a session
+
+In **Sessions**, select a row and press `i` or click **Session details**. Compare the session number, start time, process ID and Rex block before granting access to similarly named agents. Press `i` again to restore the sharing status. MCP labels are supplied by the client and have no verified Rex identity. Viewing details grants no access.
+
+### Inspect returned metadata
+
+Open **Activity**, select a completed local Rex metadata request and press Enter. Review the object and column names or both ends of a relationship. **Partial metadata** means the response or the local display was limited. Names stay in session memory and cannot be opened as executable SQL. External MCP telemetry does not include these details.

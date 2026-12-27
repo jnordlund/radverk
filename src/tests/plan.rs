@@ -5,6 +5,12 @@ use crate::{
 };
 use radverk::db::execution::Mode;
 
+// The raw grid, unlike the plan parser, needs a cell for every column.
+fn plan_row(mut row: Row) -> Row {
+    row.resize_with(13, || Value::Null);
+    row
+}
+
 fn grid(rows: Vec<Row>) -> Grid {
     Grid::new(
         [
@@ -25,7 +31,7 @@ fn grid(rows: Vec<Row>) -> Grid {
         .into_iter()
         .map(|name| Column::new(name, "", 14))
         .collect(),
-        rows,
+        rows.into_iter().map(plan_row).collect(),
     )
 }
 
@@ -224,19 +230,20 @@ fn pair() -> App {
     row[8] = F(0.5);
     row[9] = F(0.4);
     row[10] = F(0.9);
-    row.push(I(1));
+    row[12] = I(1);
     let after = &mut other.query.sets[1];
     let row = std::sync::Arc::get_mut(&mut after.rows[2]).unwrap();
     row[5] = T("OBJECT:([Shop].[dbo].[Orders].[IX_Orders_Date])".into());
-    row.push(I(1));
+    row[12] = I(1);
     let row = std::sync::Arc::get_mut(&mut after.rows[1]).unwrap();
     row[4] = T("Hash Match".into());
     row[8] = F(0.);
     let row = std::sync::Arc::get_mut(&mut after.rows[3]).unwrap();
     row[6] = I(65);
-    after
-        .rows
-        .insert(4, vec![I(1), I(5), I(2), N, T("Filter".into())].into());
+    after.rows.insert(
+        4,
+        plan_row(vec![I(1), I(5), I(2), N, T("Filter".into())]).into(),
+    );
     app.tabs.push(other);
     app
 }
@@ -320,4 +327,241 @@ fn compare_identical_statements_and_zero_or_missing_metrics() {
         "{screen}"
     );
     assert!(screen.contains("Executions"));
+}
+
+#[test]
+fn highest_cost_expands_ancestors_and_swapping_recomputes_differences_locally() {
+    let mut app = pair();
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    key(&mut app, Char(' '));
+    paint(&mut app, 80, 24);
+    click(&mut app, PlanCommand(C::Hottest));
+    let p = panel(&app);
+    let ops = &p.statements[p.current].operators;
+    let selected = ops[p.visible[p.selected]].cost.unwrap();
+    assert!(ops.iter().filter_map(|o| o.cost).all(|c| c <= selected));
+    for k in [Char('c'), Enter, Enter] {
+        key(&mut app, k);
+        settle(&mut app);
+    }
+    let before = panel(&app).comparison.as_ref().unwrap().pair;
+    assert_ne!(before[0], before[1]);
+    paint(&mut app, 80, 24);
+    click(&mut app, PlanCommand(C::Swap));
+    settle(&mut app);
+    assert_eq!(
+        panel(&app).comparison.as_ref().unwrap().pair,
+        [before[1], before[0]]
+    );
+    assert!(paint(&mut app, 80, 24).contains("Removed"));
+    assert!(app.history.is_empty() && app.tab().query.run.is_none());
+}
+
+#[test]
+fn reordered_repeated_seeks_stay_ambiguous_after_swap_without_execution() {
+    let mut app = fixture();
+    let mut other = fixture().tabs.remove(0);
+    for tab in [app.active(), &mut other] {
+        let rows = &mut tab.query.sets[1].rows;
+        use Value::{Null as N, Number as I, Text as T};
+        let repeated = vec![
+            I(1),
+            I(5),
+            I(2),
+            N,
+            T("Index Seek".into()),
+            T("OBJECT:([dbo].[Orders])".into()),
+            I(10),
+            I(900),
+        ];
+        rows.insert(4, plan_row(repeated).into());
+    }
+    other.query.sets[1].rows[2..5].rotate_right(1);
+    app.tabs.push(other);
+    for k in [Char('t'), Char('c'), Enter, Enter] {
+        key(&mut app, k);
+        settle(&mut app);
+    }
+    let pair = panel(&app).comparison.as_ref().unwrap().pair;
+    assert_ne!(pair[0], pair[1]);
+    for expected in [pair, [pair[1], pair[0]]] {
+        if expected != pair {
+            key(&mut app, Char('s'));
+            settle(&mut app);
+        }
+        let c = panel(&app).comparison.as_ref().unwrap();
+        assert_eq!(c.pair, expected);
+        assert_eq!(c.changes.iter().filter(|x| x.ambiguous).count(), 2);
+        assert!(c.changes.iter().any(|x| x.reason == "Inputs / order"));
+        let i = c.changes.iter().position(|x| x.ambiguous).unwrap();
+        paint(&mut app, 80, 24);
+        click(&mut app, PlanCommand(C::Select(i)));
+        let view = paint(&mut app, 80, 24);
+        assert!(
+            view.contains("? Changed") && view.contains("? Ambiguous match"),
+            "{view}"
+        );
+        assert!(app.history.is_empty() && app.tabs.iter().all(|t| t.query.run.is_none()));
+    }
+}
+
+#[test]
+fn reopening_the_same_plan_restores_the_selected_operator() {
+    let mut app = fixture();
+    key(&mut app, Char(']'));
+    assert_eq!(app.tab().query.current, 1);
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    key(&mut app, End);
+    let p = panel(&app);
+    let wanted = p.visible[p.selected];
+    assert!(p.statements[p.current].operators[wanted].skew);
+    key(&mut app, Char('t'));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.tab().query.current, 1);
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    let p = panel(&app);
+    assert_eq!(p.visible[p.selected], wanted);
+    assert!(paint(&mut app, 80, 24).contains("[dbo].[Items]"));
+    key(&mut app, Char(']'));
+    key(&mut app, End);
+    key(&mut app, Esc);
+    paint(&mut app, 80, 24);
+    click(&mut app, PlanTree);
+    settle(&mut app);
+    assert_eq!(panel(&app).current, 1);
+    assert_eq!(panel(&app).selected, 1);
+    key(&mut app, Esc);
+    key(&mut app, Char('['));
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    assert_eq!(panel(&app).current, 0);
+    assert_eq!(panel(&app).selected, 0);
+    assert!(app.history.is_empty() && app.tab().query.run.is_none());
+}
+
+#[test]
+fn plan_choices_follow_the_captured_result_index_for_each_statement() {
+    let mut app = fixture();
+    let mut origin = radverk::db::execution::Origin::new(&app.sources[0].profile, "BeforeUse");
+    origin.mixed = true;
+    origin.sets = vec![
+        "BeforeUse".into(),
+        "BeforeUse".into(),
+        "AfterUse".into(),
+        String::new(),
+    ];
+    app.active().query.origin = Some(Box::new(origin));
+    app.active().query.database = Some("AfterUse".into());
+    app.sources[0].profile.name = "Changed".into();
+    for _ in 0..3 {
+        let plan = fixture().tabs.remove(0).query.sets.remove(1);
+        app.active().query.sets.push(plan);
+    }
+    key(&mut app, Char('t'));
+    settle(&mut app);
+    key(&mut app, Char('c'));
+    settle(&mut app);
+    let choices = &panel(&app).comparison.as_ref().unwrap().choices;
+    assert_eq!(choices.len(), 8);
+    for (pair, expected) in choices.as_chunks::<2>().0.iter().zip([
+        "DEV · fixture / BeforeUse · Mixed",
+        "DEV · fixture / AfterUse · Mixed",
+        "Source unconfirmed",
+        "Source unconfirmed",
+    ]) {
+        for c in pair {
+            assert!(c.label.ends_with(expected), "{}", c.label);
+        }
+    }
+}
+
+#[test]
+fn parameter_only_differences_are_local_and_follow_the_selected_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new();
+    app.act(ComparePlans);
+    for (side, params) in [
+        (
+            "a",
+            r#"<ColumnReference Column="@private" ParameterRuntimeValue="2316"/>"#,
+        ),
+        (
+            "b",
+            r#"<ColumnReference Column="@private" ParameterCompiledValue="1245" ParameterRuntimeValue="2317"/>"#,
+        ),
+    ] {
+        let path = dir.path().join(format!("{side}.sqlplan"));
+        let xml = format!(
+            r#"<ShowPlanXML xmlns="urn:sql"><StmtSimple StatementText="SELECT @private"><QueryPlan><RelOp PhysicalOp="Filter"/><ParameterList>{params}</ParameterList></QueryPlan></StmtSimple></ShowPlanXML>"#
+        );
+        std::fs::write(&path, xml).unwrap();
+        key(&mut app, Char('i'));
+        app.input(Event::Paste(path.display().to_string()));
+        for _ in 0..2 {
+            key(&mut app, Enter);
+            settle(&mut app);
+        }
+    }
+    for (first, second) in [("2316", "2317"), ("2317", "2316")] {
+        let page = paint(&mut app, 80, 24);
+        assert!(page.contains("Parameter captures differ"), "{page}");
+        let c = panel(&app).comparison.as_ref().unwrap();
+        assert!(c.changes.is_empty());
+        let report = c.report().unwrap();
+        assert!(!report.contains(".sqlplan"));
+        for secret in ["@private", first, second, "1245"] {
+            assert!(!report.contains(secret) && !page.contains(secret));
+        }
+        assert!(page.contains("Enter Parameters"), "{page}");
+        if first == "2316" {
+            key(&mut app, Enter);
+        } else {
+            click(&mut app, PlanCommand(C::Details));
+        }
+        settle(&mut app);
+        let a = paint(&mut app, 80, 24);
+        assert!(a.contains(first) && !a.contains(second), "{a}");
+        assert!(panel(&app).comparison.as_ref().unwrap().report().is_none());
+        click(&mut app, PlanCommand(C::Branch(true)));
+        settle(&mut app);
+        let b = paint(&mut app, 80, 24);
+        assert!(b.contains(second) && !b.contains(first), "{b}");
+        for page in [a, b] {
+            assert!(page.contains("@private"));
+            assert!(page.contains(if page.contains("2316") {
+                "not captured"
+            } else {
+                "1245"
+            }));
+        }
+        key(&mut app, Left);
+        settle(&mut app);
+        assert!(paint(&mut app, 80, 24).contains(first));
+        key(&mut app, Esc);
+        key(&mut app, Char('s'));
+        settle(&mut app);
+    }
+    assert!(app.history.is_empty() && app.tab().query.run.is_none());
+}
+
+#[test]
+fn operator_share_uses_only_the_visible_selection() {
+    let mut app = fixture();
+    app.act(PlanTree);
+    settle(&mut app);
+    key(&mut app, Home);
+    key(&mut app, Down);
+    key(&mut app, Down);
+    let text = panel(&app).operator_report().unwrap();
+    assert!(
+        text.contains("Index Seek") && text.contains("Actual rows: 10"),
+        "{text}"
+    );
+    assert!(!text.contains("Orders") && !text.contains("Nested Loops") && !text.contains("700"));
+    assert!(paint(&mut app, 80, 24).contains("Share operator"));
+    click(&mut app, PlanCommand(C::ShareOperator));
+    assert!(paint(&mut app, 80, 24).contains("Connect an active Rex agent"));
 }

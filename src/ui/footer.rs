@@ -6,17 +6,29 @@ impl Canvas<'_, '_> {
         self.layout_bar(app, r);
         let y = r.y + 1;
         let mut x = r.x + 2;
-        self.button(
-            r.right() - 20,
-            r.bottom() - 1,
-            " Ctrl+P Commands ",
-            ink(CYAN).bold(),
-            Palette,
-        );
+        if app.maximized && app.focus != Pane::Editor {
+            self.job_counters(app, r.right() - 22, r.bottom() - 1, true);
+            self.button(r.right() - 7, r.bottom() - 1, "Ctrl+P", ink(CYAN), Palette);
+        } else {
+            self.button(
+                r.right() - 20,
+                r.bottom() - 1,
+                " Ctrl+P Commands ",
+                ink(CYAN).bold(),
+                Palette,
+            );
+        }
         if app.live() {
             use crate::query::TransactionState::*;
             let (label, color) = match app.tab().transaction_state() {
                 Ready => (" F12 TX · None ", CYAN),
+                Open if app.tab().tx_overdue(
+                    app.settings
+                        .seconds(app.settings_id(), crate::settings::Item::Warn),
+                ) =>
+                {
+                    (" F12 TX · Long! ", RED)
+                }
                 Open => (" F12 TX · Open ", GOLD),
                 Busy => (" F12 TX · Busy ", DIM),
                 Unavailable => (" F12 TX · N/A ", DIM),
@@ -76,7 +88,11 @@ impl Canvas<'_, '_> {
                 x,
                 r.bottom() - 1,
                 " d Compare ",
-                ink(if app.tab().comparable() { CYAN } else { DIM }),
+                ink(if app.tab().comparable(app.live()) {
+                    CYAN
+                } else {
+                    DIM
+                }),
                 CompareData,
             );
         }
@@ -109,7 +125,17 @@ impl Canvas<'_, '_> {
             })
             .bold(),
         );
-        if r.width < 100 && !app.maximized {
+        if let Some(p) = &app.minimized_profiler {
+            let count = p.captures.iter().filter(|c| c.running()).count();
+            let label = if count > 0 {
+                format!("REC {count} ")
+            } else {
+                "Trace ".into()
+            };
+            self.button(x, y, &label, ink(GOLD).bold(), LiveProfiler);
+            x += 6;
+        }
+        if (r.width < COMPACT_WIDTH || app.panels[0].is_empty()) && !app.maximized {
             self.button(
                 x,
                 y,
@@ -141,14 +167,91 @@ impl Canvas<'_, '_> {
             }
             x += 2;
         }
+        if app.bacpac.is_some() && end >= x + 16 {
+            self.button(x, y, " BACPAC job ", ink(GOLD), ResumeBacpac);
+            x += 14;
+        }
+        if app.export_active() && app.formats.progress.rows() != usize::MAX && end >= x + 12 {
+            self.button(x, y, " Esc Cancel ", ink(CYAN), CancelExport);
+            x += 12;
+        }
+        // Leave notices (including errors from other tabs) and sharing visible.
         if !app.notice.is_empty() {
-            self.put(x, y, end - x, &clip(&app.notice, end - x), ink(GOLD));
+            self.put(x, y, end - x, &clip(&app.notice, end - x), ink(CAUTION));
             return;
         }
-        let detail = if app.tab().grid.detail {
-            "Close"
+        let pending = app.agents.pending_count();
+        if pending > 0 && end >= x + 14 {
+            let label = format!(" Inbox {pending} ");
+            self.button(x, y, &label, ink(GOLD), AgentInbox);
+            x += label.len() as u16;
+        }
+        // Keep credential recovery accessible even with the sidebar hidden.
+        if let Some(source) = app.sources.get(app.target)
+            && app.databases.is_none()
+            && !source.retired
+        {
+            let room = end - x;
+            let hidden = app.panels[Pane::Objects.index()].is_empty();
+            if hidden && let Some(time) = source.credential_wait() {
+                let keyring = if cfg!(target_os = "macos") {
+                    "Keychain"
+                } else {
+                    "Secret Service"
+                };
+                let text = format!(
+                    "Schema · {keyring} · {} / 60 s · {}",
+                    time.as_secs(),
+                    source.profile.name
+                );
+                self.put(x, y, room, &clip(&text, room), ink(GOLD).bold());
+                return;
+            }
+            if hidden && source.retry_credentials() && room >= 17 {
+                self.button(
+                    x,
+                    y,
+                    " R Reload schema ",
+                    ink(GOLD).bold(),
+                    RetrySchema(app.target),
+                );
+                let mut right = end;
+                if app.focus == Pane::Editor && room >= 30 {
+                    let (label, action) = if app.editing {
+                        ("Esc Done", Focus(Pane::Editor))
+                    } else {
+                        ("Enter Edit", Editor)
+                    };
+                    right -= label.width() as u16;
+                    self.button(right, y, label, ink(CYAN), action);
+                    right -= 1;
+                }
+                let space = right - x - 17;
+                let detail = format!("{} · {}", source.profile.name, source.status);
+                self.put(x + 17, y, space, &clip(&detail, space), ink(GOLD));
+                return;
+            }
+            if source.recovered_until.is_some() {
+                self.put(
+                    x,
+                    y,
+                    room,
+                    &clip(
+                        &format!("Connected · Schema loaded · {}", source.profile.name),
+                        room,
+                    ),
+                    ink(MINT),
+                );
+                return;
+            }
+        }
+        let grid = &app.tab().grid;
+        let detail = if grid.visible.is_empty() && !grid.filter.is_empty() {
+            ("Esc", "Clear filter", Action::Clear)
+        } else if grid.detail_visible() {
+            ("Enter", "Close", Detail)
         } else {
-            "Details"
+            ("Enter", "Details", Detail)
         };
         let pin = if app.tab().grid.cols[app.tab().grid.col].pinned {
             "Unpin"
@@ -160,6 +263,7 @@ impl Canvas<'_, '_> {
             .get(app.target)
             .and_then(|s| s.object(app.table))
             .map(|o| o.kind);
+        use crate::query::messages::Command as M;
         use radverk::db::Kind;
         let actions: &[_] = match app.focus {
             Pane::Connections if app.sources.get(app.target).is_some_and(|s| s.retired) => {
@@ -174,18 +278,20 @@ impl Canvas<'_, '_> {
             Pane::Connections if app.live() && !app.sources[app.target].profile.uses_password() => {
                 &[
                     ("Enter", "Connect", Target(app.target)),
+                    ("n", "New", New),
+                    ("F3", "Favorite", Sidebar(crate::sidebar::Command::Star)),
                     ("p", "Profiles", Profiles),
                     ("r", "Refresh", Refresh),
-                    ("n", "New", New),
                 ]
             }
             Pane::Connections if app.live() => &[
                 ("Enter", "Connect", Target(app.target)),
+                ("n", "New", New),
+                ("F3", "Favorite", Sidebar(crate::sidebar::Command::Star)),
                 #[cfg(target_os = "linux")]
                 ("u", "Password", SessionPassword),
                 ("p", "Profiles", Profiles),
                 ("r", "Refresh", Refresh),
-                ("n", "New", New),
             ],
             Pane::Connections => &[
                 ("p", "Profiles", Profiles),
@@ -217,6 +323,7 @@ impl Canvas<'_, '_> {
                 ("r", "Refresh", Refresh),
             ],
             Pane::Objects if matches!(object_kind, Some(Kind::Procedure | Kind::Function)) => &[
+                ("F4", "Details", Sidebar(crate::sidebar::Command::Details)),
                 ("s", "Script as", Scripts),
                 ("Enter", "Expand", Table(app.table)),
                 ("g", "Design", Designer),
@@ -249,8 +356,10 @@ impl Canvas<'_, '_> {
             ],
             Pane::Queries => &[
                 ("Enter", "Open", Switch(app.tab_cursor)),
-                ("F3", "Library", Library),
-                ("n", "New", New),
+                ("/", "Find", Sidebar(crate::sidebar::Command::FindTab)),
+                ("p", "Pin", Sidebar(crate::sidebar::Command::PinTab)),
+                ("r", "Rename", Sidebar(crate::sidebar::Command::Rename)),
+                ("n", "New", Sidebar(crate::sidebar::Command::NewHere)),
                 ("h", "History", History),
                 ("Ctrl+W", "Close", Close),
             ],
@@ -285,7 +394,11 @@ impl Canvas<'_, '_> {
                     "Tools",
                     EditorCommand(crate::editor::commands::Command::Menu),
                 ),
-                ("F5", "Run", Run),
+                if app.tab().query_running() {
+                    ("F6", "Cancel", Cancel)
+                } else {
+                    ("F5", "Run", Run)
+                },
                 ("n", "New", New),
             ],
             Pane::Results if app.tab().query.stats.is_some() => {
@@ -294,6 +407,16 @@ impl Canvas<'_, '_> {
             Pane::Results if app.tab().grid.messages && app.tab().cell.object.is_some() => {
                 &[("r", "Reload", Reload), ("m", "Results", Results)]
             }
+            Pane::Results if app.tab().selected_error().is_some() => &[
+                ("y", "Copy error", MessageCommand(M::Copy(false))),
+                ("a", "Ask agent", MessageCommand(M::Ask)),
+                if app.tab().submitted_sql().is_some() {
+                    ("Y", "Copy + SQL", MessageCommand(M::Copy(true)))
+                } else {
+                    ("f", "Filter", MessageCommand(M::Filter))
+                },
+                ("m", "Results", Results),
+            ],
             Pane::Results if app.tab().grid.messages => &[("m", "Results", Results)],
             Pane::Results if app.tab().origin.is_some() && app.tab().preview => &[
                 ("b", "Back", BackToSource),
@@ -301,21 +424,21 @@ impl Canvas<'_, '_> {
                 ("r", "Reload", Reload),
                 ("y", "Copy", Copy),
                 ("x", "Export", Export),
-                ("Enter", detail, Detail),
+                detail,
             ],
             Pane::Results if app.live() && app.tab().preview => &[
                 ("e", "Edit cell", Edit),
                 ("r", "Reload", Reload),
                 ("y", "Copy", Copy),
                 ("x", "Export", Export),
-                ("Enter", detail, Detail),
+                detail,
                 ("p", pin, Pin),
                 ("/", "Filter", Filter),
                 ("s", "Sort", Sort(app.tab().grid.col)),
                 ("a", "Fit", Fit(app.tab().grid.col)),
             ],
             Pane::Results => &[
-                ("Enter", detail, Detail),
+                detail,
                 ("y", "Copy", Copy),
                 ("x", "Export", Export),
                 ("p", pin, Pin),
@@ -326,11 +449,16 @@ impl Canvas<'_, '_> {
             ],
         };
         for &(key, name, action) in actions {
+            let key = if action == Copy && key == "y" {
+                key
+            } else {
+                app.shortcut(action).unwrap_or(key)
+            };
             let len = (key.width() + name.width() + 1) as u16;
             if x + len > end {
                 break;
             }
-            self.put(x, y, len, key, ink(CYAN).bold());
+            self.put(x, y, len, key, ink(SHORTCUT).bold());
             self.put(
                 x + key.width() as u16 + 1,
                 y,

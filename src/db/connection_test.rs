@@ -153,13 +153,35 @@ async fn login_failure(error: &Error, address: &str) -> Failure {
 // A manual test is one login. The driver's normal reconnect delay can hide
 // an immediate database rejection for ten seconds.
 pub fn run(config: Config, database: &str) -> Result<(), Failure> {
-    with_login(config, database, CancellationToken::new(), async |_| Ok(()))
+    run_cancellable(
+        config,
+        database,
+        CancellationToken::new(),
+        Duration::from_secs(20),
+    )
+}
+
+pub fn run_cancellable(
+    config: Config,
+    database: &str,
+    stop: CancellationToken,
+    timeout: Duration,
+) -> Result<(), Failure> {
+    with_login(config, database, stop, timeout, async |_| Ok(()))
 }
 
 /// Discover targets without changing the draft or treating master as a tested target.
-pub fn databases(mut config: Config, stop: CancellationToken) -> Result<Vec<String>, Failure> {
+pub fn databases(config: Config, stop: CancellationToken) -> Result<Vec<String>, Failure> {
+    databases_until(config, stop, Duration::from_secs(20))
+}
+
+pub fn databases_until(
+    mut config: Config,
+    stop: CancellationToken,
+    timeout: Duration,
+) -> Result<Vec<String>, Failure> {
     config.database("master");
-    with_login(config, "master", stop, async |db| {
+    with_login(config, "master", stop, timeout, async |db| {
         let unavailable = || {
             Failure::new(
                 "Cannot list databases. Enter the database name directly.",
@@ -206,6 +228,7 @@ fn with_login<T>(
     config: Config,
     database: &str,
     stop: CancellationToken,
+    timeout: Duration,
     action: impl AsyncFnOnce(&mut TdsClient) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     tokio::runtime::Builder::new_current_thread()
@@ -232,7 +255,7 @@ fn with_login<T>(
             tokio::select! {
                 biased;
                 _ = stop.cancelled() => Err(Failure::other("Connection cancelled.")),
-                result = tokio::time::timeout(Duration::from_secs(20), work) => result.map_err(|_| Failure::timeout())?,
+                result = tokio::time::timeout(timeout, work) => result.map_err(|_| Failure::timeout())?,
             }
         })
 }

@@ -1,4 +1,4 @@
-use super::{Editor, Index2};
+use super::{Editor, Index2, lex};
 
 impl Editor {
     // Prefer the parenthesis under the cursor to the one immediately before it.
@@ -12,28 +12,17 @@ impl Editor {
             }
         }
         let mut stack = Vec::new();
-        let mut quote = None;
-        let mut comments = 0;
+        let mut state = lex::State::default();
         for (row, line) in self.state.lines.iter_row().enumerate() {
-            let mut chars = line.iter().copied().enumerate().peekable();
-            while let Some((col, c)) = chars.next() {
+            let mut i = 0;
+            while i < line.len() {
+                let col = i;
+                if !matches!(state.next(line, &mut i), lex::Region::Code) {
+                    continue;
+                }
                 let pos = Index2::new(row, col);
-                let mut eat = |ch| chars.next_if(|&(_, next)| next == ch).is_some();
-                if let Some(end) = quote {
-                    if c == end && !eat(end) {
-                        quote = None;
-                    }
-                } else if c == '/' && eat('*') {
-                    comments += 1;
-                } else if comments > 0 {
-                    if c == '*' && eat('/') {
-                        comments -= 1;
-                    }
-                } else if c == '-' && eat('-') {
-                    break;
-                } else if matches!(c, '\'' | '"' | '[') {
-                    quote = Some(if c == '[' { ']' } else { c });
-                } else if c == '(' {
+                let c = line[col];
+                if c == '(' {
                     stack.push(pos);
                 } else if c == ')'
                     && let Some(open) = stack.pop()

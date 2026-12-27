@@ -17,6 +17,35 @@ fn isolated_csv() {
     app.act(Target(0));
     settle(&mut app);
     app.focus(Pane::Results);
+    fs::write(&path, "external,ignored,n]ote\n10,private,First").unwrap();
+    app.act(ImportCsv);
+    app.input(Event::Paste(path.to_string_lossy().into()));
+    use crate::csv_create::Command as C;
+    paint(&mut app, 80, 24);
+    click(&mut app, CsvCommand(C::Map));
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("external"));
+    click(&mut app, CsvCommand(C::Destination(true)));
+    paint(&mut app, 80, 24);
+    click(&mut app, CsvCommand(C::Template(true)));
+    settle(&mut app);
+    assert!(
+        !fs::read_to_string(path.with_extension("csv.append.json"))
+            .unwrap()
+            .contains("private")
+    );
+    key(&mut app, Char('x'));
+    paint(&mut app, 80, 24);
+    click(&mut app, CsvCommand(C::Template(false)));
+    settle(&mut app);
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 100, 30);
+    assert!(
+        screen.contains("First") && !screen.contains("private"),
+        "{screen}"
+    );
+    key(&mut app, Esc);
     let review = |app: &mut App| {
         fs::write(&path, "id,n]ote\r\n10,First\r\n11,Second\r\n").unwrap();
         paint(app, 80, 24);
@@ -59,6 +88,8 @@ fn isolated_csv() {
     click(&mut app, Confirm);
     app.act(Quit);
     assert!(!app.quit && app.tab().cell.pending.is_some());
+    assert!(matches!(app.dialog, Some(Dialog::Discard(true))));
+    key(&mut app, Esc);
     settle(&mut app);
     assert_eq!(
         app.tab().grid.rows.len(),
@@ -73,5 +104,6 @@ fn isolated_csv() {
     app.act(Preview(index));
     settle(&mut app);
     key(&mut app, Char('c'));
-    assert!(app.dialog.is_none() && app.notice.contains("permission"));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.notice, "No INSERT permission.");
 }

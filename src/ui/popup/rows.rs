@@ -31,6 +31,7 @@ impl Modal for kind::Cell {
     const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
     const PASTE: Paste<Self> = |p, text| p.paste(&text);
     const ACTION: Actions<Self::State> = Actions::Local(|p, action| match action {
+        Dismiss if p.warn_discard() => ModalOutcome::Keep,
         RowCommand(cmd) => {
             p.command(cmd);
             ModalOutcome::Keep
@@ -39,6 +40,22 @@ impl Modal for kind::Cell {
     });
     const SUBMIT: fn(&mut App, Self::State) = App::review_cell;
     const DRAW: Draw<Self> = |p, ui, app, r| {
+        if p.bit() {
+            ui.button(
+                3,
+                r.bottom() - 1,
+                " F2 Toggle bit ",
+                ink(CYAN),
+                RowCommand(crate::rows::Command::ToggleBit),
+            )
+        }
+        ui.button(
+            22,
+            r.bottom() - 1,
+            " F3 Reset all ",
+            ink(CYAN),
+            RowCommand(crate::rows::Command::ResetAll),
+        );
         let message = Message::cell(p);
         ui.message(r, &mut app.dialog_scroll, message);
     };
@@ -52,6 +69,7 @@ impl Modal for kind::Csv {
     const JOBS: Jobs<Self::State> = Jobs::Workspace(|p| p.job.is_some(), App::poll_row_review);
     const KEY: Key<Self> = |p, k, scroll| p.key(k, scroll);
     const PASTE: Paste<Self> = |p, text| p.paste(&text);
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::append_action);
     const SUBMIT: fn(&mut App, Self::State) = App::prepare_csv;
     const DRAW: Draw<Self> = |p, ui, app, r| {
         let message = Message::csv(p);
@@ -79,30 +97,73 @@ impl Modal for kind::Write {
     const SCREEN: ScreenKey<Self> = |_, _| ();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Idle;
-    const KEY: Key<Self> = |_, k, scroll| input::confirmation_key(k, scroll);
+    const KEY: Key<Self> = |_, k, scroll| {
+        if k.code == crossterm::event::KeyCode::F(6) {
+            Some(RowTemplate)
+        } else {
+            input::confirmation_key(k, scroll)
+        }
+    };
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::template_action);
     const PASTE: Paste<Self> = |_, _| {};
     const SUBMIT: fn(&mut App, Self::State) = |app, review| app.write_cell(*review);
     const DRAW: Draw<Self> = |p, ui, app, r| {
+        ui.button(
+            3,
+            r.bottom() - 1,
+            " F6 SQL template ",
+            ink(CYAN),
+            RowTemplate,
+        );
         let message = Message::write(p);
         ui.message(r, &mut app.dialog_scroll, message);
     };
 }
 
 impl Modal for kind::Filter {
-    type State = String;
-    type Screen = ();
-    const SCREEN: ScreenKey<Self> = |_, _| ();
+    type State = crate::columns::FilterPanel;
+    type Screen = bool;
+    const SCREEN: ScreenKey<Self> = |p, _| p.name.is_some();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Idle;
-    const KEY: Key<Self> = |p, k, scroll| input::text_key(k, scroll, || Some(p));
-    const PASTE: Paste<Self> = |p, text| input::paste_text(p, &text);
-    const SUBMIT: fn(&mut App, Self::State) = |app, text| {
-        let grid = &mut app.active().grid;
-        grid.filter = text;
-        grid.refresh();
+    const KEY: Key<Self> = |p, k, scroll| {
+        if let crossterm::event::KeyCode::F(n @ 2..=6) = k.code {
+            return Some(LocalFilter(n));
+        }
+        input::text_key(k, scroll, || Some(p.input()))
     };
+    const PASTE: Paste<Self> = |p, s| input::paste_text(p.input(), &s);
+    const ACTION: Actions<Self::State> = Actions::Workspace(App::local_filter_action);
     const DRAW: Draw<Self> = |p, ui, app, r| {
-        let message = Message::filter(p);
+        let mut message = Message::filter(&p.order.text);
+        let keys = p
+            .order
+            .keys
+            .iter()
+            .map(|(i, d)| format!("{}{}", i + 1, if *d { "↓" } else { "↑" }))
+            .collect::<Vec<_>>()
+            .join(" ");
+        message
+            .body
+            .push_str(&format!("\nSort · {keys}\n{}", p.status));
+        if let Some(name) = &p.name {
+            message.title = " Save filter in this result ";
+            message.body = format!("Name    {name}▏\n{}\n\n{}", p.status, p.order.text);
+            message.action = " Enter Save ";
+        } else {
+            for (i, text) in ["F2 Save", "F3 Load", "F4 Recent", "F5 Undo", "F6 Copy SQL"]
+                .into_iter()
+                .enumerate()
+            {
+                ui.button(
+                    (r.width - 68) / 2 + 14 * i as u16,
+                    r.bottom() - 1,
+                    text,
+                    ink(CYAN),
+                    LocalFilter(i as u8 + 2),
+                )
+            }
+        }
         ui.message(r, &mut app.dialog_scroll, message);
     };
 }
@@ -121,11 +182,29 @@ impl Message {
                 " Cancel ",
                 CYAN,
             )
+        } else if let Some(m) = &form.mapping {
+            let i = form.index;
+            let name = m.choices[i].map_or("Skip", |j| m.destinations[j].as_str());
+            Self::new(
+                " Map CSV ",
+                format!(
+                    "{}\n\nSource {} / {}   {:?}\nSample   {:?}\nTarget   {:?}\n\n↑↓ Source   ←→ Target   x Skip\n{}",
+                    form.target.label(),
+                    i + 1,
+                    m.headers.len(),
+                    m.headers[i],
+                    input_tail(m.sample[i].as_deref().unwrap_or("NULL"), 40),
+                    name,
+                    form.error
+                ),
+                " Enter  Review ",
+                CYAN,
+            )
         } else {
             Self::new(
                 " Import CSV ",
                 format!(
-                    "{}\n\nPath   {}▏\n\nUTF-8 · comma or semicolon · exact column names in the header.\nUse NULL for SQL NULL. Empty fields are empty text.\nOmit generated columns. Missing optional fields use defaults.\n\n{}",
+                    "{}\n\nPath   {}▏\n\nUTF-8 · comma or semicolon · exact headers or F2 Map columns.\nUse NULL for SQL NULL. Empty fields are empty text.\nOmit generated columns. Missing optional fields use defaults.\n\n{}",
                     form.target.label(),
                     input_tail(&form.path, 58),
                     if form.error.is_empty() {
@@ -138,7 +217,15 @@ impl Message {
                 if form.error.is_empty() { CYAN } else { GOLD },
             )
         };
-        prompt.with_buttons(Buttons::OffsetConfirm)
+        if form.job.is_some() {
+            prompt.with_buttons(Buttons::OffsetConfirm)
+        } else {
+            prompt.with_buttons(Buttons::Append {
+                mapped: form.mapping.is_some(),
+                swedish: form.swedish,
+                errors: !form.errors.is_empty(),
+            })
+        }
     }
 
     pub(super) fn preparing_delete() -> Self {
@@ -154,7 +241,7 @@ impl Message {
         Self::new(
             " Edit cell ",
             format!(
-                "{}\n{}\n\nOld   {}\nNew   {}\n\n{}",
+                "{}\n{}\n\nOld   {}\nNew   {}\n\n{}\n{}",
                 d.destination(),
                 d.label,
                 d.old(),
@@ -163,6 +250,7 @@ impl Message {
                 } else {
                     format!("{}▏", d.text)
                 },
+                d.summary(),
                 if d.error.is_empty() {
                     "Ctrl+U clears the value. Ctrl+N toggles SQL NULL."
                 } else {
@@ -192,9 +280,31 @@ impl Message {
     pub(super) fn filter(s: &str) -> Self {
         Self::new(
             " Filter loaded rows ",
-            format!("Contains    {s}▏\n\nCtrl+U clears the filter."),
+            format!(
+                "Contains    {s}▏\n\nCtrl+U clears the filter.  :2 starts A && 3 null\nUse source column numbers · || for OR · :! for case-sensitive."
+            ),
             " Enter  Apply ",
             CYAN,
         )
     }
+}
+
+impl Modal for kind::FindField {
+    type State = crate::inspector::Search;
+    type Screen = bool;
+    const SCREEN: ScreenKey<Self> = |p, _| p.job.is_some();
+    const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
+    const JOBS: Jobs<Self::State> = Jobs::AfterTabs(|p| p.job.is_some(), App::poll_field);
+    const KEY: Key<Self> = |p, k, scroll| input::text_key(k, scroll, || Some(&mut p.text));
+    const PASTE: Paste<Self> = |p, s| input::paste_text(&mut p.text, &s);
+    const SUBMIT: fn(&mut App, Self::State) = App::find_field;
+    const DRAW: Draw<Self> = |p, ui, app, r| {
+        let message = Message::new(
+            " Find field or value ",
+            format!("Visible fields · Ctrl+U Clear\n{}▏\n{}", p.text, p.error),
+            " Enter Next ",
+            CYAN,
+        );
+        ui.message(r, &mut app.dialog_scroll, message);
+    };
 }

@@ -24,12 +24,16 @@ pub(crate) struct OpenedFile {
     target: usize,
     doc: Document,
     placeholder: Option<uuid::Uuid>,
+    jump: Option<crate::project::navigation::Jump>,
 }
 
 pub struct App {
+    pub closing: crate::closing::Plan,
+    pub recovery: crate::recovery::Recovery,
+    pub places: files::picker::Places,
     pub agents: crate::collab::Hub,
-    #[cfg(target_os = "linux")]
     pub prompt_passwords: bool,
+    pub styles: crate::sql_tools::styles::Styles,
     pub sql_worker: crate::sql_tools::Worker,
     pub syntax: crate::syntax::Live,
     pub inspector: crate::inspector::Inspector,
@@ -37,8 +41,13 @@ pub struct App {
     pub sources: Vec<Source>,
     pub connections: crate::connections::Connections,
     pub databases: Option<Databases>,
+    pub recent_files: std::collections::BTreeMap<(&'static str, String), std::time::Instant>,
+    pub usage: std::collections::BTreeMap<String, crate::library::quick::Usage>,
     pub quick: radverk::storage::Result<crate::library::quick::Bindings>,
     pub library_root: radverk::storage::Result<PathBuf>,
+    pub inbox: crate::jobs::Inbox,
+    pub settings: crate::settings::Settings,
+    pub result_layouts: crate::settings::Local<crate::columns::Layouts>,
     pub project: crate::project::Project,
     pub(crate) opening: Option<Job<OpenedFile>>,
     pub tabs: Vec<Tab>,
@@ -50,13 +59,22 @@ pub struct App {
     pub focus: Pane,
     pub editing: bool,
     pub too_small: bool,
+    pub backup_folders: Vec<(radverk::storage::Profile, String)>,
+    pub bacpac: Option<Box<crate::provision::Form>>,
     pub dialog: Option<Dialog>,
     pub dialog_scroll: u16,
     pub quit: bool,
     pub next_launch: Option<NextLaunch>,
     pub notice: String,
     pub clipboard: Option<Job<()>>,
+    pub export_selection: bool,
+    pub formats: crate::transfer::Formats,
+    pub minimized_profiler: Option<Box<crate::profiler::Panel>>,
+    pub profiler_filters: crate::settings::Local<[Option<[String; 3]>; 3]>,
+    pub comparison: crate::settings::Local<Option<crate::compare::Preset>>,
     pub exporting: Option<Job<String>>,
+    pub completion: Option<crate::editor::completion::Request>,
+    pub find_history: Vec<String>,
     pub history: VecDeque<crate::history::Entry>,
     pub history_store: Option<crate::history::Store>,
     pub hits: Vec<(Rect, Action)>,
@@ -66,6 +84,10 @@ pub struct App {
     pub last_click: Option<(Instant, Action, u16, u16)>,
     pub viewport: Rect,
     pub splits: crate::layout::Splits,
+    pub layout: crate::layout::Preferences,
+    pub sidebar_override: Option<bool>,
+    pub recent_commands: Vec<Action>,
+    pub sidebar_return: Option<Pane>,
     pub maximized: bool,
     pub tab_cursor: usize,
 }
@@ -77,9 +99,12 @@ impl App {
         active.grid.select(1, 1, false);
         active.grid.detail = true;
         Self {
+            closing: Default::default(),
+            recovery: Default::default(),
+            places: Default::default(),
             agents: Default::default(),
-            #[cfg(target_os = "linux")]
             prompt_passwords: false,
+            styles: Default::default(),
             sql_worker: Default::default(),
             syntax: Default::default(),
             inspector: Default::default(),
@@ -87,8 +112,13 @@ impl App {
             sources: vec![],
             connections: Default::default(),
             databases: None,
+            recent_files: Default::default(),
+            usage: Default::default(),
             quick: Ok(Default::default()),
             library_root: radverk::storage::Profiles::path().map(|p| p.with_file_name("library")),
+            inbox: Default::default(),
+            settings: Default::default(),
+            result_layouts: crate::settings::Local::new("columns.json"),
             project: Default::default(),
             opening: None,
             tabs: vec![
@@ -104,13 +134,22 @@ impl App {
             focus: Pane::Results,
             editing: false,
             too_small: false,
+            backup_folders: vec![],
+            bacpac: None,
             dialog: None,
             dialog_scroll: 0,
             quit: false,
             next_launch: None,
             notice: String::new(),
             clipboard: None,
+            export_selection: false,
+            formats: Default::default(),
+            minimized_profiler: None,
+            profiler_filters: crate::settings::Local::new("profiler-filters.json"),
+            comparison: crate::settings::Local::new("comparison.json"),
             exporting: None,
+            completion: None,
+            find_history: vec![],
             history: VecDeque::new(),
             history_store: None,
             hits: vec![],
@@ -120,6 +159,10 @@ impl App {
             last_click: None,
             viewport: Rect::new(0, 0, 80, 21),
             splits: Default::default(),
+            layout: Default::default(),
+            sidebar_override: None,
+            recent_commands: vec![],
+            sidebar_return: None,
             maximized: false,
             tab_cursor: 0,
         }
@@ -134,7 +177,6 @@ impl App {
             }
             return app;
         }
-        #[cfg(target_os = "linux")]
         {
             app.prompt_passwords = true;
         }
@@ -148,6 +190,18 @@ impl App {
         if let Err(reason) = restored {
             app.notice = reason.into();
             app.focus(Pane::Connections);
+        }
+        use crate::cli::OpenMode;
+        if launch.mode != OpenMode::Restore && restored.is_ok() {
+            // The restored tree and active tab can both point at another database.
+            app.select_target(launch.target);
+            match launch.mode {
+                OpenMode::NewQuery if restored == Ok(true) => app.act(Action::New),
+                OpenMode::NewQuery => app.act(Action::Editor),
+                OpenMode::Browse => app.act(Action::ListDatabases),
+                OpenMode::Restore => unreachable!(),
+            }
+            return app;
         }
         if restored != Ok(false) && launch.database.is_none() && launch.file.is_none() {
             if restored == Ok(true) {
@@ -167,7 +221,7 @@ impl App {
             app.act(Action::Refresh);
         }
         if let Some(path) = launch.file {
-            app.open_with_placeholder(path, placeholder);
+            app.open_at(path, placeholder, None);
         }
         app
     }
@@ -242,15 +296,20 @@ impl App {
         tab
     }
     pub fn file_tab(&self, target: usize, doc: Document) -> Tab {
-        let mut tab = self.blank(target, "", &doc.original);
+        let mut tab = self.blank(target, "", doc.sql());
         tab.document(doc);
         tab
     }
     pub(crate) fn open(&mut self, path: PathBuf) {
-        self.open_with_placeholder(path, None);
+        self.open_at(path, None, None);
     }
 
-    fn open_with_placeholder(&mut self, path: PathBuf, placeholder: Option<uuid::Uuid>) {
+    pub(crate) fn open_at(
+        &mut self,
+        path: PathBuf,
+        placeholder: Option<uuid::Uuid>,
+        jump: Option<crate::project::navigation::Jump>,
+    ) {
         if self.opening.is_some() {
             return;
         }
@@ -263,8 +322,16 @@ impl App {
         }
         let target = self.target;
         self.opening = Some(start(move || {
-            let doc = files::load(radverk::expand_home(path)?)?;
+            let path = radverk::expand_home(path)?;
+            let doc = files::load(path.clone())?;
+            if let Some(expected) = jump.and_then(|j| j.version)
+                && (doc.path != path
+                    || crate::project::navigation::version(&doc.original) != expected)
+            {
+                return Err("Script changed. Please repeat the search.".into());
+            }
             Ok(OpenedFile {
+                jump,
                 target,
                 doc,
                 placeholder,
@@ -279,14 +346,20 @@ impl App {
     }
 
     pub fn focus(&mut self, pane: Pane) {
+        if pane.in_sidebar() {
+            if self.sidebar_override == Some(false) {
+                self.sidebar_override = None;
+            }
+            self.sidebar_return = None;
+        }
         self.focus = pane;
         self.editing = false;
-        self.active().editor.choices.clear();
+        self.active().editor.cancel_choices();
         if pane == Pane::Queries {
             self.tab_cursor = self.current
         }
     }
-    fn stop_demo(&mut self, index: usize) {
+    pub(crate) fn stop_demo(&mut self, index: usize) {
         let tab = &mut self.tabs[index];
         if tab.job.take().is_some() {
             tab.grid.partial = true;

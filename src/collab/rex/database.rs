@@ -55,7 +55,7 @@ pub(in crate::collab) struct Permissions {
 }
 
 enum Task {
-    Database,
+    Database(Option<String>),
     Read,
     Replace(Value),
 }
@@ -81,7 +81,7 @@ impl Drop for Permissions {
 }
 
 impl Permissions {
-    fn invalidate(&mut self) {
+    pub(in crate::collab) fn invalidate(&mut self) {
         self.link.cancel(None);
         self.cancel_edit();
         if let Some(job) = &self.job {
@@ -89,10 +89,10 @@ impl Permissions {
         }
     }
 
-    pub(in crate::collab) fn valid(&self, msg: &Value) -> bool {
+    pub(in crate::collab) fn can_apply_edit(&self, msg: &Value) -> bool {
         msg["request"]
             .as_str()
-            .is_some_and(|id| self.link.valid(id))
+            .is_some_and(|id| self.link.can_apply_edit(id))
     }
 
     pub(super) fn for_scope(&self, scope: &Scope) -> Option<&Grant> {
@@ -122,6 +122,9 @@ impl Permissions {
         self.grants.clear();
     }
 
+    pub(in crate::collab) fn delivery_pending(&self, id: &str) -> bool {
+        self.link.delivering(id)
+    }
     pub fn cancel(&self, id: &str) -> bool {
         let cancelled = self.link.cancel(Some(id));
         if let Some(job) = &self.job
@@ -340,11 +343,42 @@ impl Hub {
         };
         let Some(permit) = client.database.link.admit(id) else {
             // The caller left while the request was waiting for the UI.
+            if msg["type"] == "replace" {
+                for pending in [&mut self.edit, &mut client.database.edit] {
+                    if pending
+                        .as_ref()
+                        .is_some_and(|e| e.matches_request(client.number, msg))
+                    {
+                        *pending = None;
+                    }
+                }
+            }
             return Ok(true);
         };
+        if client.paused {
+            client
+                .peer
+                .send(json!({"type":"reply","request":id,"error":"forbidden"}))?;
+            return Ok(true);
+        }
         let Some(name) = msg["type"].as_str() else {
             return Ok(false);
         };
+        if name == "context"
+            && let Some(access) = client.shared.as_ref().and_then(|s| s.access.as_ref())
+        {
+            let Some(check) = client.database.check_snapshot(access, sources, app.tab()) else {
+                client.shared = None;
+                client
+                    .peer
+                    .send(json!({"type":"reply","request":id,"error":"not_shared"}))?;
+                return Ok(true);
+            };
+            // The transport rechecks saved policy off the UI thread before each write.
+            if permit.policy.set(vec![check]).is_err() {
+                return Ok(true);
+            }
+        }
         if client.database.job.is_some() {
             client
                 .peer
@@ -414,7 +448,12 @@ impl Hub {
             } else if work.is_some() {
                 Task::Read
             } else {
-                Task::Database
+                Task::Database(
+                    args["sql"]
+                        .as_str()
+                        .filter(|s| matches!(name, "query" | "explain") && s.len() <= 65536)
+                        .map(str::to_owned),
+                )
             },
         });
         let number = client.number;
@@ -505,6 +544,7 @@ impl Hub {
             }
         };
         let job = db.job.take().unwrap();
+        let revision = app.tab().editor.revision;
         let result = result.and_then(|(data, watch)| {
             let Task::Replace(msg) = &job.task else {
                 return Ok(data);
@@ -526,14 +566,14 @@ impl Hub {
                 sources,
                 &mut app.tabs[app.current],
                 || {
-                    if job.stop.is_cancelled()
-                        || Instant::now() >= job.until
-                        || !db.link.valid(&job.id)
-                    {
-                        return Err("cancelled");
-                    }
                     if watch.as_ref().is_some_and(|guard| !guard.unchanged()) {
                         return Err("forbidden");
+                    }
+                    if job.stop.is_cancelled()
+                        || Instant::now() >= job.until
+                        || !db.link.can_apply_edit(&job.id)
+                    {
+                        return Err("cancelled");
                     }
                     Ok(())
                 },
@@ -553,8 +593,28 @@ impl Hub {
             Err(e) => e.code,
         };
         let number = client.number;
+        if let Some(op) = self
+            .activity
+            .iter_mut()
+            .find(|o| o.client == number && o.id == job.id && o.duration.is_none())
+        {
+            if app.tab().editor.revision != revision {
+                op.detail = super::super::activity::Detail::edit(app.tab());
+            } else if let (Task::Database(Some(sql)), Ok(value)) = (&job.task, &result) {
+                let rows = value["data"]["result_sets"]
+                    .as_array()
+                    .map(|sets| sets.iter().filter_map(|s| s["row_count"].as_u64()).sum());
+                op.detail = Some(super::super::activity::Detail::Query {
+                    sql: sql.clone(),
+                    rows,
+                });
+            } else if let (Task::Database(None), Ok(value)) = (&job.task, &result) {
+                op.detail = metadata_evidence(&op.tool, value)
+                    .map(super::super::activity::Detail::Metadata);
+            }
+        }
         let reply = match result {
-            Err(e) if !matches!(job.task, Task::Database) => {
+            Err(e) if !matches!(job.task, Task::Database(_)) => {
                 json!({"type":"reply","request":job.id,"error":e.code})
             }
             other => {
@@ -585,4 +645,94 @@ impl Permissions {
         tx.send(reply).unwrap();
         job.reply = rx;
     }
+}
+
+// Use only the successful local response. Never retain arbitrary request
+// arguments, column defaults, table data, error messages or MCP telemetry.
+fn metadata_evidence(method: &str, response: &Value) -> Option<String> {
+    if response["ok"] != true
+        || !matches!(
+            method,
+            "list_tables"
+                | "describe"
+                | "search_schema"
+                | "relations"
+                | "find_join_path"
+                | "overview"
+        )
+    {
+        return None;
+    }
+    fn visit(value: &Value, key: &str, text: &mut String) {
+        if text.len() >= 8192 {
+            return;
+        }
+        match value {
+            Value::Array(entries) => {
+                for item in entries {
+                    visit(item, key, text);
+                    if text.len() >= 8192 {
+                        break;
+                    }
+                }
+            }
+            Value::Object(map) => {
+                for k in [
+                    "qualified_name",
+                    "constraint",
+                    "from",
+                    "to",
+                    "name",
+                    "column",
+                    "columns",
+                    "tables",
+                    "objects",
+                    "joins",
+                ] {
+                    if let Some(v) = map.get(k) {
+                        visit(v, k, text);
+                    }
+                }
+                if key == "overview" || key == "section" {
+                    for (k, v) in map {
+                        if k == "items" || v.is_object() {
+                            visit(v, "section", text);
+                        }
+                    }
+                }
+            }
+            Value::String(s)
+                if matches!(
+                    key,
+                    "qualified_name" | "constraint" | "from" | "to" | "name" | "tables" | "joins"
+                ) =>
+            {
+                use std::fmt::Write;
+                let _ = writeln!(text, "{key}  {s:?}");
+            }
+            _ => {}
+        }
+    }
+    let mut text = String::new();
+    visit(&response["data"], method, &mut text);
+    if text.is_empty() {
+        text.push_str("No object names returned.\n");
+    }
+    if text.len() >= 8192 || response["partial"] == true {
+        text.truncate(text.floor_char_boundary(8192));
+        text.push_str("\nPartial metadata");
+    }
+    Some(text)
+}
+
+#[test]
+fn metadata_evidence_keeps_only_returned_identifiers() {
+    let response = json!({"ok":true,"partial":true,"data":{"qualified_name":"dbo.Products","columns":[{"name":"ProductId","default":"private"}],"sql":"private","rows":["private"]}});
+    let shown = metadata_evidence("describe", &response).unwrap();
+    assert!(shown.contains("Products") && shown.contains("ProductId") && shown.contains("Partial"));
+    assert!(!shown.contains("private") && metadata_evidence("query", &response).is_none());
+    let relation = json!({"ok":true,"data":[{"from":"parent","to":"child","columns":[{"from":"a","to":"b"}]}]});
+    let text = metadata_evidence("relations", &relation).unwrap();
+    assert!(text.contains("parent") && text.contains("child") && text.contains("\"b\""));
+    assert!(metadata_evidence("describe", &json!({"ok":false})).is_none());
 }

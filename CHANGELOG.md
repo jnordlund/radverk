@@ -1,3 +1,28 @@
+# Radverk 0.9.0
+
+Radverk 0.9.0 brings a redesigned SQL Server workspace to macOS and Linux.
+
+## Before you upgrade
+
+Close Radverk and its MCP servers. Back up your entire settings directory and keep the 0.8.1 executable and its matching tools. Radverk 0.8.1 may reject newer profile settings. To roll back, [restore the complete backup](docs/manual/getting-started.md#before-upgrading-or-rolling-back) instead of deleting fields that protect your connections.
+
+## What’s new
+
+- **Arrange your workspace.** Press F1 to choose a layout. Use 1–5 in navigation mode to switch panels, 0 to hide the sidebar and z to maximize the focused panel.
+- **Review SQL before running it.** Preview formatting with Shift+F7, compare runs in query history and review the exact SQL before rerunning a selection.
+- **Check what produced your results.** Click **From** to verify the server and database. If you edit a query, **SQL Changed** shows the SQL that produced the rows. Return to the grid with your selection and column widths intact.
+- **Explore rows locally.** Combine filters and sort keys, select a range and review exactly what you’re about to export.
+- **Track background work.** Open running jobs from the status bar and stop a specific query, even in another tab. Cancelling a query during sign-in can leave **Objects** loading independently.
+- **Review agent activity.** Pause one session, inspect proposed changes and undo an applied edit while the document still matches.
+- **Linux credentials.** When you change an expired password saved in Secret Service, Radverk saves the new password for the current environment before removing the older entry.
+
+## Fixes and performance
+
+- **Large scripts.** Typing and scrolling stay responsive on long lines such as generated IN lists. Unchanged tabs no longer rebuild the script to check for unsaved edits.
+- **SQL highlighting.** Nested block comments, multiline strings and quoted names keep their colors as you scroll and edit.
+- **Formatting.** F7 and Shift+F7 now handle more common statements, including SET NOCOUNT, DECLARE, LEFT JOIN, DELETE FROM, EXEC and BEGIN TRAN. Radverk keeps your identifiers and literals intact.
+- **Profile commands.** A reader that closes its pipe early no longer causes a panic or turns a successful profile change into a reported failure.
+
 # Radverk 0.8.1
 
 ## Optional Rex Blocks on Linux

@@ -58,3 +58,58 @@ fn designer_rejects_replaced_profile_before_opening_sql() {
     assert_eq!(app.tabs.len(), 1);
     assert!(app.dialog.is_none() && app.notice.contains("Profile changed"));
 }
+
+#[test]
+fn duplicate_copies_type_but_never_keys_defaults_or_identity() {
+    let mut app = create();
+    paint(&mut app, 80, 24);
+    click(&mut app, DesignCommand(Command::Duplicate));
+    app.input(Event::Paste("Second".into()));
+    key(&mut app, Enter);
+    key(&mut app, Char('g'));
+    let text = app.tab().editor.text();
+    assert!(text.contains("[Second] int"));
+    assert!(!text.contains("[Row 1], [Second]"));
+    assert!(app.tab().designed);
+}
+
+#[test]
+fn copy_preview_undo_and_index_choices_never_submit_the_draft() {
+    let mut app = create();
+    paint(&mut app, 80, 24);
+    click(&mut app, DesignCommand(Command::CopyTable));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Copy structure") && screen.contains("No data"));
+    key(&mut app, Enter);
+    key(&mut app, F(4));
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("CREATE TABLE [dbo].[Example]]_copy]"),
+        "{screen}"
+    );
+    ctrl(&mut app, 'z');
+    assert!(paint(&mut app, 80, 24).contains("CREATE TABLE [dbo].[Example]]]"));
+    ctrl(&mut app, 'y');
+    key(&mut app, F(8));
+    key(&mut app, Char('a'));
+    app.input(Event::Paste("location".into()));
+    key(&mut app, Tab);
+    key(&mut app, F(2));
+    key(&mut app, F(2));
+    key(&mut app, F(2));
+    assert!(paint(&mut app, 80, 24).contains("nvarchar(80)"));
+    key(&mut app, Enter);
+    key(&mut app, F(7));
+    for _ in 0..3 {
+        key(&mut app, F(8));
+    }
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("F8 Index INCLUDE"), "{screen}");
+    assert_eq!(app.tabs.len(), 1);
+    key(&mut app, Char('g'));
+    let text = app.tab().editor.text();
+    assert!(text.contains("CREATE TABLE [dbo].[Example]]_copy]"));
+    assert!(text.contains("UNIQUE NONCLUSTERED ([location])"));
+    assert!(text.contains("([Row 1] ASC) INCLUDE ([location])"));
+    assert!(app.tab().editor.dirty() && app.tab().last_sql.is_empty() && !app.busy());
+}

@@ -17,6 +17,14 @@ use tokio_util::sync::CancellationToken;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     TogglePublishMode,
+    PublicationHistory,
+    BackupFilename,
+    BeforeBackup,
+    BeforeCompare,
+    ReportFilter,
+    ReportSql,
+    FullReport,
+    InteractiveCompare,
     ToggleDiagnostics,
     AcknowledgeDrop,
     PreviewDrop,
@@ -27,6 +35,8 @@ pub enum Command {
     DatabaseField(bool),
     ScrollActivity(isize),
     ToggleActivity,
+    Minimize,
+    CopyActivity,
 }
 
 impl From<Command> for Action {
@@ -64,8 +74,17 @@ pub const DROP_CHOICES: [Command; 3] = [
     Command::AcknowledgeDrop,
 ];
 
+pub enum Inspector {
+    Filter(String),
+    Sql,
+}
+
 pub struct Form {
+    pub(crate) inspector: Option<Inspector>,
+    pub(crate) sample: Option<Box<crate::containers::Installation>>,
     package: Option<std::sync::Arc<crate::project::build::Artifact>>,
+    pub(crate) typed_target: String,
+    target_checked: bool,
     pub acknowledged: bool,
     pub drop_focus: usize,
     pub delete: provision::DeleteOptions,
@@ -78,6 +97,9 @@ pub struct Form {
     pub(crate) approval: crate::dialog::ApprovalPage,
     pub diagnostics: radverk::diagnostics::Diagnostics,
     pub preparing: bool,
+    pub history: Option<String>,
+    history_job: Option<Job<String>>,
+    history_cancel: Option<tokio_util::sync::DropGuard>,
     pub file: String,
     pub script: String,
     pub editing_file: bool,
@@ -130,12 +152,16 @@ impl Form {
             String::new()
         };
         Self {
+            sample: None,
+            inspector: None,
             package: None,
             profile: source.profile.clone(),
             delete: provision::DeleteOptions {
                 disconnect: operation == Operation::Delete,
                 history: operation == Operation::Delete,
             },
+            typed_target: String::new(),
+            target_checked: false,
             acknowledged: false,
             drop_focus: 2,
             operation,
@@ -146,6 +172,9 @@ impl Form {
             can_approve: false,
             approval: Default::default(),
             preparing: false,
+            history: None,
+            history_job: None,
+            history_cancel: None,
             diagnostics: Default::default(),
             editing_file: matches!(
                 operation,
@@ -164,8 +193,17 @@ impl Form {
         }
     }
 
+    pub(crate) fn needs_target_check(&self) -> bool {
+        self.operation == Operation::Publish
+            && self.profile.environment == radverk::storage::Environment::Prod
+            && (!self.target_checked || self.typed_target != self.name || self.name.is_empty())
+    }
+
     fn transition(&mut self, state: State) {
+        self.typed_target.clear();
+        self.target_checked = false;
         self.approval.invalidate();
+        self.inspector = None;
         self.state = state;
     }
 
@@ -210,8 +248,32 @@ impl Form {
             && matches!(self.state, State::Done(Err(provision::BUSY)))
     }
 
+    fn poll_running(&mut self) -> Option<Result<Output>> {
+        let State::Running { job, updates, .. } = &mut self.state else {
+            return None;
+        };
+        // Observe completion before draining the last events.
+        let result = poll(job);
+        let activity = self.activity.as_mut().unwrap();
+        for update in updates.try_iter().take(LIMIT) {
+            activity.push(update);
+        }
+        result
+    }
+    pub(crate) fn cancel_running(&mut self) {
+        if let State::Running { stop, .. } = &self.state
+            && !stop.is_cancelled()
+        {
+            self.activity
+                .as_mut()
+                .unwrap()
+                .push(Update::new(Kind::Warning, "Cancellation requested"));
+            stop.cancel();
+        }
+    }
     pub fn running(&self) -> bool {
-        matches!(self.state, State::Running { .. } | State::Inspecting(..))
+        self.history_job.is_some()
+            || matches!(self.state, State::Running { .. } | State::Inspecting(..))
     }
 
     fn review(&self, login: radverk::db::Login) -> Result<State> {
@@ -242,10 +304,25 @@ impl Form {
                 &self.file,
             )?),
             Operation::Restore => {
+                let sample = self.sample.clone();
+                if sample.is_some() && (!self.file.starts_with('/') || self.name.is_empty()) {
+                    return Err("Enter an absolute container path and a new database name.".into());
+                }
                 let request = backup::RestoreRequest::new(&self.name, &self.file)?;
                 let profile = self.profile.clone();
                 return Ok(State::Inspecting(
-                    Some(start(move || request.inspect(profile, login))),
+                    Some(start(move || {
+                        if let Some(target) = &sample {
+                            target.verify()?
+                        }
+                        let restore = request.inspect(profile, login)?;
+                        if sample.is_some() {
+                            crate::containers::Installation::check_backup(
+                                restore.source_database(),
+                            )?
+                        }
+                        Ok(restore)
+                    })),
                     Instant::now(),
                 ));
             }
@@ -298,7 +375,9 @@ impl Form {
         ) else {
             return;
         };
-        if self.profile != source.profile
+        if (matches!(plan, Plan::Publish(_)) && self.needs_target_check())
+            || (self.sample.is_some() && source.retired)
+            || self.profile != source.profile
             || self
                 .selected
                 .as_ref()
@@ -329,7 +408,11 @@ impl Form {
         let cancel = stop.clone();
         let package = self.package.clone();
         let diagnostics = self.diagnostics.clone();
+        let sample = self.sample.clone();
         let job = start(move || {
+            if let Some(target) = sample {
+                target.verify()?
+            }
             if let Some(package) = package {
                 package.check()?;
             }
@@ -412,7 +495,52 @@ impl App {
         self.dialog = Some(Dialog::Database(Box::new(form)));
         self.focus(Pane::Objects);
     }
+    pub fn resume_bacpac(&mut self) {
+        if let Some(form) = self.bacpac.take() {
+            self.dialog_scroll = 0;
+            self.dialog = Some(Dialog::Database(form));
+        }
+    }
+
+    pub fn poll_bacpac(&mut self) {
+        let Some(form) = &mut self.bacpac else { return };
+        if let Some(result) = form.poll_running() {
+            let status = result.map(|_| ());
+            form.activity
+                .as_mut()
+                .unwrap()
+                .finish(status.map_err(|e| e.message()));
+            form.transition(State::Done(status));
+            self.notice = if status.is_err() {
+                "BACPAC stopped · Check for partial output"
+            } else {
+                "BACPAC completed · Review activity"
+            }
+            .into();
+            if form.operation == Operation::Import
+                && self.databases.is_some()
+                && self
+                    .sources
+                    .get(self.target)
+                    .is_some_and(|s| s.profile == form.profile && !s.retired)
+            {
+                self.databases = Some(Databases::load(&self.sources[self.target]));
+            }
+        }
+    }
+    pub(crate) fn begin_sample(&mut self, sample: crate::containers::Installation) {
+        let mut form = Form::new(&self.sources[self.target], Operation::Restore, None);
+        form.sample = Some(Box::new(sample));
+        form.name = "AdventureWorks".into();
+        self.dialog = Some(Dialog::Database(Box::new(form)));
+        self.last_click = None;
+        self.dialog_scroll = 0;
+    }
     pub fn begin_database(&mut self, action: Action) {
+        if self.bacpac.is_some() {
+            self.resume_bacpac();
+            return;
+        }
         let Some(dbs) = &self.databases else { return };
         let source = &self.sources[self.target];
         let (operation, selected) = match action {
@@ -466,10 +594,41 @@ impl App {
         let Some(Dialog::Database(form)) = &mut self.dialog else {
             return;
         };
+        if let Some(result) = poll(&mut form.history_job) {
+            form.history_cancel = None;
+            form.history = Some(if self.sources[self.target].profile != form.profile {
+                "Target changed. Start again.".into()
+            } else {
+                result.unwrap_or_else(|e| e.message().into())
+            });
+            return;
+        }
         if let State::Inspecting(job, _) = &mut form.state {
             if let Some(result) = poll(job) {
                 self.dialog_scroll = 0;
                 let state = match result {
+                    Ok(restore) if form.name.is_empty() => {
+                        for i in 1..=1000 {
+                            let suffix = if i == 1 {
+                                "_restored".to_string()
+                            } else {
+                                format!("_restored_{i}")
+                            };
+                            let name = backup::suggested_name(restore.source_database(), &suffix);
+                            if !self.databases.as_ref().is_some_and(|d| {
+                                d.entries
+                                    .iter()
+                                    .any(|db| db.name.eq_ignore_ascii_case(&name))
+                            }) {
+                                form.name = name;
+                                break;
+                            }
+                        }
+                        form.error =
+                            "Check the suggested name or type a new one. Enter to inspect again.";
+                        form.editing_file = false;
+                        State::Edit
+                    }
                     Ok(restore) => State::Review {
                         plan: Plan::Restore(restore),
                     },
@@ -482,17 +641,8 @@ impl App {
             }
             return;
         }
-        let State::Running { job, updates, .. } = &mut form.state else {
-            return;
-        };
-        // Observe completion first. A completed worker has already sent all
-        // updates, including those emitted between the last two frames.
-        let result = poll(job);
-        let activity = form.activity.as_mut().unwrap();
-        for update in updates.try_iter().take(LIMIT) {
-            activity.push(update);
-        }
-        if let Some(result) = result {
+        if let Some(result) = form.poll_running() {
+            let activity = form.activity.as_mut().unwrap();
             if let Ok(Output::Deployment(deployment)) = result {
                 form.transition(State::Review {
                     plan: Plan::Publish(deployment),
@@ -547,6 +697,7 @@ impl App {
                 }
             }
             if form.operation == Operation::Publish && !form.preparing {
+                self.inbox.record_publish(form, result.is_ok());
                 for source in &mut self.sources {
                     let p = &source.profile;
                     if p.same_server(&form.profile) && p.database == form.name {
@@ -554,6 +705,15 @@ impl App {
                         source.refresh();
                     }
                 }
+            }
+            if form.operation == Operation::Backup
+                && result.is_ok()
+                && let Some(i) = form.file.rfind(['/', '\\'])
+            {
+                self.backup_folders
+                    .retain(|(p, _)| !p.same_server(&form.profile));
+                self.backup_folders
+                    .push((form.profile.clone(), form.file[..=i].into()));
             }
             form.transition(match result {
                 Ok(Output::Deployment(_)) => unreachable!(),
@@ -584,7 +744,210 @@ impl App {
         let Some(Dialog::Database(form)) = &mut self.dialog else {
             return;
         };
+        if form.history.is_some() {
+            if matches!(action, Action::Dismiss | Cmd(PublicationHistory)) {
+                form.history_job = None;
+                form.history_cancel = None;
+                form.history = None;
+                self.dialog_scroll = 0
+            }
+            return;
+        }
+        if matches!(
+            form.state,
+            State::Review {
+                plan: Plan::Publish(_)
+            }
+        ) {
+            if matches!(action, Cmd(ReportFilter | ReportSql | FullReport)) {
+                form.inspector = match action {
+                    Cmd(ReportFilter) => Some(Inspector::Filter(String::new())),
+                    Cmd(ReportSql) => Some(Inspector::Sql),
+                    _ => None,
+                };
+                form.approval.invalidate();
+                form.can_approve = false;
+                self.dialog_scroll = 0;
+                return;
+            }
+            if form.inspector.is_some() {
+                return;
+            }
+        }
         match (&form.state, action) {
+            (State::Edit, Cmd(InteractiveCompare)) if form.operation == Operation::Compare => {
+                let selected = self
+                    .databases
+                    .as_ref()
+                    .and_then(|list| list.entries.get(self.table));
+                if form.profile != self.sources[self.target].profile
+                    || selected.is_none()
+                    || selected != form.selected.as_ref()
+                {
+                    form.error = "Target changed. Start again.";
+                    return;
+                }
+                if !form.script.is_empty() {
+                    form.error = "Clear Save SQL. Choose the output after selecting changes.";
+                    return;
+                }
+                match form.review(self.sources[self.target].login) {
+                    Ok(State::Review {
+                        plan: Plan::Compare(path, None),
+                    }) => {
+                        let mut target = form.profile.clone();
+                        target.database.clone_from(&form.name);
+                        self.dialog = Some(Dialog::Schema(Box::new(
+                            crate::schema_compare::Panel::package(
+                                path,
+                                target,
+                                form.diagnostics.enabled(),
+                            ),
+                        )));
+                        self.dialog_scroll = 0;
+                    }
+                    Err(e) => form.error = e.message(),
+                    _ => {}
+                }
+            }
+            (State::Edit, Cmd(BackupFilename)) if form.operation == Operation::Backup => {
+                let folder = if form.file.is_empty() {
+                    self.backup_folders
+                        .iter()
+                        .find(|(p, _)| p.same_server(&form.profile))
+                        .map(|(_, s)| s.as_str())
+                } else {
+                    form.file
+                        .ends_with(['/', '\\'])
+                        .then_some(form.file.as_str())
+                };
+                if let Some(folder) = folder {
+                    let stem = form
+                        .name
+                        .replace(|c: char| !c.is_alphanumeric() && c != '-', "_");
+                    form.file = format!(
+                        "{folder}{stem}_{}.bak",
+                        chrono::Local::now().format("%Y%m%d_%H%M%S")
+                    );
+                    form.error = "";
+                } else {
+                    form.error = "Enter a server folder ending in / or \\ first.";
+                }
+            }
+            (State::Edit, Cmd(PublicationHistory)) if form.operation == Operation::Backup => {
+                let source = &self.sources[self.target];
+                let Some(db) = form.selected.clone() else {
+                    return;
+                };
+                if source.retired
+                    || source.profile != form.profile
+                    || self
+                        .databases
+                        .as_ref()
+                        .and_then(|d| d.entries.get(self.table))
+                        != Some(&db)
+                {
+                    form.error = "Target changed. Start again.";
+                    return;
+                }
+                let login = source.login;
+                let profile = form.profile.clone();
+                let stop = CancellationToken::new();
+                form.history_cancel = Some(stop.clone().drop_guard());
+                form.history_job = Some(start(move || backup::history(profile, login, db, stop)));
+                form.history = Some("Reading backup history…".into());
+                self.dialog_scroll = 0;
+            }
+            (State::Edit, Cmd(PublicationHistory)) if form.operation == Operation::Publish => {
+                self.dialog_scroll = 0;
+                form.history = Some(if self.inbox.publications.is_empty() {
+                    "No publish attempts in this session.".into()
+                } else {
+                    self.inbox
+                        .publications
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("\n\n")
+                });
+            }
+            (
+                State::Review {
+                    plan: Plan::Publish(deployment),
+                },
+                Cmd(BeforeCompare),
+            ) if form.selected.is_some() => {
+                let current = self
+                    .databases
+                    .as_ref()
+                    .and_then(|list| list.entries.get(self.table));
+                if form.profile != self.sources[self.target].profile
+                    || current != form.selected.as_ref()
+                {
+                    form.transition(State::Done(Err("Target changed. Start again.".into())));
+                    return;
+                }
+                let mut target = form.profile.clone();
+                target.database.clone_from(&form.name);
+                let panel = crate::schema_compare::Panel::package(
+                    deployment.path().to_owned(),
+                    target,
+                    form.diagnostics.enabled(),
+                );
+                self.dialog_scroll = 0;
+                self.dialog = Some(Dialog::Schema(Box::new(panel)));
+            }
+            (State::Edit, Cmd(cmd @ (BeforeBackup | BeforeCompare)))
+                if form.operation == Operation::Publish && form.selected.is_some() =>
+            {
+                let current = self
+                    .databases
+                    .as_ref()
+                    .and_then(|list| list.entries.get(self.table));
+                if form.profile != self.sources[self.target].profile
+                    || current != form.selected.as_ref()
+                {
+                    form.error = "Target changed. Start again.";
+                    return;
+                }
+                let file = form.file.clone();
+                let compare = cmd == BeforeCompare;
+                self.dialog_scroll = 0;
+                self.begin_database(if compare {
+                    Action::CompareSchema(self.table)
+                } else {
+                    Action::BackupDatabase(self.table)
+                });
+                if compare
+                    && let Some(Dialog::Database(f)) = &mut self.dialog
+                    && f.operation == Operation::Compare
+                {
+                    f.file = file;
+                }
+            }
+            (State::Running { .. }, Cmd(Minimize))
+                if matches!(form.operation, Operation::Import | Operation::Export)
+                    && self.bacpac.is_none() =>
+            {
+                let Some(Dialog::Database(f)) = self.dialog.take() else {
+                    unreachable!()
+                };
+                self.bacpac = Some(f);
+                self.notice = "BACPAC job · Ctrl+P to return".into();
+            }
+            (_, Cmd(CopyActivity)) if let Some(log) = &form.activity => {
+                let text = log.report();
+                self.copy_name(text);
+            }
+            (State::Edit, Action::Confirm)
+                if matches!(form.operation, Operation::Import | Operation::Restore)
+                    && self
+                        .databases
+                        .as_ref()
+                        .is_some_and(|d| d.entries.iter().any(|db| db.name == form.name)) =>
+            {
+                form.error = "Database already exists. Choose a new name.";
+            }
             (
                 State::Edit
                 | State::Review {
@@ -673,7 +1036,7 @@ impl App {
                     log.scroll(delta);
                 }
             }
-            (State::Running { stop, .. }, Action::Cancel)
+            (State::Running { .. }, Action::Cancel)
                 if matches!(
                     form.operation,
                     Operation::Import
@@ -685,13 +1048,7 @@ impl App {
                         | Operation::Restore
                 ) =>
             {
-                if !stop.is_cancelled() {
-                    form.activity
-                        .as_mut()
-                        .unwrap()
-                        .push(Update::new(Kind::Warning, "Cancellation requested"));
-                    stop.cancel();
-                }
+                form.cancel_running();
             }
             (State::Running { .. }, _) => {}
             (_, Action::Dismiss) | (State::Done(_) | State::Report(_), Action::Confirm) => {
@@ -699,6 +1056,15 @@ impl App {
             }
             (State::Edit, Cmd(DatabaseField(file))) if form.has_two_fields() => {
                 form.editing_file = file
+            }
+            (State::Edit, Action::Confirm)
+                if form.sample.is_some()
+                    && self
+                        .sources
+                        .get(self.target)
+                        .is_none_or(|s| s.retired || s.profile != form.profile) =>
+            {
+                form.error = "Target changed. Open Docker again.";
             }
             (State::Edit, Action::Confirm) => match form.review(self.sources[self.target].login) {
                 Ok(review) => {

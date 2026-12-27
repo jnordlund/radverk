@@ -50,7 +50,7 @@ pub(super) fn prepare_edit(
         let original = if name == "selection" {
             editor.selected()?
         } else {
-            editor.text()
+            editor.file_text()
         };
         edit.redacted = data["text"] != original;
     }
@@ -62,6 +62,34 @@ pub(super) fn prepare_edit(
     Some(edit)
 }
 
+pub(super) fn matches_run(tab: &crate::app::Tab, grant: &Grant, name: &str) -> bool {
+    if tab.query.run.is_some()
+        || tab.job.is_some()
+        || tab.read.is_some()
+        || tab.cell.pending.is_some()
+    {
+        return false;
+    }
+    if let Some(profile) = grant.scope.profile() {
+        let count = if tab.preview { 1 } else { tab.query.sets.len() };
+        use radverk::db::execution::Outcome;
+        let finished = matches!(tab.query.outcome, Some(Outcome::Complete))
+            || (name == "messages" && matches!(tab.query.outcome, Some(Outcome::Failed)));
+        if !finished
+            || (!tab.preview && tab.query.document.is_none())
+            || !tab
+                .query
+                .origin
+                .as_ref()
+                .is_some_and(|o| o.matches(profile, count))
+            || (name == "results" && tab.query.current >= count)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn read(app: &App, grant: &Grant, name: &str) -> Reply {
     let tab = app.tab();
     if super::access::Scope::current(&app.sources, tab).as_ref() != Some(&grant.scope) {
@@ -70,42 +98,29 @@ pub(super) fn read(app: &App, grant: &Grant, name: &str) -> Reply {
     if tab.restoring.is_some() {
         return Err("busy");
     }
-    if matches!(name, "results" | "messages" | "plan") {
-        if tab.query.run.is_some()
-            || tab.job.is_some()
-            || tab.read.is_some()
-            || tab.cell.pending.is_some()
-        {
-            return Err("unavailable");
-        }
-        if let Some(profile) = grant.scope.profile() {
-            let count = if tab.preview { 1 } else { tab.query.sets.len() };
-            use radverk::db::execution::Outcome;
-            let finished = matches!(tab.query.outcome, Some(Outcome::Complete))
-                || (name == "messages" && matches!(tab.query.outcome, Some(Outcome::Failed)));
-            if !finished
-                || (!tab.preview && tab.query.document.is_none())
-                || !tab
-                    .query
-                    .origin
-                    .as_ref()
-                    .is_some_and(|o| o.matches(profile, count))
-                || (name == "results" && tab.query.current >= count)
-            {
-                return Err("unavailable");
-            }
-        }
+    if matches!(name, "results" | "messages" | "plan") && !matches_run(tab, grant, name) {
+        return Err("unavailable");
     }
     let value = match name {
         "selection" => {
             let mut text = crate::collab::selected_sql(&tab.editor)?;
             if grant.mask && !text.is_empty() {
-                text = content::masked(&tab.editor.text(), tab.editor.range());
+                // The editor counts each line break once. Mask against the
+                // original file so a read/edit round trip retains mixed endings.
+                let sql = tab.editor.file_text();
+                let (start, _) = tab.editor.selection_bounds().ok_or("unavailable")?;
+                let prefix = sql
+                    .split_inclusive('\n')
+                    .take(start.row)
+                    .map(|line| line.chars().count())
+                    .sum::<usize>()
+                    + start.col;
+                text = content::masked(&sql, prefix..prefix + text.chars().count());
             }
             json!({"text":text,"masked":grant.mask})
         }
         "current_sql" => {
-            let sql = tab.editor.text();
+            let sql = tab.editor.file_text();
             if sql.len() > LIMIT {
                 return Err(LARGE);
             }

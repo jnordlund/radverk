@@ -104,7 +104,7 @@ Check `ok`, `target` and `partial` first. The example returns `[["501","3","Mail
 
 ## Read results or estimate a plan
 
-Use only an authorized read profile. Supply one UTF-8 batch of SELECT statements up to 1 MiB. CTEs are supported. Omit GO, SQLCMD directives and session settings. Inline SQL in one argument can appear in process listings and shell history. Prefer a reviewed file or piped input. For the file examples, save the SELECT above as `report.sql`.
+Use only an authorized read profile. Supply one UTF-8 batch of SELECT statements up to 1 MiB. CTEs are supported. Omit GO, SQLCMD directives and session settings. Inline SQL in one argument can appear in process listings and shell history. Prefer a reviewed file or piped input. Both query and explain accept a UTF-8 file with a leading byte order mark. The mark counts toward the file size limit and is removed before SQL validation. For the file examples, save the SELECT above as `report.sql`.
 
 ```sh
 printf '%s\n' 'SELECT DB_NAME() AS current_database' | radverk query --profile billing --stdin --json

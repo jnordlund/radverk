@@ -1,7 +1,7 @@
 //! A grid write is derived only from metadata and rows read by a fixed preview.
 mod csv;
 mod rows;
-pub use csv::{CsvPlan, create};
+pub use csv::{CsvMapping, CsvPlan, create};
 pub use rows::{Input, InputColumn, RowPlan};
 
 use super::{Login, Object, browse::Page, quote, read_grid};
@@ -40,7 +40,7 @@ SELECT o.object_id, CONVERT(nvarchar(23), o.modify_date, 121),
  HAS_PERMS_BY_NAME(@P1,'OBJECT','INSERT'), HAS_PERMS_BY_NAME(@P1,'OBJECT','DELETE'),
  OBJECTPROPERTY(o.object_id,'TableHasInsertTrigger'),
  OBJECTPROPERTY(o.object_id,'TableHasDeleteTrigger'),
- OBJECTPROPERTY(o.object_id,'TableHasForeignRef')
+ OBJECTPROPERTY(o.object_id,'TableHasForeignRef'), c.precision, c.scale
 FROM sys.tables o JOIN sys.columns c ON c.object_id=o.object_id
 JOIN sys.types ty ON ty.user_type_id=c.user_type_id
 WHERE o.object_id=OBJECT_ID(@P1,'U') AND o.is_memory_optimized=0
@@ -51,6 +51,8 @@ struct Field {
     name: String,
     kind: String,
     bytes: i16,
+    precision: u8,
+    scale: u8,
     nullable: bool,
     computed: bool,
     generated: bool,
@@ -167,6 +169,8 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
             name: row.get::<&str, _>(2).ok_or(METADATA)?.into(),
             kind: row.get::<&str, _>(3).ok_or(METADATA)?.into(),
             bytes: row.get(4).ok_or(METADATA)?,
+            precision: row.get(18).ok_or(METADATA)?,
+            scale: row.get(19).ok_or(METADATA)?,
             nullable: row.get(5).ok_or(METADATA)?,
             computed: row.get(6).ok_or(METADATA)?,
             generated: row.get(7).ok_or(METADATA)?,
@@ -189,7 +193,7 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
         if field.key && (!field.supported() || field.computed) {
             return Err("Unsupported primary key.".into());
         }
-        if table.version.is_none() && !field.computed && !field.supported() {
+        if table.version.is_none() && !field.computed && !field.csv_supported() {
             return Err("Cannot compare full row safely. No rowversion.".into());
         }
     }
@@ -199,6 +203,9 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
 type Param = Box<dyn ToSql>;
 
 impl Field {
+    fn csv_supported(&self) -> bool {
+        self.supported() || matches!(self.kind.as_str(), "date" | "decimal" | "numeric")
+    }
     fn supported(&self) -> bool {
         matches!(
             self.kind.as_str(),
@@ -295,6 +302,11 @@ impl Operation {
     }
 }
 
+impl Plan {
+    pub fn template(&self) -> &str {
+        &self.statement
+    }
+}
 pub struct Plan {
     pub review: String,
     table: Arc<Table>,
@@ -320,7 +332,19 @@ impl Table {
             .eq(grid.cols.iter().map(|c| &c.name))
     }
 
+    pub fn bit(&self, index: usize) -> bool {
+        self.fields.get(index).is_some_and(|f| f.kind == "bit")
+    }
+    // CSV appends need no optimistic row comparison. Continue rejecting
+    // individual row mutations if a full row cannot be compared safely.
+    fn require_comparable(&self) -> Result<()> {
+        if self.version.is_none() && self.fields.iter().any(|f| !f.computed && !f.supported()) {
+            return Err("Cannot compare full row safely. No rowversion.".into());
+        }
+        Ok(())
+    }
     pub fn column(&self, index: usize) -> Result<String> {
+        self.require_comparable()?;
         let f = self.fields.get(index).ok_or(STALE)?;
         if f.key {
             return Err("Primary key columns are read only.".into());
@@ -337,7 +361,8 @@ impl Table {
         Ok(format!("{} · {} ({})", self.name, quote(&f.name), f.kind))
     }
 
-    fn predicate(&self, row: &Row, replacement: Option<Param>) -> Result<Predicate> {
+    fn predicate(&self, row: &Row, replacements: Vec<Param>) -> Result<Predicate> {
+        self.require_comparable()?;
         if row.len() != self.fields.len() {
             return Err(STALE.into());
         }
@@ -350,9 +375,7 @@ impl Table {
         }
         let key = conditions.join(" AND ");
         let key_count = params.len();
-        if let Some(new) = replacement {
-            params.push(new);
-        }
+        params.extend(replacements);
         for (i, field) in self.fields.iter().enumerate() {
             let compare = self
                 .version
@@ -375,16 +398,43 @@ impl Table {
     }
 
     pub fn plan(self: &Arc<Self>, row: &Row, index: usize, new: Option<&str>) -> Result<Plan> {
-        let label = self.column(index)?;
+        self.plan_changes(row, &[(index, new)])
+    }
+
+    pub fn plan_changes(
+        self: &Arc<Self>,
+        row: &Row,
+        changes: &[(usize, Option<&str>)],
+    ) -> Result<Plan> {
+        self.require_comparable()?;
         if row.len() != self.fields.len() {
             return Err(STALE.into());
         }
-        let f = &self.fields[index];
-        let old = &row[index];
-        if (*old == Value::Null && new.is_none())
-            || (*old != Value::Null && new == Some(&old.raw()))
-        {
+        if changes.is_empty() {
             return Err("Value unchanged.".into());
+        }
+        let mut values = vec![];
+        let mut details = vec![];
+        let mut seen = std::collections::BTreeSet::new();
+        for &(index, new) in changes {
+            let label = self.column(index)?;
+            if !seen.insert(index) {
+                return Err("Column repeated.".into());
+            }
+            let old = &row[index];
+            if (*old == Value::Null && new.is_none())
+                || (*old != Value::Null && new == Some(&old.raw()))
+            {
+                return Err("Value unchanged.".into());
+            }
+            values.push(self.fields[index].bind(new)?);
+            let before = if *old == Value::Null {
+                "NULL".into()
+            } else {
+                format!("{:?}", old.raw())
+            };
+            let after = new.map_or("NULL".into(), |s| format!("{s:?}"));
+            details.push(format!("{label}\nOld   {before}\nNew   {after}"));
         }
         let Predicate {
             key,
@@ -393,23 +443,28 @@ impl Table {
             params,
             conditions,
             guard,
-        } = self.predicate(row, Some(f.bind(new)?))?;
-        let value_param = key_count + 1;
+        } = self.predicate(row, values)?;
+        let assignments = changes
+            .iter()
+            .enumerate()
+            .map(|(i, (column, _))| {
+                format!(
+                    "{}=@P{}",
+                    quote(&self.fields[*column].name),
+                    key_count + i + 1
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         let update = format!(
-            "UPDATE {} SET {}=@P{value_param}\nOUTPUT 1 AS changed\nWHERE {};",
+            "UPDATE {} SET {assignments}\nOUTPUT 1 AS changed\nWHERE {};",
             self.name,
-            quote(&f.name),
             conditions.join(" AND ")
         );
-        let before = if *old == Value::Null {
-            "NULL".into()
-        } else {
-            format!("{:?}", old.raw())
-        };
-        let after = new.map_or("NULL".into(), |s| format!("{s:?}"));
         let review = format!(
-            "{label}\nKey   {}\nOld   {before}\nNew   {after}\nCheck {guard}\n\n{update}",
-            keys.join(", ")
+            "Key   {}\n{}\nCheck {guard}\n\n{update}",
+            keys.join(", "),
+            details.join("\n")
         );
         Ok(Plan {
             review,
@@ -580,6 +635,8 @@ mod tests {
             name: name.into(),
             kind: kind.into(),
             bytes: 8,
+            precision: 5,
+            scale: 2,
             nullable: !key,
             key,
             computed: false,
@@ -607,6 +664,82 @@ mod tests {
             insert: Ok(()),
             delete: Ok(()),
         })
+    }
+
+    #[test]
+    fn swedish_append_respects_destination_scale_and_keeps_text_literal() {
+        let mut table = fixture();
+        let fields = &mut Arc::get_mut(&mut table).unwrap().fields;
+        fields[1].bytes = 24;
+        fields[2].kind = "decimal".into();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.csv");
+        std::fs::write(&path, "id;note;count\n1;001,20;12,50").unwrap();
+        assert!(table.column(1).is_err());
+        assert!(table.prepare_csv(path.clone()).is_err());
+        let check = || table.check_csv_format(path.clone(), None, &mut String::new(), true);
+        let plan = check().unwrap();
+        assert!(plan.review().contains("001,20") && plan.review().contains("12.50"));
+        for value in ["12,501", "+12,50", "1200,00", "001,20"] {
+            std::fs::write(&path, format!("id;count\n1;{value}")).unwrap();
+            assert!(check().is_err());
+        }
+        drop(plan);
+        Arc::get_mut(&mut table).unwrap().fields[2].kind = "date".into();
+        std::fs::write(&path, "id;count\n1;31/12/2026").unwrap();
+        assert!(
+            table
+                .check_csv_format(path, None, &mut String::new(), true)
+                .unwrap()
+                .review()
+                .contains("2026-12-31")
+        );
+    }
+
+    #[test]
+    fn csv_append_reports_every_invalid_cell_without_values_or_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.csv");
+        std::fs::write(
+            &path,
+            "id,ignored,count\n1,private,300\nprivate,private,400",
+        )
+        .unwrap();
+        let table = fixture();
+        let map = table.csv_mapping(path.clone()).unwrap();
+        let mut report = String::new();
+        assert!(
+            table
+                .check_csv(path, Some(&map), &mut report)
+                .err()
+                .unwrap()
+                .contains("3 errors")
+        );
+        assert_eq!(report.lines().count(), 4);
+        for pos in ["1,3,", "2,1,", "2,3,"] {
+            assert!(report.contains(pos))
+        }
+        assert!(
+            !report.contains("private") && !report.contains("ignored") && !report.contains("400")
+        );
+    }
+    #[test]
+    fn csv_mapping_checks_original_positions_required_fields_and_source_changes() {
+        let table = fixture();
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("input.csv");
+        std::fs::write(&path, "extra;key;desc\nprivate;7;ok").unwrap();
+        let mut map = table.csv_mapping(path.clone()).unwrap();
+        let prepare = |m: &CsvMapping| table.prepare_mapped_csv(path.clone(), Some(m));
+        map.choices = vec![None, Some(0), Some(1)];
+        let plan = prepare(&map).unwrap();
+        assert!(plan.review().contains("ok") && !plan.review().contains("private"));
+        map.choices[2] = Some(0);
+        assert!(prepare(&map).err().unwrap().contains("Duplicate"));
+        map.choices = vec![None, None, Some(1)];
+        assert!(prepare(&map).err().unwrap().contains("Missing required"));
+        std::fs::write(&path, "key;extra;desc\n7;private;ok").unwrap();
+        assert!(prepare(&map).err().unwrap().contains("header changed"));
     }
 
     #[test]
@@ -664,6 +797,53 @@ mod tests {
             .set_len(8 * 1024 * 1024 + 1)
             .unwrap();
         assert!(error().contains("8 MiB"));
+    }
+
+    #[test]
+    fn bigint_and_nullable_bit_bind_at_their_boundaries() {
+        let mut table = fixture();
+        let field = &mut Arc::get_mut(&mut table).unwrap().fields[2];
+        field.kind = "bigint".into();
+        for n in [i64::MIN, i64::MAX] {
+            field.bind(Some(&n.to_string())).unwrap();
+        }
+        assert!(field.bind(Some("9223372036854775808")).is_err());
+        field.kind = "bit".into();
+        for value in [None, Some("0"), Some("false")] {
+            field.bind(value).unwrap();
+        }
+        assert!(field.bind(Some("2")).is_err());
+    }
+
+    #[test]
+    fn generated_and_computed_fields_are_independently_read_only() {
+        let mut table = fixture();
+        let table = Arc::get_mut(&mut table).unwrap();
+        assert!(table.column(1).is_ok());
+        table.fields[1].generated = true;
+        assert!(table.column(1).is_err());
+        table.fields[1].generated = false;
+        table.fields[1].computed = true;
+        assert!(table.column(1).is_err());
+    }
+
+    #[test]
+    fn preview_columns_must_match_in_order_and_count() {
+        let table = fixture();
+        let mut grid = Grid::new(
+            table
+                .fields
+                .iter()
+                .map(|f| crate::grid::Column::new(&f.name, &f.kind, 8))
+                .collect(),
+            vec![],
+        );
+        assert!(table.matches(&grid));
+        grid.cols.swap(0, 1);
+        assert!(!table.matches(&grid));
+        grid.cols.swap(0, 1);
+        grid.cols.pop();
+        assert!(!table.matches(&grid));
     }
 
     #[test]

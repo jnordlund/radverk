@@ -143,7 +143,7 @@ fn revocation_suppresses_even_a_completed_but_undelivered_read() {
         stop: token.clone(),
         until: Instant::now() + super::super::delivery::LIMIT,
         reply: rx,
-        task: Task::Database,
+        task: Task::Database(None),
     });
     assert!(tx.send(Ok((json!({"rows":["secret"]}), None))).is_ok());
     db.revoke();
@@ -265,7 +265,18 @@ fn session_approval_requires_saved_policy_and_never_follows_a_replaced_profile()
     );
     let mut other = profile.clone();
     other.host = "changed.example".into();
-    save(other);
+    save(other.clone());
+    // The replacement has its own valid grant. The session approval must not follow it.
+    fs::write(
+        path.with_file_name("agent-access.toml"),
+        format!(
+            "[{}]\naccess='metadata'\ntarget='{}'\n",
+            other.id,
+            policy::target(&other).unwrap()
+        ),
+    )
+    .unwrap();
+    assert!(policy::check(&other, None, false).is_ok());
     assert_eq!(list(grants, &mut vec![]).unwrap()["data"], json!([]));
     assert_eq!(
         execute(

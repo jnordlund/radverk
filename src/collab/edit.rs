@@ -61,7 +61,8 @@ impl Edit {
     }
 
     pub fn current(&self, sources: &[Source], tab: &Tab) -> bool {
-        self.created.elapsed() < SHARE
+        !tab.agent_edits_locked
+            && self.created.elapsed() < SHARE
             && self.tab == tab.id
             && self.target == tab.target
             && self.database == tab.query.database
@@ -82,6 +83,10 @@ impl Edit {
             && self.range == tab.editor.range()
     }
 
+    pub(super) fn matches_request(&self, client: usize, msg: &Value) -> bool {
+        self.client == client && self.id.as_ref().is_some_and(|id| msg["edit_id"] == *id)
+    }
+
     pub fn replace(
         pending: &mut Option<Self>,
         client: usize,
@@ -92,11 +97,7 @@ impl Edit {
     ) -> Reply {
         let edit = pending
             .as_ref()
-            .filter(|e| {
-                e.client == client
-                    && e.id.as_ref().is_some_and(|id| msg["edit_id"] == *id)
-                    && e.current(sources, tab)
-            })
+            .filter(|e| e.matches_request(client, msg) && e.current(sources, tab))
             .ok_or("edit_unavailable")?;
         let sql = msg["sql"]
             .as_str()
@@ -117,6 +118,7 @@ impl Edit {
         }
         *pending = None;
         tab.editor.insert(sql);
+        tab.agent_revision = Some(tab.editor.revision);
         Ok(json!({"applied":true}))
     }
 }

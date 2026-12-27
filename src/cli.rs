@@ -1,4 +1,5 @@
 mod args;
+pub(crate) use args::VERSION;
 mod skill;
 use crate::agent_cli::{self, Agent};
 use args::{Action, Cli, Connection, LaunchArgs, ProfileCommand};
@@ -17,13 +18,22 @@ use std::{
 };
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum OpenMode {
+    #[default]
+    Restore,
+    NewQuery,
+    Browse,
+}
+
 pub enum NextLaunch {
-    Saved(Box<Profile>),
+    Saved(Box<Profile>, OpenMode),
     Verified(Launch),
 }
 
 #[derive(Default)]
 pub struct Launch {
+    pub mode: OpenMode,
     pub local_history: bool,
     pub profiles: Vec<Profile>,
     pub group_colors: radverk::storage::GroupColors,
@@ -53,13 +63,14 @@ impl NextLaunch {
     pub fn prepare(self) -> Result<Launch> {
         match self {
             Self::Verified(launch) => Ok(launch),
-            Self::Saved(selected) => {
-                let launch = Launch::saved(Profiles::load()?, &selected.name)?;
+            Self::Saved(selected, mode) => {
+                let mut launch = Launch::saved(Profiles::load()?, &selected.name)?;
                 if launch.profiles[launch.target] != *selected {
                     return Err(
                         "The selected profile changed. Restart Radverk to review it.".into(),
                     );
                 }
+                launch.mode = mode;
                 authenticate(&selected, &Diagnostics::default(), false)?;
                 Ok(launch)
             }
@@ -67,8 +78,22 @@ impl NextLaunch {
     }
 }
 
-fn print_info(text: &str) -> Result<()> {
-    match writeln!(io::stdout().lock(), "{text}") {
+// Stdout silently discards EBADF on Unix, including output redirected to
+// a read-only descriptor. A File reports that error to the command.
+pub(crate) fn command_output() -> io::Result<impl Write> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        Ok(std::fs::File::from(
+            io::stdout().as_fd().try_clone_to_owned()?,
+        ))
+    }
+    #[cfg(not(unix))]
+    Ok(io::stdout().lock())
+}
+
+fn print_info(text: impl std::fmt::Display) -> Result<()> {
+    match command_output().and_then(|mut out| writeln!(out, "{text}")) {
         Ok(()) => Ok(()),
         // A reader such as grep -q may have already found its match.
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
@@ -156,6 +181,10 @@ pub fn parse(args: &[String]) -> io::Result<Mode> {
         Err(e) => return Err(argument_error(args, e.kind())),
     };
     let agent = match cli.command {
+        Some(Action::Doctor { json }) => {
+            print_info(crate::jobs::report(json))?;
+            return Ok(Mode::Exit(0));
+        }
         Some(Action::Skill(cmd)) => return skill::run(cmd).map(Mode::Exit),
         #[cfg(target_os = "linux")]
         Some(Action::RexMcp(target)) => return Ok(Mode::RexMcp(target)),
@@ -253,9 +282,8 @@ fn prompt(text: &str) -> Result<Secret> {
     Ok(s)
 }
 
-#[cfg(target_os = "linux")]
 fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
-    if !p.uses_password() || (p.secret_service && !session_only) {
+    if !p.uses_password() || (!p.session_password() && !session_only) {
         return Ok(());
     }
     let tls = if p.trust_server_certificate {
@@ -270,7 +298,7 @@ fn sign_in(p: &Profile, session_only: bool) -> Result<()> {
         p.user,
         p.endpoint()
     ))?;
-    radverk::storage::vault::set(&p.account(), &password)
+    radverk::storage::session::set(&p.account(), &password)
 }
 
 fn change_password(p: &Profile, reason: &str) -> Result<()> {
@@ -346,10 +374,7 @@ fn prepare_identity(p: &Profile, diagnostics: &Diagnostics) -> Result<()> {
 }
 
 fn authenticate(p: &Profile, diag: &Diagnostics, session_only: bool) -> Result<()> {
-    #[cfg(not(target_os = "linux"))]
-    let _ = session_only;
     prepare_identity(p, diag)?;
-    #[cfg(target_os = "linux")]
     sign_in(p, session_only)?;
     Ok(())
 }
@@ -373,10 +398,10 @@ fn test_profile(p: &Profile, diag: &Diagnostics, session_only: bool) -> Result<(
         }
         result => result?.len(),
     };
-    println!(
+    print_info(format_args!(
         "Connected · {} / {} · {count} visible objects",
         p.environment, p.database
-    );
+    ))?;
     Ok(())
 }
 
@@ -385,7 +410,7 @@ fn new_profile_password(profile: &Profile) -> Result<Option<Secret>> {
         Ok(None)
     } else if profile.uses_secret_service() {
         prompt("SQL password (save in Secret Service): ").map(Some)
-    } else if cfg!(target_os = "linux") {
+    } else if profile.session_password() {
         Ok(None)
     } else {
         prompt("SQL password: ").map(Some)
@@ -405,7 +430,7 @@ fn list() -> Result<()> {
                 .client_id
                 .map(|id| format!(" · client {id}"))
                 .unwrap_or_default();
-            println!(
+            print_info(format_args!(
                 "{}  {}  {}  {} / {}  {} · {} · tenant {}{client}{pin}",
                 p.name,
                 p.environment,
@@ -415,10 +440,10 @@ fn list() -> Result<()> {
                 a.method.label(),
                 p.user,
                 a.tenant
-            );
+            ))?;
             continue;
         }
-        println!(
+        print_info(format_args!(
             "{}  {}  {}  {} / {}{}{}{}{pin}",
             p.name,
             p.environment,
@@ -431,6 +456,8 @@ fn list() -> Result<()> {
                 "  [Kerberos]"
             } else if p.uses_secret_service() {
                 "  [Secret Service]"
+            } else if p.session_password() && cfg!(target_os = "macos") {
+                "  [Session only]"
             } else {
                 ""
             },
@@ -439,7 +466,7 @@ fn list() -> Result<()> {
             } else {
                 ""
             }
-        );
+        ))?;
     }
     Ok(())
 }
@@ -543,9 +570,9 @@ fn profile(command: ProfileCommand) -> io::Result<()> {
             if let Some(warning) = settings.put(Some(index), next, password.as_ref())? {
                 return Err(io::Error::other(warning));
             }
-            println!(
+            print_info(format_args!(
                 "Pinned SHA-256 {sha256}. Review agent grants and test with radverk profile test {name}"
-            );
+            ))?;
         }
         Color { name, color } => {
             let _lock = Profiles::lock()?;
@@ -556,13 +583,13 @@ fn profile(command: ProfileCommand) -> io::Result<()> {
                 _ => Some(color.try_into()?),
             };
             settings.save()?;
-            println!("Profile color updated.");
+            print_info("Profile color updated.")?;
         }
         Remove { name } => {
             let _lock = Profiles::lock()?;
             let mut settings = Profiles::load()?;
             settings.remove(settings.find(&name)?)?;
-            println!("Profile removed.");
+            print_info("Profile removed.")?;
         }
     }
     Ok(())
@@ -685,6 +712,13 @@ fn save_connection(
         database,
         user,
         kerberos: c.kerberos,
+        editor: existing
+            .map(|i| settings.profiles[i].editor)
+            .unwrap_or_default(),
+        #[cfg(target_os = "macos")]
+        session_only: !c.kerberos
+            && entra.is_none()
+            && existing.is_some_and(|i| settings.profiles[i].session_only),
         #[cfg(target_os = "linux")]
         secret_service: !c.kerberos
             && entra.is_none()
@@ -749,12 +783,12 @@ fn save(
     }
     #[cfg(target_os = "linux")]
     if !storage.0 {
-        println!("Profile saved without credentials.");
+        print_info("Profile saved without credentials.")?;
     } else if storage.1 {
-        println!("Password saved in Secret Service.");
+        print_info("Password saved in Secret Service.")?;
     } else {
-        println!("Password not saved. Enter it when opening or testing this profile.");
+        print_info("Password not saved. Enter it when opening or testing this profile.")?;
     }
-    println!("Saved. Test with radverk profile test {name}");
+    print_info(format_args!("Saved. Test with radverk profile test {name}"))?;
     Ok(())
 }

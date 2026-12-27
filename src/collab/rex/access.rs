@@ -77,6 +77,74 @@ impl Scope {
     }
 }
 
+// A reviewed snapshot may require fewer rights than the recipient's full grant.
+// Keep the original target through confirmation and transport.
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::collab) struct SnapshotAccess {
+    pub(in crate::collab) operator: bool,
+    scope: Scope,
+    pub(in crate::collab) sql: bool,
+    pub(in crate::collab) mask: bool,
+}
+
+impl super::Permissions {
+    pub(in crate::collab) fn error_access(
+        &self,
+        sources: &[Source],
+        tab: &Tab,
+    ) -> Option<SnapshotAccess> {
+        let scope = Scope::current(sources, tab)?;
+        let grant = self.for_scope(&scope)?;
+        if !grant.allows(MESSAGES) || !super::workspace::matches_run(tab, grant, "messages") {
+            return None;
+        }
+        Some(SnapshotAccess {
+            operator: false,
+            scope,
+            sql: grant.allows(SQL),
+            mask: grant.mask,
+        })
+    }
+
+    pub(in crate::collab) fn operator_access(
+        &self,
+        sources: &[Source],
+        tab: &Tab,
+    ) -> Option<SnapshotAccess> {
+        let scope = Scope::current(sources, tab)?;
+        let grant = self.for_scope(&scope)?;
+        (grant.allows(PLAN) && super::workspace::matches_run(tab, grant, "plan")).then_some(
+            SnapshotAccess {
+                operator: true,
+                scope,
+                sql: false,
+                mask: true,
+            },
+        )
+    }
+
+    pub(super) fn check_snapshot(
+        &self,
+        access: &SnapshotAccess,
+        sources: &[Source],
+        tab: &Tab,
+    ) -> Option<(Grant, u16)> {
+        let scope = Scope::current(sources, tab)?;
+        let grant = self.for_scope(&scope)?;
+        let required = if access.operator {
+            PLAN
+        } else if access.sql {
+            MESSAGES | SQL
+        } else {
+            MESSAGES
+        };
+        (access.scope == scope
+            && grant.allows(required)
+            && (!access.sql || access.mask || !grant.mask))
+            .then(|| (grant.clone(), required))
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::collab) struct Grant {
     pub(in crate::collab) scope: Scope,
@@ -134,6 +202,7 @@ pub(in crate::collab) struct Access {
     new: bool,
     grant: Grant,
     cursor: usize,
+    details: bool,
     available: u16,
     blocked_sql: bool,
     pub(super) pending: Option<Route>,
@@ -192,6 +261,9 @@ impl Hub {
                                 let mut reduced = grant.clone();
                                 reduced.bits &= allowed;
                                 db.apply(reduced);
+                                if client.shared.as_ref().is_some_and(|s| s.access.is_some()) {
+                                    client.shared = None;
+                                }
                             }
                         }
                     }
@@ -248,6 +320,7 @@ impl Hub {
             .clients
             .iter()
             .enumerate()
+            .filter(|(_, c)| !c.paused)
             .flat_map(|(i, c)| c.database.grants().map(move |g| (i, c, g)))
             .map(|(i, c, g)| {
                 let current = scope.as_ref() == Some(&g.scope);
@@ -268,12 +341,14 @@ impl Hub {
                 )
             })?;
         let name = client.rex.as_ref()?.name;
-        let access = if current {
+        let access = if current && tab.agent_edits_locked && grant.allows(EDIT) {
+            "Edits locked · SQL shared"
+        } else if current {
             grant.label()
         } else {
             "Other target"
         };
-        let mut label = format!("● #{} {name} · {access}", client.number);
+        let mut label = format!("● Rex #{} {name} · {access}", client.number);
         if here > 1 {
             label.push_str(&format!(" +{} here", here - 1));
         }
@@ -306,6 +381,10 @@ impl Hub {
         let Some(c) = self.clients.get(i).filter(|c| c.rex.is_some()) else {
             return;
         };
+        if c.paused {
+            self.panel.message = "Session paused · Shift+P to resume.".into();
+            return;
+        }
         let Some(scope) = Scope::current(sources, tab) else {
             if new {
                 self.disconnect(i)
@@ -326,6 +405,7 @@ impl Hub {
             new,
             grant,
             cursor: 0,
+            details: !new,
             available: 0,
             blocked_sql,
             pending: None,
@@ -420,7 +500,7 @@ impl Hub {
             self.live = None;
         }
         let c = &mut self.clients[i];
-        if a.grant.bits == 0 {
+        if a.grant.bits == 0 || c.shared.as_ref().is_some_and(|s| s.access.is_some()) {
             c.shared = None;
         }
         if !a.grant.allows(DRAFT)

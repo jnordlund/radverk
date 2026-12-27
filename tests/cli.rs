@@ -81,6 +81,7 @@ fn invalid_arguments_show_a_short_hint_without_printing_values() {
 fn explicit_help_is_local_and_successful_for_every_command() {
     let dir = tempfile::tempdir().unwrap();
     for path in [
+        "doctor",
         "profile",
         "profile add",
         "profile edit",

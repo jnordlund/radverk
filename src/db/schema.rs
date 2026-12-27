@@ -7,6 +7,8 @@ use std::collections::HashMap;
 pub struct Catalog {
     pub objects: Vec<Object>,
     pub omitted_identifiers: bool,
+    // Optional UI descriptions keyed by object and column within this snapshot.
+    pub descriptions: HashMap<(usize, usize), String>,
     pub relations: Vec<Relation>,
 }
 
@@ -90,6 +92,43 @@ pub struct Relation {
     pub columns: Vec<(String, String)>,
 }
 
+impl Relation {
+    pub fn other(&self, source: usize) -> Option<usize> {
+        if self.columns.is_empty() {
+            return None;
+        }
+        if source == self.referenced {
+            Some(self.parent)
+        } else if source == self.parent {
+            Some(self.referenced)
+        } else {
+            None
+        }
+    }
+
+    pub fn predicate(&self, source: usize, left_alias: &str, right_alias: &str) -> String {
+        use super::quote;
+        self.columns
+            .iter()
+            .map(|(parent, reference)| {
+                let (left, right) = if source == self.referenced {
+                    (reference, parent)
+                } else {
+                    (parent, reference)
+                };
+                format!(
+                    "{}.{} = {}.{}",
+                    quote(left_alias),
+                    quote(left),
+                    quote(right_alias),
+                    quote(right)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" AND ")
+    }
+}
+
 // Optional structured metadata, kept in the same order as the snapshot. The
 // terminal only needs the original column labels and does not retain this.
 #[derive(Default)]
@@ -117,6 +156,21 @@ pub(crate) struct Field {
 impl Field {
     pub fn label(&self) -> String {
         let mut ty = self.ty.clone().unwrap_or_else(|| "?".into());
+        // Related previews use the first token as the base SQL type.
+        if let Some(bytes) = self.max_length_bytes {
+            let unit = match ty.as_str() {
+                "nvarchar" | "nchar" => Some(2),
+                "binary" | "varbinary" | "char" | "varchar" => Some(1),
+                _ => None,
+            };
+            if let Some(unit) = unit {
+                if bytes == -1 {
+                    ty.push_str(" (max)");
+                } else if bytes > 0 {
+                    ty.push_str(&format!(" ({})", bytes / unit));
+                }
+            }
+        }
         for (flag, suffix) in [
             (self.primary_key, " PK"),
             (self.unique_constraint, " UQ"),

@@ -1,10 +1,10 @@
-//! Linux session sign-in. Only the UI thread collects credentials.
+//! In-memory session sign-in. Only the UI thread collects credentials.
 use crate::app::{
     Action::{self, *},
     App, Dialog,
 };
 use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
-use radverk::storage::{Profile, Secret, vault};
+use radverk::storage::{Profile, Secret, session};
 use zeroize::Zeroize;
 
 pub struct Prompt {
@@ -23,11 +23,7 @@ impl Prompt {
         } else {
             "TLS · Verify server certificate"
         };
-        let mask = if self.secret.is_empty() {
-            ""
-        } else {
-            "••••••••"
-        };
+        let mask = "•".repeat(self.secret.chars().take(48).count());
         format!(
             "{} · {} · {} / {}\nSQL user   {}\n{tls}\n\nPassword   {mask}▏\n{}\nCtrl+U clears input. Password stays in memory until exit.",
             profile.environment,
@@ -79,11 +75,14 @@ impl App {
             return false;
         }
         let resume = match action {
+            #[cfg(target_os = "linux")]
             Some(SessionPassword) => Some(Refresh),
-            _ if source.profile.secret_service || vault::contains(&source.profile.account()) => {
+            _ if !source.profile.session_password()
+                || session::contains(&source.profile.account()) =>
+            {
                 return false;
             }
-            Some(Refresh | ListDatabases) => action,
+            Some(Refresh | ListDatabases | Sidebar(crate::sidebar::Command::Password)) => action,
             _ => None,
         };
         self.dialog = Some(Dialog::Password(Prompt {
@@ -97,7 +96,7 @@ impl App {
 
     pub fn accept_password(&mut self, mut prompt: Prompt) {
         let profile = &self.sources[prompt.target].profile;
-        if let Err(message) = vault::set(&profile.account(), &prompt.secret) {
+        if let Err(message) = session::set(&profile.account(), &prompt.secret) {
             prompt.error = message.message();
             self.dialog = Some(Dialog::Password(prompt));
         } else if let Some(action) = prompt.resume {

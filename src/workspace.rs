@@ -31,22 +31,42 @@ fn try_result<T>(job: &Job<T>) -> Option<Result<T>> {
 }
 
 pub type Catalog = Arc<db::schema::Catalog>;
-pub struct SchemaJob {
+pub struct LoginJob<T> {
     // Replacing a job or retiring its profile must also cancel a pending login.
     _cancel: DropGuard,
     login: db::LoginWait,
-    result: Job<db::schema::Catalog>,
+    result: Job<T>,
 }
 
-pub fn start_schema(
-    load: impl FnOnce(db::LoginWait, CancellationToken) -> Result<db::schema::Catalog> + Send + 'static,
-) -> SchemaJob {
+pub fn start_schema<T: Send + 'static>(
+    load: impl FnOnce(db::LoginWait, CancellationToken) -> Result<T> + Send + 'static,
+) -> LoginJob<T> {
     let stop = CancellationToken::new();
     let login = db::LoginWait::default();
-    SchemaJob {
+    LoginJob {
         _cancel: stop.clone().drop_guard(),
         login: login.clone(),
         result: start(move || load(login, stop)),
+    }
+}
+
+// This is the outcome of browsing Objects, independent of each tab's SQL session.
+#[derive(Clone, Copy)]
+pub enum SchemaCheck {
+    Disconnected,
+    Connecting,
+    Connected,
+    Error,
+}
+
+impl SchemaCheck {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Disconnected => "Disconnected",
+            Self::Connecting => "Connecting…",
+            Self::Connected => "Connected",
+            Self::Error => "Error",
+        }
     }
 }
 
@@ -60,7 +80,10 @@ pub struct Source {
     pub found_column: Option<(usize, usize)>,
     pub password_required: bool,
     pub status: &'static str,
-    pub job: Option<SchemaJob>,
+    pub job: Option<LoginJob<db::schema::Catalog>>,
+    last_check: SchemaCheck,
+    pub credential_failed: bool,
+    pub recovered_until: Option<std::time::Instant>,
 }
 impl Source {
     pub fn new(profile: Profile) -> Self {
@@ -73,14 +96,34 @@ impl Source {
             schema: None,
             found_column: None,
             password_required: false,
+            last_check: SchemaCheck::Disconnected,
+            credential_failed: false,
+            recovered_until: None,
             status: "Press Enter to connect",
             job: None,
         }
     }
+    pub fn schema_check(&self) -> SchemaCheck {
+        if self.job.is_some() {
+            SchemaCheck::Connecting
+        } else {
+            self.last_check
+        }
+    }
+
+    pub fn credential_wait(&self) -> Option<std::time::Duration> {
+        self.job.as_ref()?.login.elapsed()
+    }
+
+    pub fn retry_credentials(&self) -> bool {
+        self.credential_failed && !self.retired && self.job.is_none()
+    }
+
     pub fn refresh(&mut self) {
         if self.retired || self.job.is_some() {
             return;
         }
+        self.recovered_until = None;
         self.status = "Connecting…";
         self.install(Default::default());
         let p = self.profile.clone();
@@ -100,17 +143,24 @@ impl Source {
         };
         let Some(result) = try_result(&job.result) else {
             self.status = if job.login.waiting_for_keychain() {
-                "Waiting for Keychain. Check the macOS prompt."
+                crate::query::WAITING_FOR_KEYCHAIN
             } else {
                 "Connecting…"
             };
             return false;
         };
+        let recovered = self.credential_failed;
+        self.credential_failed = job.login.failed();
         self.job = None;
         self.password_required = matches!(result, Err(e) if db::password::required(e));
         match result {
             Ok(objects) => {
                 self.install(objects);
+                self.last_check = SchemaCheck::Connected;
+                if recovered {
+                    self.recovered_until =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
+                }
                 self.status = if self.catalog.omitted_identifiers {
                     "Skipped objects with control characters in names"
                 } else if self.catalog.objects.is_empty() {
@@ -121,6 +171,7 @@ impl Source {
             }
             Err(msg) => {
                 self.install(Default::default());
+                self.last_check = SchemaCheck::Error;
                 self.status = msg.message();
             }
         }
@@ -136,6 +187,7 @@ pub enum Node {
 
 impl Source {
     pub fn install(&mut self, catalog: db::schema::Catalog) {
+        self.last_check = SchemaCheck::Disconnected;
         self.catalog = Arc::new(catalog);
         self.schema = self
             .catalog
@@ -187,7 +239,7 @@ impl Source {
 pub struct Databases {
     pub entries: Vec<db::Database>,
     pub status: &'static str,
-    pub job: Option<Job<Vec<db::Database>>>,
+    pub job: Option<LoginJob<Vec<db::Database>>>,
 }
 
 impl Databases {
@@ -199,11 +251,22 @@ impl Databases {
         Self {
             entries: Vec::new(),
             status: "Loading databases…",
-            job: Some(start(move || db::read_using(&p, login, db::databases))),
+            job: Some(start_schema(move |wait, stop| {
+                db::read_cancellable(
+                    &p,
+                    |profile| wait.resolve(profile, login, &stop),
+                    stop.clone(),
+                    db::databases,
+                )
+            })),
         }
     }
+    pub fn credential_wait(&self) -> Option<std::time::Duration> {
+        self.job.as_ref()?.login.elapsed()
+    }
     pub fn tick(&mut self) {
-        if let Some(result) = poll(&mut self.job) {
+        if let Some(result) = self.job.as_ref().and_then(|job| try_result(&job.result)) {
+            self.job = None;
             match result {
                 Ok(entries) => {
                     self.entries = entries;

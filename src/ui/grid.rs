@@ -1,6 +1,51 @@
 use super::*;
 use crate::grid::Value;
 
+// Keep frame cost bounded even for multi-megabyte cells. The inspector,
+// clipboard and exports still use the original value.
+fn cell_label(value: &Value, width: u16) -> String {
+    let Value::Text(text) = value else {
+        return clip(&value.label(), width);
+    };
+    if text.is_empty() || text == "NULL" {
+        return clip(&value.label(), width);
+    }
+    let (first, last) = if text.len() > 1024 {
+        (
+            &text[..text.floor_char_boundary(512)],
+            &text[text.ceil_char_boundary(text.len() - 512)..],
+        )
+    } else {
+        let clean = display_text(text);
+        if clean.width() <= usize::from(width) {
+            return clean;
+        }
+        (text.as_str(), text.as_str())
+    };
+    let mut label = String::new();
+    let mut left = usize::from(width / 2);
+    for part in display_text(first).graphemes(true) {
+        if part.width() > left {
+            break;
+        }
+        left -= part.width();
+        label.push_str(part);
+    }
+    let suffix = display_text(last);
+    let mut right = usize::from(width).saturating_sub(label.width() + 1);
+    let mut start = suffix.len();
+    for (i, part) in suffix.grapheme_indices(true).rev() {
+        if part.width() > right {
+            break;
+        }
+        right -= part.width();
+        start = i;
+    }
+    label.push('…');
+    label.push_str(&suffix[start..]);
+    label
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn grid(&mut self, r: Rect, g: &mut Grid, live: bool, server_filter: bool) {
         let h = (r.height - 2) as usize;
@@ -30,16 +75,21 @@ impl Canvas<'_, '_> {
         let mut x = r.x + 6;
         for (c, w) in cols {
             let col = &g.cols[c];
-            let dir = match g.sort {
-                Some((i, down)) if i == c => {
-                    if down {
-                        " ↓"
+            let dir = g
+                .sort
+                .into_iter()
+                .chain(g.secondary.iter().copied())
+                .enumerate()
+                .find(|(_, (i, _))| *i == c)
+                .map(|(index, (_, down))| {
+                    let arrow = if down { "↓" } else { "↑" };
+                    if g.secondary.is_empty() {
+                        format!(" {arrow}")
                     } else {
-                        " ↑"
+                        format!("{arrow}{}", index + 1)
                     }
-                }
-                _ => "",
-            };
+                })
+                .unwrap_or_default();
             let prefix = if col.pinned { "◆" } else { " " };
             let label = format!(
                 "{prefix}{}{dir}",
@@ -61,23 +111,13 @@ impl Canvas<'_, '_> {
                 if i == g.row && c == g.col {
                     style = style.fg(BG).bg(MINT).bold()
                 } else if rows.contains(&i) && selection.contains(&c) {
-                    style = style.bg(RANGE)
+                    style = style.bg(RANGE).underlined()
                 } else if i == g.row {
                     style = style.bg(ROW)
                 }
                 let cell = Rect::new(x, y, w, 1);
                 self.f.buffer_mut().set_style(cell, style);
-                // The inspector and clipboard retain the full value. Keep frame cost
-                // independent of a multi-megabyte text or binary cell.
-                let short = match v {
-                    Value::Text(s) if s.len() > 512 => {
-                        let mut prefix = s[..s.floor_char_boundary(512)].to_owned();
-                        prefix.push('…');
-                        prefix
-                    }
-                    _ => v.label(),
-                };
-                let label = clip(&display_text(&short), w.saturating_sub(2));
+                let label = cell_label(v, w.saturating_sub(2));
                 let at = if v.is_numeric() {
                     x + w - 1 - label.width() as u16
                 } else {
@@ -95,6 +135,18 @@ impl Canvas<'_, '_> {
             }
             self.hits.push((Rect::new(x, r.y, 1, r.height), Divider(c)));
             x += 1;
+        }
+        // Show the full range even when some cells are off screen. The label
+        // takes precedence over any column dividers it covers.
+        if !g.visible.is_empty() && (rows.start() != rows.end() || selection.len() > 1) {
+            let height = rows.end() - rows.start() + 1;
+            self.button(
+                r.x + 1,
+                r.y + 1,
+                &format!(" {height} × {} selected ", selection.len()),
+                ink(MINT).bold(),
+                Focus(Pane::Results),
+            );
         }
         if hidden > 0 {
             self.put(
@@ -157,13 +209,63 @@ impl Canvas<'_, '_> {
             &"─".repeat(r.width as usize),
             ink(LINE),
         );
+        if r.width >= 26 {
+            use crate::inspector::Tool::*;
+            self.button(
+                r.x + 1,
+                r.y + 1,
+                if g.detail_pins.contains(&g.col) {
+                    "P Unpin"
+                } else {
+                    "P Pin"
+                },
+                ink(CYAN),
+                FieldTool(PinField),
+            );
+            self.button(
+                r.x + 10,
+                r.y + 1,
+                if g.detail_max { "Z Back" } else { "Z Max" },
+                ink(CYAN),
+                FieldTool(MaxValue),
+            );
+            self.button(r.x + 18, r.y + 1, "G Find", ink(CYAN), FieldTool(Find));
+        }
+        if (30..54).contains(&r.width) {
+            self.button(r.x + 25, r.y + 1, "R", ink(CYAN), RawDetail);
+            self.button(r.x + 27, r.y + 1, "H", ink(CYAN), HideEmpty);
+        }
+        if r.width >= 54 {
+            self.button(
+                r.x + 27,
+                r.y + 1,
+                if g.raw_detail {
+                    " R Pretty "
+                } else {
+                    " R Raw "
+                },
+                ink(CYAN),
+                RawDetail,
+            );
+            self.button(
+                r.x + 38,
+                r.y + 1,
+                if g.hide_empty {
+                    " H Show empty "
+                } else {
+                    " H Hide empty "
+                },
+                ink(CYAN),
+                HideEmpty,
+            );
+        }
         let body = Rect::new(r.x + 2, r.y + 2, r.width - 3, r.height - 2);
         let height = body.height as usize;
         let Some(doc) = inspector.prepare(g, body.width) else {
             self.put(body.x, body.y, body.width, "Preparing row…", ink(DIM));
             return;
         };
-        let order = g.order();
+        let order = g.detail_order();
         let active = order.iter().position(|&c| c == g.col).unwrap();
         let last = doc.lines.saturating_sub(height);
         let top = g
@@ -197,6 +299,8 @@ impl Canvas<'_, '_> {
             };
             self.put(body.x, y, body.width, line, style);
             if let Some(c) = header {
+                self.hits
+                    .push((Rect::new(body.x, y, body.width, 1), Cell(g.row, order[c])));
                 let kind = &g.cols[order[c]].kind;
                 if let Some(name) = line.strip_suffix(kind) {
                     let offset = name.width() as u16;

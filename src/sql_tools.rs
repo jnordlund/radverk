@@ -1,4 +1,6 @@
 //! Local SQL analysis. A pending dialog pins the tab and blocks edits, not the event loop.
+pub mod review;
+pub mod styles;
 mod worker;
 
 use crate::app::{Action, App, Dialog};
@@ -11,22 +13,42 @@ const FAILED: &str = "SQL analysis failed. Check the SQL helper.";
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Output {
+    Fix {
+        comma: usize,
+    },
+    Styled {
+        formatted: String,
+        cursor: usize,
+        style: styles::Style,
+    },
     Diagnostics(Vec<crate::syntax::Diagnostic>),
-    Statement { start: usize, end: usize },
-    Format { formatted: String, cursor: usize },
+    Statement {
+        start: usize,
+        end: usize,
+    },
+    Format {
+        formatted: String,
+        cursor: usize,
+    },
 }
 
 pub struct Pending {
     pub format: bool,
+    pub select_only: bool,
     pub job: Job,
-    pub document: (uuid::Uuid, u64),
-    pub range: std::ops::Range<usize>,
+    pub source: review::Source,
+    pub style: Option<styles::Style>,
 }
 
 impl App {
-    pub fn sql_tool(&mut self, format: bool) {
+    pub fn sql_tool(&mut self, action: Action) {
+        let format = action == Action::FormatSql;
         if self.tab().sqlcmd {
             self.notice = "F7/F8 unavailable in SQLCMD mode. Select SQL and use F5.".into();
+            return;
+        }
+        if format && self.styles.unavailable {
+            self.notice = "Cannot read formatter.json. Review with Shift+F7.".into();
             return;
         }
         let tab = self.active();
@@ -49,8 +71,11 @@ impl App {
             self.notice = "No SQL here.".into();
             return;
         }
-        let range = tab.editor.range();
-        let document = (tab.editor.document_id, tab.editor.revision);
+        let source = review::Source::new(self);
+        let range = source.range.clone();
+        let style = format
+            .then(|| self.styles.chosen(source.profile()).1)
+            .filter(|s| *s != styles::Style::STANDARD);
         let operation = if format {
             Operation::Format
         } else {
@@ -58,9 +83,14 @@ impl App {
         };
         self.dialog = Some(Dialog::Sql(Pending {
             format,
-            job: self.sql_worker.submit(operation, sql, range.clone()),
-            document,
-            range,
+            select_only: action == Action::SelectStatement,
+            job: if let Some(s) = style {
+                self.sql_worker.styled(sql, range, source.caret, s)
+            } else {
+                self.sql_worker.submit(operation, sql, range)
+            },
+            source,
+            style,
         }));
     }
 
@@ -71,15 +101,25 @@ impl App {
         let Some(result) = poll(&mut pending.job) else {
             return;
         };
+        let Some(Dialog::Sql(pending)) = self.dialog.take() else {
+            unreachable!()
+        };
         let format = pending.format;
-        let editor = &self.tabs[self.current].editor;
-        let current = pending.document == (editor.document_id, editor.revision)
-            && pending.range == editor.range();
-        self.dialog = None;
+        let current = pending.source.current(self);
+        let style = pending.style;
         if !current {
             self.notice = "SQL changed. Try again.".into();
             return;
         }
+        let result = match result {
+            Ok(Output::Styled {
+                style: s,
+                formatted,
+                cursor,
+            }) if Some(s) == style => Ok(Output::Format { formatted, cursor }),
+            Ok(Output::Format { .. }) if style.is_some() => Err(SETUP.into()),
+            other => other,
+        };
         match result {
             Err(message) => self.notice = message.into(),
             Ok(Output::Format { formatted, cursor }) if format => {
@@ -95,7 +135,11 @@ impl App {
             Ok(Output::Statement { start, end })
                 if !format && self.active().editor.select_statement(start..end) =>
             {
-                self.act(Action::Run)
+                if pending.select_only {
+                    self.notice = "Statement selected · F5 to run selection".into();
+                } else {
+                    self.act(Action::Run)
+                }
             }
             _ => self.notice = FAILED.into(),
         }
@@ -105,6 +149,60 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the current ScriptDom helper"]
+    fn scriptdom_common_statements_keep_spelling_and_format_idempotently() {
+        let mut worker = Worker::default();
+        let mut format = |sql: &str| {
+            let Ok(Output::Format { formatted, .. }) = worker
+                .submit(Operation::Format, sql.into(), 0..0)
+                .blocking_recv()
+                .unwrap()
+            else {
+                panic!("format refused: {sql}")
+            };
+            formatted
+        };
+        for input in [
+            "set nocount on;",
+            "declare @i int = 0;",
+            "select cast(1 as int);",
+            "begin tran; rollback tran;",
+            "exec dbo.p;",
+            "delete from dbo.T where id=2;",
+            "create table dbo.T (i int not null, name nvarchar(10));",
+            "create proc dbo.p as select 1;",
+            "select * from dbo.A a join dbo.B b on a.id=b.id",
+            "select * from dbo.A a left join dbo.B b on a.id=b.id;",
+            "select sysutcdatetime(),dbo.f();",
+            "sp_who2",
+        ] {
+            for sql in [input.to_owned(), input.to_uppercase()] {
+                let out = format(&sql);
+                assert_eq!(out, format(&out), "{sql}");
+                let upper = out.to_uppercase();
+                if upper.contains("JOIN") {
+                    assert!(upper.contains("JOIN DBO.B B"));
+                }
+                if upper.contains("EXEC") {
+                    assert!(upper.contains("EXEC DBO.P;"));
+                }
+                if upper.contains("DBO.F") {
+                    assert!(upper.contains("DBO.F()"));
+                }
+            }
+        }
+        let sql =
+            "set nocount on; /* Keep MyCase */ select cast(N'MiXeD' as nvarchar(20)) as MiXeD;";
+        let out = format(sql);
+        assert!(
+            out.contains("/* Keep MyCase */")
+                && out.contains("N'MiXeD'")
+                && out.contains("AS MiXeD;")
+        );
+        assert_eq!(out, format(&out));
+    }
 
     #[test]
     #[ignore = "requires the installed SQL helper"]

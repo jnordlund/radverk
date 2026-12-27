@@ -1,4 +1,7 @@
-"""Offline Kerberos profile, object browser and query checks with an empty ticket cache."""
+"""Kerberos checks with an empty cache or two isolated, short-lived test tickets."""
+import os
+import runpy
+import subprocess
 from pathlib import Path
 import secrets
 import sys
@@ -62,7 +65,86 @@ def exercise(t, root):
     assert t.child.wait(timeout=10) == 0
 
 
+# This script runs only in the second, network-isolated container. Only the
+# short-lived caches leave the container. Realm keys and keytabs never do.
+ISSUE = r"""
+set -eu
+umask 077
+export DEBIAN_FRONTEND=noninteractive
+dpkg -i /packages/*.deb >/dev/null
+cd /tmp
+cat >krb5.conf <<'EOF'
+[libdefaults]
+ default_realm = RADVERK.TEST
+ dns_lookup_realm = false
+ dns_lookup_kdc = false
+[realms]
+ RADVERK.TEST = {
+  kdc = 127.0.0.1:61088
+ }
+EOF
+cat >kdc.conf <<'EOF'
+[kdcdefaults]
+ kdc_ports = 61088
+ kdc_tcp_ports = 61088
+[realms]
+ RADVERK.TEST = {
+  database_name = /tmp/db
+  key_stash_file = /tmp/stash
+ }
+EOF
+export KRB5_CONFIG=/tmp/krb5.conf KRB5_KDC_PROFILE=/tmp/kdc.conf
+kdb5_util create -s -P "$(openssl rand -hex 24)" >/dev/null
+krb5kdc
+for name in first second; do
+ kadmin.local -q "addprinc -randkey $name" >/dev/null
+ kadmin.local -q "ktadd -k /tmp/$name.keytab $name" >/dev/null
+ KRB5CCNAME=FILE:/tmp/$name kinit -l 14m -k -t /tmp/$name.keytab "$name"
+ KRB5CCNAME=FILE:/tmp/$name klist -s
+ cat "/tmp/$name" > "/out/$name"
+ echo "PASS ticket $name"
+done
+"""
+
+
+def check_sessions():
+    # Keep the optional ticket fixture out of the ordinary empty-cache suite.
+    if os.environ.get("ACCEPT_EULA") != "Y":
+        sys.exit("Set ACCEPT_EULA=Y only if you accept the SQL Server Developer license.")
+    sql = runpy.run_path(str(ROOT / "scripts/test-mssql.py"))
+    test = "tests::connections::isolated_ticket_change_with_open_session"
+    binary = sql["checked_binary"]("bin", "radverk", test)
+    docker = [*sql["local_docker"](), "run", "--pull=never", "--rm"]
+    image = "rust:1-bookworm"
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as path:
+        root = Path(path)
+        packages, config = root / "packages", root / "config"
+        packages.mkdir()
+        config.mkdir(mode=0o700)
+        # Keep the host test user as the owner even with a rootful Linux daemon.
+        for name in ("first", "second"):
+            (config / name).touch(mode=0o600)
+        # Download signed Debian dependencies before generating any credentials.
+        subprocess.run([*docker, "-v", f"{packages}:/out", image, "sh", "-ec",
+                        "apt-get update -qq; apt-get -y --no-install-recommends --download-only "
+                        "install krb5-kdc krb5-user krb5-admin-server; "
+                        "cp /var/cache/apt/archives/*.deb /out/"], check=True, timeout=180)
+        subprocess.run([*docker, "--network", "none", "-v", f"{packages}:/packages:ro",
+                        "-v", f"{config}:/out", image, "sh", "-ec", ISSUE], check=True, timeout=60)
+        sql["certificates"](root)
+        password = "Aa7!" + secrets.token_hex(18)
+        with sql["server"](root / "server", password) as (port, _):
+            env = dict(PATH=os.environ["PATH"], HOME=path, RADVERK_CONFIG_DIR=str(config),
+                       KRB5CCNAME=f"FILE:{config}/active", RADVERK_TEST_PORT=port,
+                       RADVERK_TEST_CERT=str(root / "server/server.pem"), RADVERK_TEST_PASSWORD=password)
+            sql["run"](binary, "--ignored", "--exact", test, env=env, timeout=100)
+    print("PASS  MIT cache change, existing and new SQL sessions using a SQL test login")
+
+
 def main():
+    if sys.argv[1:] == ["--sessions"]:
+        return check_sessions()
+
     binary = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as path:
         root = Path(path)

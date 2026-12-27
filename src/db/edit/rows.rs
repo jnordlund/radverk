@@ -18,6 +18,9 @@ pub struct InputColumn {
 pub struct RowPlan(Plan);
 
 impl RowPlan {
+    pub fn template(&self) -> &str {
+        self.0.template()
+    }
     pub fn review(&self) -> &str {
         &self.0.review
     }
@@ -37,11 +40,15 @@ impl Table {
     }
 
     pub fn can_insert(&self) -> bool {
-        self.insert.is_ok()
+        self.check_insert().is_ok()
+    }
+
+    pub fn check_insert(&self) -> Result<()> {
+        self.insert
     }
 
     pub fn can_delete(&self) -> bool {
-        self.delete.is_ok()
+        self.delete.is_ok() && self.require_comparable().is_ok()
     }
 
     pub(super) fn writable_inputs(&self) -> impl Iterator<Item = &Field> {
@@ -50,7 +57,39 @@ impl Table {
         })
     }
 
+    /// Use the metadata's source positions even if the user moved columns.
+    /// Key and generated values must never be copied into an insert.
+    pub fn copy_inputs(&self, g: &Grid) -> Result<Vec<InputColumn>> {
+        let mut fields = self.input_columns()?;
+        if !self.matches(g) || g.anchor.is_some() {
+            return Err("Select one cell in the preview.".into());
+        }
+        let row = &g.rows[*g.visible.get(g.row).ok_or("Select a row to copy.")?];
+        let mut values = fields.iter_mut();
+        for (i, f) in self.fields.iter().enumerate() {
+            if f.generated || f.computed || Some(i) == self.version || !f.supported() {
+                continue;
+            }
+            let input = values.next().ok_or(STALE)?;
+            if f.key || g.cols[i].hidden {
+                continue;
+            }
+            input.value = match &row[i] {
+                Value::Null => Input::Null,
+                v => {
+                    let s = v.raw();
+                    if s.len() > 8192 || s.contains(char::is_control) {
+                        return Err("Cannot copy large or multiline values.".into());
+                    }
+                    Input::Text(s)
+                }
+            }
+        }
+        Ok(fields)
+    }
+
     pub fn input_columns(&self) -> Result<Vec<InputColumn>> {
+        self.require_comparable()?;
         self.insert?;
         let mut columns = vec![];
         for f in self.writable_inputs() {
@@ -75,6 +114,7 @@ impl Table {
         self: &Arc<Self>,
         values: &[InputColumn],
     ) -> std::result::Result<RowPlan, (usize, &'static str)> {
+        self.require_comparable().map_err(|e| (0, e.message()))?;
         self.insert.map_err(|e| (0, e.message()))?;
         let mut params = vec![];
         let mut columns = vec![];
@@ -149,7 +189,7 @@ impl Table {
             params,
             conditions,
             guard,
-        } = self.predicate(row, None)?;
+        } = self.predicate(row, vec![])?;
         let statement = format!(
             "DELETE FROM {}\nOUTPUT 1 AS changed\nWHERE {};",
             self.name,

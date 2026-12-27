@@ -83,7 +83,7 @@ fn sharing_is_scoped_revocable_and_visible_at_80x24() {
     let first = pair(&mut app, "first");
     let other = pair(&mut app, "other");
     let screen = paint(&mut app);
-    assert!(screen.contains("#1 first") && screen.contains("#2 other"));
+    assert!(screen.contains("#1 MCP · first") && screen.contains("#2 MCP · other"));
     key(&mut app, Char('s'));
     key(&mut app, Char('1'));
     let preview = paint(&mut app);
@@ -104,7 +104,10 @@ fn sharing_is_scoped_revocable_and_visible_at_80x24() {
         request(&mut app, &first, get.clone())["error"],
         "not_shared"
     );
-    app.agents.clients[0].shared = Some((Instant::now() - SHARE, "expired".into()));
+    app.agents.clients[0].shared = Some(crate::collab::Snapshot::new(
+        Instant::now() - SHARE,
+        "expired".into(),
+    ));
     assert_eq!(request(&mut app, &first, get)["error"], "not_shared");
 
     first
@@ -196,10 +199,42 @@ fn review_binds_target_and_draft_without_replaying() {
     let status = |app: &mut App, id: &str| {
         request(app, &peer, json!({"type":"status","id":id}))["data"]["status"].clone()
     };
+    key(&mut app, Esc);
+    app.act(Action::Editor);
+    let original = app.tab().editor.text();
+    let original_id = app.tab().id;
     assert_eq!(
         request(&mut app, &peer, submit("reject"))["data"]["status"],
         "pending"
     );
+    assert!(app.editing && app.dialog.is_none() && app.tab().id == original_id);
+    request(&mut app, &peer, json!({"type":"draft","sql":"SELECT 48"}));
+    assert!(app.editing && app.dialog.is_none() && app.tab().editor.text() == original);
+    assert_eq!(app.tab().id, original_id);
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.agents.pending_count(), 2);
+    app.act(Action::AgentInbox);
+    let screen = paint(&mut app);
+    assert!(
+        screen.contains("Inbox (2 pending)") && screen.contains("Draft ·"),
+        "{screen}"
+    );
+    key(&mut app, Enter);
+    assert_eq!(app.tabs.len(), 2);
+    assert_eq!(app.tabs[0].editor.text(), original);
+    assert!(
+        app.tab().editor.dirty()
+            && app.tab().file.is_none()
+            && app.tab().saving.is_none()
+            && app.tab().last_sql.is_empty()
+            && app.tab().editor.text() == "SELECT 48"
+    );
+    assert_eq!(app.agents.pending_count(), 1);
+    app.act(Action::Close);
+    if app.dialog.is_some() {
+        key(&mut app, Char('y'));
+    }
+    app.act(Action::Agents);
     key(&mut app, Char('3'));
     key(&mut app, Enter);
     let screen = paint(&mut app);
@@ -359,7 +394,7 @@ fn live_selection_tracks_the_active_editor_and_only_the_confirmed_peer() {
     paint(&mut app);
     key(&mut app, Char('y'));
     key(&mut app, Esc);
-    assert!(paint(&mut app).contains("LIVE selection → #1 Codex"));
+    assert!(paint(&mut app).contains("LIVE selection → #1 MCP · Codex"));
     app.input(Event::FocusLost);
     assert_eq!(get(&mut app, &first)["data"], json!({"text":sql}));
     assert_eq!(get(&mut app, &other)["error"], "not_shared");
@@ -696,4 +731,223 @@ fn expired_mcp_request_cannot_spend_a_current_edit_id() {
     assert_eq!(app.tab().editor.text(), "SELECT old");
     assert_eq!(reply["error"], "cancelled");
     assert!(app.agents.edit.is_none());
+}
+
+#[test]
+fn exit_review_pauses_requests_and_escape_resumes_the_same_peer() {
+    let mut app = App::new();
+    let peer = pair(&mut app, "pause");
+    let draft = json!({"type":"draft","sql":"SELECT 1;"});
+    app.act(Action::Quit);
+    assert!(matches!(app.dialog, Some(Dialog::Discard(true))));
+    assert_eq!(request(&mut app, &peer, draft.clone())["error"], "busy");
+    key(&mut app, Esc);
+    assert_eq!(
+        request(&mut app, &peer, draft)["data"],
+        json!({"pending":true})
+    );
+    assert!(!app.quit && app.history.is_empty());
+}
+
+#[test]
+fn local_activity_undo_preserves_newer_edits_and_never_executes() {
+    for changed in [false, true] {
+        let mut app = App::new();
+        let agent = pair(&mut app, "helper");
+        app.active().editor = Editor::new("SELECT old");
+        app.active().editor.click(7, 0, false);
+        app.active().editor.click(10, 0, true);
+        let id = allow_edit(&mut app, &agent);
+        assert_eq!(
+            request(
+                &mut app,
+                &agent,
+                json!({"type":"replace","edit_id":id,"sql":"new"})
+            )["data"]["applied"],
+            true
+        );
+        if changed {
+            app.input(Event::Paste("er".into()));
+        }
+        let before = app.tab().editor.text();
+        app.act(Action::Agents);
+        key(&mut app, Char('1'));
+        key(&mut app, Char('a'));
+        let list = paint(&mut app);
+        assert!(
+            list.contains("Session #1 only") && !list.contains("SELECT old"),
+            "{list}"
+        );
+        key(&mut app, Enter);
+        let detail = paint(&mut app);
+        assert!(
+            detail.contains("− old") && detail.contains("+ new"),
+            "{detail}"
+        );
+        key(&mut app, Char('u'));
+        if changed {
+            assert_eq!(app.tab().editor.text(), before);
+            assert!(paint(&mut app).contains("Undo unavailable"));
+        } else {
+            assert_eq!(app.tab().editor.text(), "SELECT old");
+            assert!(paint(&mut app).contains("Undone"));
+        }
+        key(&mut app, Char('u'));
+        assert!(paint(&mut app).contains("Undo unavailable"));
+        key(&mut app, Char('o'));
+        assert_eq!(app.tab().editor.text(), "new");
+        assert!(
+            app.tab().editor.dirty()
+                && app.tab().query.run.is_none()
+                && app.tab().saving.is_none()
+                && app.history.is_empty()
+        );
+    }
+}
+
+#[test]
+fn an_mcp_label_cannot_claim_rex_transport() {
+    let mut app = App::new();
+    let _peer = pair(&mut app, "Rex Codex");
+    app.act(Action::Agents);
+    key(&mut app, Char('1'));
+    assert!(paint(&mut app).contains("#1 MCP · Rex Codex"));
+    assert_eq!(app.agents.transport(1), "MCP");
+}
+
+#[test]
+fn locked_tab_cancels_one_shot_edits_and_rejects_reapproval() {
+    let mut app = App::new();
+    let peer = pair(&mut app, "one");
+    app.active().editor = Editor::new("SELECT old");
+    app.active().editor.select_all();
+    let id = allow_edit(&mut app, &peer);
+    let lock = Action::EditorCommand(crate::editor::commands::Command::AgentLock);
+    app.act(lock);
+    assert!(app.agents.edit.is_none());
+    app.act(Action::Agents);
+    key(&mut app, Char('e'));
+    assert!(paint(&mut app).contains("Agent edits locked"));
+    key(&mut app, Esc);
+    app.act(lock);
+    let change = json!({"type":"replace","edit_id":id,"sql":"SELECT stale"});
+    assert_eq!(
+        request(&mut app, &peer, change)["error"],
+        "edit_unavailable"
+    );
+    assert_eq!(app.tab().editor.text(), "SELECT old");
+    assert_ne!(allow_edit(&mut app, &peer), id);
+}
+
+#[test]
+fn ask_agent_reviews_only_one_error_for_one_connected_recipient() {
+    let mut app = crate::tests::message_fixture();
+    let first = pair(&mut app, "first");
+    let other = pair(&mut app, "other");
+    let get = json!({"type":"context"});
+    let revision = app.tab().editor.revision;
+    app.active().editor.select_all();
+    key(&mut app, Char('.'));
+    key(&mut app, Char('a'));
+    assert!(paint(&mut app).contains("Enter Review error"));
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    ctrl(&mut app, 's');
+    assert_eq!(
+        request(&mut app, &other, get.clone())["error"],
+        "not_shared"
+    );
+    let page = paint(&mut app);
+    assert!(
+        page.contains("#2 MCP · other")
+            && page.contains("second-error")
+            && !page.contains("submitted-secret")
+            && !page.contains("å-first"),
+        "{page}"
+    );
+    key(&mut app, Char('1'));
+    ctrl(&mut app, 's');
+    assert_eq!(
+        request(&mut app, &other, get.clone())["error"],
+        "not_shared"
+    );
+    let page = paint(&mut app);
+    assert!(
+        page.contains("Submitted SQL (masked)")
+            && page.contains("Price2")
+            && !page.contains("submitted-secret"),
+        "{page}"
+    );
+    ctrl(&mut app, 's');
+    let body = request(&mut app, &other, get.clone());
+    let text = body["data"]["text"].as_str().unwrap();
+    assert!(text.contains("second-error") && text.contains("Price2"));
+    for secret in [
+        "submitted-secret",
+        "fake-error",
+        "å-first",
+        "procedure-error",
+        "warning-marker",
+        "three",
+    ] {
+        assert!(!text.contains(secret));
+    }
+    assert_eq!(
+        request(&mut app, &first, get.clone())["error"],
+        "not_shared"
+    );
+    key(&mut app, Char('r'));
+    assert_eq!(
+        request(&mut app, &other, get.clone())["error"],
+        "not_shared"
+    );
+    key(&mut app, Esc);
+    key(&mut app, Char('a'));
+    key(&mut app, Enter);
+    paint(&mut app);
+    app.agents.clients[0].paused = true;
+    ctrl(&mut app, 's');
+    assert!(app.agents.clients[0].shared.is_none());
+    assert_eq!(app.tab().editor.revision, revision);
+    assert_eq!(app.tabs.len(), 1);
+    assert!(app.history.is_empty() && !app.tab().query_running());
+}
+
+#[test]
+fn jobs_cancel_one_of_two_agents_with_the_same_operation_name() {
+    let mut a = App::new();
+    let first = pair(&mut a, "one");
+    let second = pair(&mut a, "two");
+    let start = json!({"type":"start","operation":"same","tool":"query","sql":"private-marker"});
+    first.send(start.clone()).unwrap();
+    until(&mut a, |a| a.agents.activity.len() == 1);
+    second.send(start).unwrap();
+    until(&mut a, |a| a.agents.activity.len() == 2);
+    a.act(Action::JobFilter(crate::jobs::Filter::Running));
+    let frame = paint(&mut a);
+    assert!(
+        frame.contains("Agent #1")
+            && frame.contains("Agent #2")
+            && !frame.contains("private-marker")
+    );
+    key(&mut a, Down);
+    paint(&mut a);
+    key(&mut a, F(6));
+    assert!(paint(&mut a).contains("cancel requested"));
+    until(&mut a, |_| {
+        first
+            .receive()
+            .unwrap()
+            .is_some_and(|v| v == json!({"type":"cancel","operation":"same"}))
+    });
+    assert!(second.receive().unwrap().is_none());
+    first
+        .send(json!({"type":"finish","operation":"same","status":"cancelled"}))
+        .unwrap();
+    until(&mut a, |a| a.agents.activity[0].duration.is_some());
+    paint(&mut a);
+    key(&mut a, F(6));
+    assert_eq!(a.agents.activity[1].status, "running");
+    key(&mut a, Char('a'));
+    assert!(paint(&mut a).contains("cancelled"));
 }

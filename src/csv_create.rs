@@ -22,6 +22,12 @@ pub enum Command {
     Field(usize),
     Select(usize),
     Review,
+    Toggle,
+    CopyErrors,
+    Template(bool),
+    Map,
+    Swedish,
+    Destination(bool),
     Create,
 }
 
@@ -36,6 +42,7 @@ pub enum Stage {
 
 enum Outcome {
     Loaded(Arc<Snapshot>, Table),
+    Template(Vec<Column>),
     Validated(Import),
     Imported(create::CreateOutcome),
     Invalid(String),
@@ -48,12 +55,14 @@ pub struct Panel {
     pub fields: [String; 3],
     pub delimiter: usize,
     pub header: bool,
+    pub swedish: bool,
     pub field: usize,
     pub snapshot: Option<Arc<Snapshot>>,
     pub table: Table,
     pub selected: usize,
     pub column: Column,
     pub error: String,
+    pub report: String,
     pub cell: Option<(usize, usize)>,
     pub scroll: u16,
     pub review: String,
@@ -86,12 +95,14 @@ impl App {
             fields: [String::new(), "dbo".into(), String::new()],
             delimiter: 0,
             header: true,
+            swedish: false,
             field: 0,
             snapshot: None,
             table: Table::default(),
             selected: 0,
             column: Column::default(),
             error: String::new(),
+            report: String::new(),
             cell: None,
             scroll: 0,
             review: String::new(),
@@ -123,6 +134,11 @@ impl App {
             self.dialog = None;
             return;
         }
+        if cmd == C::CopyErrors && p.stage == Stage::Columns && !p.report.is_empty() {
+            let report = p.report.clone();
+            self.copy_report(move || report);
+            return;
+        }
         if cmd == C::Create
             && p.stage == Stage::Review
             && p.approval.allows(p.scroll)
@@ -147,6 +163,12 @@ impl App {
             return;
         };
         match result {
+            Ok(Outcome::Template(columns)) => {
+                p.table.columns = columns;
+                p.report.clear();
+                p.cell = None;
+                p.error = "Loaded template. Check all columns before review.".into();
+            }
             Ok(Outcome::Loaded(snapshot, table)) => {
                 p.snapshot = Some(snapshot);
                 p.table = table;
@@ -161,7 +183,11 @@ impl App {
                     profile.name,
                     profile.endpoint(),
                     profile.database,
-                    p.fields[0],
+                    format_args!(
+                        "{} · {}",
+                        p.fields[0],
+                        if p.swedish { "Swedish" } else { "Standard" }
+                    ),
                     plan.definition()
                 );
                 p.plan = Some(plan);
@@ -171,6 +197,7 @@ impl App {
             }
             Ok(Outcome::Rejected(e)) => {
                 p.cell = e.cell;
+                p.report = e.report;
                 if let Some((_, column)) = p.cell {
                     p.selected = column;
                 }
@@ -246,6 +273,8 @@ impl Panel {
         let cmd = match k.code {
             Esc => C::Back,
             _ if self.busy() => return None,
+            F(3) | F(4) if self.stage == Stage::Columns => C::Template(k.code == F(3)),
+            F(6) if self.stage == Stage::File => C::Field(5),
             Tab | Down => C::Move(1),
             BackTab | Up => C::Move(-1),
             Left | Right if k.modifiers.is_empty() => {
@@ -284,6 +313,8 @@ impl Panel {
             PageUp => C::Move(-8),
             Home => C::Move(isize::MIN),
             End => C::Move(isize::MAX),
+            Char('x') => C::Toggle,
+            Char('y') if self.stage == Stage::Columns => C::CopyErrors,
             Char('r') => C::Review,
             _ if crate::dialog::input::confirms(k) => C::Create,
             _ => return None,
@@ -299,7 +330,8 @@ impl Panel {
 
     fn command(&mut self, cmd: Command) {
         use Command as C;
-        if matches!(cmd, C::Accept | C::Back | C::Review) {
+        if matches!(cmd, C::Accept | C::Back | C::Review | C::Toggle) {
+            self.report.clear();
             self.cell = None;
         }
         match (self.stage, cmd) {
@@ -312,6 +344,10 @@ impl Panel {
                 self.field = i;
                 match (self.stage, i) {
                     (Stage::File, 3) => self.cycle_delimiter(1),
+                    (Stage::File, 5) => {
+                        self.swedish = !self.swedish;
+                        self.field = 4
+                    }
                     (Stage::File, 4) => self.header = !self.header,
                     (Stage::Edit, 2) => self.column.nullable = !self.column.nullable,
                     _ => {}
@@ -322,9 +358,10 @@ impl Panel {
                 let [path, schema, name] = self.fields.clone();
                 let delim = DELIMITERS[self.delimiter].0;
                 let header = self.header;
+                let sv = self.swedish;
                 self.job = Some(start(move || {
                     Ok(
-                        match Snapshot::load(path.into(), delim, header, schema, name) {
+                        match Snapshot::load_format(path.into(), delim, header, schema, name, sv) {
                             Ok((s, t)) => Outcome::Loaded(s, t),
                             Err(e) => Outcome::Invalid(e),
                         },
@@ -338,7 +375,62 @@ impl Panel {
                     .min(self.table.columns.len() - 1)
             }
             (Stage::Columns, C::Select(i)) if i < self.table.columns.len() => self.selected = i,
+            (Stage::Columns, C::Template(save)) => {
+                let Some(snapshot) = self.snapshot.clone() else {
+                    return;
+                };
+                let format = (DELIMITERS[self.delimiter].0, self.header, self.swedish);
+                let path = self.fields[0].clone();
+                let columns = self.table.columns.clone();
+                self.job = Some(start(move || {
+                    type Template = (
+                        (char, bool, bool),
+                        Vec<String>,
+                        Vec<(String, String, bool, bool)>,
+                    );
+                    let path = radverk::expand_home(path.into())?.with_extension("csv.create.json");
+                    if save {
+                        let fields: Vec<_> = columns
+                            .iter()
+                            .map(|c| (&c.name, &c.datatype, c.nullable, c.dropped))
+                            .collect();
+                        crate::settings::write(&path, (format, &snapshot.headers, fields), false)?;
+                        return Ok(Outcome::Invalid(
+                            "Saved .csv.create.json beside the file.".into(),
+                        ));
+                    }
+                    let (fmt, headers, fields): Template = crate::settings::read(&path)?;
+                    if fmt != format || snapshot.headers != headers || fields.len() != columns.len()
+                    {
+                        return Err("Template format or headers do not match.".into());
+                    }
+                    let mut table = Table::default();
+                    for (i, (name, datatype, nullable, skip)) in fields.into_iter().enumerate() {
+                        create::store(
+                            &mut table,
+                            i,
+                            Column {
+                                name,
+                                datatype,
+                                nullable,
+                                ..Default::default()
+                            },
+                        )?;
+                        table.columns[i].dropped = skip;
+                    }
+                    Ok(Outcome::Template(table.columns))
+                }));
+            }
+            (Stage::Columns, C::Toggle) => {
+                let col = &mut self.table.columns[self.selected];
+                col.dropped = !col.dropped;
+                self.error.clear();
+            }
             (Stage::Columns, C::Accept) => {
+                if self.table.columns[self.selected].dropped {
+                    self.error = "Include this column before editing.".into();
+                    return;
+                }
                 self.column = self.table.columns[self.selected].clone();
                 self.field = 0;
                 self.error.clear();

@@ -160,11 +160,13 @@ pub struct SignIn {
     pub diagnostics: Diagnostics,
     pub stop: CancellationToken,
     code: Arc<Mutex<Option<Challenge>>>,
+    observed: Arc<Mutex<Option<String>>>,
 }
 #[derive(Clone)]
 pub struct Challenge {
     pub url: &'static str,
     pub code: Secret,
+    pub deadline: Instant,
 }
 
 impl SignIn {
@@ -175,14 +177,24 @@ impl SignIn {
         }
     }
     pub fn challenge(&self) -> Option<Challenge> {
-        self.code.lock().ok()?.clone()
+        let slot = self.code.lock().ok()?;
+        slot.as_ref()
+            .filter(|c| !self.stop.is_cancelled() && c.deadline > Instant::now())
+            .cloned()
+    }
+    pub fn observed(&self) -> Option<String> {
+        self.observed.lock().ok()?.clone()
+    }
+    pub fn cancel(&self) {
+        let _guard = self.code.lock();
+        self.stop.cancel();
     }
     // Explicit tests always verify the provider's current identity.
     pub fn authenticate(&self, p: &Profile, show: impl Fn(&Challenge)) -> Result<()> {
-        self.sign_in(p, show)
+        self.sign_in(p, show, true)
             .inspect_err(|error| diagnose::fallback(&self.diagnostics, error))
     }
-    fn sign_in(&self, p: &Profile, show: impl Fn(&Challenge)) -> Result<()> {
+    fn sign_in(&self, p: &Profile, show: impl Fn(&Challenge), explicit: bool) -> Result<()> {
         p.validate()?;
         let Some(a) = &p.entra else { return Ok(()) };
         let cloud = Cloud::for_profile(p)?;
@@ -192,9 +204,10 @@ impl SignIn {
         let result = match a.method {
             Method::AzureCli => cli(p, cloud, self),
             Method::DeviceCode => {
-                device::sign_in(a, cloud, &self.stop, &self.diagnostics, |code| {
+                device::sign_in(a, cloud, &self.stop, &self.diagnostics, |code, deadline| {
                     let challenge = Challenge {
                         url: cloud.verification,
+                        deadline,
                         code,
                     };
                     if let Ok(mut slot) = self.code.lock() {
@@ -204,14 +217,28 @@ impl SignIn {
                 })
             }
         };
-        if let Ok(mut code) = self.code.lock() {
-            *code = None;
-        }
+        // Serialize final publication with cancellation and replacement codes.
+        let mut code = self.code.lock().map_err(|_| CANCELLED)?;
+        *code = None;
         let token = result?;
+        if a.method == Method::DeviceCode
+            && let Ok(mut seen) = self.observed.lock()
+        {
+            *seen = token
+                .account
+                .as_ref()
+                .map(|name| format!("{} · {}", name, token.tenant));
+        }
         if self.stop.is_cancelled() {
             return Err(CANCELLED);
         }
-        save(p, cloud, token)
+        let mut signed_out = SIGNED_OUT.lock().map_err(|_| CANCELLED)?;
+        if !explicit && signed_out.contains(&p.id) {
+            return Err(CANCELLED);
+        }
+        save(p, cloud, token)?;
+        signed_out.remove(&p.id);
+        Ok(())
     }
 }
 
@@ -272,6 +299,26 @@ fn save(p: &Profile, cloud: Cloud, token: Token) -> Result<()> {
     });
     Ok(())
 }
+pub fn cloud_name(p: &Profile) -> Result<&'static str> {
+    Ok(Cloud::for_profile(p)?.name)
+}
+pub fn signed_in(p: &Profile) -> bool {
+    Cloud::for_profile(p).is_ok_and(|cloud| {
+        CACHE.lock().is_ok_and(|cache| {
+            cache
+                .iter()
+                .any(|e| e.matches(p, cloud) && e.expires > cutoff())
+        })
+    })
+}
+// Explicit sign-out must also suppress automatic Azure CLI acquisition.
+static SIGNED_OUT: LazyLock<Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
+pub fn sign_out(id: &str) {
+    let mut guard = SIGNED_OUT.lock().unwrap_or_else(|e| e.into_inner());
+    guard.insert(id.into());
+    forget(id);
+}
 pub(crate) fn forget(id: &str) {
     if let Ok(mut cache) = CACHE.lock() {
         cache.retain(|e| e.profile.id != id);
@@ -291,12 +338,14 @@ pub(crate) fn token(p: &Profile) -> Result<Secret> {
     if let Some(secret) = cached() {
         return Ok(secret);
     }
-    if auth.method == Method::DeviceCode {
+    if auth.method == Method::DeviceCode
+        || SIGNED_OUT.lock().map_err(|_| CANCELLED)?.contains(&p.id)
+    {
         return Err(
             "Entra sign-in needed or expired. Open Profiles and press t to sign in.".into(),
         );
     }
-    SignIn::default().authenticate(p, |_| {})?;
+    SignIn::default().sign_in(p, |_| {}, false)?;
     cached().ok_or(EXPIRED)
 }
 
@@ -382,7 +431,17 @@ fn cli(p: &Profile, cloud: Cloud, flow: &SignIn) -> Result<Token> {
         cmd.arg("account")
             .args(args)
             .args(["--output", "json", "--only-show-errors"]);
-        run_cli(cmd, flow)
+        let json = run_cli(cmd, flow)?;
+        if args == ["show"]
+            && let Ok(a) = serde_json::from_str::<Account>(&json)
+            && let Ok(mut seen) = flow.observed.lock()
+        {
+            *seen = Some(format!(
+                "{} · {} · subscription {}",
+                a.user.name, a.tenant, a.id
+            ));
+        }
+        Ok(json)
     })
 }
 fn acquire_cli(
@@ -454,6 +513,9 @@ mod tests {
             color: None,
             trust_server_certificate: false,
             server_certificate: None,
+            editor: Default::default(),
+            #[cfg(target_os = "macos")]
+            session_only: false,
             #[cfg(target_os = "linux")]
             secret_service: false,
         }
@@ -707,6 +769,48 @@ mod tests {
             .unwrap()
             .expires = 1;
         assert!(crate::db::login(&p).is_err());
+    }
+
+    #[test]
+    fn expired_and_cancelled_challenges_cannot_be_displayed_or_copied() {
+        let flow = SignIn::default();
+        let install = |deadline| {
+            *flow.code.lock().unwrap() = Some(Challenge {
+                url: CLOUDS[0].verification,
+                code: Secret::new("temporary".into()),
+                deadline,
+            });
+        };
+        install(Instant::now());
+        assert!(flow.challenge().is_none());
+        install(Instant::now() + std::time::Duration::from_secs(60));
+        assert!(flow.challenge().is_some());
+        flow.cancel();
+        assert!(flow.challenge().is_none());
+    }
+
+    #[test]
+    fn sign_out_does_not_fall_back_to_cli_or_affect_another_profile() {
+        let p = profile(Method::AzureCli);
+        let mut other = p.clone();
+        other.id = Uuid::new_v4().to_string();
+        for v in [&p, &other] {
+            save(
+                v,
+                CLOUDS[0],
+                Token {
+                    value: Secret::new("temporary".into()),
+                    expires_on: cutoff() + 600,
+                    tenant: TENANT.into(),
+                    account: Some(USER.into()),
+                },
+            )
+            .unwrap();
+        }
+        sign_out(&p.id);
+        assert!(!signed_in(&p) && token(&p).is_err());
+        assert!(signed_in(&other));
+        forget(&other.id);
     }
 
     #[test]

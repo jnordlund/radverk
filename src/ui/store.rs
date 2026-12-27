@@ -109,15 +109,37 @@ impl Canvas<'_, '_> {
         );
         self.put(x, y + 2, width, &a, ink(FG));
         self.put(x, y + 3, width, &older, ink(DIM));
-        if let Some(doc) = &p.detail {
+        if let Some(detail) = &p.detail {
+            let doc = detail.document();
+            let (index, count) = detail.position();
             let id = board.queries[p.selected].id;
             self.put(
                 x,
                 y + 5,
                 width,
-                &format!("Query {id} · Plans, waits and SQL · End for SQL"),
+                &if index == 0 {
+                    format!("Query {id} · Plans, waits and SQL · End for SQL")
+                } else {
+                    format!("Query {id} · Selection {index} / {count} · UTC")
+                },
                 ink(MINT).bold(),
             );
+            if count > 0 {
+                self.button(
+                    x + width - 36,
+                    y + 4,
+                    "Shift+Tab Previous",
+                    ink(CYAN),
+                    StoreCommand(C::Plan(-1)),
+                );
+                self.button(
+                    x + width - 14,
+                    y + 4,
+                    "Tab Next plan",
+                    ink(CYAN),
+                    StoreCommand(C::Plan(1)),
+                );
+            }
             p.page = (bottom - y - 8) as usize;
             p.scroll = p.scroll.min(doc.lines.saturating_sub(p.page));
             for (i, (_, line)) in doc.page(p.scroll, p.page).enumerate() {

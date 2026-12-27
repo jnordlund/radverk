@@ -1,5 +1,6 @@
 //! Local, opt-in TUI collaboration. Only this process can open a review.
 //! Messages from clients are untrusted data and never synthesize UI input.
+mod activity;
 mod edit;
 mod panel;
 pub(crate) use panel::PanelScreen;
@@ -7,6 +8,10 @@ mod proposal;
 pub(crate) use proposal::clean as valid_proposal_text;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod rex;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn rex_available() -> bool {
+    rex::available()
+}
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use rex::bridge::run as rex_bridge;
 mod share;
@@ -48,7 +53,28 @@ struct Draft {
     scope: Option<rex::Scope>,
 }
 
+struct Snapshot {
+    at: Instant,
+    text: String,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    access: Option<rex::SnapshotAccess>,
+}
+
+impl Snapshot {
+    fn new(at: Instant, text: String) -> Self {
+        Self {
+            at,
+            text,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            access: None,
+        }
+    }
+}
+
 struct Client {
+    paused: bool,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    resuming: Option<crate::workspace::Job<bool>>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     rex: Option<rex::Candidate>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -58,16 +84,37 @@ struct Client {
     peer: Peer,
     since: Instant,
     started: String,
-    shared: Option<(Instant, String)>,
+    shared: Option<Snapshot>,
     draft: Option<Draft>,
 }
 
 impl Client {
+    fn accepts_pair(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.rex.is_some() && !self.paused && !self.origin.is_empty() && !self.peer.closed()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            false
+        }
+    }
+    fn transport(&self) -> &'static str {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if self.rex.is_some() {
+            return "Rex Block API";
+        }
+        "MCP"
+    }
     fn label(&self) -> String {
-        format!("#{} {}", self.number, self.origin)
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if self.rex.is_some() {
+            return format!("#{} {}", self.number, self.origin);
+        }
+        format!("#{} MCP · {}", self.number, self.origin)
     }
     fn context(&mut self) -> Reply {
-        if let Some((at, text)) = &self.shared
+        if let Some(Snapshot { at, text, .. }) = &self.shared
             && let Some(left) = SHARE.checked_sub(at.elapsed())
             && !left.is_zero()
         {
@@ -79,6 +126,9 @@ impl Client {
 }
 
 struct Operation {
+    job_id: uuid::Uuid,
+    detail: Option<activity::Detail>,
+    transport: &'static str,
     client: usize,
     id: String,
     tool: String,
@@ -112,6 +162,34 @@ pub struct Hub {
 }
 
 impl Hub {
+    pub fn pending_count(&self) -> usize {
+        self.proposals
+            .iter()
+            .filter(|p| p.state == State::Pending)
+            .count()
+            + self.clients.iter().filter(|c| c.draft.is_some()).count()
+    }
+    pub fn pause_for_close(&mut self) {
+        self.cancel_edit();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        for c in &mut self.clients {
+            c.database.invalidate();
+        }
+    }
+    pub fn closing_status(&self) -> String {
+        let running = self
+            .activity
+            .iter()
+            .filter(|o| o.duration.is_none())
+            .count();
+        let pending = self
+            .proposals
+            .iter()
+            .filter(|p| p.state == State::Pending)
+            .count();
+        let drafts = self.clients.iter().filter(|c| c.draft.is_some()).count();
+        format!("Agents paused · {running} running · {pending} proposals · {drafts} drafts")
+    }
     pub fn cancel_edit(&mut self) {
         self.edit = None;
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -124,7 +202,7 @@ impl Hub {
         let number = self.live?;
         self.clients
             .iter()
-            .find(|c| c.number == number)
+            .find(|c| c.number == number && !c.paused)
             .map(Client::label)
     }
 
@@ -244,14 +322,10 @@ impl Hub {
         {
             return;
         }
-        if self.activity.len() >= 128 {
-            let Some(i) = self.activity.iter().position(|o| o.duration.is_some()) else {
-                return;
-            };
-            self.panel.hits.clear();
-            self.activity.remove(i);
+        if !self.make_room() {
+            return;
         }
-        // Never render agent-supplied arguments, SQL, errors or row data in this log.
+        // Telemetry is untrusted. Only the local executor may attach a detail.
         let target = sources
             .iter()
             .find(|s| !s.retired && Some(s.profile.name.as_str()) == msg["profile"].as_str())
@@ -263,6 +337,9 @@ impl Hub {
             })
             .unwrap_or_else(|| "—".into());
         self.activity.push(Operation {
+            job_id: uuid::Uuid::new_v4(),
+            detail: None,
+            transport: self.transport(client),
             client,
             id: id.into(),
             tool: tool.into(),
@@ -276,6 +353,9 @@ impl Hub {
 
     fn request(&mut self, i: usize, msg: &Value, sources: &[Source], tab: &mut Tab) -> Reply {
         let client = &mut self.clients[i];
+        if client.paused {
+            return Err("forbidden");
+        }
         if client.origin.is_empty() {
             if msg["type"] != "pair" {
                 return Err("forbidden");
@@ -320,7 +400,11 @@ impl Hub {
                 Edit::replace(&mut self.edit, client.number, msg, sources, tab, || {
                     #[cfg(any(target_os = "macos", target_os = "linux"))]
                     if client.rex.is_some() {
-                        return client.database.valid(msg).then_some(()).ok_or("cancelled");
+                        return client
+                            .database
+                            .can_apply_edit(msg)
+                            .then_some(())
+                            .ok_or("cancelled");
                     }
                     (!client.peer.closed()
                         && wire::monotonic_ms()
@@ -388,14 +472,24 @@ impl Hub {
             let Some(request) = msg["request"].as_str().filter(|s| s.len() <= 64) else {
                 continue;
             };
+            if matches!(app.dialog, Some(crate::app::Dialog::Discard(_))) {
+                self.clients[i]
+                    .peer
+                    .send(json!({"type":"reply","request":request,"error":"busy"}))?;
+                continue;
+            }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             if self.start_database(i, &msg, app)? {
                 continue;
             }
             let mut reply = json!({"type":"reply","request":request});
+            let revision = app.tab().editor.revision;
             match self.request(i, &msg, sources, &mut app.tabs[app.current]) {
                 Ok(data) => reply["data"] = data,
                 Err(code) => reply["error"] = code.into(),
+            }
+            if msg["type"] == "replace" && app.tab().editor.revision != revision {
+                self.record_replacement(self.clients[i].number, app.tab(), sources);
             }
             self.clients[i].peer.send(reply)?;
         }
@@ -405,6 +499,9 @@ impl Hub {
     fn add_client(&mut self, peer: Peer, origin: String) {
         self.serial += 1;
         self.clients.push(Client {
+            paused: false,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            resuming: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             rex: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -422,7 +519,11 @@ impl Hub {
     fn poll(&mut self, app: &mut App) {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
+            if matches!(app.dialog, Some(crate::app::Dialog::Discard(_))) {
+                self.pause_for_close();
+            }
             self.poll_rex(app);
+            self.poll_resumes();
             self.poll_access(app);
             self.poll_policy();
         }
@@ -440,10 +541,7 @@ impl Hub {
         }
         for i in (0..self.clients.len()).rev() {
             let c = &mut self.clients[i];
-            if c.shared
-                .as_ref()
-                .is_some_and(|(at, _)| at.elapsed() >= SHARE)
-            {
+            if c.shared.as_ref().is_some_and(|s| s.at.elapsed() >= SHARE) {
                 c.shared = None
             }
             if (c.origin.is_empty() && c.since.elapsed() > Duration::from_secs(10))
@@ -525,11 +623,12 @@ impl App {
         let edited = revision != self.tab().editor.revision;
         let draft = drafts(&self.agents) > before;
         let new = self.agents.proposals.len() > previous;
-        if new {
-            self.notice = "Agent proposal pending · Ctrl+P → Agents".into();
-        }
-        if draft {
-            self.notice = "SQL draft pending · Ctrl+P → Agents".into();
+        if new || draft {
+            self.notice = format!(
+                "Inbox · {} pending · {} then 3",
+                self.agents.pending_count(),
+                self.assigned_keys()[3]
+            );
         }
         if edited {
             self.notice = if self.editing {

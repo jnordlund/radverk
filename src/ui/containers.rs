@@ -188,7 +188,14 @@ impl Canvas<'_, '_> {
                 "Saved connection profiles are unchanged.",
                 ink(DIM),
             );
-            buttons.extend([(" Esc Cancel ", C::Back), (" y Remove ", C::Confirm)]);
+            buttons.extend([
+                (" Esc Cancel ", C::Back),
+                if purge {
+                    (" D Remove and erase volume ", C::Purge)
+                } else {
+                    (" y Remove ", C::Confirm)
+                },
+            ]);
         } else {
             self.put(x, y, width, "Managed containers", ink(MINT).bold());
             self.put(
@@ -265,6 +272,27 @@ impl Canvas<'_, '_> {
                 }
                 if row.state == "running" {
                     buttons.push((" t Stop ", C::Stop));
+                    if !p.busy() {
+                        self.button(x, end - 5, " u Disk ", ink(CYAN), DockerCommand(C::Usage));
+                        if row.ready {
+                            self.button(
+                                x + 9,
+                                end - 5,
+                                " a AdventureWorks ",
+                                ink(CYAN),
+                                DockerCommand(C::Sample),
+                            );
+                        }
+                    }
+                    if let Some(size) = p.usage.get(&row.id) {
+                        self.put(
+                            x + 28,
+                            end - 5,
+                            width - 28,
+                            &clip(size, width - 28),
+                            ink(FG),
+                        );
+                    }
                 }
                 if row.ready {
                     buttons.push((" p LOCAL profile ", C::Profile));
@@ -301,7 +329,11 @@ impl Canvas<'_, '_> {
                     xx,
                     end,
                     label,
-                    ink(if cmd == C::Confirm { RED } else { CYAN }),
+                    ink(if matches!(cmd, C::Confirm | C::Purge) {
+                        RED
+                    } else {
+                        CYAN
+                    }),
                     DockerCommand(cmd),
                 );
                 xx += label.width() as u16 + 1;

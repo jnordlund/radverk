@@ -14,10 +14,15 @@ use std::{
 pub struct Tab {
     pub id: uuid::Uuid,
     pub origin: Option<uuid::Uuid>,
+    pub relation: Option<crate::relations::Step>,
     pub query: crate::query::Query,
     pub designed: bool,
     pub sqlcmd: bool,
     pub name: String,
+    pub alias: Option<String>,
+    pub pinned: bool,
+    pub agent_edits_locked: bool,
+    pub agent_revision: Option<u64>,
     pub target: usize,
     pub editor: Editor,
     pub grid: Grid,
@@ -32,7 +37,12 @@ pub struct Tab {
     pub file: Option<Document>,
     pub missing_file: Option<PathBuf>,
     pub restoring: Option<Job<Document>>,
+    pub tx_log: std::collections::VecDeque<crate::query::Submission>,
+    pub restore_position: [usize; 4],
+    pub saving_path: Option<PathBuf>,
+    pub save_error: Option<radverk::storage::Error>,
     pub saving: Option<Job<Document>>,
+    queued_save: Option<String>,
 }
 
 impl super::App {
@@ -40,6 +50,9 @@ impl super::App {
     // restores can all change which parent folders are needed.
     pub(crate) fn tab_label(&self, index: usize) -> String {
         let tab = &self.tabs[index];
+        if let Some(label) = &tab.alias {
+            return label.clone();
+        }
         let name = tab.name.replace(char::is_control, "�");
         let Some(path) = tab.document_path() else {
             return name;
@@ -85,7 +98,7 @@ impl super::App {
 }
 
 impl Tab {
-    fn document_path(&self) -> Option<&Path> {
+    pub(crate) fn document_path(&self) -> Option<&Path> {
         self.file
             .as_ref()
             .map(|doc| doc.path.as_path())
@@ -102,10 +115,15 @@ impl Tab {
         Self {
             id: uuid::Uuid::new_v4(),
             origin: None,
+            relation: None,
             query,
             designed: false,
             sqlcmd: false,
             name: name.into(),
+            alias: None,
+            pinned: false,
+            agent_edits_locked: false,
+            agent_revision: None,
             target,
             editor,
             grid,
@@ -124,7 +142,12 @@ impl Tab {
             file: None,
             missing_file: None,
             restoring: None,
+            tx_log: Default::default(),
+            restore_position: [0; 4],
+            saving_path: None,
+            save_error: None,
             saving: None,
+            queued_save: None,
         }
     }
     pub fn can_arrange(&self) -> bool {
@@ -145,8 +168,9 @@ impl Tab {
         if self.editor.revision != 0 || self.editor.dirty() || self.saving.is_some() {
             self.name = format!("Draft · {name}");
         } else if let Ok(doc) = result {
-            let mut editor = Editor::new(&doc.original);
+            let mut editor = Editor::new(doc.sql());
             editor.catalog = self.editor.catalog.take();
+            editor.restore_position(self.restore_position);
             self.editor = editor;
             self.document(doc);
         } else {
@@ -161,13 +185,35 @@ impl Tab {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.editor.original.clone_from(&doc.original);
+        self.editor.set_original(doc.sql());
         self.file = Some(doc);
         self.missing_file = None;
     }
-    pub(super) fn save(&mut self, path: PathBuf, expected: Option<String>) {
-        let text = self.editor.file_text();
+    /// False means the caller needs to ask for a destination.
+    pub(crate) fn save_current(&mut self) -> bool {
+        if self.saving.is_some() {
+            // Coalesce requests, never edits made after the last request.
+            self.queued_save = Some(self.editor.file_text());
+        } else if let Some(doc) = &self.file {
+            self.save(doc.path.clone(), Some(doc.original.clone()));
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn save(&mut self, path: PathBuf, expected: Option<String>) {
+        self.write_snapshot(path, expected, self.editor.file_text());
+    }
+
+    fn write_snapshot(&mut self, path: PathBuf, expected: Option<String>, mut text: String) {
+        let bom = self.file.as_ref().is_some_and(Document::has_bom);
+        self.saving_path = Some(path.clone());
+        self.save_error = None;
         self.saving = Some(start(move || {
+            if bom {
+                text.insert(0, '\u{feff}');
+            }
             files::save(radverk::expand_home(path)?, expected, text)
         }));
     }
@@ -184,6 +230,11 @@ impl Tab {
         self.start = Instant::now();
         self.preview = false;
         self.last_sql = sql;
+        self.query.submitted_scope = if self.editor.has_selection() {
+            "Selection"
+        } else {
+            "Script"
+        };
         self.query.document = Some(self.editor.document_id);
         self.query.revision = self.editor.revision;
         self.grid = Grid::new(demo::schema(table), vec![]);
@@ -200,11 +251,11 @@ impl Tab {
         self.ms = self.start.elapsed().as_millis();
     }
 
-    pub(super) fn query_running(&self) -> bool {
+    pub fn query_running(&self) -> bool {
         self.job.is_some() || self.query.run.is_some()
     }
 
-    pub(super) fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.query_running()
             || self.read.is_some()
             || self.cell.pending.is_some()
@@ -212,12 +263,26 @@ impl Tab {
     }
 
     pub(super) fn poll_save(&mut self) -> Option<String> {
-        Some(match poll(&mut self.saving)? {
+        let result = poll(&mut self.saving)?;
+        let queued = self.queued_save.take();
+        Some(match result {
             Ok(doc) => {
                 self.document(doc);
-                format!("Saved {}", self.name)
+                if let (Some(text), Some(doc)) = (queued, &self.file) {
+                    // Recheck the exact bytes just written, including the BOM.
+                    self.write_snapshot(doc.path.clone(), Some(doc.original.clone()), text);
+                    return None;
+                }
+                if self.editor.dirty() {
+                    format!("Newer edits unsaved · Saved {}", self.name)
+                } else {
+                    format!("Saved {}", self.name)
+                }
             }
-            Err(e) => e.into(),
+            Err(e) => {
+                self.save_error = Some(e);
+                e.into()
+            }
         })
     }
 

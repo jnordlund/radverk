@@ -68,6 +68,7 @@ fn returning_to_the_approved_database_cannot_relabel_rows_or_messages() {
     tab.apply_event(Event::Columns(vec![Column::new("City", "text", 8)]));
     tab.apply_event(Event::Rows(vec![vec![Cell::Text("other-db".into())]]));
     tab.apply_event(Event::Finished(Report {
+        diagnostics: vec![],
         origin: None,
         outcome: Outcome::Complete,
         login_failed: false,
@@ -228,6 +229,7 @@ fn output(app: &mut App, outcome: Outcome) {
     tab.apply_event(Event::Columns(vec![Column::new("City", "text", 8)]));
     tab.apply_event(Event::Rows(vec![vec![Cell::Text("Oslo".into())]]));
     tab.apply_event(Event::Finished(Report {
+        diagnostics: vec![],
         origin: Some(Box::new(origin)),
         outcome,
         login_failed: false,
@@ -339,4 +341,25 @@ fn history_uses_five_latest_matching_submissions_and_masks_by_default() {
     assert_eq!(h["masked"], true);
     app.sources[0].profile.host = "changed.example".into();
     assert_eq!(read(&app, &grant(&app), "history").unwrap()["text"], "");
+}
+
+#[test]
+fn masked_partial_selection_uses_file_offsets_inside_a_literal() {
+    let mut app = App::new();
+    let mut g = grant(&app);
+    g.bits = SELECTION;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("partial.sql");
+    std::fs::write(
+        &path,
+        "SELECT År,\r\n N'private',\r\n City, -- note\r\n Region\nFROM Places",
+    )
+    .unwrap();
+    app.tabs[0] = app.file_tab(app.tab().target, crate::files::load(path).unwrap());
+    app.active().editor.click(4, 1, false);
+    app.active().editor.click(7, 3, true);
+    assert_eq!(
+        read(&app, &g, "selection").unwrap()["text"],
+        "?,\r\n City, ?\r\n Region"
+    );
 }

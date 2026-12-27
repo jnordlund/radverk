@@ -48,7 +48,14 @@ enum Buttons {
     Close,
     // Keep Review and the following confirmation at different click positions.
     OffsetConfirm,
-    Cell { null: bool },
+    Append {
+        mapped: bool,
+        errors: bool,
+        swedish: bool,
+    },
+    Cell {
+        null: bool,
+    },
     Transactions(&'static [Transaction]),
     Scripts(&'static [Script]),
 }
@@ -100,7 +107,7 @@ impl Canvas<'_, '_> {
             Rect::new(b.x + 3, b.y + 2, w - 6, h - 6),
         );
         let y = b.bottom() - 3;
-        let x = if matches!(buttons, Buttons::OffsetConfirm) {
+        let x = if matches!(buttons, Buttons::OffsetConfirm | Buttons::Append { .. }) {
             b.x + 26
         } else {
             b.right() - 3 - action.width() as u16
@@ -136,13 +143,82 @@ impl Canvas<'_, '_> {
                     x += label.len() as u16 + 2;
                 }
             }
+            Buttons::Append {
+                mapped,
+                errors,
+                swedish,
+            } => {
+                use crate::csv_create::Command as C;
+                self.button(x, y, " Esc Cancel ", selected(), Dismiss);
+                self.button(
+                    x + 13,
+                    y,
+                    if mapped { " F2 File " } else { " F2 Map " },
+                    ink(CYAN),
+                    CsvCommand(C::Map),
+                );
+                self.button(
+                    x + 39,
+                    y,
+                    if swedish {
+                        " F6 Swedish "
+                    } else {
+                        " F6 Standard "
+                    },
+                    ink(CYAN),
+                    CsvCommand(C::Swedish),
+                );
+                if mapped {
+                    for (offset, label, cmd) in [
+                        (0, " ↑ ", C::Move(-1)),
+                        (4, " ↓ ", C::Move(1)),
+                        (9, " ← ", C::Destination(false)),
+                        (13, " → ", C::Destination(true)),
+                        (18, " x Skip ", C::Toggle),
+                        (28, " F3 Save template ", C::Template(true)),
+                        (47, " F4 Load template ", C::Template(false)),
+                    ] {
+                        self.button(x + offset, y - 1, label, ink(CYAN), CsvCommand(cmd))
+                    }
+                }
+                if errors {
+                    self.button(
+                        x + 52,
+                        y,
+                        " F8 Copy report ",
+                        ink(GOLD),
+                        CsvCommand(C::CopyErrors),
+                    )
+                }
+            }
             Buttons::Close => self.button(x, y, " Esc Close ", selected(), Dismiss),
             Buttons::Cancel | Buttons::OffsetConfirm | Buttons::Cell { .. } => {
                 self.button(x, y, " Esc  Cancel ", selected(), Dismiss);
                 if let Buttons::Cell { null } = buttons {
-                    self.button(x + 17, y, " Clear ", ink(CYAN), ClearValue);
+                    self.button(x + 13, y, " Clear ", ink(CYAN), ClearValue);
                     self.button(
-                        x + 26,
+                        x + 32,
+                        y,
+                        " Next ",
+                        ink(CYAN),
+                        crate::rows::Command::RowField(1),
+                    );
+                    self.button(
+                        x + 38,
+                        y,
+                        " Reset ",
+                        ink(CYAN),
+                        crate::rows::Command::DefaultValue,
+                    );
+                    self.button(
+                        x + 45,
+                        y,
+                        " FK ",
+                        ink(CYAN),
+                        crate::rows::Command::UseRelated,
+                    );
+                    self.button(
+                        x + 20,
                         y,
                         if null { " Use value " } else { " Set NULL " },
                         ink(CYAN),

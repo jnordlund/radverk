@@ -5,52 +5,143 @@ use radverk::db::metadata::Section;
 
 impl App {
     pub(super) fn workspace_key(&mut self, k: KeyEvent) {
+        if k.code == Esc && self.export_active() {
+            return self.act(CancelExport);
+        }
+        if let Some(action) = self.extra_key(k) {
+            if k.kind == KeyEventKind::Press {
+                self.act(action)
+            }
+            return;
+        }
+        // A terminal can encode a quick Esc then character as a single Alt
+        // chord. Only dispatch explicit bindings, never the plain character.
+        if k.modifiers.contains(Mods::ALT)
+            && let Char(c) = k.code
+        {
+            if self.focus == Pane::Editor && k.modifiers == Mods::ALT && matches!(c, 'n' | 'p') {
+                return self.act(SyntaxStep(c == 'n'));
+            }
+            self.notice = "Unbound Alt key · Press Esc separately".into();
+            return;
+        }
         let ctrl = k.modifiers.contains(Mods::CONTROL);
         let shift = k.modifiers.contains(Mods::SHIFT);
-        if self.focus == Pane::Editor
-            && k.modifiers == Mods::ALT
-            && matches!(k.code, Char('n' | 'p'))
-        {
-            return self.act(SyntaxStep(k.code == Char('n')));
+        if self.editing {
+            if k.code == Null || ctrl && k.code == Char(' ') {
+                return self.act(Suggest);
+            }
+            if !self.tab().editor.choices.is_empty() {
+                match k.code {
+                    F(3) => return self.act(CompletionInline),
+                    F(2) => return self.act(CompletionDetails),
+                    PageUp => return self.act(CompletionPage(-1)),
+                    PageDown => return self.act(CompletionPage(1)),
+                    _ => {}
+                }
+            }
+            if k.code == Esc
+                && (self.tab().editor.due.is_some()
+                    || self.completion.is_some()
+                    || self.tab().editor.snippet_active())
+            {
+                self.completion = None;
+                self.active().editor.cancel_snippet();
+                return;
+            }
         }
         if self.focus == Pane::Editor
             && let Some(command) = crate::editor::commands::Command::shortcut(k)
         {
             return self.act(EditorCommand(command));
         }
+        use crate::sidebar::Command as C;
+        if !self.editing && k.kind == KeyEventKind::Press && (k.modifiers - Mods::SHIFT).is_empty()
+        {
+            match k.code {
+                Char('R')
+                    if self.databases.is_none()
+                        && self
+                            .sources
+                            .get(self.target)
+                            .is_some_and(|s| s.retry_credentials()) =>
+                {
+                    return self.act(RetrySchema(self.target));
+                }
+                Char('D') if self.tab().query.credential_failed => {
+                    return self.act(CopyStoppedSql(self.tab().id));
+                }
+                _ => {}
+            }
+        }
+        if !self.editing {
+            let cmd = match (self.focus, k.code, k.modifiers) {
+                (Pane::Connections, key, Mods::NONE)
+                    if self.live() && self.connections.group.is_none() =>
+                {
+                    match key {
+                        F(4) => Some(C::Certificate),
+                        F(2) => Some(if self.sources[self.target].profile.uses_password() {
+                            C::Password
+                        } else {
+                            C::Account
+                        }),
+                        Char('t') => Some(C::Test),
+                        Char('e') => Some(C::EditProfile),
+                        F(3) => Some(C::Star),
+                        Char('d') => Some(C::BrowseDatabases),
+                        _ => None,
+                    }
+                }
+                (Pane::Queries, Up | Down, Mods::SHIFT) => {
+                    Some(C::MoveTab(if k.code == Up { -1 } else { 1 }))
+                }
+                (Pane::Queries, key, Mods::NONE) => match key {
+                    Char('i') => Some(C::TabInfo),
+                    Char('r') => Some(C::Rename),
+                    Char('p') => Some(C::PinTab),
+                    Char('/') => Some(C::FindTab),
+                    Char('d') => Some(C::Duplicate),
+                    Char('n') => Some(C::NewHere),
+                    _ => None,
+                },
+                (Pane::Objects, key, Mods::NONE) if self.live() && self.databases.is_none() => {
+                    match key {
+                        F(4) => Some(C::Details),
+                        Char('j') => Some(C::Join),
+                        Char('l') => Some(C::Relationships),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Some(cmd) = cmd {
+                return self.act(Sidebar(cmd));
+            }
+        }
         if k.code == F(4)
             && self.tab().grid.messages
-            && let Some(&(_, line)) = self.tab().query.errors.first()
+            && let Some(line) = self.tab().query.error_line()
         {
             return self.act(EditorCommand(crate::editor::commands::Command::Error(line)));
         }
-        match k.code {
-            F(1) => return self.act(Layout),
-            F(3) => return self.act(Library),
-            Char('e') if ctrl => return self.act(Agents),
-            Char('p') if ctrl => return self.act(Palette),
-            Char('b') if ctrl => return self.act(Project),
-            Char('o') if ctrl => return self.act(Open),
-            Char('s') if ctrl => return self.act(Save),
-            Char('g') if ctrl => return self.act(SaveAs),
-            F(5) => return self.act(Run),
-            F(6) => return self.act(Cancel),
-            F(7) => return self.act(FormatSql),
-            F(8) => return self.act(RunStatement),
-            F(9) => return self.act(Estimate),
-            F(10) => return self.act(ProfileQuery),
-            F(11) if self.live() => return self.act(RunLarge),
-            F(12) if self.live() => return self.act(Transactions),
-            Char('c') if ctrl => return self.act(Copy),
-            Char('w') if ctrl => return self.act(Close),
-            _ => {}
+        if let Some(action) = crate::palette::global_key(k, self.live()) {
+            return self.act(self.navigation(action));
+        }
+        // An unbound Ctrl chord must not fall through to a pane's plain
+        // letter shortcut (for example Ctrl+Alt+S sorting the results).
+        if ctrl && k.modifiers != Mods::CONTROL && matches!(k.code, Char(_)) {
+            return;
         }
         if self.editing {
+            if ctrl && matches!(k.code, Char('z' | 'y')) {
+                return self.act(if k.code == Char('z') { Undo } else { Redo });
+            }
             if k.code == Esc {
                 if self.tab().editor.choices.is_empty() {
                     self.editing = false
                 }
-                self.active().editor.choices.clear()
+                self.active().editor.cancel_choices()
             } else {
                 self.active().editor.key(k)
             }
@@ -64,6 +155,8 @@ impl App {
                 self.open_quick_menu();
                 return;
             }
+            Char('M') if (k.modifiers - Mods::SHIFT).is_empty() => ContextMenu,
+            Char('0') if k.modifiers.is_empty() && k.kind == KeyEventKind::Press => ToggleSidebar,
             Char(c @ '1'..='5') if k.modifiers.is_empty() => {
                 Focus(Pane::ALL[c as usize - '1' as usize])
             }
@@ -109,6 +202,10 @@ impl App {
             _ if self.focus == Pane::Results && self.tab().query.stats.is_some() => match k.code {
                 Esc | Enter => Results,
                 Char('m') => Messages,
+                Char('f') => FreezeStats,
+                Char('[') => StepStats(false),
+                Char(']') => StepStats(true),
+                Char('y') => CopyStats,
                 Up => ScrollStats(-1),
                 Down => ScrollStats(1),
                 PageUp => ScrollStats(-(self.page as isize)),
@@ -158,6 +255,13 @@ impl App {
             {
                 SessionPassword
             }
+            Char('i')
+                if self.focus == Pane::Connections
+                    && self.live()
+                    && self.connections.group.is_none() =>
+            {
+                TargetDetails
+            }
             Char('p') if self.focus == Pane::Connections => Profiles,
             Left | Right if self.focus == Pane::Connections && self.live() => {
                 Branch(k.code == Right)
@@ -194,6 +298,17 @@ impl App {
             Char(c @ ('[' | ']')) if self.tab().cell.object.is_some() => Page(c == ']'),
             Char('[') => ChangeResult(-1),
             Char(']') => ChangeResult(1),
+            Char(c @ ('f' | ',' | '.' | 'y' | 'Y' | 'a'))
+                if self.tab().grid.messages && !ctrl && self.tab().query.has_output() =>
+            {
+                use crate::query::messages::Command as M;
+                MessageCommand(match c {
+                    'f' => M::Filter,
+                    ',' | '.' => M::Step(c == '.'),
+                    'y' | 'Y' => M::Copy(c == 'Y'),
+                    _ => M::Ask,
+                })
+            }
             Up | PageUp if self.tab().grid.messages => {
                 ScrollMessages(if k.code == Up { -1 } else { -10 })
             }
@@ -210,11 +325,31 @@ impl App {
             }
             Esc if self.tab().grid.messages => Results,
             _ if self.tab().grid.messages => return,
-            Esc if self.tab().grid.detail => Detail,
+            Esc if self.tab().grid.detail_visible() => Detail,
             Esc if !self.tab().grid.filter.is_empty() => Clear,
             Char('v') if !ctrl => Columns,
             Char('d') if !ctrl => CompareData,
             Char('=') if !ctrl => Sum,
+            Char('S') => AddSort(col),
+            Char(c @ ('P' | 'Z' | 'G' | 'N' | 'B' | 'J' | 'C' | 'I' | 'Y'))
+                if self.tab().grid.detail_visible() && !ctrl =>
+            {
+                use crate::inspector::Tool::*;
+                use radverk::export::RowFormat::*;
+                FieldTool(match c {
+                    'P' => PinField,
+                    'Z' => MaxValue,
+                    'G' => Find,
+                    'N' => Name,
+                    'B' => Both,
+                    'J' => Row(Json),
+                    'C' => Row(Csv),
+                    'I' => Row(Insert),
+                    _ => Value,
+                })
+            }
+            Char('R') if self.tab().grid.detail_visible() => RawDetail,
+            Char('H') if self.tab().grid.detail_visible() => HideEmpty,
             Char('s') => Sort(col),
             Char('/') => Filter,
             Char('p') => Pin,
@@ -223,11 +358,12 @@ impl App {
             Char('-') => Width(-1),
             Char('y') => Copy,
             Char('c') if self.live() && !ctrl => ImportCsv,
+            Char('D') if self.live() && !ctrl => DuplicateRow,
             Char('i') if self.live() => InsertRow,
             Delete if self.live() => DeleteRow,
             Char('e') => Edit,
             Up | Down | PageUp | PageDown | Home | End
-                if self.tab().grid.detail && k.modifiers.contains(Mods::ALT) =>
+                if self.tab().grid.detail_visible() && k.modifiers.contains(Mods::ALT) =>
             {
                 ScrollDetail(match k.code {
                     Up => -1,

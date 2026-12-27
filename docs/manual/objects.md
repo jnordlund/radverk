@@ -1,5 +1,13 @@
 # Object explorer
 
+## Inspect an object or draft a JOIN
+
+In a live **Objects** tree, `T`, `V`, `P` and `F` identify tables, views, procedures and functions. Press `/` to find a qualified name, column or parameter. Use `F4` to check the schema and browse fields with their types, lengths, keys and nullability where available. Scroll long names with `←` and `→`. Select a column and press `i` to insert its quoted name into a query on the same target, or `y` to copy its qualified name.
+
+Right-click an object or press `M`. **New SELECT** opens an unsaved draft. **Preview** reads rows immediately. The menu also offers name insertion and copying, favorites, scripts and available metadata. **Ask agent** prepares a selected question in a separate tab. Review it before using `Ctrl+E` to manage sharing. Creating the question grants no access and sends nothing.
+
+To join two tables, select the first and press `j`. Choose the related table by its schema and key columns. Press `Enter` to open a draft containing all column pairs from that foreign key. Check both aliases and the target before running it. Only relationships visible to your account appear. Use `l` instead to follow a relationship in the tree without creating SQL.
+
 ## Preview a table
 
 From a fresh demo, select `dbo.Accounts` and open the results at full width.

@@ -108,6 +108,17 @@ impl Canvas<'_, '_> {
                 ink(DIM),
             );
         }
+        self.button(
+            x + 20,
+            area.bottom(),
+            " F4 History ",
+            ink(CYAN),
+            PublicationHistory,
+        );
+        if update {
+            self.button(x + 24, y + 7, " F7 Backup ", ink(CYAN), BeforeBackup);
+            self.button(x + 38, y + 7, " F8 Compare ", ink(CYAN), BeforeCompare);
+        }
         "Trusted schema packages only. Review does not apply changes."
     }
 
@@ -120,7 +131,30 @@ impl Canvas<'_, '_> {
             _ => "Save to",
         };
         self.database_field(area, form, y + 5, label, &form.file, true);
+        if form.operation == Operation::Backup {
+            self.button(
+                x + 16,
+                area.bottom(),
+                " F3 Name ",
+                ink(CYAN),
+                BackupFilename,
+            );
+            self.button(
+                x + 27,
+                area.bottom(),
+                " F4 History ",
+                ink(CYAN),
+                PublicationHistory,
+            );
+        }
         if compare {
+            self.button(
+                x + 20,
+                area.bottom(),
+                " F4 Select objects ",
+                ink(CYAN),
+                InteractiveCompare,
+            );
             self.database_field(area, form, y + 7, "Save SQL", &form.script, false);
         }
         self.put(
@@ -169,14 +203,18 @@ impl Canvas<'_, '_> {
             x,
             y + 7,
             width,
-            if restore {
-                "Tab / ↑ ↓  Field    Ctrl+U  Clear    Enter  Read backup header"
+            if form.sample.is_some() {
+                "Tab / ↑ ↓  Field   Enter  Inspect · New database only"
+            } else if restore {
+                "Tab / ↑ ↓  Field   Enter  Inspect · Blank name suggests a target"
             } else {
                 "Tab / ↑ ↓  Field    Ctrl+U  Clear    ~/  Home directory"
             },
             ink(DIM),
         );
-        if restore {
+        if form.sample.is_some() {
+            "Trusted AdventureWorks .bak inside this container. No download."
+        } else if restore {
             "Trusted .bak on SQL Server's local disk. Use a new database name."
         } else {
             "Choose an unused name. Radverk checks it before import."

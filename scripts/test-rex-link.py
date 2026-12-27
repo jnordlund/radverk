@@ -452,6 +452,11 @@ def test(binary, root, stack):
         tui.send("\x1b")
         screen("No agents found")
         assert not server.split and not any((root / "codex-home").iterdir())
+        server.blocks.append(server.pane)
+        tui.send("4")
+        screen(f"Codex · PID {pid}")
+        assert "[ A Allow all ]" not in tui.capture() and server.owned is None
+        server.blocks.remove(server.pane)
         # A PID on two panes is ambiguous. A stale PID with the wrong
         # executable must not appear either.
         duplicate = dict(block("same"), fg=second["fg"].copy())
@@ -547,6 +552,19 @@ def test(binary, root, stack):
         wait(lambda: "Checking saved permissions" not in tui.capture())
         tui.send("a\r")
         screen("EDIT SQL")
+        tui.send("\x051P")
+        screen("PAUSED")
+        assert again("current_sql")["error"] == "forbidden"
+        server.blocks.remove(server.pane)
+        tui.send("P")
+        screen("Still paused")
+        assert again("draft", sql="SELECT 0")["error"] == "forbidden"
+        server.blocks.append(server.pane)
+        tui.send("P")
+        screen("same process")
+        tui.send("\x1b")
+        screen("Malmö")
+        print("PASS  Pause, missing pane denied, original recipient resumed")
         check_demo(again, binary, pid)
         read = again("current_sql")
         assert read["masked"] and read["text"] == "SELECT N?;"

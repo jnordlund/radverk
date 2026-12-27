@@ -36,7 +36,9 @@ pub(crate) struct PanelScreen {
     page: Page,
     detail: Option<usize>,
     editing: bool,
+    activity: bool,
     sharing: Option<usize>,
+    choosing_recipient: bool,
 }
 
 #[derive(Default)]
@@ -45,10 +47,17 @@ pub(super) struct Panel {
     confirm_live: Option<usize>,
     page: Page,
     cursor: usize,
+    inbox_drafts: Vec<usize>,
+    operation: Option<(usize, String)>,
+    filter_client: Option<usize>,
+    technical: Option<usize>,
     detail: Option<usize>,
     scroll: usize,
     editor: Option<Editor>,
     sharing: Option<(usize, share::Preview)>,
+    pair: Option<String>,
+    single_operator: bool,
+    choosing_recipient: bool,
     pub message: String,
     pub(super) hits: Vec<(Rect, PanelHit)>,
 }
@@ -100,14 +109,177 @@ impl Panel {
     pub(super) fn page(&mut self, page: Page, len: usize) {
         self.hits.clear();
         self.page = page;
+        self.single_operator = false;
+        self.technical = None;
+        self.choosing_recipient = false;
+        self.pair = None;
+        self.operation = None;
+        self.filter_client = None;
         self.cursor = len.saturating_sub(1);
         self.detail = None;
         self.scroll = 0;
     }
 }
 
+impl Operation {
+    fn request_cancel(&mut self, clients: &[Client]) -> bool {
+        if self.status == "cancel requested" {
+            return false;
+        }
+        let Some(client) = clients.iter().find(|c| c.number == self.client) else {
+            return false;
+        };
+        // A Rex worker can finish while its response is still queued.
+        // Leave the transport able to withdraw that exact response.
+        let remote = || {
+            self.duration.is_none()
+                && client
+                    .peer
+                    .send(json!({"type":"cancel","operation":self.id}))
+                    .is_ok()
+        };
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let sent = if client.rex.is_some() {
+            client.database.cancel(&self.id)
+        } else {
+            remote()
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let sent = remote();
+        if sent {
+            self.status = "cancel requested".into()
+        }
+        sent
+    }
+}
+impl Hub {
+    fn delivery_pending(&self, op: &Operation) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.clients
+                .iter()
+                .find(|c| c.rex.is_some() && c.number == op.client)
+                .is_some_and(|c| c.database.delivery_pending(&op.id))
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            let _ = op;
+            false
+        }
+    }
+    pub(crate) fn query_jobs(
+        &self,
+    ) -> impl Iterator<Item = (uuid::Uuid, usize, &str, &str, &str, bool)> {
+        self.activity
+            .iter()
+            .rev()
+            .filter(|o| matches!(o.tool.as_str(), "query" | "explain"))
+            .map(|o| {
+                (
+                    o.job_id,
+                    o.client,
+                    o.tool.as_str(),
+                    o.started.as_str(),
+                    o.status.as_str(),
+                    o.duration.is_none() || self.delivery_pending(o),
+                )
+            })
+    }
+    pub(crate) fn cancel_job(&mut self, id: uuid::Uuid) -> bool {
+        self.activity
+            .iter_mut()
+            .find(|op| op.job_id == id)
+            .is_some_and(|op| op.request_cancel(&self.clients))
+    }
+}
 impl App {
+    pub(crate) fn open_agent_job(&mut self, id: uuid::Uuid) {
+        if let Some(i) = self.agents.activity.iter().position(|o| o.job_id == id) {
+            self.show_operation(i)
+        } else {
+            self.notice = "Agent activity expired.".into()
+        }
+    }
+    pub(crate) fn review_agent_change(&mut self) {
+        let Some(i) = self.agents.last_edit(self.tab()) else {
+            self.notice = "No local change details for this document.".into();
+            return;
+        };
+        self.show_operation(i)
+    }
+    fn show_operation(&mut self, i: usize) {
+        let hub = &mut self.agents;
+        let op = &hub.activity[i];
+        hub.panel.page(Page::Activity, hub.activity.len());
+        hub.panel.cursor = i;
+        hub.panel.operation = Some((op.client, op.id.clone()));
+        hub.panel.message.clear();
+        self.dialog = Some(crate::app::Dialog::Agents(()));
+    }
+    pub(crate) fn open_inbox(&mut self) {
+        self.dialog = Some(crate::app::Dialog::Agents(()));
+        let hub = &mut self.agents;
+        let panel = &mut hub.panel;
+        panel.inbox_drafts = hub
+            .clients
+            .iter()
+            .filter(|c| c.draft.is_some())
+            .map(|c| c.number)
+            .collect();
+        panel.page(
+            Page::Proposals,
+            hub.proposals.len() + panel.inbox_drafts.len(),
+        );
+    }
+
+    pub(crate) fn share_pair(&mut self, report: String) {
+        self.share_plan(report, false)
+    }
+    pub(crate) fn share_plan(&mut self, report: String, single_operator: bool) {
+        let hub = &mut self.agents;
+        let Some(i) = hub.clients.iter().position(Client::accepts_pair) else {
+            if let Some(crate::app::Dialog::Plan(p)) = &mut self.dialog {
+                let message = "Connect an active Rex agent first. Nothing shared.";
+                if let Some(c) = &mut p.comparison {
+                    c.notice = message;
+                } else {
+                    p.share_notice = message;
+                }
+            }
+            return;
+        };
+        hub.panel.page(Page::Sessions, hub.clients.len());
+        hub.panel.cursor = i;
+        hub.panel.choosing_recipient = true;
+        hub.panel.pair = Some(report);
+        hub.panel.single_operator = single_operator;
+        hub.panel.message.clear();
+        self.dialog = Some(crate::app::Dialog::Agents(()));
+    }
+
+    pub(crate) fn ask_about_error(&mut self) {
+        if self.tab().selected_error().is_none() {
+            self.notice = "Select a completed error first.".into();
+            return;
+        }
+        let hub = &mut self.agents;
+        let Some(i) = hub
+            .clients
+            .iter()
+            .position(|c| !c.paused && !c.origin.is_empty() && !c.peer.closed())
+        else {
+            self.notice = "No active agent. Connect an agent first.".into();
+            return;
+        };
+        hub.panel.page(Page::Sessions, hub.clients.len());
+        hub.panel.cursor = i;
+        hub.panel.choosing_recipient = true;
+        hub.panel.message.clear();
+        self.dialog = Some(crate::app::Dialog::Agents(()));
+    }
+
     pub(crate) fn open_agents(&mut self) {
+        self.agents.panel.choosing_recipient = false;
         self.dialog = Some(crate::app::Dialog::Agents(()));
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if rex::available()
@@ -204,6 +376,10 @@ impl App {
         if k.kind == KeyEventKind::Release {
             return;
         }
+        if self.agents.panel.operation.is_some() {
+            self.operation_key(k);
+            return;
+        }
         let hub = &mut self.agents;
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let rex_live = hub
@@ -255,11 +431,17 @@ impl App {
                 share::Decision::Stay => return,
                 share::Decision::Cancel => panel.message = "Sharing cancelled.".into(),
                 share::Decision::Share(text) => {
-                    if let Some(client) = hub.clients.iter_mut().find(|c| c.number == *number) {
-                        client.shared = Some((Instant::now(), text));
+                    if let Some(client) = hub.clients.iter_mut().find(|c| {
+                        c.number == *number && !c.paused && !c.origin.is_empty() && !c.peer.closed()
+                    }) && let Some(snapshot) =
+                        preview.snapshot(text, client, &self.sources, &self.tabs[self.current])
+                    {
+                        client.shared = Some(snapshot);
                         panel.message =
                             "Shared for 5 minutes. Revocation cannot recall delivered copies."
                                 .into();
+                    } else {
+                        panel.message = "Agent unavailable. Nothing shared.".into();
                     }
                 }
             }
@@ -366,15 +548,129 @@ impl App {
             }
             return;
         }
+        let activity: Vec<_> = hub
+            .activity
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| panel.filter_client.is_none_or(|id| id == o.client))
+            .map(|(i, _)| i)
+            .collect();
         let len = match panel.page {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Page::Rex | Page::Codex => hub.rex.agents.len(),
             Page::Sessions => hub.clients.len(),
-            Page::Activity => hub.activity.len(),
-            Page::Proposals => hub.proposals.len(),
+            Page::Activity => activity.len(),
+            Page::Proposals => {
+                hub.proposals.len() + hub.clients.iter().filter(|c| c.draft.is_some()).count()
+            }
         };
         let last = len.saturating_sub(1);
         let i = panel.cursor;
+        if panel.choosing_recipient {
+            match k.code {
+                Up => panel.cursor = i.saturating_sub(1),
+                Down => panel.cursor = (i + 1).min(last),
+                Esc => {
+                    panel.choosing_recipient = false;
+                    panel.pair = None;
+                    self.dialog = None;
+                }
+                Enter if k.kind == KeyEventKind::Press && k.modifiers.is_empty() => {
+                    let Some(c) = hub
+                        .clients
+                        .get(i)
+                        .filter(|c| !c.paused && !c.origin.is_empty() && !c.peer.closed())
+                    else {
+                        panel.message = "Select an active agent.".into();
+                        return;
+                    };
+                    if panel.pair.is_some() && !c.accepts_pair() {
+                        panel.message = "Select an active Rex agent.".into();
+                        return;
+                    }
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    if panel.single_operator
+                        && let Some(report) = &panel.pair
+                    {
+                        let Some(preview) = share::Preview::operator(
+                            c,
+                            report,
+                            &self.sources,
+                            &self.tabs[self.current],
+                        ) else {
+                            panel.message =
+                                "Plan access required for this run. Nothing shared.".into();
+                            return;
+                        };
+                        panel.sharing = Some((c.number, preview));
+                        panel.pair = None;
+                        panel.choosing_recipient = false;
+                        return;
+                    }
+                    if let Some(report) = panel.pair.take() {
+                        panel.sharing = Some((c.number, share::Preview::pair(&c.label(), report)));
+                        panel.choosing_recipient = false;
+                    } else if let Some(preview) =
+                        share::Preview::error(&self.tabs[self.current], &self.sources, c)
+                    {
+                        panel.sharing = Some((c.number, preview));
+                        panel.choosing_recipient = false;
+                    } else {
+                        panel.message = "No access to this run’s messages. Nothing shared.".into();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        let inbox = panel.page == Page::Proposals;
+        let selected_draft = if inbox {
+            i.checked_sub(hub.proposals.len())
+                .and_then(|offset| panel.inbox_drafts.get(offset))
+                .and_then(|n| {
+                    hub.clients
+                        .iter()
+                        .position(|c| c.number == *n && c.draft.is_some())
+                })
+        } else if panel.page == Page::Sessions && i < len && hub.clients[i].draft.is_some() {
+            Some(i)
+        } else {
+            None
+        };
+        if panel.page == Page::Sessions
+            && i < len
+            && !hub.clients[i].origin.is_empty()
+            && k.kind == KeyEventKind::Press
+        {
+            if k.code == Char('P') && (k.modifiers - KeyModifiers::SHIFT).is_empty() {
+                let c = &mut hub.clients[i];
+                if c.paused {
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    if c.rex.is_some() {
+                        hub.resume_rex(i);
+                        return;
+                    }
+                    if !c.peer.closed() {
+                        c.paused = false;
+                        panel.message = "Workspace access resumed.".into();
+                    }
+                } else {
+                    c.paused = true;
+                    c.shared = None;
+                    if hub.edit.as_ref().is_some_and(|e| e.client == c.number) {
+                        hub.edit = None;
+                    }
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    c.database.invalidate();
+                    panel.message = "Workspace paused · Existing copies cannot be recalled.".into();
+                }
+                return;
+            }
+            if hub.clients[i].paused && matches!(k.code, Enter | Char('e' | 's' | 'l')) {
+                panel.message = "Session paused · Shift+P to resume.".into();
+                return;
+            }
+        }
         match k.code {
             Up => panel.cursor = i.saturating_sub(1),
             Down => panel.cursor = (i + 1).min(last),
@@ -402,7 +698,7 @@ impl App {
             }
             Char('1') => panel.page(Page::Sessions, hub.clients.len()),
             Char('2') => panel.page(Page::Activity, hub.activity.len()),
-            Char('3') => panel.page(Page::Proposals, hub.proposals.len()),
+            Char('3') => self.open_inbox(),
             Char('p') if panel.page == Page::Sessions => hub.panel.message = hub.invite().into(),
             Char('d') if panel.page == Page::Sessions && i < len => hub.disconnect(i),
             Char('s')
@@ -416,7 +712,10 @@ impl App {
                 if panel.page == Page::Sessions && i < len && !hub.clients[i].origin.is_empty() =>
             {
                 let number = hub.clients[i].number;
-                if hub.live.or(rex_live).is_some_and(|id| id != number) {
+                if self.tabs[self.current].agent_edits_locked {
+                    panel.message =
+                        "Agent edits locked for this tab. Unlock in Editor tools.".into();
+                } else if hub.live.or(rex_live).is_some_and(|id| id != number) {
                     panel.message = "Revoke the other live session first.".into();
                 } else {
                     panel.confirm_edit = Edit::new(number, &self.sources, &self.tabs[self.current]);
@@ -439,11 +738,12 @@ impl App {
                     panel.confirm_live = Some(hub.clients[i].number);
                 }
             }
-            Char('x') if panel.page == Page::Sessions && i < len => {
-                hub.clients[i].draft = None;
+            Char('x') if let Some(client) = selected_draft => {
+                hub.clients[client].draft = None;
             }
-            Char('o')
-                if panel.page == Page::Sessions && i < len && hub.clients[i].draft.is_some() =>
+            Char('o') | Enter
+                if (k.code == Char('o') || inbox)
+                    && let Some(i) = selected_draft =>
             {
                 let target = self.tabs[self.current].target;
                 if self.sources.get(target).is_some_and(|s| {
@@ -476,6 +776,7 @@ impl App {
                 let name = format!("Agent #{} draft", hub.clients[i].number);
                 let mut tab = self.blank(target, &name, "");
                 tab.editor.insert(&sql);
+                tab.agent_revision = Some(tab.editor.revision);
                 self.tabs.push(tab);
                 self.current = self.tabs.len() - 1;
                 self.tab_cursor = self.current;
@@ -486,6 +787,10 @@ impl App {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Enter if panel.page == Page::Sessions && i < len && hub.clients[i].rex.is_some() => {
                 hub.begin_access(i, &self.sources, &self.tabs[self.current], false);
+            }
+            Char('i') if panel.page == Page::Sessions && i < len => {
+                let number = hub.clients[i].number;
+                panel.technical = (panel.technical != Some(number)).then_some(number);
             }
             Char('r') if panel.page == Page::Sessions && i < len => {
                 if hub
@@ -501,38 +806,35 @@ impl App {
                 hub.clients[i].shared = None;
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                 if hub.clients[i].rex.is_some() {
+                    hub.clients[i].resuming = None;
                     hub.clients[i].database.revoke();
                     hub.clients[i].draft = None;
                 }
                 panel.message = "Future reads revoked. Delivered copies cannot be recalled.".into();
             }
+            Char('a') if panel.page == Page::Sessions && i < len => {
+                let number = hub.clients[i].number;
+                panel.page(
+                    Page::Activity,
+                    hub.activity.iter().filter(|o| o.client == number).count(),
+                );
+                panel.filter_client = Some(number);
+            }
+            Enter if panel.page == Page::Activity && i < len => {
+                let op = &hub.activity[activity[i]];
+                panel.operation = Some((op.client, op.id.clone()));
+                panel.scroll = 0;
+                panel.message.clear();
+            }
             Char('c') if panel.page == Page::Activity && i < len => {
-                let op = &mut hub.activity[i];
-                if let Some(client) = hub.clients.iter().find(|c| c.number == op.client) {
-                    #[cfg(any(target_os = "macos", target_os = "linux"))]
-                    if client.rex.is_some() {
-                        if client.database.cancel(&op.id) {
-                            op.status = "cancel requested".into();
-                        }
-                        return;
-                    }
-                    if op.duration.is_some() {
-                        return;
-                    }
-                    if client
-                        .peer
-                        .send(json!({"type":"cancel","operation":op.id}))
-                        .is_ok()
-                    {
-                        op.status = "cancel requested".into();
-                    } else {
-                        panel.message = "Cancellation not delivered.".into()
-                    }
+                let op = &mut hub.activity[activity[i]];
+                if !op.request_cancel(&hub.clients) {
+                    panel.message = "Cancellation unavailable or not delivered.".into()
                 }
             }
             Enter
                 if panel.page == Page::Proposals
-                    && i < len
+                    && i < hub.proposals.len()
                     && hub.proposals[i].state == State::Pending =>
             {
                 panel.detail = Some(i);
@@ -579,6 +881,8 @@ impl Hub {
             page: self.panel.page,
             detail: self.panel.detail,
             editing: self.panel.editor.is_some(),
+            activity: self.panel.operation.is_some(),
+            choosing_recipient: self.panel.choosing_recipient,
             sharing: self.panel.sharing.as_ref().map(|(id, _)| *id),
         }
     }
@@ -609,6 +913,53 @@ impl Hub {
         );
         let bottom = area.bottom();
         line(f, bottom - 2, &panel.message, GOLD);
+        if let Some((number, id)) = &panel.operation {
+            if let Some(op) = self
+                .activity
+                .iter()
+                .find(|o| o.client == *number && o.id == *id)
+            {
+                line(
+                    f,
+                    1,
+                    &format!(
+                        "Activity · #{} · {} · {} · {:.2}s",
+                        number,
+                        op.tool,
+                        op.status,
+                        op.duration
+                            .unwrap_or_else(|| op.start.elapsed())
+                            .as_secs_f32()
+                    ),
+                    CYAN,
+                );
+                line(f, 2, &format!("{} · {}", op.transport, op.target), GOLD);
+                let text = op.body();
+                let doc = Document::plain(&text, area.width - 4, Format::Sql);
+                let h = usize::from(area.height - 8);
+                panel.scroll = panel.scroll.min(doc.lines.saturating_sub(h));
+                for (j, (_, s)) in doc.page(panel.scroll, h).enumerate() {
+                    let color = if s.starts_with("− ") {
+                        GOLD
+                    } else if s.starts_with("+ ") {
+                        CYAN
+                    } else {
+                        FG
+                    };
+                    line(f, 4 + j as u16, s, color);
+                }
+                let keys = if op.detail.as_ref().is_some_and(|d| d.sql().is_some()) {
+                    "Esc Back   o Open copy   y Copy   u Undo edit   ↑ ↓ Scroll"
+                } else {
+                    "Esc Back"
+                };
+                line(f, bottom - 3, keys, CYAN);
+                panel.shortcuts(bottom - 3, keys, area.width);
+            } else {
+                line(f, 2, "Activity expired · Esc Back", GOLD);
+            }
+            return;
+        }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if panel.page == Page::Codex {
             #[cfg(target_os = "macos")]
@@ -766,6 +1117,7 @@ impl Hub {
                     true,
                     base,
                     CYAN,
+                    &[],
                 );
                 line(
                     f,
@@ -810,14 +1162,35 @@ impl Hub {
             .proposals
             .iter()
             .filter(|p| p.state == State::Pending)
-            .count();
+            .count()
+            + self.clients.iter().filter(|c| c.draft.is_some()).count();
         let (rex_tab, sessions_heading) = session_labels();
         let tabs = format!(
-            "1 Sessions ({})   2 Activity   3 Proposals ({pending} pending){rex_tab}   Esc Close",
+            "1 Sessions ({})   2 Activity   3 Inbox ({pending} pending){rex_tab}   Esc Close",
             self.clients.len()
         );
+        let tabs = if panel.pair.is_some() {
+            if panel.single_operator {
+                "Share operator · Select a Rex session"
+            } else {
+                "Share plans · Select a Rex session"
+            }
+            .to_owned()
+        } else if panel.choosing_recipient {
+            "Ask agent · Select a session to review the error".to_string()
+        } else {
+            tabs
+        };
         line(f, 1, &tabs, CYAN);
         panel.shortcuts(1, &tabs, area.width);
+        if panel.page == Page::Proposals {
+            panel.inbox_drafts = self
+                .clients
+                .iter()
+                .filter(|c| c.draft.is_some())
+                .map(|c| c.number)
+                .collect();
+        }
         let (heading, keys, empty, rows) = match panel.page {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Page::Rex | Page::Codex => (
@@ -831,23 +1204,59 @@ impl Hub {
                 self.rex.rows(&self.clients),
             ),
             Page::Sessions => (
-                sessions_heading,
-                "p Invite   s Share   l Live   e Edit once   r Revoke   d Disconnect   ↑ ↓",
+                if panel.choosing_recipient {
+                    "Connected sessions · Check the recipient before sharing"
+                } else {
+                    sessions_heading
+                },
+                if panel.choosing_recipient {
+                    if panel.pair.is_some() {
+                        if panel.single_operator {
+                            "↑ ↓ Select   Enter Review operator   Esc Cancel"
+                        } else {
+                            "↑ ↓ Select   Enter Review plans   Esc Cancel"
+                        }
+                    } else {
+                        "↑ ↓ Select   Enter Review error   Esc Cancel"
+                    }
+                } else {
+                    "p Invite   s Share   l Live   e Edit once   r Revoke   d Disconnect   P Pause"
+                },
                 "Press p to create a one-time invitation for a local MCP client.",
                 self.clients
                     .iter()
                     .map(|c| {
+                        if panel.technical == Some(c.number) {
+                            let identity =
+                                "MCP · Client-supplied label · PID and block unavailable"
+                                    .to_string();
+                            #[cfg(any(target_os = "macos", target_os = "linux"))]
+                            let identity = c
+                                .rex
+                                .as_ref()
+                                .map_or(identity, |agent| agent.technical_label());
+                            return (
+                                format!(
+                                    "#{} · {} · {} · {}",
+                                    c.number,
+                                    c.transport(),
+                                    if c.paused { "Paused" } else { "Connected" },
+                                    c.started
+                                ),
+                                identity,
+                            );
+                        }
                         let shared = c
                             .shared
                             .as_ref()
-                            .map(|(at, _)| {
+                            .map(|snapshot| {
                                 format!(
                                     "shared · {}s left",
-                                    SHARE.saturating_sub(at.elapsed()).as_secs()
+                                    SHARE.saturating_sub(snapshot.at.elapsed()).as_secs()
                                 )
                             })
                             .unwrap_or_else(|| "no shared text".into());
-                        let live = if self.live == Some(c.number) {
+                        let live = if self.live == Some(c.number) && !c.paused {
                             "LIVE SQL selection · "
                         } else {
                             ""
@@ -864,7 +1273,12 @@ impl Hub {
                         };
                         (
                             {
-                                let label = format!("{}   {}", c.started, c.label());
+                                let status = if c.paused {
+                                    "PAUSED · P Resume · "
+                                } else {
+                                    ""
+                                };
+                                let label = format!("{status}{}   {}", c.started, c.label());
                                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                                 let label = label + &c.database.label();
                                 label
@@ -876,10 +1290,11 @@ impl Hub {
             ),
             Page::Activity => (
                 "Recent calls · Local start time, duration and outcome",
-                "c  Request cancellation    ↑ ↓  Select    End  Latest",
+                "Enter Details   c  Request cancellation   2 All agents   ↑ ↓ Select",
                 "Paired tool calls will appear here.",
                 self.activity
                     .iter()
+                    .filter(|o| panel.filter_client.is_none_or(|id| id == o.client))
                     .map(|o| {
                         (
                             format!(
@@ -892,15 +1307,15 @@ impl Hub {
                                     .as_secs_f32(),
                                 o.status
                             ),
-                            o.target.clone(),
+                            format!("{} · {}", o.transport, o.target),
                         )
                     })
                     .collect(),
             ),
             Page::Proposals => (
-                "Proposals · Pending for up to 15 minutes",
-                "Enter  Inspect proposal    ↑ ↓  Select    End  Latest",
-                "No proposals received.",
+                "Inbox · Proposals expire after 15 min · Drafts open as unsaved tabs",
+                "Enter Inspect proposal or open draft   x Discard draft   ↑ ↓ Select",
+                "No proposals or drafts.",
                 self.proposals
                     .iter()
                     .map(|p| {
@@ -915,14 +1330,35 @@ impl Hub {
                             p.target(),
                         )
                     })
+                    .chain(self.clients.iter().filter(|c| c.draft.is_some()).map(|c| {
+                        let target = "Choose the destination tab before opening".to_string();
+                        #[cfg(any(target_os = "macos", target_os = "linux"))]
+                        let target = c
+                            .draft
+                            .as_ref()
+                            .and_then(|d| d.scope.as_ref())
+                            .map_or(target, |s| s.description());
+                        (
+                            format!("Draft · {} · Open without running", c.label()),
+                            target,
+                        )
+                    }))
                     .collect(),
             ),
         };
         line(f, 3, heading, GOLD);
+        if panel.page == Page::Sessions && !panel.choosing_recipient {
+            let shortcuts = "a Activity for selected agent   i Session details";
+            line(f, 2, shortcuts, CYAN);
+            panel.shortcuts(2, shortcuts, area.width);
+        }
+        if let Some(n) = panel.filter_client {
+            line(f, 2, &format!("Session #{n} only"), GOLD);
+        }
         line(f, bottom - 3, keys, CYAN);
         panel.shortcuts(bottom - 3, keys, area.width);
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if panel.page == Page::Sessions && !rex_tab.is_empty() {
+        if panel.page == Page::Sessions && !panel.choosing_recipient && !rex_tab.is_empty() {
             panel
                 .hits
                 .push((Rect::new(13, 3, 18, 1), PanelHit::Key(Enter)));
@@ -979,6 +1415,64 @@ impl Hub {
             };
             line(f, y, &format!("{prefix}{a}"), color);
             line(f, y + 1, &format!("    {b}"), color);
+        }
+    }
+}
+
+impl App {
+    fn operation_key(&mut self, k: KeyEvent) {
+        let panel = &mut self.agents.panel;
+        match k.code {
+            Esc => {
+                panel.operation = None;
+                panel.scroll = 0;
+                panel.message.clear();
+            }
+            Up => panel.scroll = panel.scroll.saturating_sub(1),
+            Down => panel.scroll = panel.scroll.saturating_add(1),
+            PageUp => panel.scroll = panel.scroll.saturating_sub(10),
+            PageDown => panel.scroll = panel.scroll.saturating_add(10),
+            _ if k.kind != KeyEventKind::Press || !k.modifiers.is_empty() => {}
+            Char(c @ ('u' | 'o' | 'y')) => {
+                let Some((number, id)) = &panel.operation else {
+                    return;
+                };
+                let Some(detail) = self
+                    .agents
+                    .activity
+                    .iter()
+                    .find(|o| o.client == *number && o.id == *id && o.duration.is_some())
+                    .and_then(|o| o.detail.as_ref())
+                else {
+                    return;
+                };
+                if c == 'u' {
+                    panel.message = if detail.undo(&mut self.tabs[self.current]) {
+                        "Undone · SQL not saved or executed"
+                    } else {
+                        "Undo unavailable · Check active tab, revision and pending work"
+                    }
+                    .into();
+                    return;
+                }
+                let Some(sql) = detail.sql().map(str::to_owned) else {
+                    return;
+                };
+                if c == 'y' {
+                    self.copy_name(sql);
+                    return;
+                }
+                let mut tab = self.blank(self.tab().target, "Agent SQL copy", "");
+                tab.editor.insert(&sql);
+                tab.agent_revision = Some(tab.editor.revision);
+                self.tabs.push(tab);
+                self.current = self.tabs.len() - 1;
+                self.tab_cursor = self.current;
+                self.dialog = None;
+                self.focus(crate::app::Pane::Editor);
+                self.notice = "Unsaved copy · Verify SQL and target before running".into();
+            }
+            _ => {}
         }
     }
 }

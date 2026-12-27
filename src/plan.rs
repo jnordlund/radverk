@@ -54,10 +54,23 @@ pub enum Command {
     Statement(isize),
     Details,
     Compare,
+    Swap,
+    Import,
+    SharePair,
+    ShareOperator,
+    CopyPair,
+    Hottest,
     Back,
 }
 
 pub const DETAIL_WIDTH: u16 = 70;
+
+// Scoped to one capture and raw result. A folded tree has different visible indices.
+#[derive(Clone, Copy)]
+pub struct Position {
+    statement: usize,
+    operator: usize,
+}
 
 #[derive(Default)]
 pub struct Panel {
@@ -70,17 +83,64 @@ pub struct Panel {
     pub page: usize,
     pub detail: Option<Document>,
     pub scroll: usize,
+    pub share_notice: &'static str,
     pub message: &'static str,
     loading: Option<Job<Vec<Statement>>>,
     preparing: Option<Job<Document>>,
     initial_result: usize,
+    resume: Option<Position>,
 }
 
+fn category(name: &str) -> &str {
+    match name {
+        "Index Seek"
+        | "Index Scan"
+        | "Clustered Index Seek"
+        | "Clustered Index Scan"
+        | "Nested Loops"
+        | "Merge Join"
+        | "Hash Match"
+        | "Table Scan"
+        | "Sort"
+        | "Top"
+        | "Filter"
+        | "Compute Scalar"
+        | "Key Lookup"
+        | "Parallelism"
+        | "Stream Aggregate"
+        | "Constant Scan" => name,
+        _ => "Other",
+    }
+}
 impl Panel {
+    pub fn operator_report(&self) -> Option<String> {
+        if self.comparison.is_some() || self.detail.is_some() || self.busy() {
+            return None;
+        }
+        let stmt = self.statements.get(self.current)?;
+        let op = stmt.operators.get(*self.visible.get(self.selected)?)?;
+        let metric = |v: Option<f64>| v.map_or_else(|| "unknown".into(), |n| n.to_string());
+        Some(format!(
+            "Selected operator{}: {}\nEstimated rows: {}\nActual rows: {}\nLocal cost: {}",
+            if stmt.partial { " (partial)" } else { "" },
+            category(&op.name),
+            metric(op.estimate),
+            metric(op.actual),
+            metric(op.cost)
+        ))
+    }
+
+    pub fn offline() -> Self {
+        Self {
+            comparison: Some(Comparison::default()),
+            ..Self::default()
+        }
+    }
     pub fn open(tab: &Tab) -> Self {
         let plans = tab.captures();
         Self {
             initial_result: tab.query.current,
+            resume: tab.query.plan_position,
             message: "Reading captured plans…",
             loading: Some(start(move || {
                 Ok(plans.iter().flat_map(Capture::statements).collect())
@@ -105,6 +165,13 @@ impl Panel {
                         .iter()
                         .position(|s| s.result == self.initial_result)
                         .unwrap_or(0);
+                    if let Some(pos) = self.resume.take()
+                        && let Some(stmt) = statements.get(pos.statement)
+                        && pos.operator < stmt.operators.len()
+                    {
+                        self.current = pos.statement;
+                        self.selected = pos.operator;
+                    }
                     self.statements = statements;
                     self.message = "";
                     self.refresh();
@@ -119,6 +186,13 @@ impl Panel {
                 Err(e) => self.message = e.message(),
             }
         }
+    }
+
+    pub fn position(&self) -> Option<Position> {
+        Some(Position {
+            statement: self.current,
+            operator: *self.visible.get(self.selected)?,
+        })
     }
 
     fn refresh(&mut self) {
@@ -154,22 +228,23 @@ impl Panel {
             Char(']') => C::Statement(1),
             Enter => C::Details,
             Char('c') => C::Compare,
+            Char('i') => C::Import,
+            Char('a') if self.comparison.is_none() => C::ShareOperator,
+            Char('a') => C::SharePair,
+            Char('m') => C::CopyPair,
+            Char('s') => C::Swap,
+            Char('h') => C::Hottest,
             _ => return None,
         }))
     }
 
     // True closes the overlay. The underlying result selection never changes.
-    pub fn command(
-        &mut self,
-        cmd: Command,
-        tabs: &[Tab],
-        sources: &[crate::workspace::Source],
-        current: usize,
-    ) -> bool {
+    pub fn command(&mut self, cmd: Command, tabs: &[Tab], current: usize) -> bool {
         use Command as C;
         if let Some(c) = &mut self.comparison {
             if c.command(cmd, tabs, self.page) {
                 self.comparison = None;
+                return self.statements.is_empty();
             }
             return false;
         }
@@ -243,9 +318,24 @@ impl Panel {
             C::Branch(false) if let Some(p) = op.parent => {
                 self.selected = self.visible.binary_search(&p).unwrap();
             }
-            C::Compare => {
-                self.comparison = Some(Comparison::open(tabs, sources, current, self.current))
+            C::Hottest => {
+                if let Some((hot, _)) = stmt
+                    .operators
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, o)| o.cost.map(|cost| (i, cost)))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                {
+                    let mut ancestor = stmt.operators[hot].parent;
+                    while let Some(i) = ancestor {
+                        self.collapsed.remove(&(self.current, i));
+                        ancestor = stmt.operators[i].parent;
+                    }
+                    self.refresh();
+                    self.selected = self.visible.binary_search(&hot).unwrap();
+                }
             }
+            C::Compare => self.comparison = Some(Comparison::open(tabs, current, self.current)),
             C::Details => {
                 let grid = tab.result_grid(stmt.result);
                 let row = grid.rows[op.row].clone();

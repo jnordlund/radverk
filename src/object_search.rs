@@ -242,12 +242,17 @@ impl App {
             self.notice = "Catalog changed. Reopen search.".into();
             return;
         }
+        self.dialog = None;
+        self.reveal_hit(hit);
+    }
+
+    pub(crate) fn reveal_hit(&mut self, hit: Hit) {
+        let source = &mut self.sources[self.target];
         let Some(row) = source.reveal(hit.object) else {
             return;
         };
-        let count = p.catalog.objects[hit.object].columns.len();
+        let count = source.catalog.objects[hit.object].columns.len();
         source.found_column = hit.column.map(|j| (hit.object, j));
-        self.dialog = None;
         self.last_click = None;
         self.table = row;
         self.expanded = hit.column.map(|_| row);

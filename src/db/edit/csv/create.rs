@@ -12,18 +12,22 @@ pub struct Snapshot {
     path: PathBuf,
     source: String,
     rows: Vec<RowData>,
+    pub headers: Vec<String>,
+    swedish: bool,
 }
 
 #[derive(Debug)]
 pub struct ValidationError {
     pub cell: Option<(usize, usize)>,
     pub message: String,
+    pub report: String,
 }
 impl From<&'static str> for ValidationError {
     fn from(message: &'static str) -> Self {
         Self {
             cell: None,
             message: message.into(),
+            report: String::new(),
         }
     }
 }
@@ -35,6 +39,7 @@ pub enum CreateOutcome {
 
 pub struct Import {
     names: Vec<String>,
+    indices: Vec<usize>,
     snapshot: Arc<Snapshot>,
     definition: String,
     insert: String,
@@ -72,14 +77,33 @@ fn digits(s: &str) -> Option<(usize, usize)> {
     Some((a.trim_start_matches('0').len(), b.len()))
 }
 
-fn infer(rows: &[RowData], i: usize) -> String {
+pub(super) fn localized(s: &str) -> String {
+    if s.len() == 10 && s.as_bytes()[2] == b'/' && s.as_bytes()[5] == b'/' && s.is_ascii() {
+        let iso = format!("{}-{}-{}", &s[6..], &s[3..5], &s[..2]);
+        if date(&iso) {
+            return iso;
+        }
+    }
+    let decimal = s.replace(',', ".");
+    if !s.contains('.') && digits(&decimal).is_some() {
+        decimal
+    } else {
+        s.to_owned()
+    }
+}
+
+fn infer(rows: &[RowData], i: usize, swedish: bool) -> String {
     let values = || rows.iter().filter_map(|row| row[i].as_deref());
     let width = values()
         .map(|s| s.encode_utf16().count())
         .max()
         .unwrap_or(1)
         .max(1);
-    if values().next().is_some() {
+    let normalized: Vec<_> = values()
+        .map(|s| if swedish { localized(s) } else { s.to_owned() })
+        .collect();
+    let values = || normalized.iter().map(String::as_str);
+    if values().next().is_some() && !values().any(|s| s.starts_with('+')) {
         if values().all(|s| matches!(s, "true" | "false")) {
             return "bit".into();
         }
@@ -108,7 +132,7 @@ fn infer(rows: &[RowData], i: usize) -> String {
     }
 }
 
-enum Kind {
+pub(super) enum Kind {
     Int,
     Big,
     Bit,
@@ -137,7 +161,7 @@ impl Kind {
             _ => return Err(TYPES.into()),
         })
     }
-    fn check(&self, value: Option<&str>, nullable: bool) -> Result<()> {
+    pub(super) fn check(&self, value: Option<&str>, nullable: bool) -> Result<()> {
         let Some(s) = value else {
             return if nullable {
                 Ok(())
@@ -145,6 +169,9 @@ impl Kind {
                 Err("NULL is not allowed.".into())
             };
         };
+        if matches!(self, Self::Int | Self::Big | Self::Decimal(..)) && s.starts_with('+') {
+            return Err("Use nvarchar to preserve a leading plus sign.".into());
+        }
         if !matches!(self, Self::Text(_) | Self::Date) && leading_zero(s) {
             return Err("Use nvarchar to preserve leading zeroes.".into());
         }
@@ -178,6 +205,16 @@ impl Snapshot {
         header: bool,
         schema: String,
         name: String,
+    ) -> Checked<(Arc<Self>, Draft)> {
+        Self::load_format(path, delimiter, header, schema, name, false)
+    }
+    pub fn load_format(
+        path: PathBuf,
+        delimiter: char,
+        header: bool,
+        schema: String,
+        name: String,
+        swedish: bool,
     ) -> Checked<(Arc<Self>, Draft)> {
         let path = crate::expand_home(path)?;
         if !matches!(delimiter, ',' | ';' | '\t' | '|') {
@@ -229,6 +266,7 @@ impl Snapshot {
         draft.name = name;
         draft.validate_name()?;
         let mut seen = HashSet::new();
+        let headers = names.clone();
         for (i, raw) in names.into_iter().enumerate() {
             let mut name = raw.trim().to_owned();
             if name.is_empty()
@@ -243,12 +281,21 @@ impl Snapshot {
             }
             draft.columns.push(Column {
                 name,
-                datatype: infer(sample, i),
+                datatype: infer(sample, i, swedish),
                 nullable: sample.iter().any(|r| r[i].is_none()),
                 ..Default::default()
             });
         }
-        Ok((Arc::new(Self { path, source, rows }), draft))
+        Ok((
+            Arc::new(Self {
+                headers,
+                path,
+                source,
+                rows,
+                swedish,
+            }),
+            draft,
+        ))
     }
 
     pub fn count(&self) -> usize {
@@ -278,10 +325,24 @@ impl Snapshot {
             || draft
                 .columns
                 .iter()
-                .any(|c| c.primary || c.identity || c.dropped || !c.default.is_empty())
+                .any(|c| c.primary || c.identity || !c.default.is_empty())
         {
             return Err("Unexpected CSV column definition.".into());
         }
+        let indices: Vec<_> = draft
+            .columns
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (!c.dropped).then_some(i))
+            .collect();
+        if indices.is_empty() {
+            return Err("Include at least one column.".into());
+        }
+        let mut mapped = Draft::default();
+        mapped.name = draft.name.clone();
+        mapped.schema = draft.schema.clone();
+        mapped.columns = indices.iter().map(|&i| draft.columns[i].clone()).collect();
+        let draft = &mapped;
         let definition = draft.script().map_err(crate::storage::Error::message)?.sql;
         let kinds = draft
             .columns
@@ -289,20 +350,48 @@ impl Snapshot {
             .map(|c| Kind::parse(&c.datatype))
             .collect::<Result<Vec<_>>>()
             .map_err(crate::storage::Error::message)?;
+        let mut first = None;
+        let mut count = 0;
+        let mut report = String::from("data_row,source_column,reason\n");
+        let mut rows = Vec::with_capacity(self.rows.len());
         for (r, row) in self.rows.iter().enumerate() {
-            for (i, (kind, c)) in kinds.iter().zip(&draft.columns).enumerate() {
-                kind.check(row[i].as_deref(), c.nullable)
-                    .map_err(|e| ValidationError {
-                        cell: Some((r, i)),
-                        message: format!(
-                            "Data row {}, column {} ({}, {}): {e}",
-                            r + 1,
-                            i + 1,
-                            quote(&c.name),
-                            c.datatype
-                        ),
-                    })?;
+            let mut projected = Vec::with_capacity(indices.len());
+            for (&i, (kind, c)) in indices.iter().zip(kinds.iter().zip(&draft.columns)) {
+                let value = row[i].as_deref().map(|v| {
+                    if self.swedish && matches!(kind, Kind::Decimal(..) | Kind::Date) {
+                        localized(v)
+                    } else {
+                        v.to_owned()
+                    }
+                });
+                let valid = kind.check(value.as_deref(), c.nullable);
+                projected.push(value);
+                if let Err(e) = valid {
+                    count += 1;
+                    first.get_or_insert_with(|| {
+                        (
+                            (r, i),
+                            format!(
+                                "Data row {}, column {} ({}, {}): {e}",
+                                r + 1,
+                                i + 1,
+                                quote(&c.name),
+                                c.datatype
+                            ),
+                        )
+                    });
+                    // Only numeric coordinates and fixed diagnostics. Never include cell or header text.
+                    writeln!(&mut report, "{},{},{}", r + 1, i + 1, e).unwrap();
+                }
             }
+            rows.push(projected);
+        }
+        if let Some((cell, message)) = first {
+            return Err(ValidationError {
+                cell: Some(cell),
+                message: format!("{message} · {count} errors"),
+                report,
+            });
         }
         let columns = draft
             .columns
@@ -311,8 +400,9 @@ impl Snapshot {
             .collect::<Vec<_>>()
             .join(", ");
         let insert = insert_statement(&draft.qualified(), &columns, kinds.len(), "");
-        let payload = serde_json::to_string(&self.rows).map_err(|_| "Cannot encode CSV data.")?;
+        let payload = serde_json::to_string(&rows).map_err(|_| "Cannot encode CSV data.")?;
         Ok(Import {
+            indices,
             names: draft.columns.iter().map(|c| c.name.clone()).collect(),
             snapshot: self.clone(),
             definition,
@@ -401,7 +491,9 @@ END CATCH"#,
                 }))) => Err(match diagnostics.errors.first().map(|e| e.number) {
                     Some(2705) => {
                         return Ok(CreateOutcome::NameConflict(
-                            conflicting_columns(db, &self.names).await,
+                            conflicting_columns(db, &self.names)
+                                .await
+                                .map(|(i, j)| (self.indices[i], self.indices[j])),
                         ));
                     }
                     Some(2714) => "Name already in use. Choose a new table.",
@@ -459,6 +551,35 @@ mod tests {
         assert!(plan.definition().contains("[Column4] int NULL"));
         assert!(!plan.insert.contains("001"));
         assert!(plan.payload.contains("001"));
+    }
+
+    #[test]
+    fn leading_plus_requires_text_even_after_sampling_or_a_type_override() {
+        for (ty, ordinary, plus) in [
+            ("int", "0", "+1234"),
+            ("bigint", "5000000000", "+46701234567"),
+            ("decimal(2,1)", "-1.5", "+3.5"),
+        ] {
+            for before in [0, SAMPLE] {
+                let (s, mut d) = load(
+                    &format!("value\n{}{plus}\n", format!("{ordinary}\n").repeat(before)),
+                    ';',
+                    true,
+                )
+                .unwrap();
+                if before == 0 {
+                    assert!(d.columns[0].datatype.starts_with("nvarchar"));
+                    assert!(s.validate(&d).unwrap().payload.contains(plus));
+                    d.columns[0].datatype = ty.into();
+                }
+                assert_eq!(d.columns[0].datatype, ty);
+                let error = s.validate(&d).err().unwrap();
+                assert_eq!(error.cell, Some((before, 0)));
+                assert!(error.message.contains("nvarchar") && error.message.contains("plus"));
+                d.columns[0].datatype = "nvarchar(32)".into();
+                assert!(s.validate(&d).unwrap().payload.contains(plus));
+            }
+        }
     }
 
     #[test]
@@ -542,6 +663,47 @@ mod tests {
         assert!(load("name\n\n\n", ',', true).is_err());
     }
 
+    #[test]
+    fn excluded_fields_never_reach_sql_and_every_bad_source_cell_is_reported() {
+        let (s, mut d) = load("a,ignored,c\n1,private,3\n2,private,4\n", ',', true).unwrap();
+        d.columns[1].dropped = true;
+        let plan = s.validate(&d).unwrap();
+        assert_eq!(plan.payload, r#"[["1","3"],["2","4"]]"#);
+        assert!(!plan.definition().contains("ignored"));
+        d.columns[2].datatype = "date".into();
+        let failure = s.validate(&d).err().unwrap();
+        assert_eq!(failure.cell, Some((0, 2)));
+        assert_eq!(
+            failure.report,
+            "data_row,source_column,reason\n1,3,Value does not fit.\n2,3,Value does not fit.\n"
+        );
+        for col in &mut d.columns {
+            col.dropped = true;
+        }
+        assert!(s.validate(&d).is_err());
+    }
+    #[test]
+    fn swedish_conversions_are_explicit_and_text_is_lossless() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.csv");
+        fs::write(
+            &path,
+            "price;day;literal;phone;code\n-12,30;29/02/2024;1,20;+46;001",
+        )
+        .unwrap();
+        let (s, mut d) =
+            Snapshot::load_format(path, ';', true, "dbo".into(), "data".into(), true).unwrap();
+        assert_eq!(d.columns[0].datatype, "decimal(4,2)");
+        assert_eq!(d.columns[1].datatype, "date");
+        assert!(d.columns[3].datatype.starts_with("nvarchar"));
+        d.columns[2].datatype = "nvarchar(20)".into();
+        assert_eq!(
+            s.validate(&d).unwrap().payload,
+            r#"[["-12.30","2024-02-29","1,20","+46","001"]]"#
+        );
+        assert_eq!(localized("29/02/2023"), "29/02/2023");
+        assert_eq!(localized("1.234,50"), "1.234,50");
+    }
     #[test]
     fn invalid_files_never_make_a_plan() {
         for data in ["", "a,b\n", "a,b\n1", "a\n1,2", "a\n\"broken", "a\nb\""] {
