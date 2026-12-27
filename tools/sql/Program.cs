@@ -200,21 +200,38 @@ static Result Run(TSqlParser parser, string operation, string sql, int firstPosi
     {
         var token = before[i];
         bool comment = beforeComma[i];
-        while (!comment && j < after.Length && !Same(token, after[j]) && after[j].TokenType is Kind.Semicolon or Kind.As)
+        while (!comment && j < after.Length && !LayoutMatch(token, after[j]) &&
+               after[j].TokenType is Kind.Semicolon or Kind.As)
             j++;
-        // ScriptDom spells a bare JOIN as INNER JOIN. Keep the original
-        // spelling and use the whitespace before the generated INNER.
+        // Use the gap before an implicit INNER, but after an implicit OUTER.
         int gapToken = j;
         if (!comment && token.TokenType == Kind.Join && j + 1 < after.Length &&
-            after[j].TokenType == Kind.Inner && after[j + 1].TokenType == Kind.Join) j++;
-        bool matched = !comment && j < after.Length && Same(token, after[j]);
-        if (!matched && !comment && token.TokenType != Kind.Semicolon) return new(4);
+            after[j + 1].TokenType == Kind.Join)
+        {
+            if (after[j].TokenType == Kind.Inner) j++;
+            else if (after[j].TokenType == Kind.Outer) gapToken = ++j;
+        }
+        // A standalone procedure call may gain EXECUTE in the generated text.
+        if (i == 0 && token.TokenType == Kind.Identifier && j < after.Length &&
+            after[j].TokenType == Kind.Execute) j++;
+        bool matched = !comment && j < after.Length && LayoutMatch(token, after[j]);
+        // ScriptDom may omit FROM in DELETE or TRANSACTION after ROLLBACK.
+        bool omitted = i > 0 && (before[i - 1].TokenType, token.TokenType) is
+            (Kind.Delete, Kind.From) or (Kind.Rollback, Kind.Tran or Kind.Transaction);
+        if (!matched && !comment && !omitted && token.TokenType != Kind.Semicolon) return new(4);
         if (i > 0 && (comment || beforeComma[i - 1]))
             output.Append(part[(before[i - 1].Offset + before[i - 1].Text.Length)..token.Offset]);
-        else if (matched && gapToken > 0)
+        else if (!matched && omitted)
+            output.Append(' ');
+        else if (i > 0 && matched && gapToken > 0)
         {
             int gap = after[gapToken - 1].Offset + after[gapToken - 1].Text.Length;
-            output.Append(layout[gap..after[gapToken].Offset].Replace("\r\n", "\n").Replace("\n\n\n", "\n\n"));
+            string space = layout[gap..after[gapToken].Offset].Replace("\r\n", "\n").Replace("\n\n\n", "\n\n");
+            if (before[i - 1].TokenType is Kind.Join or Kind.Exec or Kind.Execute &&
+                token.TokenType is Kind.Identifier or Kind.QuotedIdentifier)
+                space = " ";
+            if (token.TokenType == Kind.Semicolon && before[i - 1].TokenType != Kind.SingleLineComment) space = "";
+            output.Append(space);
         }
         if (first >= token.Offset)
             cursor = output.Length + Math.Min(first - token.Offset, token.Text.Length);
@@ -283,6 +300,14 @@ static int Offset(string sql, int position) =>
     sql.EnumerateRunes().Take(position).Sum(r => r.Utf16SequenceLength);
 static int Position(string sql, int offset) => sql[..offset].EnumerateRunes().Count();
 static bool Inside(Token t, int i) => t.Offset < i && i < t.Offset + t.Text.Length;
+// Only borrow whitespace from these ScriptDom rewrites. The final check
+// still uses Same, including exact spelling of identifiers and literals.
+static bool LayoutMatch(Token a, Token b) => Same(a, b) ||
+    (a.TokenType == Kind.Identifier && b.TokenType == Kind.Identifier &&
+        a.Text.Equals(b.Text, StringComparison.OrdinalIgnoreCase)) ||
+    (a.TokenType, b.TokenType) is (Kind.Exec, Kind.Execute) or
+        (Kind.Tran, Kind.Transaction) or (Kind.Proc, Kind.Procedure);
+
 static bool Same(Token a, Token b) => a.TokenType == b.TokenType &&
     a.Text.Equals(b.Text, a.IsKeyword() || a.TokenType == Kind.Go ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 

@@ -15,6 +15,10 @@
 
 After scrolling sideways in a long line, press `Ctrl+A` and paste a short query. If the replacement fits, Query shows it from the first character. Check the text before pressing `F5`. Use `Ctrl+Z` to undo the replacement.
 
+A `*` on a query tab means its text or line endings differ from the saved version. Undoing all changes clears the marker. If you type while Radverk saves, the marker stays until you save the newer edits.
+
+In color terminals, highlighting follows nested `/* ... */` comments and multiline strings even when the opening delimiter has scrolled out of view. Names such as `[Order]` and `"Select"` use the normal text color.
+
 In demo mode, Results always contains sample rows. On a live connection, `SELECT 42 AS Answer;` returns one row with the value `42`.
 
 ## Run your first query
@@ -220,6 +224,8 @@ Press `F7` to format the selection or, with no selection, the whole document. Fo
 - Press `Tab` to try **Standard**, **Compact**, **Expanded** and saved styles. Click options or press `1`–`9` in the formatter to change keyword case, indentation, SELECT lists, commas, JOIN, ON, AND/OR, wrapping and alignment. The preview refreshes after each change. Wrapping targets 80, 100 or 120 characters and keeps tokens intact. Alignment groups consecutive lines with aliases or comparisons. The layout depends on the statement.
 - Use `V` to switch between color-coded changes and side-by-side text. Scroll with the wheel or `PgUp` and `PgDn`. Pan with `←` and `→`. A **⇥** represents a tab.
 - Choose **Apply** or press `Enter` after reviewing the result. `Esc` leaves the SQL unchanged. `Ctrl+Z` in the editor undoes the entire edit. Neither formatting nor Quick Fix saves the SQL file or executes it.
+
+Try `set nocount on; select a.id from dbo.A a left join dbo.B b on a.id=b.id;` in a scratch tab. Press `Shift+F7` to preview the layout. Radverk keeps `LEFT JOIN` as written instead of inserting `OUTER`. It also keeps short forms such as `EXEC` and `BEGIN TRAN`.
 
 The helper checks tokens across the entire document, including comments and string values, and parses the formatted fragment again. It preserves consecutive comments before a comma and line endings inside literals. A selection that cuts through a token or a result the helper cannot verify leaves the original SQL intact.
 

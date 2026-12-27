@@ -151,6 +151,60 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires the current ScriptDom helper"]
+    fn scriptdom_common_statements_keep_spelling_and_format_idempotently() {
+        let mut worker = Worker::default();
+        let mut format = |sql: &str| {
+            let Ok(Output::Format { formatted, .. }) = worker
+                .submit(Operation::Format, sql.into(), 0..0)
+                .blocking_recv()
+                .unwrap()
+            else {
+                panic!("format refused: {sql}")
+            };
+            formatted
+        };
+        for input in [
+            "set nocount on;",
+            "declare @i int = 0;",
+            "select cast(1 as int);",
+            "begin tran; rollback tran;",
+            "exec dbo.p;",
+            "delete from dbo.T where id=2;",
+            "create table dbo.T (i int not null, name nvarchar(10));",
+            "create proc dbo.p as select 1;",
+            "select * from dbo.A a join dbo.B b on a.id=b.id",
+            "select * from dbo.A a left join dbo.B b on a.id=b.id;",
+            "select sysutcdatetime(),dbo.f();",
+            "sp_who2",
+        ] {
+            for sql in [input.to_owned(), input.to_uppercase()] {
+                let out = format(&sql);
+                assert_eq!(out, format(&out), "{sql}");
+                let upper = out.to_uppercase();
+                if upper.contains("JOIN") {
+                    assert!(upper.contains("JOIN DBO.B B"));
+                }
+                if upper.contains("EXEC") {
+                    assert!(upper.contains("EXEC DBO.P;"));
+                }
+                if upper.contains("DBO.F") {
+                    assert!(upper.contains("DBO.F()"));
+                }
+            }
+        }
+        let sql =
+            "set nocount on; /* Keep MyCase */ select cast(N'MiXeD' as nvarchar(20)) as MiXeD;";
+        let out = format(sql);
+        assert!(
+            out.contains("/* Keep MyCase */")
+                && out.contains("N'MiXeD'")
+                && out.contains("AS MiXeD;")
+        );
+        assert_eq!(out, format(&out));
+    }
+
+    #[test]
     #[ignore = "requires the installed SQL helper"]
     fn scriptdom_boundaries_and_formatting() {
         let mut worker = Worker::default();
