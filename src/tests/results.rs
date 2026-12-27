@@ -2,6 +2,72 @@ use super::*;
 use crate::columns::Command as C;
 
 #[test]
+fn result_range_is_visible_without_color_with_mouse_and_keyboard() {
+    use ratatui::style::Modifier;
+
+    for (w, h) in [(80, 24), (120, 36)] {
+        for drag in [false, true] {
+            let mut app = App::new();
+            app.active().grid.detail = false;
+            app.active().grid.select(0, 0, false);
+            paint(&mut app, w, h);
+            if drag {
+                let start = find(&app, Cell(0, 0));
+                let end = find(&app, Cell(1, 1));
+                mouse(&mut app, Mouse::Down(L), start.x, start.y);
+                mouse(&mut app, Mouse::Drag(L), end.x, end.y);
+                mouse(&mut app, Mouse::Up(L), end.x, end.y);
+            } else {
+                for code in [Right, Down] {
+                    app.input(Event::Key(KeyEvent::new(code, Mods::SHIFT)));
+                }
+            }
+            let selected = app.tab().grid.copy().unwrap();
+            assert_eq!(selected.lines().count(), 2);
+            assert!(selected.lines().all(|row| row.split('\t').count() == 2));
+            assert!(paint(&mut app, w, h).contains("2 × 2 selected"));
+            let divider = find(&app, Divider(0));
+            assert!(matches!(
+                app.hit(divider.x, divider.y + 1),
+                Some((_, Focus(Pane::Results)))
+            ));
+
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            term.draw(|f| ui::draw(f, &mut app)).unwrap();
+            let style = |row, col| {
+                let r = find(&app, Cell(row, col));
+                term.backend().buffer()[(r.x + 1, r.y)].modifier
+            };
+            assert!(style(0, 0).contains(Modifier::UNDERLINED));
+            assert!(style(1, 1).contains(Modifier::BOLD));
+            assert!(!style(2, 0).contains(Modifier::UNDERLINED));
+
+            click(&mut app, Cell(1, 1));
+            assert!(!paint(&mut app, w, h).contains("2 × 2 selected"));
+            assert_eq!(
+                app.tab().grid.copy().unwrap(),
+                selected.rsplit_once('\t').unwrap().1
+            );
+        }
+    }
+}
+
+#[test]
+fn result_range_counts_visible_columns_and_rows_outside_the_viewport() {
+    let mut app = App::new();
+    let grid = &mut app.active().grid;
+    grid.detail = false;
+    grid.toggle_column(1).unwrap();
+    grid.select(99, 3, false);
+    grid.select(0, 0, true);
+    assert!(paint(&mut app, 80, 24).contains("100 × 3 selected"));
+    app.active().grid.select(99, 0, true);
+    assert!(paint(&mut app, 80, 24).contains("1 × 3 selected"));
+    app.active().grid.select(99, 3, true);
+    assert!(!paint(&mut app, 80, 24).contains("selected"));
+}
+
+#[test]
 fn local_sort_explains_server_order_and_hidden_filter_matches_are_visible() {
     let mut app = App::new();
     app.focus(Pane::Results);

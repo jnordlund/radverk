@@ -60,7 +60,9 @@ In row detail, use `R` to switch between raw and formatted text. Use `H` to hide
 
 Move with the arrow keys or click a cell. Press `Enter` to see the row with types and full values. Scroll details with `Alt+↓` and `Alt+↑`. Press `Enter` again to go back.
 
-Drag across cells or use `Shift+Arrows` and press `y` to copy as tab-separated text. Use `=` to sum selected numbers. Pin a column with `p`, fit it with `a` or use `v` to hide and reorder columns.
+Drag across cells or use `Shift+Arrows` to select a range. Check the size below the column headings before copying. **2 × 3 selected** means two rows and three columns, including any selected cells scrolled out of view. The active cell is bold and the other selected cells are underlined. Click a single cell to clear the range.
+
+Press `y` to copy as tab-separated text or `=` to sum selected numbers. Pin a column with `p`, fit it with `a` or use `v` to hide and reorder columns.
 
 Inside **Row detail**, click a field heading or use the arrow keys. Press `G` to find the next visible field by name or original value, ignoring case. `P` pins the field above other fields in the inspector independently of grid pins. `Z` expands the selected value across Results. Press it again to restore the previous layout. `H` hides empty fields except the current one. `R` switches between original text and formatted JSON.
 

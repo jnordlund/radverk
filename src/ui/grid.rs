@@ -111,7 +111,7 @@ impl Canvas<'_, '_> {
                 if i == g.row && c == g.col {
                     style = style.fg(BG).bg(MINT).bold()
                 } else if rows.contains(&i) && selection.contains(&c) {
-                    style = style.bg(RANGE)
+                    style = style.bg(RANGE).underlined()
                 } else if i == g.row {
                     style = style.bg(ROW)
                 }
@@ -135,6 +135,18 @@ impl Canvas<'_, '_> {
             }
             self.hits.push((Rect::new(x, r.y, 1, r.height), Divider(c)));
             x += 1;
+        }
+        // Show the full range even when some cells are off screen. The label
+        // takes precedence over any column dividers it covers.
+        if !g.visible.is_empty() && (rows.start() != rows.end() || selection.len() > 1) {
+            let height = rows.end() - rows.start() + 1;
+            self.button(
+                r.x + 1,
+                r.y + 1,
+                &format!(" {height} × {} selected ", selection.len()),
+                ink(MINT).bold(),
+                Focus(Pane::Results),
+            );
         }
         if hidden > 0 {
             self.put(
