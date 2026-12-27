@@ -1,6 +1,13 @@
-# Radverk 0.9.0-rc1
+# Radverk 0.9.0-rc2
 
-This first release candidate introduces a redesigned SQL Server workspace for macOS and Linux.
+This second release candidate includes the redesigned SQL Server workspace for macOS and Linux.
+
+## Fixes since RC1
+
+- **Large scripts.** Typing and scrolling stay responsive on long lines such as generated IN lists. Unchanged tabs no longer rebuild the script to check for unsaved edits.
+- **SQL highlighting.** Nested block comments, multiline strings and quoted names keep their colors as you scroll and edit.
+- **Formatting.** F7 and Shift+F7 now handle more common statements, including SET NOCOUNT, DECLARE, LEFT JOIN, DELETE FROM, EXEC and BEGIN TRAN. Radverk keeps your identifiers and literals intact.
+- **Profile commands.** A reader that closes its pipe early no longer causes a panic or turns a successful profile change into a reported failure.
 
 ## Before you upgrade
 
