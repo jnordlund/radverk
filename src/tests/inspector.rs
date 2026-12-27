@@ -111,6 +111,57 @@ fn raw_detail_keeps_the_selected_field_when_moving_between_rows() {
 }
 
 #[test]
+fn field_search_replaces_the_range_only_when_it_finds_a_cell() {
+    use radverk::{
+        export::{RowFormat, View},
+        grid::Value::*,
+    };
+    for (expanded, term) in [(false, "City"), (true, "stockholm")] {
+        let mut app = App::new();
+        app.focus(Pane::Results);
+        let mut grid = super::compare::grid(
+            &["Id", "Name", "City"],
+            vec![
+                vec![Number(1), Text("Anna".into()), Text("Uppsala".into())],
+                vec![Number(2), Text("Johan".into()), Text("Stockholm".into())],
+            ],
+        );
+        grid.select(1, 1, true);
+        app.active().grid = grid;
+        key(&mut app, Enter);
+        if expanded {
+            key(&mut app, Char('Z'));
+        }
+        for search in ["absent", term] {
+            assert_eq!(app.tab().grid.copy().unwrap(), "1\tAnna\n2\tJohan");
+            key(&mut app, Char('G'));
+            app.input(Event::Paste(search.into()));
+            key(&mut app, Enter);
+            settle(&mut app);
+            if search == "absent" {
+                assert!(paint(&mut app, 120, 34).contains("No matching field"));
+                key(&mut app, Esc);
+            }
+        }
+        let g = &app.tab().grid;
+        assert_eq!((g.row, g.col, g.anchor), (1, 2, None));
+        assert_eq!(g.copy().unwrap(), "Stockholm");
+        let selected = View::selection(g).unwrap();
+        assert_eq!(
+            selected.row_text(RowFormat::Csv).unwrap(),
+            "\"City\"\r\n\"Stockholm\"\r\n"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&selected.row_text(RowFormat::Json).unwrap())
+                .unwrap(),
+            serde_json::json!([{"City": "Stockholm"}])
+        );
+        key(&mut app, Esc);
+        assert_eq!(app.tab().grid.copy().unwrap(), "Stockholm");
+    }
+}
+
+#[test]
 fn find_pin_and_copy_only_visible_source_fields() {
     use radverk::{
         export::{RowFormat::*, View},

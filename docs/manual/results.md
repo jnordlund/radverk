@@ -64,7 +64,9 @@ Drag across cells or use `Shift+Arrows` to select a range. Check the size below 
 
 Press `y` to copy as tab-separated text or `=` to sum selected numbers. Pin a column with `p`, fit it with `a` or use `v` to hide and reorder columns.
 
-Inside **Row detail**, click a field heading or use the arrow keys. Press `G` to find the next visible field by name or original value, ignoring case. `P` pins the field above other fields in the inspector independently of grid pins. `Z` expands the selected value across Results. Press it again to restore the previous layout. `H` hides empty fields except the current one. `R` switches between original text and formatted JSON.
+Inside **Row detail**, click a field heading or use the arrow keys. Press `G` to find the next visible field by name or original value, ignoring case. A match selects just that cell, even in expanded view. Press `y` to copy it or choose **Selection only** when exporting. If no field matches, the previous selection stays intact.
+
+`P` pins the field above other fields in the inspector independently of grid pins. `Z` expands the selected value across Results. Press it again to restore the previous layout. `H` hides empty fields except the current one. `R` switches between original text and formatted JSON.
 
 Right-click in Results or use `M` for copy choices. `N` copies the field name, `Y` the original value and `B` both. `J` copies the row as a JSON array with one object, `C` as CSV with headers and `I` as an INSERT template. These row copies use all visible grid columns, including empty ones, even with one value expanded. Hidden columns are excluded. Review the placeholder table, column names and data types before using the template. Copying never runs SQL.
 

@@ -181,8 +181,7 @@ impl App {
         }
         match result {
             Ok(Some(i)) => {
-                g.col = i;
-                g.scroll = None;
+                g.select(g.row, i, false);
                 g.detail_search.clone_from(&s.text);
                 self.dialog = None
             }
