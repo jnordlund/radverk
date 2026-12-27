@@ -98,7 +98,7 @@ Use `Ctrl+S` to save and `Ctrl+G` for **Save as**. Press `F9` to start with the 
 
 When you paste a path, Radverk keeps spaces and Unicode characters. A tab, line break or other control character triggers **Paste rejected**. Edit the path or press `Ctrl+U` to clear it and paste again.
 
-If the destination exists or an external edit conflicts with your save, compare **− Disk** with **+ Editor**. Press `n` to save under the suggested free name, `Ctrl+G` to choose another path or `Esc` to keep editing. Press `y` only if you intend to replace the disk version. Radverk checks it again before writing. If a background save fails, return to that tab and use `Ctrl+S` to review it.
+If the destination exists or an external edit conflicts with your save, compare **− Disk** with **+ Editor**. Press `n` alone to save under the suggested free name, `Ctrl+G` to choose another path or `Esc` to keep editing. Neither `Ctrl+N` nor `Alt+N` saves a copy. Press `y` only if you intend to replace the disk version. Radverk checks it again before writing. If a background save fails, return to that tab and use `Ctrl+S` to review it.
 
 If two open files have the same name, **Queries** and the editor show enough of each path to tell them apart, such as `finance/report.sql` and `support/report.sql`. Press `3` in navigation mode and use `↑` or `↓`, then `Enter`, or click a tab. Press `z` in **Queries** to see more of a long path.
 

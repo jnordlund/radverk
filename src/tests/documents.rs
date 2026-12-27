@@ -36,18 +36,55 @@ fn picker_batch_pin_preview_and_stale_directory_response() {
     assert!(a.history.is_empty());
 }
 
-#[test]
-fn collision_requires_paint_and_rechecks_disk_before_overwrite() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("draft.sql");
-    fs::write(&path, "external").unwrap();
+fn save_conflict(dir: &std::path::Path) -> App {
+    fs::write(dir.join("draft.sql"), "external").unwrap();
     let mut a = App::new();
     a.act(New);
     a.active().editor.insert("SELECT 3;");
     a.act(SaveAs);
-    a.input(Event::Paste(dir.path().join("draft").display().to_string()));
+    a.input(Event::Paste(dir.join("draft").display().to_string()));
     key(&mut a, Enter);
     settle(&mut a);
+    a
+}
+
+#[test]
+fn file_conflict_requires_an_explicit_save_choice() {
+    use crossterm::event::KeyEventKind::Repeat;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = save_conflict(dir.path());
+    assert!(paint(&mut a, 120, 34).contains("draft-2.sql"));
+    for k in [
+        KeyEvent::new(Char('n'), Mods::CONTROL),
+        KeyEvent::new(Char('n'), Mods::ALT),
+        KeyEvent::new(Char('n'), Mods::SHIFT),
+        KeyEvent::new(Char('g'), Mods::NONE),
+        KeyEvent::new(Char('g'), Mods::ALT | Mods::CONTROL),
+        KeyEvent::new(Char('y'), Mods::CONTROL),
+        KeyEvent::new_with_kind(Char('n'), Mods::NONE, Repeat),
+        KeyEvent::new_with_kind(Char('g'), Mods::CONTROL, Repeat),
+        KeyEvent::new_with_kind(Char('y'), Mods::NONE, Repeat),
+    ] {
+        a.input(Event::Key(k));
+        settle(&mut a);
+        assert!(matches!(a.dialog, Some(Dialog::Conflict(_))), "{k:?}");
+        assert!(!dir.path().join("draft-2.sql").exists());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("draft.sql")).unwrap(),
+            "external"
+        );
+        assert_eq!(a.tab().editor.text(), "SELECT 3;");
+    }
+    ctrl(&mut a, 'g');
+    assert!(matches!(a.dialog, Some(Dialog::Path((true, _)))));
+}
+
+#[test]
+fn collision_requires_paint_and_rechecks_disk_before_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("draft.sql");
+    let mut a = save_conflict(dir.path());
     key(&mut a, Char('y'));
     settle(&mut a);
     assert_eq!(fs::read_to_string(&path).unwrap(), "external");

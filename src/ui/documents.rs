@@ -235,10 +235,10 @@ impl Modal for kind::Conflict {
     };
     const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
     const KEY: Key<Self> = |_, k, s| {
-        use crossterm::event::KeyCode::Char;
-        match k.code {
-            Char('g') => Some(SaveAs),
-            Char('n') => Some(Save),
+        use crossterm::event::{KeyCode::Char, KeyEventKind::Press, KeyModifiers as M};
+        match (k.code, k.modifiers, k.kind) {
+            (Char('g'), M::CONTROL, Press) => Some(SaveAs),
+            (Char('n'), M::NONE, Press) => Some(Save),
             _ => input::confirmation_key(k, s),
         }
     };
