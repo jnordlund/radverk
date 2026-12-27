@@ -13,6 +13,8 @@
 </ol>
 </div>
 
+After scrolling sideways in a long line, press `Ctrl+A` and paste a short query. If the replacement fits, Query shows it from the first character. Check the text before pressing `F5`. Use `Ctrl+Z` to undo the replacement.
+
 In demo mode, Results always contains sample rows. On a live connection, `SELECT 42 AS Answer;` returns one row with the value `42`.
 
 ## Run your first query

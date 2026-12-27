@@ -17,7 +17,23 @@ use ratatui::{
 };
 use std::collections::VecDeque;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+fn line_fits_with_caret(line: &[char], width: u16) -> bool {
+    let mut remaining = usize::from(width);
+    for &ch in line {
+        let cells = if ch == '\t' {
+            INDENT.len()
+        } else {
+            ch.width().unwrap_or(0)
+        };
+        if cells >= remaining {
+            return false;
+        }
+        remaining -= cells;
+    }
+    remaining > 0
+}
 
 const INDENT: &str = "    ";
 pub(crate) const KEYWORDS: &[&str] = &[
@@ -924,6 +940,15 @@ impl Editor {
             projected = self.view.project(&self.state, colors);
             &mut projected
         };
+        // edtui can scroll left just far enough to show the caret alone
+        // after a replacement. Show the whole line when it fits with the caret.
+        let (left, top) = state.viewport_offset();
+        if left > 0
+            && let Some(line) = state.lines.get(edtui::RowIndex::new(state.cursor.row))
+            && line_fits_with_caret(line, area.width)
+        {
+            state.set_viewport_offset(0, top);
+        }
         let theme = EditorTheme::default().hide_status_line().base(base);
         let theme = if active {
             theme.cursor_style(base.bg(accent).fg(Color::Black))
@@ -1112,6 +1137,56 @@ mod tests {
         assert_ne!(frame.buffer[(16, 0)].bg, Color::Rgb(39, 77, 74));
         assert_eq!(frame.buffer[(6, 1)].bg, Color::Rgb(39, 77, 74));
     }
+
+    #[test]
+    fn line_fit_counts_display_cells_and_reserves_the_end_caret() {
+        let line = ['\t', '東', 'a', '\u{301}'];
+        assert!(!line_fits_with_caret(&line, 7));
+        assert!(line_fits_with_caret(&line, 8));
+    }
+
+    #[test]
+    fn replacing_a_scrolled_selection_shows_the_whole_short_query() {
+        let original = "-".repeat(600);
+        let sql = "SELECT 41267 AS SyntheticProof;";
+        let mut editor = Editor::new(&original);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let mut draw = |editor: &mut Editor| {
+            let frame = terminal
+                .draw(|f| {
+                    editor.draw(
+                        f,
+                        Rect::new(6, 0, 74, 24),
+                        true,
+                        Style::default(),
+                        Color::Cyan,
+                        &[],
+                    );
+                })
+                .unwrap();
+            (6..80)
+                .map(|x| frame.buffer[(x, 0)].symbol())
+                .collect::<String>()
+        };
+        ctrl(&mut editor, 'a');
+        draw(&mut editor);
+        assert!(editor.position()[2] > 0);
+        editor.insert(sql);
+        for redo in [false, true] {
+            if redo {
+                ctrl(&mut editor, 'z');
+                assert_eq!(editor.text(), original);
+                draw(&mut editor);
+                ctrl(&mut editor, 'y');
+            }
+            assert!(draw(&mut editor).starts_with(sql));
+            assert_eq!(editor.position(), [0, sql.len(), 0, 0]);
+            assert_eq!(editor.cursor().unwrap().x, 6 + sql.len() as u16);
+            assert_eq!(editor.text(), sql);
+            assert!(!editor.has_selection());
+        }
+    }
+
     #[test]
     fn highlights_cover_only_rows_on_screen() {
         let mut editor = Editor::new(&large());
