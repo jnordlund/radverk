@@ -1270,6 +1270,28 @@ FROM (VALUES
 
     #[tokio::test]
     #[ignore = "requires scripts/test-mssql.py"]
+    async fn byte_limit_reports_retained_rows_and_keeps_the_next_set() {
+        // Each row costs 1 MiB plus column overhead, so row 64 cannot fit.
+        let sql =
+            "WITH d(n) AS (SELECT n FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) v(n))
+                   SELECT TOP (65) 17, REPLICATE(CAST('x' AS varchar(max)), 1048576)
+                   FROM d a CROSS JOIN d b;
+                   SELECT 78;";
+        let (sets, r) = collect(session().submit(sql.into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+        assert!(r.partial);
+        assert_eq!(sets[0], vec!["17"; 63]);
+        assert_eq!(sets[1], ["78"]);
+        assert!(
+            r.messages
+                .contains("64 MiB limit reached · 63 rows retained"),
+            "{r:?}"
+        );
+        assert!(!r.messages.contains("No rows retained"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
     async fn large_run_drains_the_rest_and_keeps_the_next_set() {
         use radverk::db::execution::RowLimit;
         let db = session();

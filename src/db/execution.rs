@@ -889,7 +889,7 @@ fn convert(row: &mssql_rs::Row, remaining: &mut usize) -> Result<Row> {
         };
         left = left
             .checked_sub(size + std::mem::size_of::<Value>())
-            .ok_or("Size limit reached")?;
+            .ok_or(super::LIMIT)?;
         values.push(v);
     }
     *remaining = left;
@@ -1004,6 +1004,14 @@ async fn rows(
         match row {
             Ok(row) => group.push(row),
             Err(reason) => {
+                // A streamed result keeps every complete row before the one that did not fit.
+                let reason = if reason == super::LIMIT {
+                    let retained = count - 1;
+                    let unit = if retained == 1 { "row" } else { "rows" };
+                    format!("64 MiB limit reached · {retained} {unit} retained")
+                } else {
+                    reason.to_string()
+                };
                 report.diagnostic(
                     true,
                     format!("Result {} · {reason} · Partial", budget.results),
