@@ -14,6 +14,17 @@ impl App {
             }
             return;
         }
+        // A terminal can encode a quick Esc then character as a single Alt
+        // chord. Only dispatch explicit bindings, never the plain character.
+        if k.modifiers.contains(Mods::ALT)
+            && let Char(c) = k.code
+        {
+            if self.focus == Pane::Editor && k.modifiers == Mods::ALT && matches!(c, 'n' | 'p') {
+                return self.act(SyntaxStep(c == 'n'));
+            }
+            self.notice = "Unbound Alt key · Press Esc separately".into();
+            return;
+        }
         let ctrl = k.modifiers.contains(Mods::CONTROL);
         let shift = k.modifiers.contains(Mods::SHIFT);
         if self.editing {
@@ -38,12 +49,6 @@ impl App {
                 self.active().editor.cancel_snippet();
                 return;
             }
-        }
-        if self.focus == Pane::Editor
-            && k.modifiers == Mods::ALT
-            && matches!(k.code, Char('n' | 'p'))
-        {
-            return self.act(SyntaxStep(k.code == Char('n')));
         }
         if self.focus == Pane::Editor
             && let Some(command) = crate::editor::commands::Command::shortcut(k)

@@ -179,6 +179,8 @@ For your own templates, save a SQL snippet in the library. Type the start of its
 5. Press `Ctrl+T` to **review** all changes. Use `↑` and `↓` to inspect the red and green text, and `←` and `→` to read long values. Press `Space` or click a row to toggle that match. `F4` toggles its whole tab. Check the profile and database for each affected tab.
 6. Press `Enter` to apply the selected changes or `Esc` to go back. A changed document or target requires a fresh review. Changes stay in the editors. Nothing runs or saves automatically.
 
+To save after replacing text, press `Esc` and wait for **Find and replace** to close before pressing `Ctrl+S`. If your terminal merges the two keys, Find stays open and shows **Not saved**. Press the keys separately to retry.
+
 Try this in two scratch tabs. Enter `SELECT x11, x12` in one and `SELECT x13` in the other. Search all tabs for `x(1[1-3])` with regex enabled and enter `item$1` as the replacement. Review, exclude the first hit and apply. Close Find with `Esc`, then use `Ctrl+Z` in an affected tab to undo both edits together. `Ctrl+Y` redoes them. Keep all affected tabs open and undo newer edits first.
 
 Search works one line at a time. Regex replacements accept capture groups such as `$1` and `${name}`. A zero-length match or more than 10,000 hits requires a narrower search.

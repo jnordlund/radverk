@@ -59,6 +59,8 @@ Use the modifiers shown for each workspace shortcut. For example, press `F5` alo
 
 **All** applies in both the demo and a connected workspace. **Live** requires a SQL Server connection. Keys can have different meanings in different panels and dialogs. In profile, Docker and CSV forms, clicking ◀ or ▶ focuses the field and has the same effect as pressing `←` or `→` on it.
 
+Some terminals send a quick `Esc` followed by a character as one `Alt` shortcut. In the workspace, an unbound `Alt` character leaves the SQL, selection and mode unchanged. If you see **Unbound Alt key**, press `Esc` separately and wait for navigation mode before pressing the next key. Assigned shortcuts such as `Alt+N` and `Alt+P` still work.
+
 <div id="shortcut-filter"></div>
 
 ### Navigation

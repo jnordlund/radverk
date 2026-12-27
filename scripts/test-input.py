@@ -94,6 +94,11 @@ def cases():
     # Twelve framing bytes and the next ESC fill a multiple of 1022 bytes on macOS.
     # A full Linux read can also end on ESC with no following bytes.
     yield "Escape", [paste(b"a" * 1011) + ESC], b"a" * 1011 + ORIGINAL
+    # Legacy terminals can merge Esc and a character into an Alt chord.
+    # An unbound chord must leave both a selection and plain text intact.
+    for prefix in (b"", b"\x01"):
+        for letter in (b"q", b"?"):
+            yield "Unbound Alt", [prefix + ESC + letter], ORIGINAL
     draft = b"SELECT 5; "
     for chunks in ([paste(draft) + ESC + b"5"], [paste(draft) + ESC, b"5"]):
         yield "Escape to Results", chunks, draft + ORIGINAL

@@ -29,6 +29,39 @@ fn find_rejects_multiline_paste_and_keeps_unhandled_keys_out_of_the_editor() {
 }
 
 #[test]
+fn merged_escape_in_find_does_not_replace_or_silently_drop_a_save() {
+    let mut app = with_text("SELECT 42;");
+    ctrl(&mut app, 'f');
+    app.input(Event::Paste("42".into()));
+    key(&mut app, Tab);
+    app.input(Event::Paste("77".into()));
+    settle(&mut app);
+    for c in ['r', 't', 'u'] {
+        app.input(Event::Key(KeyEvent::new(
+            Char(c),
+            Mods::ALT | Mods::CONTROL,
+        )));
+        assert_eq!(app.tab().editor.text(), "SELECT 42;");
+        assert!(matches!(&app.dialog, Some(Dialog::Tools(p))
+            if !p.search.review && p.replacement == "77"));
+    }
+    ctrl(&mut app, 't');
+    paint(&mut app, 120, 34);
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(app.tab().editor.text(), "SELECT 77;");
+    app.input(Event::Key(KeyEvent::new(
+        Char('s'),
+        Mods::ALT | Mods::CONTROL,
+    )));
+    assert!(paint(&mut app, 80, 24).contains("Not saved"));
+    assert!(app.tab().saving.is_none() && app.tab().editor.dirty());
+    key(&mut app, Esc);
+    ctrl(&mut app, 's');
+    assert!(matches!(app.dialog, Some(Dialog::Path((true, _)))));
+}
+
+#[test]
 fn editor_find_wraps_preserves_unicode_and_replaces_in_one_undo() {
     let original = "SELECT N'Åäö1', N'åäö1';\nSELECT N'Åäö1';";
     let mut app = with_text(original);

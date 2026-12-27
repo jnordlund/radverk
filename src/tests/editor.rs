@@ -21,6 +21,36 @@ fn editor_shortcuts_and_paste_never_switch_panels() {
 }
 
 #[test]
+fn unbound_alt_characters_neither_edit_sql_nor_trigger_navigation() {
+    let sql = "SELECT 42;";
+    for (editing, selected) in [(true, true), (true, false), (false, false)] {
+        let mut app = App::new();
+        app.act(New);
+        app.input(Event::Paste(sql.into()));
+        if selected {
+            ctrl(&mut app, 'a');
+        }
+        if !editing {
+            key(&mut app, Esc);
+        }
+        let revision = app.tab().editor.revision;
+        let range = app.tab().editor.range();
+        for c in ['q', '?', 'c', 'z', 'h', ' ', '6', 'Å'] {
+            for mods in [Mods::ALT, Mods::ALT | Mods::SHIFT] {
+                app.input(Event::Key(KeyEvent::new(Char(c), mods)));
+                assert_eq!(app.tab().editor.text(), sql);
+                assert_eq!(app.tab().editor.range(), range);
+                assert_eq!(app.tab().editor.revision, revision);
+                assert_eq!(app.editing, editing);
+                assert!(app.dialog.is_none() && !app.quit && !app.maximized);
+                assert!(app.history.is_empty() && app.tab().saving.is_none());
+                assert!(app.notice.contains("Esc"));
+            }
+        }
+    }
+}
+
+#[test]
 fn merged_escape_and_digit_navigate_without_editing_sql() {
     for digit in '0'..='5' {
         let mut app = App::new();

@@ -130,6 +130,18 @@ impl Panel {
         }
     }
     pub fn key(&mut self, k: KeyEvent, scroll: &mut u16) -> Option<Action> {
+        if self.mode == Find
+            && !self.search.review
+            && k.modifiers.contains(Mods::CONTROL)
+            && matches!(k.code, Char('s' | 'S'))
+        {
+            self.status = "Not saved · Close Find with Esc, then press Ctrl+S".into();
+            return None;
+        }
+        if k.modifiers.contains(Mods::ALT) && matches!(k.code, Char(_)) {
+            self.status = "Unbound Alt key · Press Esc separately".into();
+            return None;
+        }
         if self.search.review {
             return self.command(k).map(Action::EditorCommand);
         }
