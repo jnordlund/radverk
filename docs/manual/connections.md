@@ -377,6 +377,8 @@ Before running SQL, read the environment and database in **Query**. Each tab kee
 
 ## Manage profiles, passwords and query history
 
+You can pipe `radverk profile list` to a command such as `grep -q`. When the reader exits early, a successful profile command still exits with code 0. Other output errors and failed operations return a nonzero code.
+
 Press `Esc`, then `1` and `p` to manage profiles in **Connections**, or run `radverk profile list` in your terminal. Use `LOCAL`, `DEV`, `STAGE` or `PROD` to label each environment.
 
 Radverk stores profiles in `config.toml`. Passwords stay in macOS Keychain, Linux Secret Service or session memory. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.

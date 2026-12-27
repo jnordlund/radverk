@@ -351,10 +351,11 @@ fn exit_code(code: &str) -> u8 {
 }
 
 pub(crate) fn dispatch(agent: Agent<'_>) -> io::Result<u8> {
+    let profile = matches!(agent, Agent::List | Agent::Access { .. });
     let command = agent.command();
     let context = matches!(&command, Ok(cmd) if cmd.name == "context");
     let result = command.and_then(|cmd| run(cmd, Session::default()));
-    let mut writer = io::stdout().lock();
+    let mut writer = crate::cli::command_output()?;
     let (code, response) = match result {
         Ok(response) => {
             if context && let Some(text) = response["data"].as_str() {
@@ -370,10 +371,17 @@ pub(crate) fn dispatch(agent: Agent<'_>) -> io::Result<u8> {
         }
         Err(error) => (exit_code(error.code), error_response(error)),
     };
-    let mut buffer = io::BufWriter::new(writer);
-    serde_json::to_writer(&mut buffer, &response)?;
-    writeln!(buffer)?;
-    buffer.flush()?;
+    let write = || -> io::Result<()> {
+        let mut buffer = io::BufWriter::new(writer);
+        serde_json::to_writer(&mut buffer, &response)?;
+        writeln!(buffer)?;
+        buffer.flush()
+    };
+    if let Err(error) = write()
+        && !(profile && error.kind() == io::ErrorKind::BrokenPipe)
+    {
+        return Err(error);
+    }
     Ok(code)
 }
 

@@ -475,3 +475,57 @@ fn pin_profiles_without_disabling_tls_or_prompting_for_credentials() {
     }
     assert!(String::from_utf8_lossy(&cli(&["list"]).stdout).contains("Entra MFA"));
 }
+
+#[test]
+fn closing_profile_output_early_preserves_the_command_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut profile = String::from(
+        r#"[[profiles]]
+id = "c86bc24e-7bfd-442e-9ac6-10a4ce430447"
+name = "fixture"
+environment = "DEV"
+group = "Example"
+host = "sql.example.test"
+port = 1433
+database = "Sample"
+user = "reader"
+"#,
+    );
+    if cfg!(target_os = "macos") {
+        profile.push_str("session_only = true\n");
+    }
+    fs::write(&path, profile).unwrap();
+    let cli = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_radverk"));
+        cmd.env("RADVERK_CONFIG_DIR", dir.path())
+            .arg("profile")
+            .args(args);
+        cmd
+    };
+    for args in [&["list"][..], &["list", "--json"]] {
+        let output = cli(args)
+            .stdout(fs::File::open(&path).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+    }
+    for args in [&["list"][..], &["list", "--json"], &["remove", "fixture"]] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = cli(args).stdout(writer).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+    assert!(cli(&["list"]).output().unwrap().stdout.is_empty());
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    assert_eq!(
+        cli(&["remove", "missing"])
+            .stdout(writer)
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(1)
+    );
+}

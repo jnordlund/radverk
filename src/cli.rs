@@ -78,8 +78,22 @@ impl NextLaunch {
     }
 }
 
-fn print_info(text: &str) -> Result<()> {
-    match writeln!(io::stdout().lock(), "{text}") {
+// Stdout silently discards EBADF on Unix, including output redirected to
+// a read-only descriptor. A File reports that error to the command.
+pub(crate) fn command_output() -> io::Result<impl Write> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        Ok(std::fs::File::from(
+            io::stdout().as_fd().try_clone_to_owned()?,
+        ))
+    }
+    #[cfg(not(unix))]
+    Ok(io::stdout().lock())
+}
+
+fn print_info(text: impl std::fmt::Display) -> Result<()> {
+    match command_output().and_then(|mut out| writeln!(out, "{text}")) {
         Ok(()) => Ok(()),
         // A reader such as grep -q may have already found its match.
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
@@ -168,7 +182,7 @@ pub fn parse(args: &[String]) -> io::Result<Mode> {
     };
     let agent = match cli.command {
         Some(Action::Doctor { json }) => {
-            print_info(&crate::jobs::report(json))?;
+            print_info(crate::jobs::report(json))?;
             return Ok(Mode::Exit(0));
         }
         Some(Action::Skill(cmd)) => return skill::run(cmd).map(Mode::Exit),
@@ -384,10 +398,10 @@ fn test_profile(p: &Profile, diag: &Diagnostics, session_only: bool) -> Result<(
         }
         result => result?.len(),
     };
-    println!(
+    print_info(format_args!(
         "Connected · {} / {} · {count} visible objects",
         p.environment, p.database
-    );
+    ))?;
     Ok(())
 }
 
@@ -416,7 +430,7 @@ fn list() -> Result<()> {
                 .client_id
                 .map(|id| format!(" · client {id}"))
                 .unwrap_or_default();
-            println!(
+            print_info(format_args!(
                 "{}  {}  {}  {} / {}  {} · {} · tenant {}{client}{pin}",
                 p.name,
                 p.environment,
@@ -426,10 +440,10 @@ fn list() -> Result<()> {
                 a.method.label(),
                 p.user,
                 a.tenant
-            );
+            ))?;
             continue;
         }
-        println!(
+        print_info(format_args!(
             "{}  {}  {}  {} / {}{}{}{}{pin}",
             p.name,
             p.environment,
@@ -452,7 +466,7 @@ fn list() -> Result<()> {
             } else {
                 ""
             }
-        );
+        ))?;
     }
     Ok(())
 }
@@ -556,9 +570,9 @@ fn profile(command: ProfileCommand) -> io::Result<()> {
             if let Some(warning) = settings.put(Some(index), next, password.as_ref())? {
                 return Err(io::Error::other(warning));
             }
-            println!(
+            print_info(format_args!(
                 "Pinned SHA-256 {sha256}. Review agent grants and test with radverk profile test {name}"
-            );
+            ))?;
         }
         Color { name, color } => {
             let _lock = Profiles::lock()?;
@@ -569,13 +583,13 @@ fn profile(command: ProfileCommand) -> io::Result<()> {
                 _ => Some(color.try_into()?),
             };
             settings.save()?;
-            println!("Profile color updated.");
+            print_info("Profile color updated.")?;
         }
         Remove { name } => {
             let _lock = Profiles::lock()?;
             let mut settings = Profiles::load()?;
             settings.remove(settings.find(&name)?)?;
-            println!("Profile removed.");
+            print_info("Profile removed.")?;
         }
     }
     Ok(())
@@ -769,12 +783,12 @@ fn save(
     }
     #[cfg(target_os = "linux")]
     if !storage.0 {
-        println!("Profile saved without credentials.");
+        print_info("Profile saved without credentials.")?;
     } else if storage.1 {
-        println!("Password saved in Secret Service.");
+        print_info("Password saved in Secret Service.")?;
     } else {
-        println!("Password not saved. Enter it when opening or testing this profile.");
+        print_info("Password not saved. Enter it when opening or testing this profile.")?;
     }
-    println!("Saved. Test with radverk profile test {name}");
+    print_info(format_args!("Saved. Test with radverk profile test {name}"))?;
     Ok(())
 }

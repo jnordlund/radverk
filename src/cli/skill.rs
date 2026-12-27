@@ -174,7 +174,7 @@ struct Report {
 
 fn print_document(text: &str, json: bool) -> io::Result<u8> {
     if json {
-        print_info(&serde_json::json!({"version": VERSION, "instructions": text}).to_string())?;
+        print_info(serde_json::json!({"version": VERSION, "instructions": text}))?;
     } else {
         print_info(text.strip_suffix('\n').unwrap_or(text))?;
     }
@@ -240,12 +240,10 @@ pub(super) fn run(command: Command) -> io::Result<u8> {
     }
     let failed = reports.iter().any(|r| r.error.is_some());
     if target.json {
-        print_info(
-            &serde_json::json!({"bundled_version": VERSION, "installations": reports}).to_string(),
-        )?;
+        print_info(serde_json::json!({"bundled_version": VERSION, "installations": reports}))?;
     } else {
         if matches!(command, Command::Status(_)) {
-            print_info(&format!("Bundled skill {VERSION}"))?;
+            print_info(format_args!("Bundled skill {VERSION}"))?;
         }
         let upgrading = matches!(command, Command::Upgrade { .. });
         if upgrading && !failed && reports.iter().all(|r| r.installed_version.is_none()) {
