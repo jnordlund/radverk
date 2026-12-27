@@ -244,11 +244,8 @@ impl Review {
 impl App {
     pub fn import_csv(&mut self) {
         let target = Target::capture(self).and_then(|target| {
-            if target.table.can_insert() {
-                Ok(target)
-            } else {
-                Err("CSV insert unavailable.".into())
-            }
+            target.table.check_insert()?;
+            Ok(target)
         });
         match target {
             Err(e) => self.notice = e.into(),

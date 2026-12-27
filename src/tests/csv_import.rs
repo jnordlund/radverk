@@ -104,5 +104,6 @@ fn isolated_csv() {
     app.act(Preview(index));
     settle(&mut app);
     key(&mut app, Char('c'));
-    assert!(app.dialog.is_none() && app.notice.contains("permission"));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.notice, "No INSERT permission.");
 }

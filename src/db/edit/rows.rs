@@ -40,7 +40,11 @@ impl Table {
     }
 
     pub fn can_insert(&self) -> bool {
-        self.insert.is_ok()
+        self.check_insert().is_ok()
+    }
+
+    pub fn check_insert(&self) -> Result<()> {
+        self.insert
     }
 
     pub fn can_delete(&self) -> bool {
