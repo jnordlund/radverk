@@ -63,7 +63,9 @@ Changing column visibility clears a multi-cell selection. If the active column i
 
 In row detail, use `R` to switch between raw and formatted text. Use `H` to hide empty strings and SQL NULL. The selected field stays visible as you move between rows. Formatted view labels whitespace explicitly. Copying continues to use the underlying value.
 
-Move with the arrow keys or click a cell. Press `Enter` to see the row with types and full values. Scroll details with `Alt+↓` and `Alt+↑`. Press `Enter` again to go back.
+Move with the arrow keys or click a cell. If your terminal supports horizontal scrolling, each horizontal wheel step over the grid moves the cursor one visible column. A vertical step moves it three rows.
+
+Press `Enter` to see the row with types and full values. Scroll details with `Alt+↓` and `Alt+↑`. Press `Enter` again to go back.
 
 Drag across cells or use `Shift+Arrows` to select a range. Check the size below the column headings before copying. **2 × 3 selected** means two rows and three columns, including any selected cells scrolled out of view. The active cell is bold and the other selected cells are underlined. Click a single cell to clear the range.
 

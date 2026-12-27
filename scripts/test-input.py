@@ -133,6 +133,43 @@ def cases():
                                   b"[201~"], data + tail + ORIGINAL
 
 
+def check_wheel(binary, root):
+    path = root / "wheel.sql"
+    path.write_text("SELECT * FROM dbo.People;")
+    args = ["--cwd", root, "--env", f"HOME={root}", "--env", f"RADVERK_CONFIG_DIR={root}/config",
+            "--", binary, "--file", path]
+    with session(args, wait_for_cleanup=False) as (terminal, _):
+        expect(terminal, "dbo.People")
+        terminal.send("\x1b[15~")
+        expect(terminal, "100 rows")
+        terminal.send("5z")
+        expect(terminal, "z Restore")
+
+        def step(start, events, column):
+            # Start on row one at Id. Extend back to Id and down one row
+            # to measure the final column without relying on terminal styles.
+            terminal.send("\x1b[C" * (start - 1) + events + "\x1b[1;2D" * 6 + "\x1b[1;2B")
+            expect(terminal, f"2 × {column} selected")
+            terminal.send("\x1b[A")
+            expect(terminal, "Row 1 of 100")
+
+        # Xterm reports horizontal wheel presses (M) and releases (m).
+        right, left = "\x1b[<67;15;9", "\x1b[<66;15;9"
+        step(3, right + "M" + right + "m", 4)
+        step(3, left + "M" + left + "m", 2)
+        step(3, (right + "M") * 2, 5)
+        step(4, (left + "M" + left + "m") * 2, 2)
+        # A vertical press moves three rows. Include the following key in
+        # the expected position so a dropped or repeated step is visible.
+        terminal.send("\x1b[<65;15;9M\x1b[<65;15;9m\x1b[B")
+        expect(terminal, "Row 5 of 100")
+        terminal.send("\x1b[<64;15;9M\x1b[<64;15;9m\x1b[B")
+        expect(terminal, "Row 3 of 100")
+        terminal.send("q")
+        if terminal.wait(timeout=3):
+            raise RuntimeError("Demo failed to exit")
+
+
 def main(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="input-") as home:
         for count, (name, chunks, expected) in enumerate(cases(), 1):
@@ -149,6 +186,9 @@ def main(binary):
             except Exception as error:
                 raise RuntimeError(case) from error
     print(f"PASS  {count} terminal input and standalone Escape cases")
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="wheel-") as home:
+        check_wheel(binary, Path(home))
+    print("PASS  SGR wheel presses, releases and consecutive steps")
 
 
 if __name__ == "__main__":

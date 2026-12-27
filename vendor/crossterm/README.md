@@ -8,7 +8,8 @@ Radverk uses the Unix `use-dev-tty` backend. A short read ending with ESC can sp
 
 - [tty.rs](src/event/source/unix/tty.rs) polls before each read and gives a lone ESC up to 25 ms for a continuation. Incomplete sequences and paste contents survive subsequent polls. The application can still wake earlier for its own deadlines.
 - When a second ESC follows a pending ESC, the same backend emits the first and keeps the second as a possible key or paste prefix. This also applies across read boundaries.
+- [parse.rs](src/event/sys/unix/parse.rs) discards SGR wheel releases (`m`). Xterm reports both a press and a release for horizontal wheel buttons. Only the press (`M`) should move the cursor.
 - [unix.rs](src/terminal/sys/unix.rs) removes redundant parentheses flagged by the compiler.
 - The copy includes `src/`, `LICENSE` and `Cargo.toml.orig` as `Cargo.toml`, with line endings and trailing whitespace normalized. Publishing is disabled and the example targets are omitted.
 
-When upstream handles short reads and standalone Escape, remove the root Cargo patch and this directory, update the lockfile and run [the PTY regression suite](../../scripts/test-input.py) on macOS and Linux.
+When upstream handles short reads, standalone Escape and SGR wheel releases, remove the root Cargo patch and this directory, update the lockfile and run [the PTY regression suite](../../scripts/test-input.py) on macOS and Linux.
