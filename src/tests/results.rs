@@ -1130,3 +1130,41 @@ fn isolated_reviewed_rerun() {
     assert_eq!(app.tab().grid.rows[0][0].raw(), "17");
     assert_eq!(app.tabs[original].editor.text(), "SELECT 89;");
 }
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py"]
+fn isolated_document_results() {
+    let mut app = isolated_sources();
+    for format in ["JSON PATH", "XML PATH('item')"] {
+        let sql = format!(
+            "SELECT value AS id, N'Malmö' AS city FROM GENERATE_SERIES(1,500) ORDER BY value FOR {format}; SELECT 42;"
+        );
+        app.active().editor = crate::editor::Editor::new(&sql);
+        app.act(Run);
+        settle_with_timeout(&mut app, Duration::from_secs(15));
+        let tab = app.tab();
+        assert_eq!(tab.status, "Done", "{}", tab.query.messages);
+        assert_eq!(tab.query.sets.len(), 2);
+        assert_eq!(
+            tab.grid.rows.len(),
+            1,
+            "{} {}",
+            tab.grid.cols[0].name,
+            tab.grid.cols[0].kind
+        );
+        let text = tab.grid.copy().unwrap();
+        if format.starts_with("JSON") {
+            let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+            assert_eq!(rows.len(), 500);
+            assert_eq!(rows[499], serde_json::json!({"id":500,"city":"Malmö"}));
+        } else {
+            assert_eq!(
+                text,
+                (1..=500)
+                    .map(|id| format!("<item><id>{id}</id><city>Malmö</city></item>"))
+                    .collect::<String>()
+            );
+        }
+        assert_eq!(tab.query.sets[1].rows[0][0].raw(), "42");
+    }
+}

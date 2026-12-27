@@ -1270,6 +1270,23 @@ FROM (VALUES
 
     #[tokio::test]
     #[ignore = "requires scripts/test-mssql.py"]
+    async fn document_chunks_obey_limits_without_joining_ordinary_rows() {
+        // Simulate short wire chunks to reach the row limit without a 20 MB fixture.
+        let sql = "SELECT N'x' AS [JSON_F52E2B61-18A1-11d1-B105-00805F49916B]
+                    FROM GENERATE_SERIES(1,10001);
+                   SELECT N'a' AS [JSON] UNION ALL SELECT N'b';
+                   SELECT N'c' AS [XML_F52E2B61-18A1-11d1-B105-00805F49916B], 1
+                    UNION ALL SELECT N'd', 2;";
+        let (sets, r) = collect(session().submit(sql.into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+        assert!(r.partial && r.messages.contains("10,000 row limit"));
+        assert_eq!(sets[0], ["x".repeat(10000)]);
+        assert_eq!(sets[1], ["a", "b"]);
+        assert_eq!(sets[2], ["c", "d"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
     async fn byte_limit_reports_retained_rows_and_keeps_the_next_set() {
         // Each row costs 1 MiB plus column overhead, so row 64 cannot fit.
         let sql =

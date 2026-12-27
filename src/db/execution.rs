@@ -915,6 +915,14 @@ async fn rows(
     budget.results += 1;
     let schema = RowSchema::from_metadata(db.get_metadata());
     let mut keep = budget.results <= MAX_RESULTS;
+    // FOR JSON and untyped FOR XML split one document across wire rows.
+    // Ordinary projections, including named XML columns, still stream by row.
+    let document = matches!(db.get_metadata().as_slice(), [col]
+        if matches!(col.column_name.as_str(),
+            "JSON_F52E2B61-18A1-11d1-B105-00805F49916B" |
+            "XML_F52E2B61-18A1-11d1-B105-00805F49916B")
+            && matches!(mssql_rs::Column::from_tds(col).column_type(),
+                mssql_rs::ColumnType::NVarchar | mssql_rs::ColumnType::NText));
     if keep {
         report
             .origin
@@ -1002,12 +1010,28 @@ async fn rows(
             )
         };
         match row {
-            Ok(row) => group.push(row),
+            Ok(row) => {
+                // Charge every chunk against both limits before joining it.
+                if document
+                    && let (Some(previous), [Value::Text(chunk)]) =
+                        (group.last_mut(), row.as_slice())
+                    && let [Value::Text(text)] = previous.as_mut_slice()
+                {
+                    text.push_str(chunk);
+                } else {
+                    group.push(row);
+                }
+            }
             Err(reason) => {
                 // A streamed result keeps every complete row before the one that did not fit.
                 let reason = if reason == super::LIMIT {
                     let retained = count - 1;
-                    let unit = if retained == 1 { "row" } else { "rows" };
+                    let unit = match (document, retained) {
+                        (true, 1) => "chunk",
+                        (true, _) => "chunks",
+                        (false, 1) => "row",
+                        (false, _) => "rows",
+                    };
                     format!("64 MiB limit reached · {retained} {unit} retained")
                 } else {
                     reason.to_string()
@@ -1023,10 +1047,11 @@ async fn rows(
                 }
             }
         }
-        if (count == 1
-            || group.len() >= group_size
-            || group_start - budget.remaining >= 256 * 1024
-            || !keep)
+        if !document
+            && (count == 1
+                || group.len() >= group_size
+                || group_start - budget.remaining >= 256 * 1024
+                || !keep)
             && !group.is_empty()
         {
             if !req.send(Event::Rows(std::mem::take(&mut group))).await {

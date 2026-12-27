@@ -61,6 +61,8 @@ Changing column visibility clears a multi-cell selection. If the active column i
 
 ## Inspect and copy
 
+SQL Server can split a long `FOR JSON` or `FOR XML` document across many rows. Radverk joins the chunks in each result into one cell. For example, run `SELECT name FROM sys.objects ORDER BY name FOR JSON PATH`, select the cell and copy it to get the JSON array. The row and byte limits still apply to the incoming chunks. If you see **Partial**, the copied document may be incomplete.
+
 In row detail, use `R` to switch between raw and formatted text. Use `H` to hide empty strings and SQL NULL. The selected field stays visible as you move between rows. Formatted view labels whitespace explicitly. Copying continues to use the underlying value.
 
 Move with the arrow keys or click a cell. If your terminal supports horizontal scrolling, each horizontal wheel step over the grid moves the cursor one visible column. A vertical step moves it three rows.
