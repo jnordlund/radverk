@@ -7,11 +7,16 @@ import subprocess
 import sys
 import time
 
+from cargo_build import PREBUILT, test_binary
 from e2e_diagnostics import record_errors
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = "target/release/radverk"
-SCRIPTDOM = ("cargo", "test", "--locked", "--lib", "--bin", "radverk", "scriptdom", "--", "--ignored")
+# On Linux CI the SQL and terminal groups share the same release test executables.
+if PREBUILT:
+    SCRIPTDOM = [(test_binary(kind, "radverk"), "scriptdom", "--ignored") for kind in ("lib", "bin")]
+else:
+    SCRIPTDOM = [("cargo", "test", "--locked", "--lib", "--bin", "radverk", "scriptdom", "--", "--ignored")]
 
 
 def sql(*modes):
@@ -20,7 +25,7 @@ def sql(*modes):
 
 GROUPS = {
     "terminal": [
-        SCRIPTDOM, ("test-pty.py",), ("test-input.py", BINARY),
+        *SCRIPTDOM, ("test-pty.py",), ("test-input.py", BINARY),
         ("test-terminal.py",), ("test-workspace.py",),
         ("test-kerberos.py", BINARY), ("test-entra.py", BINARY),
     ],
@@ -31,7 +36,7 @@ GROUPS = {
     ],
     "database": sql("--database-changes", "--backup", "--databases", "--dacpac", "--project"),
     "stress": sql("--catalog", "--large-backup", "--large-bacpac"),
-    "macos": [SCRIPTDOM],
+    "macos": SCRIPTDOM,
 }
 
 
@@ -45,7 +50,7 @@ def run(group):
         log.write_text(f"START  {name}\n")
         print(f"START  {name}", flush=True)
         started = time.monotonic()
-        if command == SCRIPTDOM:
+        if command in SCRIPTDOM:
             # The offline helper tests have no server, profiles or credentials.
             result = subprocess.run(command, cwd=ROOT)
         else:

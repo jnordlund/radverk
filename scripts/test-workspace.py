@@ -13,6 +13,7 @@ import tempfile
 import time
 import uuid
 
+from cargo_build import build_release
 from rex_terminal import HEADLESS, Terminal, rex_session
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -332,7 +333,7 @@ def main():
         raise SystemExit("Workspace test interrupted")
 
     signal.signal(signal.SIGTERM, terminate)
-    subprocess.run(["cargo", "build", "--locked", "--release"], cwd=ROOT, check=True)
+    build_release()
     subprocess.run([BINARY, "--version"], check=True)
     with tempfile.TemporaryDirectory(prefix="radverk-storage-", dir=None if HEADLESS else "/private/tmp") as directory, \
             socket.socket() as listener:

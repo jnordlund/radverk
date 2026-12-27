@@ -28,7 +28,9 @@ An interactive `radverk profile test billing` can succeed even when an agent can
 
 Older entries can still work for interactive connections. Agents require a password saved for the profile's environment. This prevents a copied profile relabeled from `PROD` to `DEV` from using the original password, even with a new grant. An access error alone cannot tell you whether the entry is old, missing or locked.
 
-**Save open SQL first.** Replacing the saved password creates a new workspace and profile identity. Only the operator should do this.
+If SQL Server [requires a password change](connections.md#change-an-expired-sql-password), completing it with the saved login in Keychain or Secret Service upgrades the entry for the current environment. The profile keeps its identity and existing grants. Simply signing in or granting access leaves older entries unchanged.
+
+To upgrade an older entry manually, **save open SQL first**. Entering the password again in the profile editor creates a new workspace and profile identity. Only the operator should do this.
 
 1. Verify the environment, server, database and login independently.
 2. Press **1** then **p** to open **Profiles**. Edit the profile, enter the SQL password again and keep persistent storage enabled. Press **Ctrl+S** to review and **y** to save.

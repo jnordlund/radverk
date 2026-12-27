@@ -67,3 +67,8 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 crossterm = { path = "vendor/crossterm" }
 # Allow long, cancellable NOCOUNT batches (see vendor/mssql-tds/RADVERK.md).
 mssql-tds = { path = "vendor/mssql-tds" }
+
+# Keep source locations in development and test backtraces without emitting
+# full type and variable information for every dependency and test executable.
+[profile.dev]
+debug = "line-tables-only"

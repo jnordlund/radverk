@@ -203,7 +203,9 @@ To change a password before it expires, select the SQL login in **Connections** 
 
 In an interactive terminal, `radverk profile test lab` prompts for the new password twice and asks for confirmation. Non-interactive clients report the error without changing the password.
 
-Radverk updates the session or secure credential store only after SQL Server accepts the change. A Linux `--session-only` override leaves the keyring untouched. If you tested a draft with an explicit password, save the profile to keep the updated credential. Radverk never reruns a query after a password change.
+After SQL Server accepts the change, Radverk updates the password where it was stored. For a saved login in macOS Keychain or Linux Secret Service, Radverk saves the new password for the profile's current environment before removing any older entry that lacked an environment.
+
+A Linux `--session-only` override leaves the keyring untouched. If you tested a draft with an explicit password, save the profile to keep the updated credential. Radverk never reruns a query after a password change.
 
 If the connection drops and the outcome is uncertain, press `F5` to verify the new login. If the login succeeded but local storage failed, unlock the keyring and press `F5` to retry storage only, or `F6` to use the password for this session and update the saved login separately. Neither recovery action sends another password change.
 

@@ -10,7 +10,7 @@ import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from cargo_build import test_binary
+from cargo_build import build_release, test_binary
 from e2e_diagnostics import record_errors
 from rex_terminal import F5, HEADLESS, Terminal, rex, rex_session
 
@@ -1236,8 +1236,7 @@ def main():
         return
     runner = prepare_guide()
     if not args.prepare:
-        subprocess.run(["cargo", "build", "--locked", "--release"], cwd=ROOT, check=True)
-        binary = ROOT / "target/release/radverk"
+        binary = build_release()
         fixture = runner.parent / "mouse-test"
         # Each replay owns its session. Report every failing scenario in one CI run.
         scenarios = [

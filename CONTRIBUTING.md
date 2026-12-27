@@ -22,12 +22,17 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
+Run these commands in sequence in a single checkout. Concurrent Cargo commands can wait on the same build directory lock. During iteration, select one test target, for example `cargo test --locked --test skill --quiet`. Use the full checks above before submitting. For a memory-constrained machine, set `CARGO_BUILD_JOBS=2` to limit parallel compiler processes.
+
+Development and test builds keep file and line numbers for backtraces. For a debugger session with local variables and type information, use `CARGO_PROFILE_DEV_DEBUG=full cargo build --locked` or `CARGO_PROFILE_TEST_DEBUG=full cargo test --locked`. Changing debug information rebuilds dependencies. Release builds use the standard Cargo release profile.
+
 With a matching SQL helper installed, run `cargo test --locked --bin radverk scriptdom -- --ignored` to check diagnostics, formatting and statement selection offline. To compare the median latency of seven one-shot invocations with seven requests to a warmed-up helper for each operation, run `cargo test --locked --bin radverk scriptdom_one_shot_parity_and_latency -- --ignored --nocapture`. The timing excludes the editor’s 400 ms pause.
 
-On Linux, install `dbus-run-session` and `gnome-keyring-daemon` for the isolated keyring test.
+On Linux, install `dbus-run-session` and `gnome-keyring-daemon` for the isolated keyring tests.
 
 ```sh
 cargo test --locked --test secret_service -- --ignored
+cargo test --locked --lib storage::secret_service:: -- --ignored
 python3 scripts/test-linux-installer.py
 python3 scripts/test-linux-pages.py
 python3 scripts/test-linux-draft.py
@@ -55,9 +60,9 @@ python3 scripts/test-install.py
 
 Include an automated regression scenario with each new feature or bug fix. Use synthetic data, exercise the user action and check its outcome. When a change writes data, verify the result independently. Update this table when coverage changes.
 
-[End-to-end tests](.github/workflows/agent-integration.yml) run the first two groups on pull requests and pushes to `main`. The nightly run at 02:27 UTC and **Run workflow** run all six groups in parallel. The first five use Ubuntu 24.04 x86-64. Before a release, run the full workflow on the candidate commit and check every group.
+[End-to-end tests](.github/workflows/agent-integration.yml) run the first two groups on pull requests and pushes to `main`. The nightly run at 02:27 UTC and **Run workflow** run all six groups. The Ubuntu 24.04 x86-64 groups run in parallel after one shared build of the release CLI and four test executables. Each group downloads the binaries from the same workflow run and uses its own runner and fixtures. Linux CI runs ScriptDom checks with the release test executables. The macOS group builds independently. Before a release, run the full workflow on the candidate commit and check every group.
 
-| Group | Automated checks | Job limit including builds |
+| Group | Automated checks | Job limit per group |
 | --- | --- | --- |
 | `terminal` | PTY protocol, demo, SGR clicks, double-clicks, drags and wheel, resize and terminal restoration, editor, plan comparison, history, shortcuts, workspace and layout restoration, offline Kerberos, simulated Entra device login and Azure CLI. The workflow also runs the offline ScriptDom tests. | 60 min |
 | `sql` | SQL Server driver, TLS, profiles and Secret Service, agent access after a password upgrade and a renewed grant, locked keyrings, CLI and MCP batch description parity, SQLCMD, paging, relations, cell and row changes, CSV import, Query Store, live statistics, BACPAC/DACPAC and [agent CLI, MCP and TUI pairing](https://radverk.dev/docs/agents/#reproduce-the-billing-example). | 60 min |
@@ -68,7 +73,9 @@ Include an automated regression scenario with each new feature or bug fix. Use s
 
 For orientation, the [first hosted run](https://github.com/jnordlund/radverk/actions/runs/50572065715) spent 2 min 30 s in the six SQL suites. The catalog took 46 s, native backup and restore 55 s, and the large BACPAC 3 min 39 s. These measurements include fixture setup and teardown. Allow extra time for the initial build and image pull.
 
-For a local rerun, use the dependencies and helper installation in the workflow. Run `/usr/bin/python3 scripts/test-e2e.py terminal` or select another group. SQL groups require `ACCEPT_EULA=Y` after license acceptance, a local test Docker daemon and the 2022 Developer image. The Docker lifecycle test also starts the 2025 image. Use a disposable machine without other Radverk containers. Each SQL suite owns its server. Linux profile tests run on a private D-Bus session with a temporary home and keyring.
+The Linux build job has a separate 30-minute limit. For a local rerun, install the dependencies listed in the workflow. For groups that use ScriptDom, repeat the workflow’s locked restore and publish steps from the same commit as the tests. An older helper can fail SQL validation or formatting checks. Leave `RADVERK_E2E_PREBUILT` unset so the scripts build from the current checkout.
+
+Run `/usr/bin/python3 scripts/test-e2e.py terminal` or select another group. SQL groups require `ACCEPT_EULA=Y` after license acceptance, a local test Docker daemon and the 2022 Developer image. The Docker lifecycle test also starts the 2025 image. Use a disposable machine without other Radverk containers. Each SQL suite owns its server. Linux profile tests run on a private D-Bus session with a temporary home and keyring.
 
 Each suite prints its elapsed time and exit status. On failure, download the group's seven-day artifact for source locations and masked terminal layouts. Text appears as `#`, including SQL, account names, device codes and pairing invitations. Raw terminal output and subprocess logs stay out of the report. To inspect a failure locally, run the individual script and arguments shown on its `START` line. Keep raw output private.
 
