@@ -349,20 +349,47 @@ impl Grid {
         self.layout_changed();
     }
     pub fn toggle_column(&mut self, col: usize) -> crate::storage::Result<()> {
-        if !self.cols[col].hidden {
-            let visible = self.order();
-            if visible.len() < 2 {
-                return Err("Keep at least one column visible.".into());
-            }
-            if self.col == col {
-                let i = visible.iter().position(|&c| c == col).unwrap();
-                self.col = visible
-                    .get(i + 1)
-                    .copied()
-                    .unwrap_or_else(|| visible[i - 1]);
-            }
+        self.set_columns_hidden(&[col], !self.cols[col].hidden)
+    }
+    pub fn set_columns_hidden(&mut self, ids: &[usize], hide: bool) -> crate::storage::Result<()> {
+        let mut hidden: Vec<_> = self.cols.iter().map(|c| c.hidden).collect();
+        for &i in ids {
+            hidden[i] = hide;
         }
-        self.cols[col].hidden ^= true;
+        self.apply_visibility(hidden)
+    }
+    pub fn show_only(&mut self, ids: &[usize]) -> crate::storage::Result<()> {
+        let mut hidden = vec![true; self.cols.len()];
+        for &i in ids {
+            hidden[i] = false;
+        }
+        self.apply_visibility(hidden)
+    }
+    fn apply_visibility(&mut self, hidden: Vec<bool>) -> crate::storage::Result<()> {
+        if hidden.iter().all(|&h| h) {
+            return Err("Keep at least one column visible.".into());
+        }
+        if self
+            .cols
+            .iter()
+            .map(|c| c.hidden)
+            .eq(hidden.iter().copied())
+        {
+            return Ok(());
+        }
+        if hidden[self.col] {
+            let order = self.columns();
+            let i = order.iter().position(|&c| c == self.col).unwrap();
+            self.col = *order[i + 1..]
+                .iter()
+                .chain(order[..i].iter().rev())
+                .find(|&&c| !hidden[c])
+                .unwrap();
+        }
+        // Refresh the filter once against the final set, even for reveal-only changes.
+        for (col, hide) in self.cols.iter_mut().zip(hidden) {
+            col.hidden = hide;
+        }
         if !self.filter.is_empty() {
             self.refresh();
         }

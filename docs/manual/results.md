@@ -54,6 +54,8 @@ Drag a column divider or press `-` or `+` to set a width. Double-click the divid
 
 In `v`, use `/` to search by name or type and `F2` to cycle through all, hidden and pinned columns. Mark several columns with `m`. Use `p` to pin them, `Space` on a marked column to change visibility, or `o` to show only marked columns. Press `w` for a width of 5–60 cells, `t` for header width, `a` for loaded content, or `F3` to fit all. Use `u` to undo the last layout change. Save a named layout with `s` and load it with `l`. Layouts stay in memory for this result and its matching preview pages.
 
+Changing column visibility clears a multi-cell selection. If the active column is still visible, its cell stays selected. Otherwise, the next visible column to the right becomes active, or the nearest one to the left if there is none to the right. Select a new range before copying or exporting multiple cells. The **hidden match** warning updates when you show or hide columns.
+
 ## Inspect and copy
 
 In row detail, use `R` to switch between raw and formatted text. Use `H` to hide empty strings and SQL NULL. The selected field stays visible as you move between rows. Formatted view labels whitespace explicitly. Copying continues to use the underlying value.

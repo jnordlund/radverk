@@ -272,24 +272,13 @@ impl App {
                         vec![i]
                     };
                     let hide = !g.cols[i].hidden;
-                    if hide && g.order().iter().all(|i| ids.contains(i)) {
-                        panel.message = "Keep at least one column visible."
-                    } else {
-                        for i in ids {
-                            if g.cols[i].hidden != hide {
-                                g.toggle_column(i).unwrap()
-                            }
-                        }
+                    if let Err(e) = g.set_columns_hidden(&ids, hide) {
+                        panel.message = e.message();
                     }
                 }
                 Only => {
-                    for &i in &chosen {
-                        g.cols[i].hidden = false;
-                    }
-                    for i in g.order() {
-                        if !chosen.contains(&i) {
-                            g.toggle_column(i).unwrap()
-                        }
+                    if let Err(e) = g.show_only(&chosen) {
+                        panel.message = e.message();
                     }
                 }
                 Command::Step(d) => {

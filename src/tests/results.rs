@@ -68,6 +68,87 @@ fn result_range_counts_visible_columns_and_rows_outside_the_viewport() {
 }
 
 #[test]
+fn showing_only_marked_columns_never_adds_cells_to_a_copy_or_export() {
+    use radverk::export::{RowFormat, View};
+    let mut app = App::new();
+    app.focus(Pane::Results);
+    let grid = &mut app.active().grid;
+    grid.detail = false;
+    grid.toggle_column(1).unwrap();
+    grid.select(0, 0, false);
+    grid.select(1, 2, true);
+    assert_eq!(grid.selection(), (0..=1, vec![0, 2]));
+    let value = grid.rows[grid.visible[1]][2].raw();
+    for code in [
+        Char('v'),
+        Home,
+        Char('m'),
+        Down,
+        Char('m'),
+        Down,
+        Char('m'),
+        Down,
+        Char('m'),
+        Char('o'),
+        Esc,
+    ] {
+        key(&mut app, code);
+    }
+    let grid = &app.tab().grid;
+    assert_eq!(grid.order(), [0, 1, 2, 3]);
+    assert_eq!((grid.row, grid.col, grid.anchor), (1, 2, None));
+    assert_eq!(grid.copy().unwrap(), value);
+    let view = View::selection(grid).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&view.row_text(RowFormat::Json).unwrap()).unwrap();
+    assert_eq!(json, serde_json::json!([{"LastName": value}]));
+}
+
+#[test]
+fn batch_visibility_moves_the_cursor_only_when_its_column_disappears() {
+    let mut app = App::new();
+    let grid = &mut app.active().grid;
+    grid.toggle_pin(3);
+    grid.select(0, 3, false);
+    grid.select(1, 0, true);
+    let selection = grid.selection();
+    grid.show_only(&[0, 1, 2, 3]).unwrap();
+    assert_eq!(grid.selection(), selection);
+    assert!(grid.set_columns_hidden(&[0, 1, 2, 3], true).is_err());
+    assert_eq!(grid.order(), [3, 0, 1, 2]);
+    assert_eq!(grid.selection(), selection);
+    grid.set_columns_hidden(&[0, 1], true).unwrap();
+    assert_eq!(grid.selection(), (1..=1, vec![2]));
+    grid.show_only(&[1, 3]).unwrap();
+    assert_eq!(grid.selection(), (1..=1, vec![1]));
+}
+
+#[test]
+fn showing_a_hidden_filter_hit_updates_the_warning_and_undo_restores_it() {
+    let mut app = App::new();
+    app.focus(Pane::Results);
+    let grid = &mut app.active().grid;
+    grid.select(0, 0, false);
+    grid.toggle_column(1).unwrap();
+    grid.filter = "Sara".into();
+    grid.refresh();
+    let rows = grid.visible.clone();
+    assert!(paint(&mut app, 120, 34).contains("hidden match"));
+    key(&mut app, Char('v'));
+    for i in 0..4 {
+        app.act(ColumnCommand(C::Select(i)));
+        app.act(ColumnCommand(C::Mark));
+    }
+    app.act(ColumnCommand(C::Only));
+    assert!(!app.tab().grid.hidden_match);
+    assert_eq!(app.tab().grid.visible, rows);
+    key(&mut app, Char('u'));
+    key(&mut app, Esc);
+    assert!(paint(&mut app, 120, 34).contains("hidden match"));
+    assert_eq!(app.tab().grid.visible, rows);
+}
+
+#[test]
 fn local_sort_explains_server_order_and_hidden_filter_matches_are_visible() {
     let mut app = App::new();
     app.focus(Pane::Results);
