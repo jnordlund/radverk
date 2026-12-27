@@ -325,14 +325,14 @@ impl App {
             }
             Esc if self.tab().grid.messages => Results,
             _ if self.tab().grid.messages => return,
-            Esc if self.tab().grid.detail => Detail,
+            Esc if self.tab().grid.detail_visible() => Detail,
             Esc if !self.tab().grid.filter.is_empty() => Clear,
             Char('v') if !ctrl => Columns,
             Char('d') if !ctrl => CompareData,
             Char('=') if !ctrl => Sum,
             Char('S') => AddSort(col),
             Char(c @ ('P' | 'Z' | 'G' | 'N' | 'B' | 'J' | 'C' | 'I' | 'Y'))
-                if self.tab().grid.detail && !ctrl =>
+                if self.tab().grid.detail_visible() && !ctrl =>
             {
                 use crate::inspector::Tool::*;
                 use radverk::export::RowFormat::*;
@@ -348,8 +348,8 @@ impl App {
                     _ => Value,
                 })
             }
-            Char('R') if self.tab().grid.detail => RawDetail,
-            Char('H') if self.tab().grid.detail => HideEmpty,
+            Char('R') if self.tab().grid.detail_visible() => RawDetail,
+            Char('H') if self.tab().grid.detail_visible() => HideEmpty,
             Char('s') => Sort(col),
             Char('/') => Filter,
             Char('p') => Pin,
@@ -363,7 +363,7 @@ impl App {
             Delete if self.live() => DeleteRow,
             Char('e') => Edit,
             Up | Down | PageUp | PageDown | Home | End
-                if self.tab().grid.detail && k.modifiers.contains(Mods::ALT) =>
+                if self.tab().grid.detail_visible() && k.modifiers.contains(Mods::ALT) =>
             {
                 ScrollDetail(match k.code {
                     Up => -1,

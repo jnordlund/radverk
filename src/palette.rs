@@ -854,7 +854,7 @@ impl Commands {
                 }
                 self.add(
                     Grid,
-                    if g.detail { "" } else { "Esc" },
+                    if g.detail_visible() { "" } else { "Esc" },
                     "Clear local filter",
                     Clear,
                 );
@@ -911,7 +911,7 @@ impl Commands {
                     self.add(Grid, "-", "Decrease column width", Width(-1));
                 }
             }
-            if g.detail && !g.visible.is_empty() {
+            if g.detail_visible() {
                 use crate::inspector::Tool as T;
                 use radverk::export::RowFormat as R;
                 for (key, name, tool) in [

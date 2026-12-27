@@ -310,6 +310,9 @@ impl Grid {
         order.retain(|&i| !self.cols[i].hidden);
         order
     }
+    pub fn detail_visible(&self) -> bool {
+        self.detail && !self.messages && !self.visible.is_empty()
+    }
     pub fn detail_order(&self) -> Vec<usize> {
         let mut order = self.order();
         if self.detail_max {

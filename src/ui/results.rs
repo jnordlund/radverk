@@ -67,7 +67,7 @@ impl Canvas<'_, '_> {
         let editable = t.editable().is_ok();
         let plan = t.has_plan();
         let g = &mut t.grid;
-        if (!g.detail || g.visible.is_empty() || g.messages) && !app.inspector.busy() {
+        if !g.detail_visible() && !app.inspector.busy() {
             app.inspector = Default::default();
         }
         self.button(
@@ -325,7 +325,7 @@ impl Canvas<'_, '_> {
             return;
         }
         let mut data = area;
-        if g.detail && !g.visible.is_empty() {
+        if g.detail_visible() {
             let width = if g.detail_max || area.width < 74 {
                 area.width
             } else {
@@ -342,7 +342,7 @@ impl Canvas<'_, '_> {
             // The narrower split must not permanently shift the full-width viewport.
             let left = g.left;
             self.grid(data, g, live, !t.cell.page.filters.is_empty());
-            if g.detail {
+            if g.detail_visible() {
                 g.left = left;
             }
             if g.cols.len() > 4 {

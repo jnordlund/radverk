@@ -28,7 +28,9 @@ A filter searches hidden columns too. **hidden match** means that at least one r
 
 Local sorting compares numeric values across types in a `sql_variant` column. Local text and GUID order can differ from SQL Server collation and GUID ordering. Use `ORDER BY` in a query or `o` in a live preview for server order.
 
-Press `Esc` to clear the filter. With **Results** focused, `s` sorts loaded rows. In a live table preview, `f` filters and `o` sorts on the server. Click ◀ or ▶ to change the comparison or sort direction. You can also use `←` and `→` or `Shift+Tab` and `Tab`. Use `↑` and `↓` to select an existing rule. Review the rules before applying them. Use `[` and `]` to change pages, or to switch result sets after running a script.
+Press `Esc` to clear the local filter. If **Row detail** is visible, the first `Esc` closes it. If no rows match, one `Esc` or a click on **Clear filter** restores the rows and reopens any previously open detail.
+
+With **Results** focused, `s` sorts loaded rows. In a live table preview, `f` filters and `o` sorts on the server. Click ◀ or ▶ to change the comparison or sort direction. You can also use `←` and `→` or `Shift+Tab` and `Tab`. Use `↑` and `↓` to select an existing rule. Review the rules before applying them. Use `[` and `]` to change pages, or to switch result sets after running a script.
 
 ### Combine local conditions and sort keys
 

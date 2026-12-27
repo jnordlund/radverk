@@ -298,6 +298,52 @@ fn drag_fit_pin_and_horizontal_navigation_preserve_selection() {
 }
 
 #[test]
+fn escape_clears_an_empty_filter_like_clicking_clear_even_with_row_detail_open() {
+    for (width, height) in [(80, 24), (132, 40)] {
+        for mouse in [false, true] {
+            let mut app = App::new();
+            app.act(Preview(0));
+            app.active().grid.select(0, 2, false);
+            key(&mut app, Enter);
+            assert!(paint(&mut app, width, height).contains("Row detail"));
+            key(&mut app, Char('/'));
+            app.input(Event::Paste("unseen-demo".into()));
+            key(&mut app, Enter);
+            let empty = paint(&mut app, width, height);
+            assert!(empty.contains("No matching rows") && !empty.contains("Row detail"));
+            assert!(empty.contains("Esc Clear filter"));
+            if mouse {
+                click(&mut app, Clear);
+            } else {
+                key(&mut app, Esc);
+            }
+            let grid = &app.tab().grid;
+            assert!(grid.filter.is_empty());
+            assert_eq!(grid.visible.len(), 100);
+            assert_eq!(grid.col, 2);
+            assert!(paint(&mut app, width, height).contains("Row detail"));
+        }
+    }
+}
+
+#[test]
+fn escape_closes_visible_row_detail_before_removing_a_matching_filter() {
+    let mut app = App::new();
+    app.act(Preview(0));
+    key(&mut app, Enter);
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("Anna".into()));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 120, 34).contains("Row detail"));
+    key(&mut app, Esc);
+    assert!(!app.tab().grid.detail);
+    assert_eq!(app.tab().grid.filter, "Anna");
+    key(&mut app, Esc);
+    assert_eq!(app.tab().grid.visible.len(), 100);
+    assert!(!app.tab().grid.detail);
+}
+
+#[test]
 fn numeric_sort_filter_empty_and_untruncated_copy() {
     let mut a = App::new();
     a.act(Preview(0));

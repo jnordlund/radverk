@@ -245,10 +245,13 @@ impl Canvas<'_, '_> {
                 return;
             }
         }
-        let detail = if app.tab().grid.detail {
-            "Close"
+        let grid = &app.tab().grid;
+        let detail = if grid.visible.is_empty() && !grid.filter.is_empty() {
+            ("Esc", "Clear filter", Action::Clear)
+        } else if grid.detail_visible() {
+            ("Enter", "Close", Detail)
         } else {
-            "Details"
+            ("Enter", "Details", Detail)
         };
         let pin = if app.tab().grid.cols[app.tab().grid.col].pinned {
             "Unpin"
@@ -421,21 +424,21 @@ impl Canvas<'_, '_> {
                 ("r", "Reload", Reload),
                 ("y", "Copy", Copy),
                 ("x", "Export", Export),
-                ("Enter", detail, Detail),
+                detail,
             ],
             Pane::Results if app.live() && app.tab().preview => &[
                 ("e", "Edit cell", Edit),
                 ("r", "Reload", Reload),
                 ("y", "Copy", Copy),
                 ("x", "Export", Export),
-                ("Enter", detail, Detail),
+                detail,
                 ("p", pin, Pin),
                 ("/", "Filter", Filter),
                 ("s", "Sort", Sort(app.tab().grid.col)),
                 ("a", "Fit", Fit(app.tab().grid.col)),
             ],
             Pane::Results => &[
-                ("Enter", detail, Detail),
+                detail,
                 ("y", "Copy", Copy),
                 ("x", "Export", Export),
                 ("p", pin, Pin),

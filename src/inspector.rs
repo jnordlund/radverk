@@ -99,7 +99,7 @@ impl App {
     pub fn field_tool(&mut self, tool: Tool) {
         use Tool::*;
         let g = &mut self.active().grid;
-        if !g.detail || g.messages || g.visible.is_empty() {
+        if !g.detail_visible() {
             return;
         }
         let col = g.col;
