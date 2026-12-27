@@ -41,7 +41,7 @@ def test_binary(kind, name):
 if __name__ == "__main__":
     # Stage the normal CLI before Cargo builds the integration test targets.
     stage = ROOT / "target/e2e-bin"
-    stage.mkdir(exist_ok=True)
+    stage.mkdir(parents=True, exist_ok=True)
     shutil.copy(build_release(), stage / "radverk")
     targets = [("lib", "radverk"), ("bin", "radverk"), ("test", "mssql"), ("test", "packages")]
     for (kind, name), exe in zip(targets, build_tests(targets)):
