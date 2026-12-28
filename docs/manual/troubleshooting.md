@@ -8,6 +8,8 @@ Diagnostics start off. When a supported operation fails, opt in to see **Stage**
 
 Press `1`, then `p` and select a saved Microsoft Entra ID or Kerberos profile. Click **Test with diagnostics** or press `d`. This starts a **new connection test**, even in the demo. Press `t` for a normal test. Neither choice changes the saved profile.
 
+**Kerberos profile required** · **Try it yourself** — Use a test profile with an expired ticket. Compare a normal test with the stage and next action under diagnostics.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/diagnostics-0.webp"><kbd>t</kbd> Test with an empty Kerberos ticket cache</a></li>
@@ -43,6 +45,8 @@ Close any open dialog or suggestion list with `Esc`. Leave text input before usi
 
 If your keyboard intercepts `F1`, open **Commands** with `Ctrl+P` or a click. Search for `layout` to resize the editor.
 
+**Offline demo** · **Try it yourself** — Open Commands and change Query height by one row. Press r to reset the layout.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/palette-1.webp"><kbd>Ctrl+P</kbd> Open the command palette</a></li>
@@ -61,13 +65,13 @@ Check [your version](index.md#which-version-am-i-using). If **SIMULATED** appear
 
 ## My tab says Missing or Loading
 
-**Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. The workspace excludes unsaved text and result rows. For unsaved SQL, see [optional local recovery copies](editor.md#recover-a-workspace).
+**Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. The workspace excludes unsaved text and result rows. For unsaved SQL, see [optional local recovery copies](files.md#recover-a-workspace).
 
 Files on an unresponsive network drive show **Loading** during workspace restoration. You can switch tabs and open local files while you wait. When the drive responds, untouched tabs load automatically. If you edited a waiting tab, Radverk keeps your changes as a **Draft** and asks for a path when you save. An unmounted drive normally produces **Missing** tabs. Remount the drive, choose **Restore previous workspace** in `Ctrl+P`, highlight the missing file and press `r` to retry. Use `l` to locate a moved file or `s` to skip it.
 
 ## Linux asks for my password again
 
-See [session passwords and SSH](connections.md#save-a-linux-password-or-connect-over-ssh) for keyring and session options.
+See [session passwords and SSH](passwords.md#save-a-linux-password-or-connect-over-ssh) for keyring and session options.
 
 ## Copy and paste on Linux
 
@@ -75,23 +79,23 @@ Install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Press `y` in **Re
 
 ## Entra MFA sign-in fails
 
-For a saved profile, press `F2` in **Connections** to [check the identity and request a new code](connections.md#manage-a-saved-sign-in). If sign-in succeeds, use `t` to check database access separately. For integrated authentication, [check the local Kerberos ticket](connections.md#check-the-local-ticket) before testing SQL access.
+For a saved profile, press `F2` in **Connections** to [check the identity and request a new code](authentication.md#manage-a-saved-sign-in). If sign-in succeeds, use `t` to check database access separately. For integrated authentication, [check the local Kerberos ticket](authentication.md#check-the-local-ticket) before testing SQL access.
 
-Open **Connections** (`1`), press `p`, select the profile and press `e`. Check [Entra MFA settings](connections.md#entra-mfa) and press `Ctrl+T` to try again.
+Open **Connections** (`1`), press `p`, select the profile and press `e`. Check [Entra MFA settings](authentication.md#entra-mfa) and press `Ctrl+T` to try again.
 
 - **Missing or invalid client ID** — Enter the public application GUID in **Client ID**. A saved value overrides `RADVERK_ENTRA_CLIENT_ID`. The tenant ID is a separate GUID.
-- **Sign-in denied** — Check that your organization allows device sign-in and that the registration permits public client flows and has delegated Azure SQL consent in the [correct cloud](connections.md#azure-sql-endpoints-and-clouds).
+- **Sign-in denied** — Check that your organization allows device sign-in and that the registration permits public client flows and has delegated Azure SQL consent in the [correct cloud](authentication.md#azure-sql-endpoints-and-clouds).
 - **Account or tenant differs** — Sign in with the account named in the profile and check the directory ID. Use a private browser window if the browser keeps selecting another account.
 - **Code or token expired** — Press `t` on the saved profile to get a new code. Use an interactive terminal for `radverk profile test`. Keep codes and tokens out of logs and support requests.
 - **Device sign-in failed** — Synchronize your system clock. Radverk allows one minute of clock skew when validating the ID token. Check HTTPS access to the Microsoft login host for your cloud, including `/<tenant-id>/discovery/v2.0/keys` for the tenant in your profile. SQL certificate settings do not affect these checks.
 
 ## A profile could not be saved
 
-Check write access to the settings directory and close other settings editors. On macOS, unlock Keychain and allow Radverk to save the password. On Linux, check the desktop keyring and D-Bus session or [review session-only storage](connections.md#if-a-profile-fails-to-save). If another process changed the profile, reopen **Profiles** and review the current settings.
+Check write access to the settings directory and close other settings editors. On macOS, unlock Keychain and allow Radverk to save the password. On Linux, check the desktop keyring and D-Bus session or [review session-only storage](manage-connections.md#if-a-profile-fails-to-save). If another process changed the profile, reopen **Profiles** and review the current settings.
 
 ## Troubleshoot a SQL password connection
 
-If a [password change](connections.md#change-an-expired-sql-password) stopped partway through, check the **Server**, **Login** and **Storage** steps before retrying. Use the recovery action shown for the failed step.
+If a [password change](passwords.md#change-an-expired-sql-password) stopped partway through, check the **Server**, **Login** and **Storage** steps before retrying. Use the recovery action shown for the failed step.
 
 If **Objects** or **Results** shows a [saved password wait](editor.md#waiting-for-a-saved-password), check the macOS Keychain prompt or unlock your Linux desktop keyring. The 60-second limit is independent of the connection and query timeouts.
 
@@ -100,7 +104,7 @@ If **Objects** or **Results** shows a [saved password wait](editor.md#waiting-fo
 - To recover a stopped query, choose **Copy SQL to new tab** or press `D` in navigation mode. Check the target and script before running it again.
 - A Rex agent cannot open a Keychain prompt. If it reports that the saved password is unavailable while Radverk is using Keychain, finish or dismiss the system prompt and retry the agent request.
 
-After two seconds the test expands to show elapsed time and whether it is waiting for credentials or connecting. A failure immediately shows the stage when available. Press `Esc` or click **Cancel** to keep your draft, then `Ctrl+T` to retry. A system password dialog may remain open. Its late reply cannot start the cancelled login or approve a save. Adjust the connection and query timeouts separately in [Advanced settings](connections.md#advanced-settings-and-review).
+After two seconds the test expands to show elapsed time and whether it is waiting for credentials or connecting. A failure immediately shows the stage when available. Press `Esc` or click **Cancel** to keep your draft, then `Ctrl+T` to retry. A system password dialog may remain open. Its late reply cannot start the cancelled login or approve a save. Adjust the connection and query timeouts separately in [Advanced settings](manage-connections.md#advanced-settings-and-review).
 
 After a failed test in setup or **Profiles**, press `F2` for the stage and up to four SQL Server error numbers when available. The details exclude the raw driver message and connection string. The form still shows your profile settings.
 
@@ -117,20 +121,20 @@ For example, if you entered the wrong database, press `F2` to check for 4060. In
 
 ## Resolve a certificate error
 
-For a LAN or VM server with a self-signed certificate or an internal issuer, [pin the server certificate](connections.md#pin-a-server-certificate). Use `radverk profile list` to check the path and SHA-256 fingerprint.
+For a LAN or VM server with a self-signed certificate or an internal issuer, [pin the server certificate](passwords.md#pin-a-server-certificate). Use `radverk profile list` to check the path and SHA-256 fingerprint.
 
 - **Cannot read server certificate** — Check the absolute path and file permissions for the user running Radverk. Restore the original public certificate if it was moved.
 - **File changed or server certificate mismatch** — Verify the server address, port and new fingerprint with the administrator. Check for certificate rotation or a different server behind a load balancer. Update the profile only after verifying the replacement. Supplying the issuing CA instead of the server certificate also causes a mismatch.
 - **Expired or not yet valid** — Check the system clock and the certificate dates. Obtain a valid replacement from the administrator.
-- **DacFx certificate errors** — Install the [matching helper](database-tools.md#certificate-pins) and test the SQL login profile. For a live comparison, check both profiles. If the server certificate changed, [verify and update the pin](connections.md#rotate-a-pinned-certificate). Keep **Skip verification** off.
+- **DacFx certificate errors** — Install the [matching helper](database-tools.md#certificate-pins) and test the SQL login profile. For a live comparison, check both profiles. If the server certificate changed, [verify and update the pin](passwords.md#rotate-a-pinned-certificate). Keep **Skip verification** off.
 
 ## Connect to a local SQL Server with a self-signed certificate
 
-Prefer a trusted certificate or [pin the server certificate](connections.md#pin-a-server-certificate). For SQL password profiles, the [development exception](connections.md#development-servers) is available on loopback for `LOCAL` and also on remote servers for `DEV`.
+Prefer a trusted certificate or [pin the server certificate](passwords.md#pin-a-server-certificate). For SQL password profiles, the [development exception](passwords.md#development-servers) is available on loopback for `LOCAL` and also on remote servers for `DEV`.
 
 ## SQL formatting or BACPAC tools are missing
 
-On Linux, run the [online installer](getting-started.md#linux) without `--minimal` to add both tools. On macOS, [upgrade with Homebrew](getting-started.md#update-or-uninstall). For source builds and manual installs, see the [optional tool setup](getting-started.md#build-the-optional-tools).
+On Linux, run the [online installer](getting-started.md#linux) without `--minimal` to add both tools. On macOS, [upgrade with Homebrew](installation.md#update-or-uninstall). For source builds and manual installs, see the [optional tool setup](advanced-installation.md#build-the-optional-tools).
 
 ## Agent tools or profiles are missing
 

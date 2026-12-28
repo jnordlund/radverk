@@ -139,6 +139,7 @@
   .wide #sql, .wide .sidebar:not(:has(.active)), .wide:has(#objects.active) .right, .wide .context { display:none }
   .wide .sidebar { grid-template-rows:minmax(0,1fr) }
   #review { height:426px; padding:1px 0; overflow-wrap:anywhere }
+  #keys button:disabled { opacity:.5; cursor:default }
   #review .panel { margin-top:10px; padding:0 10px 10px }
   #review .panel + .panel { margin-top:20px }
   #review .label { color:var(--mint) }
@@ -172,7 +173,8 @@
 
     .bar, .label { font-size:11px }
     #help { height:414px }
-    #review .panel { padding-inline:4px }
+    #keys button:disabled { opacity:.5; cursor:default }
+  #review .panel { padding-inline:4px }
     #review .item, #review .heading { width:100%; font-size:11px; padding-inline:3px }
     #review dl { gap:5px 8px }
     #review { height:414px }
@@ -261,7 +263,7 @@
     <div class="keys" id="keys"></div>
   </div>
   <p id="hint" role="status"></p>
-  <footer>Use your keyboard or tap the keys. This demo uses sample data and never connects to a server.</footer>
+  <footer>Press ? for the supported keys. This simulator uses sample data and never connects to a server. <a id="guide" target="_top" href="../docs/results/">Open the manual</a></footer>
 </main>
 <script type="module">
   import { createReview } from './reviews.js';
@@ -283,6 +285,8 @@
   const editing=()=>!input.parentElement.hidden;
   const review = demo==='plans' || demo==='agents' ? createReview(demo, $('review')) : null;
   const schemas = demo==='schemas';
+  if (schemas) $('guide').href = '../docs/objects/';
+  if (review) $('guide').href = demo === 'agents' ? '../docs/agent-review/' : '../docs/performance/#compare-two-captured-plans';
   if(review){
     $('tables').hidden=true;
     $('review').hidden=false;
@@ -350,7 +354,19 @@
     direction=sort===index?-direction:1;
     sort=col=index; row=0; anchor=null;
   }
+  function updateConfirmation(){
+    if (help || !review?.confirming) return;
+    const button = $('keys').querySelector('[data-key="y"]');
+    button.disabled = !review.canConfirm;
+    const hint = button.disabled
+      ? 'Scroll to the end of the SQL with Page Down or by touch before confirming. Esc cancels.'
+      : 'Simulate this change in Billing? Press y to confirm or Esc to cancel. No SQL will be sent.';
+    if ($('hint').textContent !== hint) $('hint').textContent = hint;
+  }
+  $('review').addEventListener('scroll', updateConfirmation);
+  window.addEventListener('resize', updateConfirmation);
   function action(key,shift=false){
+    if (!help && review?.confirming && key === 'y' && !review.canConfirm) return;
     const data=review?null:rows();
     if(help){
       if(key==='Escape'||key==='?')help=false;
@@ -457,6 +473,7 @@
     if(review){
       controls();
       $('hint').textContent=help?'Press Esc to return to the demo.':review.render();
+      updateConfirmation();
       return;
     }
     const data=rows();
@@ -542,6 +559,7 @@
         e.preventDefault();
         const distance=key.startsWith('Page')?view.clientHeight-30:36;
         view.scrollTop+=key.endsWith('Down')?distance:-distance;
+        updateConfirmation();
         return;
       }
     }

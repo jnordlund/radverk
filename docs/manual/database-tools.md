@@ -14,11 +14,11 @@ For a BACPAC, DACPAC or live schema comparison, open the dialog first, then pres
 
 ## Certificate pins
 
-On macOS and Linux, install the matching Radverk helper and [pin the server certificate](connections.md#pin-a-server-certificate) on a SQL login profile. Use that profile for BACPAC import and export, DACPAC extraction, comparison and publishing, or publishing a SQL project. For live schema comparisons, each side uses its own profile.
+On macOS and Linux, install the matching Radverk helper and [pin the server certificate](passwords.md#pin-a-server-certificate) on a SQL login profile. Use that profile for BACPAC import and export, DACPAC extraction, comparison and publishing, or publishing a SQL project. For live schema comparisons, each side uses its own profile.
 
 Radverk checks the certificate's validity and saved SHA-256 fingerprint before starting the helper. Each connection must use the verified copy, including connections DacFx creates during a transfer. The helper rejects a different server certificate even if the operating system trusts it. Radverk removes temporary copies when the helper exits.
 
-Review and publish are separate operations. If the certificate changes between them, verify the replacement independently, [update the pin](connections.md#rotate-a-pinned-certificate) and start a new review. After an interrupted import or publish, check the target before retrying.
+Review and publish are separate operations. If the certificate changes between them, verify the replacement independently, [update the pin](passwords.md#rotate-a-pinned-certificate) and start a new review. After an interrupted import or publish, check the target before retrying.
 
 ## Back up or restore a database
 
@@ -108,7 +108,9 @@ Data loss protection stays on. Deployment alerts and reported drops, deletes or 
 
 Open an SDK-style `.sqlproj` with `Ctrl+O` or run `radverk path/to/Store.sqlproj`. Use `radverk dev path/to/Store.sqlproj` with a saved development profile. Opening the project reads XML and lists local scripts. It does not evaluate MSBuild, restore packages, build or deploy.
 
-This example opens a local project named `Store` and reads the definition of `dbo.Products`. You can inspect scripts without connecting to a server.
+[Download the Store example](assets/Store.zip) and extract it in an empty directory. Start Radverk in that directory and choose the demo. You can inspect both scripts without a server or a build. The project is also available in [examples/Store](https://github.com/jnordlund/radverk/tree/main/examples/Store).
+
+**Offline demo · Store files** · **Try it yourself** — Open the extracted project. Find Price in Products.sql and return to the project with Ctrl+B.
 
 <div class="walkthrough">
 <ol>

@@ -183,7 +183,7 @@ pub(crate) fn query_fixture(environment: &str) -> App {
 }
 
 impl crate::workspace::Source {
-    fn fixture_row(&mut self, name: &str) -> usize {
+    pub(crate) fn fixture_row(&mut self, name: &str) -> usize {
         let index = self
             .catalog
             .objects
@@ -260,3 +260,4 @@ fn with_temporary_config(test: impl FnOnce(&std::path::Path)) {
         .unwrap();
     assert!(status.success() && dir.path().join("passed").exists());
 }
+pub(crate) mod manual_frames;

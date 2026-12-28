@@ -29,6 +29,8 @@ After capturing a plan, click **Tree** in the Results header or focus **Results*
 
 In this sample plan, the Orders scan produced 26,000 rows against an estimate of 25,000. Open the operator to inspect its captured fields.
 
+**SQL Server required** · **Try it yourself** — Capture an actual plan on a test database. Select a scan and compare actual and estimated rows.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/plan-1.webp"><kbd>t</kbd> Open Actual plan · Tree from Results</a></li>
@@ -55,6 +57,8 @@ In this sample plan, the Orders scan produced 26,000 rows against an estimate of
 
 This example compares the first statement in two captured plans. The Orders operation changes from an index scan to an index seek. Its actual row count falls from 26,000 to 10. Check the SQL and inputs before attributing the difference to the index.
 
+**SQL Server or saved plans** · **Try it yourself** — With two plans available, compare the same operator on A and B. Use the browser exercise below for the sample numbers.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/plan-1.webp"><kbd>t</kbd> Open the first plan tree</a></li>
@@ -67,9 +71,13 @@ This example compares the first statement in two captured plans. The Orders oper
 </ol>
 </div>
 
+[Compare a scan and a seek in the browser simulator](https://radverk.dev/keyboard/?demo=plans).
+
 1. Keep the plan tabs open. In **Results**, open **Tree** with `t`, then click **Compare** or press `c`. Comparing reads captured rows locally and never runs either query.
 2. Select baseline **A** and press `Enter`. Repeat for comparison **B**. Each choice shows the tab, plan type, result number (R), statement number (S) and the connection and database recorded for that result. **Mixed** refers to the batch. The database shown is the context of that plan result, even if a later `USE` changed the connection. If you see **Source unconfirmed**, verify the source separately. Check the SQL preview before confirming. You can compare statements within one tab or across tabs, including estimated and actual plans.
 3. Browse differences with `↑`, `↓`, the wheel or a click. Press `Enter` for the original operator fields and ordered inputs. Switch between available sides with `←` and `→`. Use `Esc` to step back through the selections to the tree.
+
+**Try it offline.** Save [scan.sqlplan](assets/scan.sqlplan) and [seek.sqlplan](assets/seek.sqlplan) locally. These reduced examples contain just the Orders operator from each side. Compare the scan as A with the seek as B and look for **−25990** under actual rows.
 
 To compare saved plans without a connection, press **Ctrl+P** and choose **Compare saved plans**. Press **i** in either picker, enter a local SQL Server `.sqlplan` path and press **Enter**. Choose A, then import B and choose it. The same import works alongside captured statements. Files stay in this dialog. Use UTF-8 or BOM-marked UTF-16 ShowPlanXML up to 4 MiB, 128 plans and 10,000 operators per file. DTDs are disabled. Imported elapsed and CPU times are measured milliseconds when available. Check the original SQL and parameters locally. Matching text alone cannot establish equal inputs.
 
@@ -92,6 +100,8 @@ With a live connection, press `d` in **Objects**, highlight a database and press
 The dashboard ranks up to 50 query IDs. **A** is the newer window and **B** is the preceding window. **Δ** is the percentage change from B to A. A dash means there are no measurements or no usable baseline. A window marked **in progress** includes the current interval, so its totals cover less elapsed time.
 
 In this example, Query Store ranks statements by average duration per run. A positive percentage means the query took longer in the newer window. The numbers below are sample measurements.
+
+**SQL Server required** · **Try it yourself** — Open a test database with Query Store data. Identify the newer period and check a duration against the baseline.
 
 <div class="walkthrough">
 <ol>

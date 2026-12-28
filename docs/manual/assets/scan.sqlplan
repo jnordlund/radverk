@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetic, reduced example for Radverk's offline importer. -->
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
+  <BatchSequence><Batch><Statements>
+    <StmtSimple StatementText="SELECT Id FROM dbo.Orders WHERE OrderDate = '20260101'">
+      <QueryPlan>
+        <RelOp NodeId="0" PhysicalOp="Index Scan" LogicalOp="Index Scan" EstimateRows="25000">
+          <RunTimeInformation>
+            <RunTimeCountersPerThread Thread="0" ActualRows="26000" ActualExecutions="1" />
+          </RunTimeInformation>
+          <IndexScan>
+            <Object Database="[Shop]" Schema="[dbo]" Table="[Orders]" Index="[PK_Orders]" />
+          </IndexScan>
+        </RelOp>
+      </QueryPlan>
+    </StmtSimple>
+  </Statements></Batch></BatchSequence>
+</ShowPlanXML>

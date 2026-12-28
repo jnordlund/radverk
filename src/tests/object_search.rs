@@ -6,7 +6,7 @@ use radverk::db::{
     Object,
 };
 
-fn fixture() -> App {
+pub(super) fn fixture() -> App {
     let mut app = query_fixture("DEV");
     app.sources[0].login = |_| Err("Unexpected read".into());
     let object = |schema: &str, name: &str, kind, columns| Object {

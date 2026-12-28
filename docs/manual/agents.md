@@ -4,6 +4,13 @@ Ask an AI agent how two tables relate, trace a failed invoice or review a propos
 
 [Install Radverk](getting-started.md) and use a real SQL Server test database. The interactive demo returns fixed sample rows. Agent commands connect to the database in the selected profile.
 
+## Choose a starting point
+
+- [Explain selected SQL](agent-tui.md#share-selected-context) with a masked preview in the offline demo.
+- [Connect a local agent in Rex](rex.md) or [pair an MCP client](agent-tui.md#pair-through-mcp).
+- [Review a proposal](agent-review.md) before deciding whether to run it.
+- For database questions, start with the dedicated login below.
+
 ## Set up a target
 
 Run these steps yourself. The example uses a profile called `billing` for the `Billing` database in `DEV`. Substitute your own test server, database and dedicated SQL login. If you already have a [profile with a saved SQL password](agent-permissions.md), skip profile creation and [check whether the password needs upgrading](agent-permissions.md#upgrade-a-saved-password).
@@ -42,7 +49,7 @@ If the list is empty or the target differs, [check the setup](agent-troubleshoot
 
 > On profile `billing` in DEV, use metadata only. How are customers, invoices and delivery attempts related in Billing? Show the foreign keys and tell me if any relationship is missing or ambiguous.
 
-The [Radverk skill](agent-skill.md#how-the-agent-chooses-a-connection) uses MCP or CLI in standard sessions. Inside Rex or a compatible session, it prefers the [Block API](agent-tui.md#approve-database-access-in-rex). For a [CLI investigation](agent-cli.md), try the following command.
+The [Radverk skill](agent-skill.md#how-the-agent-chooses-a-connection) uses MCP or CLI in standard sessions. Inside Rex or a compatible session, it prefers the [Block API](rex.md#approve-database-access-in-rex). For a [CLI investigation](agent-cli.md), try the following command.
 
 ```sh
 radverk context "customer invoice" --profile billing -d Billing --budget 2000 --json

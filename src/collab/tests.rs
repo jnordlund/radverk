@@ -951,3 +951,70 @@ fn jobs_cancel_one_of_two_agents_with_the_same_operation_name() {
     key(&mut a, Char('a'));
     assert!(paint(&mut a).contains("cancelled"));
 }
+
+#[test]
+#[ignore = "scripts/manual/check.py runs these in an isolated process"]
+fn manual_frames_agents() {
+    crate::tests::manual_frames::isolated();
+
+    use crate::tests::manual_frames::{seq, snap};
+    let profile = Profile::import(
+        "billing".into(),
+        Environment::Dev,
+        String::new(),
+        "Server=localhost;Database=Billing;UID=reader;Pwd=placeholder",
+    )
+    .unwrap()
+    .0;
+    let settings = Profiles {
+        profiles: vec![profile.clone()],
+        ..Default::default()
+    };
+    let path = Profiles::path().unwrap();
+    assert!(!path.exists());
+    fs::write(&path, toml::to_string(&settings).unwrap()).unwrap();
+    let grant = || {
+        let grants = path.with_file_name("agent-access.toml");
+        let text = format!(
+            "[{}]\naccess = 'metadata'\ntarget = '{}'\n",
+            profile.id,
+            policy::target(&profile).unwrap()
+        );
+        let file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+        fs::write(file.path(), text).unwrap();
+        file.persist(grants).unwrap();
+    };
+    grant();
+    let mut source = Source::new(profile.clone());
+    source.login = |_| {
+        LOGINS.fetch_add(1, Ordering::SeqCst);
+        Err("Offline test login".into())
+    };
+    let mut app = App::new();
+    app.sources = vec![source];
+    app.tabs = vec![app.blank(
+        0,
+        "Invoices",
+        "SELECT * FROM dbo.Invoices WHERE CustomerId = 42;",
+    )];
+    app.target = 0;
+    app.act(Action::Agents);
+    let peer = pair(&mut app, "SQL helper");
+    key(&mut app, Esc);
+    app.focus(crate::app::Pane::Editor);
+    key(&mut app, Char('z'));
+    key(&mut app, Enter);
+    ctrl(&mut app, 'a');
+    snap(&mut app, "agent-share-1");
+    app.act(Action::Agents);
+    seq(&mut app, "agent-share", 2, &["", "s", "1", "^s", "r"]);
+    key(&mut app, Esc);
+    let response = request(
+        &mut app,
+        &peer,
+        json!({"type":"propose","id":"invoice-lookup-01","profile":"billing","fingerprint":policy::target(&profile).unwrap(),"sql":"CREATE INDEX IX_Invoices_Customer ON dbo.Invoices(CustomerId)","explanation":"Index customer IDs for invoice lookup."}),
+    );
+    assert_eq!(response["data"]["status"], "pending");
+    app.act(Action::Agents);
+    seq(&mut app, "agent-review", 1, &["", "3", "enter", "x"]);
+}

@@ -2653,3 +2653,6 @@ mod setup_tests {
         assert!(!app.live() && app.next_launch.is_none());
     }
 }
+
+#[cfg(test)]
+mod manual_frames;

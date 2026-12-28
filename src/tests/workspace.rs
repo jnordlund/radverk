@@ -564,3 +564,24 @@ fn utf8_signature_is_file_metadata_and_part_of_the_disk_conflict_check() {
         "\u{feff}SELECT 1; -- changed"
     );
 }
+
+#[test]
+fn new_query_uses_the_connection_or_highlighted_tab_according_to_focus() {
+    for pane in ['1', '3'] {
+        let mut app = App::new();
+        let initial = app.tab().target;
+        key(&mut app, Char('1'));
+        key(&mut app, Down);
+        let selected = app.target;
+        assert_ne!(selected, initial);
+        assert_eq!(app.tab().target, initial);
+        key(&mut app, Char(pane));
+        let count = app.tabs.len();
+        key(&mut app, Char('n'));
+        assert_eq!(app.tabs.len(), count + 1);
+        assert_eq!(
+            app.tab().target,
+            if pane == '1' { selected } else { initial }
+        );
+    }
+}

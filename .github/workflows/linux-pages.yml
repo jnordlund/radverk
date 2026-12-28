@@ -26,6 +26,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  manual:
+    uses: ./.github/workflows/manual.yml
+    permissions:
+      contents: read
+
   build:
     if: >-
       github.event_name == 'push' ||
@@ -129,7 +134,7 @@ jobs:
     # To refresh a stale installer after publication, push a new commit on main
     # matching the paths above with [refresh-pages] in the commit message.
     if: github.event_name == 'release' || needs.build.outputs.site_changed == 'true' || contains(github.event.head_commit.message, '[refresh-pages]')
-    needs: [build, verify]
+    needs: [build, verify, manual]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

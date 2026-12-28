@@ -12,6 +12,8 @@ To join two tables, select the first and press `j`. Choose the related table by 
 
 From a fresh demo, select `dbo.Accounts` and open the results at full width.
 
+**Offline demo** · **Try it yourself** — Start with Users selected. Preview Accounts and look for a first balance of 53.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Choose Try the demo (d) if prompted</a></li>
@@ -51,6 +53,8 @@ Press `/` or click **Find** in **Objects**. Type an object name, `schema.name`, 
 
 This sample catalog contains both a table and a view named `Accounts`. Filter by schema to select the view without scrolling through the object tree.
 
+**SQL Server required** · **Try it yourself** — Search a test catalog with repeated names. Filter by schema and check the qualified name after Enter.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/find-1.webp"><kbd>/</kbd> Open Find in Objects</a></li>
@@ -61,9 +65,13 @@ This sample catalog contains both a table and a view named `Accounts`. Filter by
 </ol>
 </div>
 
+[Follow an order to its customer in the browser simulator](https://radverk.dev/keyboard/?demo=schemas).
+
 ### Jump to a column
 
-If you know a column name, search for it directly. Here `Field23` is outside the first page of columns. Radverk opens the right page and marks the matching field.
+If you know a column name, search for it directly. At 120 × 40, the sample table has 25 columns. `Field23` is on the second page. Radverk opens the right page and marks the matching field.
+
+**SQL Server required** · **Try it yourself** — Find a column near the end of a wide table. Look for the arrow beside it without paging manually.
 
 <div class="walkthrough">
 <ol>

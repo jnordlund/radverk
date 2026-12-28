@@ -215,7 +215,7 @@ fn interactive_plan() {
     crate::run_ui(pair()).unwrap();
 }
 
-fn pair() -> App {
+pub(super) fn pair() -> App {
     use Value::{Float as F, Null as N, Number as I, Text as T};
     let mut app = fixture();
     let mut other = fixture().tabs.remove(0);
@@ -564,4 +564,25 @@ fn operator_share_uses_only_the_visible_selection() {
     assert!(paint(&mut app, 80, 24).contains("Share operator"));
     click(&mut app, PlanCommand(C::ShareOperator));
     assert!(paint(&mut app, 80, 24).contains("Connect an active Rex agent"));
+}
+
+#[test]
+fn manual_saved_plans_compare_offline() {
+    let mut app = App::new();
+    app.act(ComparePlans);
+    for file in ["scan.sqlplan", "seek.sqlplan"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("docs/manual/assets")
+            .join(file);
+        key(&mut app, Char('i'));
+        app.input(Event::Paste(path.display().to_string()));
+        for _ in 0..2 {
+            key(&mut app, Enter);
+            settle(&mut app);
+        }
+    }
+    let page = paint(&mut app, 120, 40);
+    for expected in ["Index Scan", "Index Seek", "−25990"] {
+        assert!(page.contains(expected), "{page}");
+    }
 }

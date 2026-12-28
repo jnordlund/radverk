@@ -1,6 +1,6 @@
 # Permissions and security
 
-Only the operator should change grants. The CLI, MCP and [Rex database methods](agent-tui.md#approve-database-access-in-rex) share a policy for each saved profile and database. In Rex, review the session and target in **Agent access**. **Allow all** enables available reads, drafts and [editing for the session](agent-tui.md#edit-sql-for-a-rex-session). It keeps SQL masking on. Clear **E** before confirming to prevent repeated edits. Edits never save or execute SQL. Revoking a Rex approval only affects that session. Authorizing one MCP client through that policy also makes the profile available to other agent processes running with the same configuration and credentials.
+Only the operator should change grants. The CLI, MCP and [Rex database methods](rex.md#approve-database-access-in-rex) share a policy for each saved profile and database. In Rex, review the session and target in **Agent access**. **Allow all** enables available reads, drafts and [editing for the session](agent-tui.md#edit-sql-for-a-rex-session). It keeps SQL masking on. Clear **E** before confirming to prevent repeated edits. Edits never save or execute SQL. Revoking a Rex approval only affects that session. Authorizing one MCP client through that policy also makes the profile available to other agent processes running with the same configuration and credentials.
 
 ## Choose a level
 
@@ -28,7 +28,7 @@ An interactive `radverk profile test billing` can succeed even when an agent can
 
 Older entries can still work for interactive connections. Agents require a password saved for the profile's environment. This prevents a copied profile relabeled from `PROD` to `DEV` from using the original password, even with a new grant. An access error alone cannot tell you whether the entry is old, missing or locked.
 
-If SQL Server [requires a password change](connections.md#change-an-expired-sql-password), completing it with the saved login in Keychain or Secret Service upgrades the entry for the current environment. The profile keeps its identity and existing grants. Simply signing in or granting access leaves older entries unchanged.
+If SQL Server [requires a password change](passwords.md#change-an-expired-sql-password), completing it with the saved login in Keychain or Secret Service upgrades the entry for the current environment. The profile keeps its identity and existing grants. Simply signing in or granting access leaves older entries unchanged.
 
 To upgrade an older entry manually, **save open SQL first**. Entering the password again in the profile editor creates a new workspace and profile identity. Only the operator should do this.
 
@@ -62,7 +62,7 @@ Radverk checks for broad SQL privileges before submitting custom SQL. This check
 
 CLI and MCP `query` and `explain` accept one batch of SELECT statements, including CTEs. A keyword check rejects recognizable writes and session commands, even when a keyword immediately follows a numeric literal. It can reject valid reads and miss other constructs.
 
-With the [SQL helper](getting-started.md#build-the-optional-tools) installed, Radverk also uses ScriptDom to parse the batch locally. It rejects syntax errors, non-SELECT statements, SELECT INTO, variable assignments and sequence advances. SQL Server 2025 reads can use `REGEXP_LIKE`, `JSON_OBJECTAGG` and `JSON_ARRAYAGG`. Radverk rejects `AI_GENERATE_EMBEDDINGS` in agent queries and plans because a model can send input to an external service. A broken or outdated helper stops the request. Without a helper, only the keyword check examines the SQL text.
+With the [SQL helper](advanced-installation.md#build-the-optional-tools) installed, Radverk also uses ScriptDom to parse the batch locally. It rejects syntax errors, non-SELECT statements, SELECT INTO, variable assignments and sequence advances. SQL Server 2025 reads can use `REGEXP_LIKE`, `JSON_OBJECTAGG` and `JSON_ARRAYAGG`. Radverk rejects `AI_GENERATE_EMBEDDINGS` in agent queries and plans because a model can send input to an external service. A broken or outdated helper stops the request. Without a helper, only the keyword check examines the SQL text.
 
 Each `query` starts a transaction on a fresh connection and rolls it back after reading the complete response. On a partial read, error or cancellation, Radverk discards the connection. [SQL Server rolls back outstanding transactions](https://learn.microsoft.com/en-us/sql/relational-databases/sql-server-transaction-locking-and-row-versioning-guide) when it detects the disconnect. Rollback cannot undo all side effects or limit what the login can read. `explain` uses SHOWPLAN to estimate the batch without running it.
 
@@ -85,4 +85,4 @@ Pairing gives a client a private channel to the TUI. It grants no database acces
 
 Radverk stores grants in `agent-access.toml` and activity in `agent-audit.jsonl` beside `config.toml`. Activity includes UTC time, operation, target and outcome. Agent commands leave SQL, credentials and result values out of the log and query history.
 
-When `RADVERK_CONFIG_DIR` selects another directory, Radverk also writes each event to the [default settings directory](connections.md#choose-a-settings-directory). Both logs include the active `config_path`. Keep both locations writable. If either log is unavailable, new grants and database requests fail. Revocation still takes effect even when the command reports an audit error. The default path depends on `HOME` and, on Linux, `XDG_CONFIG_HOME`.
+When `RADVERK_CONFIG_DIR` selects another directory, Radverk also writes each event to the [default settings directory](manage-connections.md#choose-a-settings-directory). Both logs include the active `config_path`. Keep both locations writable. If either log is unavailable, new grants and database requests fail. Revocation still takes effect even when the command reports an audit error. The default path depends on `HOME` and, on Linux, `XDG_CONFIG_HOME`.

@@ -3,7 +3,7 @@ use crate::library::{Command as C, Section::*};
 use radverk::db::{Kind, Object};
 use std::fs;
 
-fn fixture() -> (App, tempfile::TempDir) {
+pub(super) fn fixture() -> (App, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let mut app = query_fixture("PROD");
     app.library_root = Ok(dir.path().join("library"));
@@ -251,13 +251,13 @@ fn quick(app: &mut App, n: char) {
     key(app, Char(n));
 }
 
-fn seed(app: &mut App, name: &str, sql: &str) {
+pub(super) fn seed(app: &mut App, name: &str, sql: &str) {
     let dir = app.library_root.as_ref().unwrap().join("queries");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join(name), sql).unwrap();
 }
 
-fn bind(app: &mut App, file: &str, n: char) {
+pub(super) fn bind(app: &mut App, file: &str, n: char) {
     app.act(Focus(Pane::Queries));
     library(app);
     app.input(Event::Paste(file.into()));

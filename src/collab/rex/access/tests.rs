@@ -1197,3 +1197,39 @@ fn one_time_footer_opens_the_displayed_session_even_with_another_draft_grant() {
         assert_eq!(app.agents.panel.message, "Session disconnected.");
     }
 }
+
+#[test]
+#[ignore = "scripts/manual/check.py runs these in an isolated process"]
+fn manual_frames_once() {
+    crate::tests::manual_frames::isolated();
+
+    use crate::tests::manual_frames::snap;
+    let mut app = App::new();
+    app.input(Event::Resize(120, 40));
+    app.focus(crate::app::Pane::Editor);
+    let _drafts = Agent::connect(&mut app);
+    let mut editor = Agent::connect(&mut app);
+    app.active().editor = Editor::new("SELECT City FROM dbo.Users;");
+    app.active().editor.select_all();
+    app.act(Action::Agents);
+    key(&mut app, Home);
+    key(&mut app, Enter);
+    key(&mut app, Char('n'));
+    key(&mut app, Char('d'));
+    key(&mut app, Enter);
+    assert!(app.sharing_label().unwrap().contains("#1 Codex"));
+    app.act(Action::Agents);
+    key(&mut app, End);
+    snap(&mut app, "once-1");
+    key(&mut app, Char('e'));
+    snap(&mut app, "once-2");
+    key(&mut app, Char('y'));
+    let id = editor.call(&mut app, "selection")["data"]["edit_id"].clone();
+    assert!(id.is_string());
+
+    snap(&mut app, "once-3");
+    click_indicator(&mut app);
+    assert_eq!(app.agents.access.as_ref().map(|a| a.client), Some(2));
+    assert!(app.agents.edit.is_none());
+    snap(&mut app, "once-4");
+}

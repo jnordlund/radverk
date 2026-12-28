@@ -119,6 +119,11 @@ function agents(view) {
   let index, screen, decisions, drafts;
   return {
     title: 'Would you run this SQL?',
+    get confirming() { return screen === 'confirm'; },
+    get canConfirm() {
+      return this.confirming && view.clientHeight > 0 &&
+        view.scrollTop + view.clientHeight >= view.scrollHeight - 1;
+    },
     get editing() { return screen === 'edit'; },
     get shortcuts() {
       if (screen === 'edit') return [];
@@ -133,6 +138,7 @@ function agents(view) {
       ['e', 'Edit a local draft'],
       ['Ctrl+S', 'Keep the draft for review'],
       ['F5', 'Review simulated execution'],
+      ['PgDn', 'Read to the end of a long draft'],
       ['y', 'Confirm the simulation only'],
       ...commonHelp
     ]),
@@ -153,6 +159,7 @@ function agents(view) {
         if (key === 'Ctrl+S' && sql.trim()) drafts[index] = sql;
         if (key === 'Escape' || (key === 'Ctrl+S' && sql.trim())) screen = 'review';
       } else if (screen === 'confirm') {
+        if (key === 'y' && !this.canConfirm) return;
         if (key === 'y') decisions[index] = 'Simulated';
         if (key === 'Escape' || key === 'y') screen = 'review';
       } else if (key === 'Escape' || key === '3') screen = 'list';

@@ -103,7 +103,7 @@ fn isolated_store() {
     .unwrap();
 }
 
-fn comparison() -> App {
+pub(super) fn comparison() -> App {
     use crate::store::Panel;
     use store::{Board, Query, Totals, Windows};
     let mut app = query_fixture("DEV");

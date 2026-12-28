@@ -1,0 +1,44 @@
+name: Manual and interactive demos
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: ['ci/manual-*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+      - name: Parse CLI examples and compare MCP schemas and keyboard help
+        if: runner.os == 'Linux'
+        run: python3 scripts/manual/check.py --cli-only
+      - name: Check examples and replay the macOS walkthroughs
+        if: runner.os == 'macOS'
+        run: |
+          python3 scripts/manual/check.py
+          cargo test --locked --bin radverk manual_saved_plans_compare_offline
+      - name: Build and verify the manual and browser demos
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv target/docs-env
+          target/docs-env/bin/python -m pip install -r requirements-docs.txt
+          target/docs-env/bin/zensical build --clean --strict
+          python3 scripts/manual/links.py
+          npm ci --prefix scripts/manual --ignore-scripts
+          node scripts/manual/browser.cjs

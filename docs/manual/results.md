@@ -10,6 +10,8 @@ In a fresh demo, press `4`, `Enter` and `Ctrl+A`. Replace the sample with `SELEC
 
 A batch can change databases or reference several sources. **Mixed** shows the recorded database context of the selected result set or the starting context for messages. It cannot identify every table the batch read. Treat **Source unconfirmed** or **Unknown database** as a reason to check the script and connection before using the output.
 
+**Offline demo** · **Try it yourself** — In active.sql, change TOP (100) to TOP (3) without running. Compare the editor with Messages.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/changes-4.webp"><kbd>Edit</kbd> Change the query to request three rows. SQL Changed appears above the old results</a></li>
@@ -24,6 +26,8 @@ A batch can change databases or reference several sources. **Mixed** shows the r
 
 Start with the original active.sql tab in a fresh demo. Watch the Results count change to **17/100 rows** as you filter for Stockholm. It filters the rows already in memory.
 
+**Offline demo** · **Try it yourself** — Start with active.sql. Filter for Stockholm and check for 17 of 100 rows.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Choose Try the demo (d) if prompted</a></li>
@@ -33,6 +37,8 @@ Start with the original active.sql tab in a fresh demo. Watch the Results count 
   <li><a href="assets/filter-4.webp"><kbd>Enter</kbd> Apply the filter</a></li>
 </ol>
 </div>
+
+[Find invoice 501 in the browser simulator](https://radverk.dev/keyboard/).
 
 A filter searches hidden columns too. **hidden match** appears when at least one row needs a hidden column to match. For example, hiding column 2 and filtering with `:2 = Anna` shows the warning if any rows match. If every matching row also satisfies a complete `||` alternative using visible columns alone, the warning stays off. Press `v` to review hidden columns. Exports still include only visible columns.
 
@@ -97,6 +103,8 @@ Right-click in Results or use `M` for copy choices. `N` copies the field name, `
 
 Start with the [Accounts preview](objects.md#preview-a-table) open in the split view and the first **Id** cell selected. The first three balances are 53, 106 and 159. Check their total without writing another query.
 
+**Offline demo** · **Try it yourself** — Preview Accounts in split view. Select the first three balances and check for 318.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/sum-4.webp"><kbd>→</kbd> Move from Id to Account</a></li>
@@ -112,6 +120,8 @@ The summary counts numeric cells and shows how many NULL and non-numeric values 
 ## Hide a column before export
 
 In the demo, close **Row detail** with `Esc`. With **Results** focused, `v` opens **Columns**. Hiding a column removes it from the grid and the export. It leaves the database unchanged.
+
+**Offline demo** · **Try it yourself** — Start in active.sql with Row detail closed. Hide LastName and check that three columns remain.
 
 <div class="walkthrough">
 <ol>

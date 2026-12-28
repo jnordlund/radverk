@@ -219,3 +219,23 @@ impl Options {
             .transpose()
     }
 }
+
+/// Parse examples without dispatching commands, touching profiles or executing SQL.
+#[test]
+#[ignore = "scripts/manual/check.py supplies arguments from the English manual"]
+fn manual_cli_examples() {
+    let path = std::env::var_os("RADVERK_MANUAL_COMMANDS").unwrap();
+    let examples: Vec<Vec<String>> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert!(!examples.is_empty());
+    for argv in &examples {
+        if let Err(e) = Cli::try_parse_from(argv) {
+            assert!(
+                matches!(
+                    e.kind(),
+                    clap::error::ErrorKind::DisplayVersion | clap::error::ErrorKind::DisplayHelp
+                ),
+                "{argv:?}: {e}"
+            );
+        }
+    }
+}

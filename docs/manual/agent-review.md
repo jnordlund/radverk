@@ -1,6 +1,6 @@
 # Review a proposed change
 
-[Pair a local MCP client](agent-tui.md) and open a tab on the proposed database. Start by asking for an explanation of the change and its risks.
+[Pair a local MCP client](agent-tui.md) and open a tab on the proposed database. This exercise uses a disposable **DEV** profile named `billing` with the **Billing** database. Start by asking for an explanation of the change and its risks.
 
 > On the billing profile, propose an index for looking up invoices by customer. Send the SQL to Radverk for review and wait for my decision.
 
@@ -26,14 +26,18 @@ Press **Ctrl+E** to open **Local agents**, then **3** for **Inbox**. The pending
 
 This walkthrough uses the proposal above. Press **x** in the review to reject it. The agent receives the status `rejected`.
 
+**Agent required · SQL Server** · **Try it yourself** — Reject the proposal on DEV and check that the client receives `rejected`.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/agent-review-1.webp"><kbd>Ctrl+E</kbd> Check the session and the Inbox count</a></li>
-  <li><a href="assets/agent-review-2.webp"><kbd>3</kbd> Find invoice-lookup-01 in Inbox and check the PROD target</a></li>
+  <li><a href="assets/agent-review-2.webp"><kbd>3</kbd> Find invoice-lookup-01 in Inbox and check DEV · billing / Billing</a></li>
   <li><a href="assets/agent-review-3.webp"><kbd>Enter</kbd> Inspect the origin, explanation and proposed index</a></li>
   <li><a href="assets/agent-review-4.webp"><kbd>x</kbd> Reject the proposal and verify that no SQL was sent</a></li>
 </ol>
 </div>
+
+[Review two proposals in the browser simulator](https://radverk.dev/keyboard/?demo=agents).
 
 ## Decide what to run
 
@@ -41,10 +45,10 @@ This walkthrough uses the proposal above. Press **x** in the review to reject it
 | --- | --- |
 | **x** | Reject the proposal |
 | **e** | Edit a private draft. **Ctrl+S** keeps the draft for a new review. **Esc** discards the edits. |
-| **F9** | Review an estimated plan request. Confirm with **y** to request SHOWPLAN where permitted. The proposal stays pending. |
+| **F9** | Review an estimated plan request. Scroll to the end and confirm with **y** to request SHOWPLAN where permitted. The proposal stays pending. |
 | **F5** | Review the entire draft for execution. Scroll to the end and press **y** to approve, or **Esc** to cancel the review. |
 
-**Approval can commit changes.** Only the TUI can approve. It checks the reviewed SQL, revision, tab, destination and current grant before submitting to a fresh session with the operator's profile. PROD retains its confirmation. SQLCMD expansion is disabled. Review embedded database references and the permissions of that SQL login. The result remains in Radverk. Use **F6** in the running tab to request cancellation of a human-approved execution. Disconnecting the agent does not undo that decision.
+**Approval can commit changes.** Only the TUI can approve. It checks the reviewed SQL, revision, tab, destination and current grant before submitting to a fresh session with the operator's profile. On a PROD profile, expect **Confirm SQL · PROD · Agent proposal** for execution. Keep this exercise on DEV. SQLCMD expansion is disabled. Review embedded database references and the permissions of that SQL login. The result remains in Radverk. Use **F6** in the running tab to request cancellation of a human-approved execution. Disconnecting the agent does not undo that decision.
 
 ## Check the outcome
 

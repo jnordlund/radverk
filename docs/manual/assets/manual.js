@@ -109,25 +109,41 @@ function shortcutFilter(container) {
   container.innerHTML = '<label>Filter shortcuts<input type="search" placeholder="Try Ctrl+S, export or Results"></label><output></output>';
   const input = container.querySelector("input");
   const output = container.querySelector("output");
+  const panel = document.createElement("select");
+  panel.setAttribute("aria-label", "Shortcut category");
+  panel.add(new Option("All categories", ""));
+  container.insertBefore(panel, output);
   const groups = [...container.closest("article").querySelectorAll("h3")].map(heading => {
-    const table = heading.nextElementSibling;
-    const rows = [...table.querySelectorAll("tbody tr")];
-    return {heading, table, rows};
+    // A heading can introduce notes before its table, or just prose.
+    const elements = [];
+    for (let el = heading.nextElementSibling; el && !/^H[23]$/.test(el.tagName); el = el.nextElementSibling) {
+      elements.push(el);
+    }
+    const rows = elements.flatMap(el => [...el.querySelectorAll("tbody tr")]);
+    const name = heading.firstChild.textContent.trim();
+    panel.add(new Option(name, heading.id));
+    return {heading, elements, rows, name};
   });
-  input.oninput = () => {
+  input.oninput = panel.onchange = () => {
     const words = input.value.toLowerCase().trim().split(/\s+/);
     let count = 0;
-    for (const {heading, table, rows} of groups) {
-      let matches = 0;
-      for (const row of rows) {
-        const text = (heading.textContent + " " + row.textContent).toLowerCase();
-        row.hidden = !words.every(word => text.includes(word));
-        if (!row.hidden) matches++;
+    for (const {heading, elements, rows, name} of groups) {
+      const active = !panel.value || panel.value === heading.id;
+      const matches = el => {
+        const text = (name + " " + el.textContent).toLowerCase();
+        return active && words.every(word => text.includes(word));
+      };
+      const items = rows.length ? rows : elements;
+      let found = 0;
+      for (const item of items) {
+        item.hidden = !matches(item);
+        if (!item.hidden) found++;
       }
-      heading.hidden = table.hidden = matches === 0;
-      count += matches;
+      heading.hidden = !found;
+      if (rows.length) for (const el of elements) el.hidden = !found;
+      count += found;
     }
-    output.textContent = count === 1 ? "1 shortcut" : count + " shortcuts";
+    output.textContent = count === 1 ? "1 match" : count + " matches";
   };
   input.oninput();
 }
@@ -135,3 +151,12 @@ function shortcutFilter(container) {
 document.querySelectorAll(".walkthrough").forEach(walkthrough);
 const filter = document.getElementById("shortcut-filter");
 if (filter) shortcutFilter(filter);
+
+
+// Follow existing links into sections that have moved to their own pages.
+function followBookmark() {
+  const link = document.getElementById(location.hash.slice(1));
+  if (link?.matches("a.moved")) location.replace(link.href);
+}
+window.addEventListener("hashchange", followBookmark);
+followBookmark();

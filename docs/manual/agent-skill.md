@@ -4,13 +4,13 @@ The [Radverk skill](https://github.com/jnordlund/radverk/tree/main/.agents/skill
 
 ## How the agent chooses a connection
 
-In a [dedicated Linux Codex pane](agent-tui.md#start-a-dedicated-codex-pane), the skill uses `radverk_rex` first. It calls `guide` and then the named block tools. It skips shell discovery and pairing and stops on a failed call.
+In a [dedicated Linux Codex pane](rex.md#start-a-dedicated-codex-pane), the skill uses `radverk_rex` first. It calls `guide` and then the named block tools. It skips shell discovery and pairing and stops on a failed call.
 
 In a regular terminal or an MCP client, the agent uses [Radverk MCP](agent-mcp.md) when available and otherwise the [Radverk CLI](agent-cli.md). It skips Rex discovery entirely. Having Rex installed or a saved `RADVERK_BLOCK` label alone does not change this.
 
 Inside Rex, `REX_BLOCK` identifies the current pane. Another host can explicitly provide a compatible session API. Only in these sessions does the agent prefer blocks.
 
-1. Find the [Radverk block](agent-tui.md#connect-an-agent) in the current session and inspect its methods. Ask which workspace to use if several match. When the block offers `guide`, the connected agent gets instructions directly from the running Radverk process.
+1. Find the [Radverk block](rex.md#connect-an-agent) in the current session and inspect its methods. Ask which workspace to use if several match. When the block offers `guide`, the connected agent gets instructions directly from the running Radverk process.
 2. Use supported methods for editor access, results, schema, read-only queries and estimated plans. For example, “Explain the current query” uses `current_sql` without listing profiles. “How do these tables relate?” starts with `list_databases` and uses `find_join_path` on an approved target.
 3. If no block exists or a method is missing, use MCP or CLI only when the task allows it. A missing requested block, denied call, missing target, empty database list or disconnected workspace stops the request.
 
@@ -63,7 +63,7 @@ Ask the agent to list the profiles it can use. Look for MCP `list_profiles` or `
 
 ### Check the Rex path
 
-[Connect a Rex agent](agent-tui.md#connect-an-agent) and ask it to explain the current SQL without running it. In a dedicated Linux Codex pane, check for `radverk_rex` calls to `guide` and `current_sql`. For direct connections check for `rex block inspect`, `guide` when available and `current_sql`. The agent should leave the editor unchanged and skip MCP and CLI profile discovery. If you grant only workspace access, ask it to list databases. It should report an empty list and stop.
+[Connect a Rex agent](rex.md#connect-an-agent) and ask it to explain the current SQL without running it. In a dedicated Linux Codex pane, check for `radverk_rex` calls to `guide` and `current_sql`. For direct connections check for `rex block inspect`, `guide` when available and `current_sql`. The agent should leave the editor unchanged and skip MCP and CLI profile discovery. If you grant only workspace access, ask it to list databases. It should report an empty list and stop.
 
 ## Try an offline design review
 
@@ -113,7 +113,7 @@ radverk skill status
 radverk skill upgrade
 ```
 
-With no location options, both commands check the four standard locations above. `upgrade` skips missing and unmanaged copies. It does not search other projects. To select a single copy, use the same location options as for installation. Repeat `--dir PATH` for custom locations. Add `--json` to any skill command for machine-readable output.
+With no location options, both commands check the four standard locations above. `upgrade` skips missing and unmanaged copies. It does not search other projects. To select a single copy, use the same location options as for installation. Repeat `--dir PATH` for custom locations. Use `--json` with `install`, `upgrade`, `status`, `remove`, `print` or `guide` for machine-readable output. The `rex-plugin` command writes Lua and does not accept `--json`.
 
 When upgrading an older two-file copy, Radverk adds both guides. If either destination already contains an unmanaged file, move it aside and compare it with the bundled version. Even `--force` leaves those files and symbolic links alone.
 

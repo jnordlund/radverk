@@ -4,7 +4,7 @@ Your client starts `radverk mcp` as a local process and talks to it over [standa
 
 ## Before you connect
 
-For the [offline TUI demo](agent-tui.md#try-the-two-pane-prototype-in-rex), skip database setup. For database discovery, follow the [quick start](agents.md) to enable metadata access on a test profile. Run these checks as the desktop user who will run the client.
+For the [offline TUI demo](rex.md#try-the-two-pane-prototype-in-rex), skip database setup. For database discovery, follow the [quick start](agents.md) to enable metadata access on a test profile. Run these checks as the desktop user who will run the client.
 
 ```sh
 command -v radverk

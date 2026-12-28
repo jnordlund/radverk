@@ -20,6 +20,8 @@ Press `F9` in **Queries** to add five optional SQL Server examples under **Diagn
 
 This example moves `Active sessions.sql` from slot 1 to slot 4 in a sample library. The shortcut changes without running the saved SQL.
 
+**Saved query required** · **Try it yourself** — Use a disposable library. Move a shortcut to an unused slot and verify the new number before closing.
+
 <div class="walkthrough">
 <ol>
   <li><a href="assets/bind-1.webp"><kbd>F3</kbd> Open the library with Active sessions.sql selected</a></li>
@@ -37,6 +39,8 @@ This example moves `Active sessions.sql` from slot 1 to slot 4 in a sample libra
 ## Review a Quick Query on PROD
 
 The sample profile targets **Operations** on **Northwind**. Check **Run on** before choosing slot 4. In the confirmation dialog, verify the server, database and SQL. Press `Esc` to leave the SQL open for inspection without running it.
+
+**SQL Server profile required** · **Try it yourself** — Use Always review on a test shortcut to practice safely. Check Run on and cancel the review with Esc.
 
 <div class="walkthrough">
 <ol>
