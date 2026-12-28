@@ -81,7 +81,7 @@ impl Comparison {
                     Arc::new(Choice {
                         label: format!("Query Store · Plan {id} · S{}", p.statement.result + 1),
                         statement: p.statement,
-                        params: vec![],
+                        params: p.parameters,
                         tab: None,
                     })
                 })

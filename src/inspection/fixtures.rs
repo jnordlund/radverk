@@ -175,6 +175,50 @@ fn panel(a: &mut App) -> &mut Panel {
     };
     p
 }
+
+#[test]
+fn query_store_compiled_parameters_stay_in_local_details() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.sqlplan");
+    let plan = |value: &str| {
+        let xml = format!(
+            r#"<ShowPlanXML><StmtSimple><QueryPlan>
+            <RelOp PhysicalOp="Filter"/>
+            <ParameterList>
+                <ColumnReference Column="@region" ParameterCompiledValue="{value}"/>
+            </ParameterList>
+        </QueryPlan></StmtSimple></ShowPlanXML>"#
+        );
+        std::fs::write(&path, xml).unwrap();
+        db::plan::xml::read(&path).unwrap().remove(0)
+    };
+    let mut a = fixture();
+    key(&mut a, Char('u'));
+    key(&mut a, Enter);
+    let mut plans = crate::plan::Panel::offline();
+    plans.comparison = Some(crate::plan::comparison::Comparison::history(
+        db::store::Plans {
+            choices: vec![(1, plan("12345")), (2, plan("67890"))],
+            partial: false,
+        },
+    ));
+    panel(&mut a).store.as_mut().unwrap().plans = Some(Box::new(plans));
+    key(&mut a, Enter);
+    key(&mut a, Enter);
+    settle(&mut a);
+    let summary = paint(&mut a, 80, 24);
+    assert!(summary.contains("Parameter captures differ"));
+    assert!(summary.contains("Enter Parameters"));
+    assert!(!summary.contains("12345") && !summary.contains("67890"));
+    assert!(!summary.contains("Share pair"));
+    key(&mut a, Enter);
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("@region · compiled 12345 · runtime not captured"));
+    key(&mut a, Right);
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("@region · compiled 67890 · runtime not captured"));
+}
+
 #[test]
 fn routes_preserve_sql_history_and_occurrence() {
     for (w, h) in [(80, 24), (132, 40)] {
