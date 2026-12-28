@@ -1,3 +1,19 @@
+# Radverk 0.9.1
+
+You can now copy a long JSON or XML document straight from one cell. Queries that return many small result sets finish faster, and sorting stays responsive as rows arrive.
+
+## Results
+
+- **Copy long JSON and XML results.** Radverk joins the chunks SQL Server sends for `FOR JSON` and `FOR XML` into a single cell. If a row or size limit cuts the document short, Radverk marks the result as **Partial**.
+- **Sort while rows arrive.** The grid sorts incoming rows once per refresh and keeps your selection on the same rows.
+- **See when a query finished.** Radverk collects results between screen updates. The final elapsed time excludes the time the grid spends displaying results already received.
+
+## SQL Server 2025
+
+The local SQL helper now recognizes regular expressions, JSON aggregates and indexes, vector indexes and search, and embedding expressions. You can check syntax, format SQL with F7 and run just the statement at the cursor with F8. Your server still needs to support the SQL you run.
+
+Radverk blocks agent read requests that use `AI_GENERATE_EMBEDDINGS` because the function can send data to an external model.
+
 # Radverk 0.9.0
 
 Radverk 0.9.0 brings a redesigned SQL Server workspace to macOS and Linux.

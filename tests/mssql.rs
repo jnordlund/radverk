@@ -1270,6 +1270,23 @@ FROM (VALUES
 
     #[tokio::test]
     #[ignore = "requires scripts/test-mssql.py"]
+    async fn document_chunks_obey_limits_without_joining_ordinary_rows() {
+        // Simulate short wire chunks to reach the row limit without a 20 MB fixture.
+        let sql = "SELECT N'x' AS [JSON_F52E2B61-18A1-11d1-B105-00805F49916B]
+                    FROM GENERATE_SERIES(1,10001);
+                   SELECT N'a' AS [JSON] UNION ALL SELECT N'b';
+                   SELECT N'c' AS [XML_F52E2B61-18A1-11d1-B105-00805F49916B], 1
+                    UNION ALL SELECT N'd', 2;";
+        let (sets, r) = collect(session().submit(sql.into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+        assert!(r.partial && r.messages.contains("10,000 row limit"));
+        assert_eq!(sets[0], ["x".repeat(10000)]);
+        assert_eq!(sets[1], ["a", "b"]);
+        assert_eq!(sets[2], ["c", "d"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
     async fn byte_limit_reports_retained_rows_and_keeps_the_next_set() {
         // Each row costs 1 MiB plus column overhead, so row 64 cannot fit.
         let sql =
@@ -1435,7 +1452,9 @@ FROM (VALUES
         run.cancel();
         let (_, r) = collect(run).await;
         assert_eq!(r.outcome, Outcome::Cancelled, "{r:?}");
-        let run = db.submit(super::MILLION.into(), 1, SECONDS).unwrap();
+        // Fill the enlarged queue without exceeding the per-result row limit.
+        let sql = "SELECT 1;".repeat(127) + super::MILLION;
+        let run = db.submit(sql, 1, SECONDS).unwrap();
         timeout(Duration::from_secs(4), async {
             while run.events.capacity() != 0 {
                 sleep(Duration::from_millis(10)).await
@@ -1447,7 +1466,7 @@ FROM (VALUES
         sleep(Duration::from_millis(100)).await;
         let (sets, r) = collect(run).await;
         assert_eq!(r.outcome, Outcome::Cancelled, "{r:?}");
-        assert!(r.transaction && !sets[0].is_empty());
+        assert!(r.transaction && sets.len() == 128 && !sets[127].is_empty());
         let (sets, r) = collect(
             db.submit("ROLLBACK; SELECT COUNT(*) FROM #t".into(), 1, SECONDS)
                 .unwrap(),

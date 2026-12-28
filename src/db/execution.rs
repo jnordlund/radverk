@@ -246,6 +246,7 @@ impl Report {
 
 #[derive(Default)]
 struct Progress {
+    finished: std::sync::OnceLock<std::time::Instant>,
     batch: AtomicUsize,
     total: AtomicUsize,
     connecting: std::sync::atomic::AtomicBool,
@@ -259,6 +260,11 @@ pub struct Run {
     stop: CancellationToken,
 }
 impl Run {
+    /// Time on the worker, independent of when the UI drains the last rows.
+    pub fn finished_at(&self) -> Option<std::time::Instant> {
+        self.progress.finished.get().copied()
+    }
+
     pub fn batch(&self) -> usize {
         self.progress.batch.load(Ordering::Relaxed)
     }
@@ -407,7 +413,7 @@ impl Session {
                     report.outcome = if request.stop.is_cancelled() { Outcome::Cancelled } else { Outcome::Failed };
                     report.diagnostic(false, reason);
                     report.log("No SQL sent.");
-                    let _ = request.tx.blocking_send(Event::Finished(report));
+                    request.finish(report);
                     continue;
                 }
                 if let Some(get) = login.take() {
@@ -439,7 +445,7 @@ impl Session {
                             report.login_failed = true;
                             report.outcome = Outcome::Failed;
                             report.diagnostic(false, "Unexpected database after login. No SQL sent. Check the profile and open a new tab.");
-                            let _ = request.tx.blocking_send(Event::Finished(report));
+                            request.finish(report);
                             break;
                         }
                         Ok(db) => {
@@ -459,7 +465,7 @@ impl Session {
                             };
                             report.diagnostic(false, e.to_string());
                             report.log("No SQL sent. Open a new tab to reconnect.");
-                            let _ = request.tx.blocking_send(Event::Finished(report));
+                            request.finish(report);
                             break;
                         }
                     }
@@ -478,7 +484,7 @@ impl Session {
                 // Stop observers before this connection can accept another submission.
                 request.stop.cancel();
                 let lost = report.outcome == Outcome::Disconnected;
-                if request.tx.blocking_send(Event::Finished(report)).is_err() || lost {
+                if !request.finish(report) || lost {
                     break;
                 }
             }
@@ -541,7 +547,9 @@ impl Session {
         params: Vec<Parameter>,
     ) -> Result<Run> {
         let progress = Arc::new(Progress::default());
-        let (tx, events) = mpsc::channel(8);
+        // Let a burst of small result sets finish between UI ticks. Rows
+        // still share the per-run byte budget, independent of queue depth.
+        let (tx, events) = mpsc::channel(2 * MAX_RESULTS);
         let stop = CancellationToken::new();
         let login = LoginWait::default();
         self.tx
@@ -569,6 +577,11 @@ impl Session {
 }
 
 impl Request {
+    fn finish(&self, report: Report) -> bool {
+        let _ = self.progress.finished.set(std::time::Instant::now());
+        self.tx.blocking_send(Event::Finished(report)).is_ok()
+    }
+
     async fn send(&self, event: Event) -> bool {
         tokio::select! {
             biased;
@@ -915,6 +928,14 @@ async fn rows(
     budget.results += 1;
     let schema = RowSchema::from_metadata(db.get_metadata());
     let mut keep = budget.results <= MAX_RESULTS;
+    // FOR JSON and untyped FOR XML split one document across wire rows.
+    // Ordinary projections, including named XML columns, still stream by row.
+    let document = matches!(db.get_metadata().as_slice(), [col]
+        if matches!(col.column_name.as_str(),
+            "JSON_F52E2B61-18A1-11d1-B105-00805F49916B" |
+            "XML_F52E2B61-18A1-11d1-B105-00805F49916B")
+            && matches!(mssql_rs::Column::from_tds(col).column_type(),
+                mssql_rs::ColumnType::NVarchar | mssql_rs::ColumnType::NText));
     if keep {
         report
             .origin
@@ -1002,12 +1023,28 @@ async fn rows(
             )
         };
         match row {
-            Ok(row) => group.push(row),
+            Ok(row) => {
+                // Charge every chunk against both limits before joining it.
+                if document
+                    && let (Some(previous), [Value::Text(chunk)]) =
+                        (group.last_mut(), row.as_slice())
+                    && let [Value::Text(text)] = previous.as_mut_slice()
+                {
+                    text.push_str(chunk);
+                } else {
+                    group.push(row);
+                }
+            }
             Err(reason) => {
                 // A streamed result keeps every complete row before the one that did not fit.
                 let reason = if reason == super::LIMIT {
                     let retained = count - 1;
-                    let unit = if retained == 1 { "row" } else { "rows" };
+                    let unit = match (document, retained) {
+                        (true, 1) => "chunk",
+                        (true, _) => "chunks",
+                        (false, 1) => "row",
+                        (false, _) => "rows",
+                    };
                     format!("64 MiB limit reached · {retained} {unit} retained")
                 } else {
                     reason.to_string()
@@ -1018,15 +1055,18 @@ async fn rows(
                 );
                 report.partial = true;
                 keep = false;
+                if !group.is_empty() && !req.send(Event::Rows(std::mem::take(&mut group))).await {
+                    return Ok(false);
+                }
                 if !req.send(Event::Partial).await {
                     return Ok(false);
                 }
             }
         }
-        if (count == 1
-            || group.len() >= group_size
-            || group_start - budget.remaining >= 256 * 1024
-            || !keep)
+        if !document
+            && (count == 1
+                || group.len() >= group_size
+                || group_start - budget.remaining >= 256 * 1024)
             && !group.is_empty()
         {
             if !req.send(Event::Rows(std::mem::take(&mut group))).await {

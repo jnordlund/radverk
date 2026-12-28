@@ -34,7 +34,7 @@ Before pressing `F5`, check the line below **Query**.
 
 A possible `UPDATE` or `DELETE` without `WHERE` brings up a review even outside PROD. This is a keyword check. It can miss complex statements or flag harmless ones. Verify the affected rows yourself.
 
-During execution, **Cancel F6** replaces Run. The line below **Query** shows the submitted scope and elapsed time for this tab. Changing the selection leaves the running query alone. **Changed** means the editor has a different revision. Open **Messages** to check the submitted SQL. The running line shows the connection phase, batch number and incoming result set as space permits. Batch messages include elapsed time, the result count and bytes retained under the result budget. Set `RADVERK_NOTIFY_SECONDS` to a positive number before launch for an in-app notice when a run takes at least that many seconds. Notifications are off by default.
+During execution, **Cancel F6** replaces Run. The line below **Query** shows the submitted scope and elapsed time for this tab. The final time stops when the query worker finishes receiving and processing the response. The grid can finish displaying queued rows a little later. Changing the selection leaves the running query alone. **Changed** means the editor has a different revision. Open **Messages** to check the submitted SQL. The running line shows the connection phase, batch number and incoming result set as space permits. Batch messages include elapsed time, the result count and bytes retained under the result budget. Set `RADVERK_NOTIFY_SECONDS` to a positive number before launch for an in-app notice when a run takes at least that many seconds. Notifications are off by default.
 
 A statement error marks the run **Failed**. SQL Server can still execute later statements in the same batch. Check **Messages** and all result sets for their effects. Use `F4` to jump to the error. Radverk stops before sending the next `GO` batch.
 
@@ -206,6 +206,8 @@ In **F12 TX**, check the target, tabs with open transactions and elapsed time si
 ## Check T-SQL syntax while editing
 
 With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. For a source build, build the helper from the same checkout.
+
+The helper uses SQL Server 2025 syntax for diagnostics, formatting and statement selection. Try `SELECT 1 WHERE REGEXP_LIKE('abc', '^a');` in the offline editor. Press `Shift+F7` to preview formatting. On a connection, `F8` runs the statement at the cursor. Your server and database must support the syntax you run.
 
 A red **!** marks the line and an underline marks the reported column. The tab badge shows the number of local errors for the last checked revision, up to 100. Move the cursor to a marked position to see its message. Server errors stay in **Messages**, where `F4` jumps to the selected error when SQL Server reports a direct source line.
 

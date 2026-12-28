@@ -38,6 +38,8 @@ ISOLATED_TESTS = (
     "tests::profiles::isolated_session_editor_settings",
     "tests::paths::isolated_path_paste",
     "tests::relations::isolated_relations",
+    "tests::results::isolated_document_results",
+    "tests::results::isolated_query_bursts_and_full_queue_cancel",
     "tests::results::isolated_reviewed_rerun",
     "tests::rows::isolated_rows",
     "tests::rows::isolated_row_templates",

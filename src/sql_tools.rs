@@ -152,6 +152,57 @@ mod tests {
 
     #[test]
     #[ignore = "requires the current ScriptDom helper"]
+    fn scriptdom_2025_syntax_formatting_and_statement_boundaries() {
+        let mut worker = Worker::default();
+        for statement in [
+            "SELECT * FROM dbo.T WHERE REGEXP_LIKE(n, '^a');",
+            "SELECT JSON_OBJECTAGG(n:v) FROM dbo.T;",
+            "SELECT JSON_ARRAYAGG(n ORDER BY n) FROM dbo.T;",
+            "CREATE JSON INDEX ix ON dbo.T (j);",
+            "CREATE VECTOR INDEX ix ON dbo.T (v) WITH (METRIC = 'cosine', TYPE = 'DiskANN');",
+            "SELECT * FROM VECTOR_SEARCH(TABLE = dbo.T AS t, COLUMN = v, SIMILAR_TO = @v, METRIC = 'cosine', TOP_N = 5) AS s;",
+            "SELECT AI_GENERATE_EMBEDDINGS(N'text' USE MODEL model1);",
+        ] {
+            let prefix = "SELECT N'🌳';\n";
+            let sql = format!("{prefix}{statement}\nSELECT 2;");
+            let mut analyze = |op, pos| {
+                worker
+                    .submit(op, sql.clone(), pos..pos)
+                    .blocking_recv()
+                    .unwrap()
+                    .unwrap()
+            };
+            assert_eq!(
+                analyze(Operation::Diagnostics, 0),
+                Output::Diagnostics(vec![]),
+                "{statement}"
+            );
+            let start = prefix.chars().count();
+            assert_eq!(
+                analyze(Operation::Statement, start + 3),
+                Output::Statement {
+                    start,
+                    end: start + statement.len()
+                }
+            );
+            assert_eq!(
+                analyze(Operation::Statement, 2),
+                Output::Statement {
+                    start: 0,
+                    end: start - 1
+                }
+            );
+            let Output::Format { formatted, .. } = analyze(Operation::Format, 0) else {
+                panic!("{statement}")
+            };
+            if statement.starts_with("CREATE VECTOR") {
+                assert!(formatted.contains("'cosine'") && formatted.contains("'DiskANN'"));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the current ScriptDom helper"]
     fn scriptdom_common_statements_keep_spelling_and_format_idempotently() {
         let mut worker = Worker::default();
         let mut format = |sql: &str| {

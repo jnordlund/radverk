@@ -982,39 +982,135 @@ impl Tab {
     // Only refresh committed changes. A rollback, failed query or plan estimate
     // must not replace the object tree.
     pub fn poll_query(&mut self, source: &Source) -> bool {
-        let mut refresh = false;
-        for _ in 0..8 {
-            let Some(run) = &mut self.query.run else {
-                break;
+        let Some(run) = &mut self.query.run else {
+            return false;
+        };
+        if matches!(self.status, "Running" | WAITING_FOR_KEYCHAIN) {
+            self.status = if run.waiting_for_keychain() {
+                WAITING_FOR_KEYCHAIN
+            } else {
+                "Running"
             };
-            self.ms = self.start.elapsed().as_millis();
-            if matches!(self.status, "Running" | WAITING_FOR_KEYCHAIN) {
-                self.status = if run.waiting_for_keychain() {
-                    WAITING_FOR_KEYCHAIN
-                } else {
-                    "Running"
-                };
+        }
+        let mut refresh = false;
+        let (events, disconnected) = receive_tick(&mut run.events);
+        self.ms = run
+            .finished_at()
+            .unwrap_or_else(Instant::now)
+            .saturating_duration_since(self.start)
+            .as_millis();
+        for event in events {
+            if let Event::Finished(result) = &event {
+                refresh = self.designed
+                    && result.outcome == Outcome::Complete
+                    && !result.transaction
+                    && self.query.mode == Mode::Run
+                    && matches!(self.query.control, None | Some(Transaction::Commit));
             }
-            match run.events.try_recv() {
-                Ok(event) => {
-                    if let Event::Finished(result) = &event {
-                        refresh = self.designed
-                            && result.outcome == Outcome::Complete
-                            && !result.transaction
-                            && self.query.mode == Mode::Run
-                            && matches!(self.query.control, None | Some(Transaction::Commit));
-                    }
-                    self.apply_event(event);
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.session_lost("Session lost · Outcome unknown. Open a new tab.\n");
-                }
-            }
-            if self.query.run.is_none() {
-                self.sync_catalog(source)
-            }
+            self.apply_event(event);
+        }
+        if disconnected && self.query.run.is_some() {
+            self.session_lost("Session lost · Outcome unknown. Open a new tab.\n");
+        }
+        if self.query.run.is_none() {
+            self.sync_catalog(source)
         }
         refresh
+    }
+}
+
+// One append per result per tick keeps sorting and filtering out of the
+// per-batch loop. Never move rows across a result or status boundary.
+fn receive_tick(receiver: &mut tokio::sync::mpsc::Receiver<Event>) -> (Vec<Event>, bool) {
+    let mut events = Vec::new();
+    // Bound both tiny events and the amount of grid work. A batch that
+    // crosses the cell budget stays intact, and even a wide batch progresses.
+    let mut cells = 0;
+    for _ in 0..receiver.max_capacity() {
+        match receiver.try_recv() {
+            Ok(Event::Rows(rows)) => {
+                cells += rows.len() * rows.first().map_or(0, Vec::len);
+                if let Some(Event::Rows(pending)) = events.last_mut() {
+                    pending.extend(rows);
+                } else {
+                    events.push(Event::Rows(rows));
+                }
+                if cells >= 16 * 1024 {
+                    break;
+                }
+            }
+            Ok(event) => events.push(event),
+            Err(TryRecvError::Empty) => break,
+            Err(TryRecvError::Disconnected) => return (events, true),
+        }
+    }
+    (events, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use radverk::grid::Value::Number;
+
+    #[test]
+    fn tick_drains_more_than_eight_batches_but_leaves_excess_work_queued() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+        for n in 0..24 {
+            tx.try_send(Event::Rows((0..1024).map(|_| vec![Number(n)]).collect()))
+                .unwrap();
+        }
+        let (events, closed) = receive_tick(&mut rx);
+        assert!(!closed);
+        assert!(
+            matches!(events.as_slice(), [Event::Rows(rows)] if rows.len()==16384 && rows.last().unwrap()[0]==Number(15))
+        );
+        assert_eq!(rx.len(), 8);
+        let (events, _) = receive_tick(&mut rx);
+        assert!(
+            matches!(events.as_slice(), [Event::Rows(rows)] if rows.len()==8192 && rows[0][0]==Number(16))
+        );
+        assert!(rx.is_empty());
+    }
+
+    #[test]
+    fn one_append_per_result_keeps_filter_selection_and_partial_boundary() {
+        let mut app = crate::tests::query_fixture("DEV");
+        let tab = app.active();
+        let columns = || Event::Columns(vec![Column::new("id", "int", 8)]);
+        let row = |n| Event::Rows(vec![vec![Number(n)]]);
+        tab.apply_event(columns());
+        tab.apply_event(Event::Rows(vec![vec![Number(4)], vec![Number(2)]]));
+        tab.grid.filter = ":1 > 0".into();
+        tab.grid.sort_by(0);
+        tab.grid.select(0, 0, false);
+        tab.grid.select(1, 0, true);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        for e in [
+            row(3),
+            row(0),
+            row(1),
+            Event::Partial,
+            columns(),
+            row(7),
+            row(6),
+        ] {
+            tx.try_send(e).unwrap();
+        }
+        let (events, closed) = receive_tick(&mut rx);
+        assert!(!closed);
+        assert!(
+            matches!(events.as_slice(),[Event::Rows(a),Event::Partial,Event::Columns(_),Event::Rows(b)] if a.len()==3 && b.len()==2)
+        );
+        for e in events {
+            tab.apply_event(e);
+        }
+        assert!(tab.grid.partial);
+        assert_eq!(tab.grid.visible, [4, 1, 2, 0]);
+        assert_eq!(tab.grid.selection().0, 1..=3);
+        assert_eq!(tab.grid.row, 3);
+        tab.change_result(1);
+        assert!(!tab.grid.partial);
+        assert_eq!(tab.grid.rows[0][0], Number(7));
+        assert_eq!(tab.grid.rows[1][0], Number(6));
     }
 }

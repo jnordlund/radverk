@@ -34,6 +34,8 @@ With **Results** focused, `s` sorts loaded rows. In a live table preview, `f` fi
 
 ### Combine local conditions and sort keys
 
+You can sort while rows are arriving. Radverk updates the order once per refresh and keeps the cursor and range endpoints on the same rows, even when new rows sort ahead of them.
+
 Use the original column number in **v Columns**. Moving or hiding a column preserves its number. In the local `/` filter, enter `:2 starts Sa && 1 between 1,10 || 3 null`. This matches rows where column 2 starts with Sa and column 1 is in the inclusive range, plus rows with SQL NULL in column 3.
 
 - Operators are `contains`, `starts`, `=`, `!=`, `>`, `<`, `between`, `in` and `null`. Use commas for lists and ranges. Empty text and SQL NULL are different.
@@ -60,6 +62,8 @@ In `v`, use `/` to search by name or type and `F2` to cycle through all, hidden 
 Changing column visibility clears a multi-cell selection. If the active column is still visible, its cell stays selected. Otherwise, the next visible column to the right becomes active, or the nearest one to the left if there is none to the right. Select a new range before copying or exporting multiple cells. The **hidden match** warning updates when you show or hide columns.
 
 ## Inspect and copy
+
+SQL Server can split a long `FOR JSON` or `FOR XML` document across many rows. Radverk joins the chunks in each result into one cell. For example, run `SELECT name FROM sys.objects ORDER BY name FOR JSON PATH`, select the cell and copy it to get the JSON array. The row and byte limits still apply to the incoming chunks. If you see **Partial**, the copied document may be incomplete.
 
 In row detail, use `R` to switch between raw and formatted text. Use `H` to hide empty strings and SQL NULL. The selected field stays visible as you move between rows. Formatted view labels whitespace explicitly. Copying continues to use the underlying value.
 
