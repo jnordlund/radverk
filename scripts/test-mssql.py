@@ -476,6 +476,7 @@ def main():
         if not manual and not (bundled / "radverk-bacpac").is_file():
             sys.exit("Expected a Homebrew installation with the bundled BACPAC tool.")
         del sys.argv[2:]
+    sql2025 = sys.argv[1:] == ["--server-2025"]
     periods = sys.argv[1:] == ["--store-periods"]
     interactive = sys.argv[1:] == ["--interactive"]
     profiles = sys.argv[1:] == ["--profiles"]
@@ -494,8 +495,8 @@ def main():
     large_bacpac = LINUX and sys.argv[1:] == ["--large-bacpac"]
     if LINUX and (installed_binary or keychain):
         sys.exit("Homebrew and Keychain checks require macOS.")
-    if sys.argv[1:] and not (periods or interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages or large_bacpac):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--store-periods | --interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --scripts-2025 | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
+    if sys.argv[1:] and not (sql2025 or periods or interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages or large_bacpac):
+        sys.exit("Usage: python3 scripts/test-mssql.py [--server-2025 | --store-periods | --interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --scripts-2025 | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
     linux_ui = LINUX and (databases or installed or trusted)
     if profiles or agents or large_bacpac or linux_ui:
         build_release()
@@ -503,7 +504,10 @@ def main():
         exe = test_binary("test", "packages")
     elif not (installed or databases or trusted):
         period_test = "tests::store::isolated_store_periods"
-        ui = checked_binary("bin", "radverk", CATALOG_TEST, INTERACTIVE_TEST, period_test, *ISOLATED_TESTS)
+        tests = ISOLATED_TESTS
+        if sql2025:
+            tests += ("tests::results::isolated_sql_server_2025",)
+        ui = checked_binary("bin", "radverk", CATALOG_TEST, INTERACTIVE_TEST, period_test, *tests)
         if not (periods or interactive or catalog or keychain):
             exe = checked_binary("test", "mssql", LOGIN_TEST, "microsoft::reject_unknown_issuer_and_wrong_pin",
                                  "microsoft::bounded_stream", "microsoft::cancel_mid_stream")
@@ -531,7 +535,7 @@ def main():
         if installed and not LINUX:
             check_certificate(path, ca)
         password = "Åa7;" + secrets.token_hex(18)
-        version = 2025 if sys.argv[1:] == ["--scripts-2025"] else 2022
+        version = 2025 if sql2025 or sys.argv[1:] == ["--scripts-2025"] else 2022
         with server(path / "server", password, version) as (port, sqlcmd):
             if large_bacpac:
                 from large_bacpac import check_large_bacpac
@@ -639,7 +643,7 @@ def main():
                     env=dict(env, RADVERK_READER_PASSWORD=seed_reader(sqlcmd)), timeout=45)
                 seed_store(sqlcmd)
                 seed_live(sqlcmd, password)
-                run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", *ISOLATED_TESTS,
+                run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", *tests,
                     env=env, timeout=90)
                 verify_changes(sqlcmd, rex=False)
 

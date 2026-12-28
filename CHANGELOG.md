@@ -1,3 +1,13 @@
+# Radverk 0.9.2-rc1
+
+## Agent access
+
+- **Review the right session.** Clicking **EDIT once** now opens the session shown in the footer, even when a different agent has permission to send drafts. The click still cancels the pending edit.
+
+## Compatibility checks
+
+- The integration suite now runs the query and connection tests against both SQL Server 2022 and 2025. It also checks that a late Keychain reply cannot start a query after the full 60-second timeout on macOS.
+
 # Radverk 0.9.1
 
 You can now copy a long JSON or XML document straight from one cell. Queries that return many small result sets finish faster, and sorting stays responsive as rows arrive.

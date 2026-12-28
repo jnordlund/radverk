@@ -1209,3 +1209,25 @@ fn isolated_query_bursts_and_full_queue_cancel() {
         true,
     );
 }
+
+#[test]
+#[ignore = "requires scripts/test-mssql.py --server-2025"]
+fn isolated_sql_server_2025() {
+    let mut app = isolated_sources();
+    app.active().editor = crate::editor::Editor::new(
+        "SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int) AS version
+         WHERE REGEXP_LIKE('abc', '^a');
+         SELECT JSON_OBJECTAGG(k:v) AS obj, JSON_ARRAYAGG(v ORDER BY v) AS arr
+         FROM (VALUES ('b', 2), ('a', 1)) t(k,v);",
+    );
+    app.act(Run);
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    let tab = app.tab();
+    assert_eq!(tab.status, "Done", "{}", tab.query.messages);
+    assert_eq!(tab.query.sets.len(), 2);
+    assert_eq!(tab.grid.rows[0][0].raw(), "17");
+    let row = &tab.query.sets[1].rows[0];
+    let json = |i: usize| serde_json::from_str::<serde_json::Value>(&row[i].raw()).unwrap();
+    assert_eq!(json(0), serde_json::json!({"a": 1, "b": 2}));
+    assert_eq!(json(1), serde_json::json!([1, 2]));
+}

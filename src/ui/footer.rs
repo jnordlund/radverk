@@ -157,7 +157,7 @@ impl Canvas<'_, '_> {
                 sharing
             };
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            let action = ManageAgent;
+            let action = app.manage_agent_action();
             #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             let action = Agents;
             self.button(x, y, &label, ink(GOLD).bold(), action);

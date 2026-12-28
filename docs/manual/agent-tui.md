@@ -268,6 +268,8 @@ For each change the agent reads `current_sql` for the whole editor, including an
 
 Select just the SQL to replace, or press **Ctrl+A** in edit mode for the entire query. Open **Agents → Sessions**, highlight the intended recipient and press **e**. Check the recipient, then press **y** to allow one edit. **Esc** cancels. The footer shows **EDIT once** or **LIVE + EDIT**. This gives the recipient unmasked access to this selection for up to five minutes even if live sharing is off.
 
+Clicking **EDIT once** cancels the pending edit and opens the indicated session for review, even when another agent can send drafts. Use **Ctrl+E → 1 Sessions**, select the displayed session number and press **Enter** to review Rex access with the keyboard. Local input cancels the one-time edit. Reviewing permissions does not restore it.
+
 For Rex, use `selection` followed by `replace`. For MCP, ask the client to read the selection again with `get_live_selection`. The response now includes `data.edit_id`. The client passes this ID and replacement SQL to `replace_selection`. The edit appears in the same tab immediately. Radverk never saves or runs the replacement. Check the entire query before running it. **Ctrl+Z** undoes the replacement in one step.
 
 - Local keyboard, paste, mouse input or a resize cancels the outstanding permission. Switching focus to the other Rex pane is fine.

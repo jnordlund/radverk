@@ -24,7 +24,7 @@ pub enum Action {
     Agents,
     AgentInbox,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    ManageAgent,
+    ManageAgent(Option<usize>),
     Palette,
     ContextMenu,
     ResumeBacpac,

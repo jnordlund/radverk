@@ -112,7 +112,7 @@ fn allow_all_enables_masked_session_edits_only_after_confirmation() {
             .iter()
             .any(|op| op.tool == "current_sql" && op.duration.is_some())
     );
-    app.act(Action::ManageAgent);
+    app.act(Action::ManageAgent(None));
     settle(&mut app);
     click(&mut app, 26, 4);
     assert_eq!(app.agents.access.as_ref().unwrap().grant.bits, DRAFT);
@@ -280,7 +280,7 @@ fn edits_can_be_switched_off_without_losing_sql_reads_or_one_time_edits() {
     let mut app = App::new();
     app.active().editor = Editor::new("SELECT City");
     let mut agent = allow_all(&mut app);
-    app.act(Action::ManageAgent);
+    app.act(Action::ManageAgent(None));
     settle(&mut app);
     click(&mut app, 9, 18);
     key(&mut app, Enter);
@@ -301,7 +301,7 @@ fn edits_can_be_switched_off_without_losing_sql_reads_or_one_time_edits() {
             .get("edit_id")
             .is_none()
     );
-    app.act(Action::ManageAgent);
+    app.act(Action::ManageAgent(None));
     settle(&mut app);
     key(&mut app, Char('a'));
     key(&mut app, Char('4'));
@@ -433,6 +433,22 @@ fn queued_one_time_edit_is_discarded_when_the_approved_process_exits() {
     assert!(app.history.is_empty() && app.tab().job.is_none() && app.tab().saving.is_none());
 }
 
+fn click_indicator(app: &mut App) {
+    let r = app
+        .hits
+        .iter()
+        .find(|(_, action)| matches!(action, Action::ManageAgent(_)))
+        .unwrap()
+        .0;
+    app.input(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: r.x + 1,
+        row: r.y,
+        modifiers: KeyModifiers::NONE,
+    }));
+    settle(app);
+}
+
 #[test]
 fn target_footer_and_management_follow_the_current_tab() {
     for (width, height) in [(80, 24), (132, 40)] {
@@ -444,21 +460,6 @@ fn target_footer_and_management_follow_the_current_tab() {
         let screen = crate::tests::paint(&mut app, width, height);
         assert!(!screen.contains("EDIT SQL"), "Edit on an unapproved tab");
         assert!(screen.contains("#1 Codex") && screen.contains("Other target"));
-        let click_indicator = |app: &mut App| {
-            let r = app
-                .hits
-                .iter()
-                .find(|(_, action)| *action == Action::ManageAgent)
-                .unwrap()
-                .0;
-            app.input(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: r.x + 1,
-                row: r.y,
-                modifiers: KeyModifiers::NONE,
-            }));
-            settle(app);
-        };
         click_indicator(&mut app);
         assert!(app.agents.access.is_none());
         assert!(crate::tests::paint(&mut app, width, height).contains("1 Sessions"));
@@ -1143,4 +1144,56 @@ fn selected_operator_requires_plan_access_through_delivery() {
     );
     app.agents.clients[0].database.revoke();
     assert_eq!(agent.call(&mut app, "context")["error"], "not_shared");
+}
+
+#[test]
+fn one_time_footer_opens_the_displayed_session_even_with_another_draft_grant() {
+    for (width, height, keyboard) in [
+        (80, 24, false),
+        (132, 40, false),
+        (80, 24, true),
+        (132, 40, true),
+    ] {
+        let mut app = App::new();
+        let _drafts = Agent::connect(&mut app);
+        let mut editor = Agent::connect(&mut app);
+        app.active().editor = Editor::new("SELECT City");
+        app.active().editor.select_all();
+        app.act(Action::Agents);
+        key(&mut app, Home);
+        key(&mut app, Enter);
+        key(&mut app, Char('n'));
+        key(&mut app, Char('d'));
+        key(&mut app, Enter);
+        assert!(app.sharing_label().unwrap().contains("#1 Codex"));
+        app.act(Action::Agents);
+        key(&mut app, End);
+        key(&mut app, Char('e'));
+        key(&mut app, Char('y'));
+        let id = editor.call(&mut app, "selection")["data"]["edit_id"].clone();
+        assert!(id.is_string());
+        let screen = crate::tests::paint(&mut app, width, height);
+        assert!(screen.contains("EDIT once → #2 Rex Codex"), "{screen}");
+        let indicator = app.manage_agent_action();
+        if keyboard {
+            app.input(Event::Key(KeyEvent::new(Char('e'), KeyModifiers::CONTROL)));
+            key(&mut app, Char('1'));
+            key(&mut app, End);
+            key(&mut app, Enter);
+        } else {
+            click_indicator(&mut app);
+        }
+        assert!(app.agents.edit.is_none());
+        assert_eq!(app.agents.access.as_ref().map(|a| a.client), Some(2));
+        key(&mut app, Esc);
+        assert!(editor.replace(&mut app, &id, "SELECT Name")["error"].is_string());
+        assert_eq!(app.tab().editor.text(), "SELECT City");
+
+        key(&mut app, Esc);
+        // A click already queued when the editor leaves must not select the other agent.
+        app.agents.disconnect(1);
+        app.act(indicator);
+        assert!(app.agents.access.is_none());
+        assert_eq!(app.agents.panel.message, "Session disconnected.");
+    }
 }
