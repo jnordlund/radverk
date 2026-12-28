@@ -1,12 +1,11 @@
-# Radverk 0.9.2-rc1
+# Radverk 0.9.2
 
-## Agent access
-
-- **Review the right session.** Clicking **EDIT once** now opens the session shown in the footer, even when a different agent has permission to send drafts. The click still cancels the pending edit.
+When you work with multiple agents in Rex, clicking **EDIT once** now opens the session shown in the footer. Previously, Radverk could open another agent’s permissions if that agent could send drafts. The click still cancels the pending edit.
 
 ## Compatibility checks
 
-- The integration suite now runs the query and connection tests against both SQL Server 2022 and 2025. It also checks that a late Keychain reply cannot start a query after the full 60-second timeout on macOS.
+- **SQL Server 2025.** The integration suite now checks connections and queries on both SQL Server 2022 and 2025. The 2025 tests also cover regular expressions, JSON aggregates and native vectors.
+- **macOS Keychain.** A new automated check waits the full 60 seconds and verifies that a late password response cannot start a query after it times out.
 
 # Radverk 0.9.1
 
