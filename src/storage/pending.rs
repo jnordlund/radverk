@@ -215,6 +215,20 @@ mod tests {
     }
 
     #[test]
+    fn one_waiter_timing_out_does_not_cancel_a_shared_lookup() {
+        let account = "shared-timeout";
+        let (release, worker) = delayed(account, request());
+        let mut shorter = request();
+        shorter.deadline = Instant::now() + Duration::from_millis(250);
+        let result = read_for(account.into(), shorter, || Err(Error::WorkerStopped));
+        assert!(matches!(result, Err(Error::Timeout(_))));
+        assert_eq!(lock_registry().reads[account].waiters.len(), 1);
+        release.send(()).unwrap();
+        assert_eq!(worker.join().unwrap().unwrap().as_str(), "first");
+        assert!(!lock_registry().reads.contains_key(account));
+    }
+
+    #[test]
     fn expired_lookup_cannot_supply_a_retry() {
         let account = "expired-login";
         let mut first = request();

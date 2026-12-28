@@ -301,13 +301,25 @@ impl App {
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(crate) fn manage_rex(&mut self) {
+    pub(crate) fn manage_agent_action(&self) -> crate::app::Action {
+        // Input cancels a one-time edit before dispatch. Retain only the session number.
+        crate::app::Action::ManageAgent(self.agents.edit.as_ref().map(|edit| edit.client))
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn manage_rex(&mut self, edit_recipient: Option<usize>) {
         self.open_agents();
         let hub = &mut self.agents;
-        if let Some(number) = hub.live
-            && let Some(i) = hub.clients.iter().position(|c| c.number == number)
-        {
+        if let Some(number) = edit_recipient.or(hub.live) {
+            let Some(i) = hub.clients.iter().position(|c| c.number == number) else {
+                hub.panel.page(Page::Sessions, 0);
+                hub.panel.message = "Session disconnected.".into();
+                return;
+            };
             hub.panel.page(Page::Sessions, i + 1);
+            if edit_recipient.is_some() && hub.live != Some(number) {
+                hub.begin_access(i, &self.sources, &self.tabs[self.current], false);
+            }
         } else if let Some(indicator) = hub.sharing_rex(&self.sources, &self.tabs[self.current]) {
             let i = indicator.index;
             hub.panel.page(Page::Sessions, i + 1);

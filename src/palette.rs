@@ -1185,7 +1185,12 @@ impl Commands {
         );
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if app.sharing_label().is_some() {
-            self.add(General, "", "Manage agent access", ManageAgent);
+            self.add(
+                General,
+                "",
+                "Manage agent access",
+                app.manage_agent_action(),
+            );
         }
         self.add(General, "?", "Keyboard shortcuts", Help);
         for (pane, (key, label)) in Pane::ALL.into_iter().zip([

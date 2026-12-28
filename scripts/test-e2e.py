@@ -32,7 +32,8 @@ GROUPS = {
     "sql": sql("", "--profiles", "--packages", "--agent-cli", "--agent-mcp", "--agent-tui"),
     "interactive": [
         ("test-rex.py", "--sql-tools"), ("test-docker.py", BINARY),
-        *sql("--installed", "--trusted-tls", "--scripts", "--profiler"),
+        *sql("--installed", "--trusted-tls", "--scripts", "--profiler",
+             "--server-2025", "--scripts-2025"),
     ],
     "database": sql("--database-changes", "--backup", "--databases", "--dacpac", "--project"),
     "stress": sql("--catalog", "--large-backup", "--large-bacpac"),

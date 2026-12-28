@@ -83,6 +83,9 @@ jobs:
       - name: Prepare SQL Server 2022 Developer
         if: matrix.group != 'terminal'
         run: docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2022-latest
+      - name: Prepare SQL Server 2025 Developer
+        if: matrix.group == 'interactive'
+        run: docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2025-latest
       - name: Install ScriptDom in the runner's home
         if: matrix.group == 'terminal' || matrix.group == 'interactive'
         run: &install-scriptdom |
@@ -126,6 +129,11 @@ jobs:
       - name: Install ScriptDom in the runner's home
         run: *install-scriptdom
       - run: /usr/bin/python3 scripts/test-e2e.py macos
+      - name: Discard late replies after the full Keychain timeout
+        shell: bash
+        run: |
+          cargo test --locked --bin radverk -- --ignored --exact tests::connections::keychain_deadline_discards_a_successful_login_without_connecting | tee target/keychain-timeout.log
+          grep -F 'test result: ok. 1 passed' target/keychain-timeout.log
       - name: Upload failure locations and timings
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
