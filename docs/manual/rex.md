@@ -2,54 +2,47 @@
 
 [Set up the plugin](#set-up-the-plugin), [connect a local agent](#connect-an-agent) and try sharing a masked selection. Check [privacy and limits](rex-reference.md#privacy-and-limits) before granting access.
 
-[Share, edit or revoke](agent-tui.md) · [Block reference](rex-reference.md)
+[Share, edit or revoke](agent-tui.md) · [Block reference](rex-reference.md) · [Rex testing and limitations](https://github.com/jnordlund/radverk/issues/187)
 
 ## Try the two-pane prototype in Rex
 
-This optional integration targets **Rex Server 1.1.0-preview.4** (API revision 69) on macOS and Linux. Install Codex CLI or Claude Code locally and make it available on PATH. The packaged demo needs neither Cargo nor a checkout. The experimental [Rex block plugin API](https://www.superlogical.com/rex/changelog?platform=server) lets the agent call a companion block while you work in Radverk's Rust terminal UI. Editor sharing works without database access. Database methods require both a saved grant and session approval. The dedicated Linux Codex pane calls the block through a built-in MCP server. Other Rex connections call the block directly. Neither path reads terminal output.
+Use a local Codex CLI or Claude Code installation on PATH. The [Rex plugin](https://www.superlogical.com/rex/changelog?platform=server) shares content through a companion block. Agents can read a selection without database access. Database calls need both [profile permissions](agent-permissions.md) and session approval.
+
+The dedicated Linux Codex pane calls the block through a built-in MCP server. Other Rex connections call the block directly. Neither path reads terminal output.
 
 ### Check compatibility
 
-In the intended Rex pane, use `rex version` to check the CLI and `rex whoami` to check the connected server. They can differ. Keep identity and session details private.
+Check the CLI with `rex version` and the connected server with `rex whoami`. They can differ. Keep session details private.
 
-| Environment | Coverage |
+| Environment | What to use |
 | --- | --- |
-| macOS, Preview 4 (revision 69) | On Apple Silicon, the signed 0.9.2 build passed 11 demo cases each with Codex CLI 0.180.0 and Claude Code 2.1.352. These included masked selections, unsaved edits, undo and revocation. With both agents connected, a simulated click on **EDIT once** opened the displayed session at 80 × 24 and 132 × 40. |
-| Preview 3 (revision 65) | The CLI accepts the declaration. Preview 4 block key settings do not apply. |
-| Linux, Preview 4 (revision 69) | Requires Radverk 0.8.1 or later. On Ubuntu x86-64, Codex CLI 0.180.0 and Claude Code 2.1.358 each read a selection, applied an unsaved edit and lost read access after revocation in the demo. |
-| Remote panes or terminals without the local Rex integration | Use [MCP pairing](agent-tui.md#pair-through-mcp) for sharing. The TUI, CLI and MCP work independently of Rex. |
+| Local macOS or Linux | Rex Server **1.1.0-preview.4** (API 69). The block API is experimental. Preview 3 (API 65) lacks the Preview 4 block key settings. |
+| Linux | Rex Server and Radverk need the same user, PID namespace and `/tmp`, plus access to `/proc` and inotify. |
+| Remote or outside Rex | Use [MCP pairing](agent-tui.md#pair-through-mcp). |
 
-The macOS checks used local agent processes without sending prompts to a model. The 0.9.2 release candidate also passed read checks against AdventureWorks2025 and shortcut checks with two CLI clients. [Physical mouse input, two graphical Rex clients and protected Keychain prompts](https://github.com/jnordlund/radverk/issues/187) still need separate testing.
-
-Keep the Radverk terminal focused for **Ctrl+E** (Agents), **Ctrl+P** (Commands), **F5** (run) and **F6** (cancel). The companion block has no default shortcuts. If a viewer opens or keys go missing, [check the client's keymap](agent-troubleshooting.md#rex-intercepts-a-key).
+Focus the Radverk terminal for **Ctrl+E**, **Ctrl+P**, **F5** and **F6**. If a viewer intercepts a key, [check the keymap](agent-troubleshooting.md#rex-intercepts-a-key).
 
 ### Set up the plugin
 
-Installing Radverk leaves your Rex settings alone. Enable the plugin explicitly on the machine that runs Rex Server and Radverk.
-
-Radverk 0.8.1 and later include the local bridge on Linux and macOS. If you already use the 0.8.0 plugin, [update it](#update-or-remove-the-plugin) to use the bridge.
-
-On Linux, Rex Server and Radverk must share the same local user, PID namespace and `/tmp`. Radverk uses `/proc` to verify agent processes and inotify to detect changes to saved permissions during an edit.
-
-Check `radverk --version` first. With Radverk 0.8.1 or later, save the matching Lua source to a temporary file for review. This command leaves your Rex configuration alone. For a source build, run `cargo build --locked` from the checkout and substitute `./target/debug/radverk` for `radverk` throughout the demo.
+On the machine running Radverk and Rex Server, check `radverk --version` and save the bundled plugin for review. This leaves Rex settings unchanged. For a source build, run `cargo build --locked` and use `./target/debug/radverk` throughout.
 
 ```sh
 plugin="$(mktemp)" &&
   radverk skill rex-plugin > "$plugin"
 ```
 
-The plugin starts `radverk rex-bridge` using Rex Server’s PATH. Use this default only if that PATH resolves to the intended, trusted installation. For a source build, a standalone archive or a server with a different PATH, generate the plugin with the absolute path to the executable. For example, from a checkout run
+The plugin launches `radverk rex-bridge` from Rex Server’s PATH. If that path might select the wrong executable, pin a trusted absolute path. From a source checkout, run
 
 ```sh
 plugin="$(mktemp)" &&
   ./target/debug/radverk skill rex-plugin --pin-executable > "$plugin"
 ```
 
-For an extracted archive, use `./radverk skill rex-plugin --pin-executable` from the directory where you will keep the executable. Regenerate a pinned plugin if the executable moves, including after an upgrade to a new versioned directory.
+For an archive, use `./radverk skill rex-plugin --pin-executable` in its permanent directory. Regenerate the plugin whenever the executable moves.
 
-1. Run `rex config check` in the intended environment and locate your `init.lua`. The example assumes the default configuration directory.
-2. Locate the plugin for the **same build** as your executable. Use the generated file above or, for a standard PATH installation, set `plugin=./radverk.lua` in a matching extracted archive. Arch packages install it at `/usr/share/radverk/rex/radverk.lua`. For Homebrew, set `plugin="$(brew --prefix jnordlund/radverk/radverk)/share/radverk/rex/radverk.lua"`.
-3. Review the Lua file. Copy it alongside `init.lua` without overwriting an existing file. If the comparison reports a difference, stop and [review the upgrade](#update-or-remove-the-plugin).
+1. Run `rex config check` to locate `init.lua`. The example uses the default directory.
+2. Use the generated file or the matching plugin from your installation. For a standard PATH setup, set `plugin=./radverk.lua` in the archive, `plugin=/usr/share/radverk/rex/radverk.lua` on Arch or `plugin="$(brew --prefix jnordlund/radverk/radverk)/share/radverk/rex/radverk.lua"` for Homebrew.
+3. Review the Lua code. Copy it beside `init.lua`. If the files differ, [review the update](#update-or-remove-the-plugin) before continuing.
 
 ```sh
 mkdir -p ~/.config/rex &&
@@ -57,55 +50,51 @@ mkdir -p ~/.config/rex &&
   cmp "$plugin" ~/.config/rex/radverk.lua
 ```
 
-Add this declaration once to `init.lua` in the same directory. Review the plugin before loading it. It runs locally with your account's permissions.
+Add this line once to `init.lua`. The plugin runs with your account’s permissions.
 
 ```lua
 rex.plugin{name="dev.radverk", module="radverk"}
 ```
 
-Run `rex config check`. Confirm that it lists `dev.radverk` as enabled with the intended module path. A missing file can produce only a warning and leave the older plugin in use. The check does not start the plugin. When ready to disconnect existing links, run `rex config reload` and verify that `rex block types` lists `dev.radverk.share` as available.
+Run `rex config check`. Verify that `dev.radverk` is enabled at the expected path and resolve any warnings. **Reloading disconnects existing links.** Run `rex config reload`, then look for `dev.radverk.share` in `rex block types`.
 
 ### Update or remove the plugin
 
-- **Update.** After upgrading Radverk, compare the new packaged file with your copy. Back up local edits and move the old copy aside. Repeat the copy and comparison above, keeping just one declaration. Check and reload Rex, restart Radverk and reconnect each agent. Recheck the block ID and access. [Update managed skills](agent-skill.md#update-or-remove-the-skill) separately.
-- **Remove.** Disconnect the agent in **Agents → Sessions** with **d**. Remove only the Radverk declaration from `init.lua`, check the configuration and reload. Move your copy of `radverk.lua` aside if no longer needed. Homebrew removes its own file on uninstall. Your Rex configuration, skill copies and Radverk profiles are separate.
-- **Recover.** If the expected block or method is missing, [check the versions and file path](agent-troubleshooting.md#pairing-or-sharing-fails). Never retry an edit with an uncertain outcome.
+- **Update** — Back up local edits, move your copy aside and repeat the steps above. Keep one declaration. Restart Radverk, reconnect and verify the block ID and permissions. [Update skills separately](agent-skill.md#update-or-remove-the-skill).
+- **Remove** — Press **d** in **Agents → Sessions**, delete only the Radverk declaration, check and reload Rex. You can move the plugin file aside. Profiles and skills are separate.
+- **Missing method** — [Check the plugin path](agent-troubleshooting.md#pairing-or-sharing-fails). Never retry an edit if its outcome is uncertain.
 
 ### Connect an agent
 
-1. In a local Rex terminal, allow at least 80 × 24 cells for Radverk. Run `radverk`, `./radverk` from the extracted archive or `./target/debug/radverk` from the Linux checkout and press **d** for synthetic data. This demo needs no database grant. For an approved test profile, use `radverk --profile billing` with your own profile name. Source builders can use a [signed build](rex-reference.md#use-a-signed-build-with-keychain).
-2. Press **Ctrl+E**. With no sessions connected, Radverk opens the Rex picker. Otherwise press **4**. Even one discovered process stays in the picker until you choose it. Match the window, pane ID suffix and PID. Click a Rex row to review that agent, or click **New Codex** or **Refresh**. Select Codex or Claude Code with the arrow keys and **Enter**, or press **n** to review [starting a dedicated Codex pane](#start-a-dedicated-codex-pane). Choose **y Start Codex** to proceed or **Esc** to return without launching it.
-3. **Agent access** opens with drafts preselected. Nothing is shared yet. Check the pane, PID, environment, profile and database. Widen the terminal if any of them are cut off. Confirmation stays disabled until the details fit. To share only the selection, press **N** to clear the choices, then **L** for **Read selection**. For broader access, **A** selects **Allow all**, including repeated edits when **E** is checked. Review the checked rows and press **Enter** or click **Connect**. **Esc** cancels a new connection.
-4. Select a few lines of SQL. Switch to the approved pane and ask “Use the Radverk Rex block to explain only my selection.” For a dedicated Linux Codex pane, try “Use `radverk_rex` to call `guide`, then `selection`. Explain just that SQL without running it.” Change the selection and ask again. The agent can request fresh content without another snapshot. Clearing the selection returns empty text.
-5. Click the access indicator in the footer or choose **Ctrl+P → Manage agent access**. Both open the same review. To choose another agent, use **Ctrl+E → 1 Sessions**, select the session number and press **Enter**. Press **r** in Sessions to revoke all access or **d** to disconnect. With the mouse, select the session row first and click **Revoke** or **Disconnect**. Use **s** for a [one-time snapshot](agent-tui.md#share-selected-context).
+1. Open a local Rex terminal of at least 80 × 24. Run `radverk` and press **d** for the demo. For an approved test profile, use `radverk --profile billing`. Source builds may need [signing for Keychain](rex-reference.md#use-a-signed-build-with-keychain).
+2. Press **Ctrl+E**, then **4** if the picker is closed. Match the window, pane ID suffix and PID. Click an agent or select it with the arrows and **Enter**. Press **n** for [New Codex](#start-a-dedicated-codex-pane).
+3. **Agent access** starts with drafts selected and nothing shared. Check the recipient, environment, profile and database. Widen the terminal if confirmation is disabled. Press **N**, then **L** for selection only. Review the checked rows. Press **Enter** or click **Connect**. **Esc** cancels.
+4. Select some SQL and ask the agent “Use the Radverk block to explain only my selection.” In a dedicated Linux pane, ask Codex to call `guide` and `selection` through `radverk_rex`. Change the selection and ask again. Clearing it returns empty text.
+5. Click the footer indicator or choose **Ctrl+P → Manage agent access**. Use **Ctrl+E → 1 Sessions** to select another recipient, **s** for a [snapshot](agent-tui.md#share-selected-context), **r** to revoke or **d** to disconnect.
 
-The footer shows the session number, agent and access for the active tab. For example, **#1 Codex · EDIT SQL** means that session can edit here. The editor takes priority when several agents have access. **+1 here** counts another approval on this target and **+1 other** counts one on another target. **Other target** alone means no Rex session has access to this tab. The indicator then opens Sessions with the recipient selected. Switch to the approved target to review its permissions or press **r** to revoke the session everywhere.
+**Read the footer.** **#1 Codex · EDIT SQL** can edit this tab. The editor appears first. **+1 here** and **+1 other** count additional approvals on this or another target. **Other target** opens Sessions. Switch targets to review access.
 
-**Existing terminals.** Start `codex --no-daemon` or `claude` in another pane or tab in the same local Rex session. Press **4** again to refresh the list. Radverk checks the foreground executable against the installed commands on PATH. A Codex process using the shared daemon may appear in the list, but calls from that daemon cannot be attributed to your pane. Use **n** for a dedicated process. On Linux this also sets up the block tools for sandboxed Codex. Existing panes do not receive them. You may need to sign in to Claude Code before it can call Rex.
+**Use an existing pane.** Start `codex --no-daemon` or `claude` in the same local Rex session, sign in if prompted and press **4** to refresh. Radverk checks the foreground executable against PATH. Shared daemon calls cannot identify the pane. Use **n** for a dedicated process or sandboxed Linux Codex.
 
-**What needs approval again?** A new chat in the same process keeps the existing connection. A restarted agent or a new process in the same pane needs a new connection and sharing permission. With **Edit SQL for this session**, subsequent edits need no new prompt on the approved target. Rex choices last for the connected session. They never change the saved profile policy.
-
-The optional Python 3 launcher `python3 scripts/rex-sharing-demo.py` starts the offline demo with an isolated configuration and opens the same Codex confirmation as **n**. Press **y** before reviewing **Agent access**. Until you confirm, even drafts are denied. Cancelling leaves existing approvals and the new terminal pane alone.
+**Reconnect after restarting the agent.** A new chat in the same process keeps its connection. A new process needs fresh approval. Session permissions never change the saved profile.
 
 ### Start a dedicated Codex pane
 
 Choose **Ctrl+E → 4 Rex → n New Codex**. Review the connection and press **y** to start a new pane with a temporary [Codex permissions profile](https://learn.chatgpt.com/docs/permissions). The ordinary `radverk` MCP server is disabled for this launch. Codex still needs its usual model connection.
 
-**Linux.** Codex starts `radverk_rex` over standard input and output using the same Radverk executable. No separate installation, pairing code or permanent MCP configuration is needed. The shell stays read-only with networking disabled. Only the MCP server needs the local Rex socket. Its 20 tools call named methods on this specific Radverk block. They cannot choose another block, control a terminal or run arbitrary Rex commands.
+**Linux.** Codex uses `radverk_rex` over standard input and output. Only this MCP server needs the Rex socket. Its tools target one block and cannot control terminals or run arbitrary Rex commands. The shell stays read-only and offline.
 
-**macOS.** Use a dedicated local Rex server. The profile gives the shell read-only filesystem access and a loopback proxy with no allowed domains and one allowed Unix socket. That socket lets Codex control other panes on the same Rex server. Continue only if you trust Codex with the entire server. This path was tested with Codex CLI 0.180.0.
+**macOS.** Use a dedicated local Rex server. The read-only shell has a loopback proxy with no allowed domains and one allowed Unix socket. That socket permits control of other panes. **Continue only if you trust Codex with the entire server.**
 
-**Review access separately.** In **Agent access**, press **N** then **L** and **Enter** to share only the masked selection. Even with a read-only shell, **E** can authorize unsaved editor changes through the block. Codex may ask you to approve individual tools as well. To test revocation, press **Ctrl+E → 1 Sessions → r** and ask for the selection again. Expect `not_shared`.
+**Review access separately.** Even with a read-only shell, **E** permits repeated unsaved changes. Codex may also request tool approval. After revoking with **Ctrl+E → 1 Sessions → r**, a selection request should return `not_shared`.
 
-The profile is a separate, private `radverk-rex-*.config.toml` file under `CODEX_HOME` (normally `~/.codex`). Radverk leaves `config.toml` alone. Initialize Codex first and use a directory you own that other users cannot write to. Existing agent panes keep their own configuration.
+Initialize Codex first. Only you should have write access to `CODEX_HOME` (normally `~/.codex`). Radverk creates a private `radverk-rex-*.config.toml` there and leaves `config.toml` unchanged.
 
-**Close the dedicated Codex pane when finished.** Disconnecting from Radverk leaves the pane running. On Linux the tools lose access to the block. On macOS the pane retains access to the Rex socket. Radverk removes the temporary profile when it detects the end of that process or exits normally. Close Codex before quitting Radverk. An abrupt exit can leave a profile file behind. Remove only the unused file after closing its pane. For startup errors, see [Codex cannot reach the Rex server](agent-troubleshooting.md#codex-cannot-reach-the-rex-server).
-
-See [Privacy and limits](rex-reference.md#privacy-and-limits) before granting access to a local process.
+**Close Codex before quitting Radverk.** Disconnecting leaves the pane running. Linux tools lose block access, but macOS retains socket access. Radverk normally removes its temporary profile on process termination or exit. After a crash, close the pane before deleting only its unused profile. [Troubleshoot startup](agent-troubleshooting.md#codex-cannot-reach-the-rex-server).
 
 ## Approve database access in Rex
 
-Use a dedicated restricted SQL login and check the [saved agent permissions](agent-permissions.md). Grant SELECT only on the required objects in one database and SHOWPLAN only when needed. Check what views and synonyms expose. Radverk checks the execution context but cannot trace every underlying object. SQL Server permissions enforce the data boundary. The offline demo supports simulated workspace content. Real database calls require a saved target.
+Review [profile permissions](agent-permissions.md#enable-reads-deliberately) first. Use a dedicated SQL login limited to the required objects in one database. Check views and synonyms. Grant SHOWPLAN only when needed. SQL Server enforces these limits.
 
 | Agent access | Effect after **Enter** |
 | --- | --- |
@@ -119,12 +108,17 @@ Use a dedicated restricted SQL login and check the [saved agent permissions](age
 | **R** | Toggle masking for editor SQL, selections and history. Results, names, errors and plan details can contain unmasked values. |
 | **E** | Toggle direct editing for this session and target. Enabling it selects **4** for SQL access. Clearing **4** also clears **E**. |
 
-Use **V** to expand **Review permissions** or return to the summary. Each preset restores masking and opens the detailed list. **A** then **Enter** selects and confirms all available rights. Review the checked rows before pressing **Enter**. **Esc** discards changes. Unavailable options show a dash. Saved `metadata` makes schema, editor SQL, history, connection details and session editing available in this dialog. The **Schema + drafts** preset leaves editing off. Saved `read` also permits results, messages, plan summaries, custom SELECTs and estimated plans. Custom reads are blocked on PROD and for `sa`. Masking can miss sensitive identifiers. Use a snapshot when you need to preview the exact content.
+Press **V** for details. Presets restore masking and expand the list. Review every checked row before **Enter**. **Esc** discards changes. A dash means unavailable.
+
+Saved `metadata` enables schema, SQL, history, connection details and session editing. `read` adds results, messages, plan summaries, custom SELECTs and estimates. Custom reads are blocked on PROD and for `sa`. Masking can miss identifiers. Use a snapshot to inspect the exact text.
 
 ## Stop a Rex request
 
-- To cancel one operation, open **Ctrl+E → 2 Activity**, select the operation and press **c**. A completed worker can still have a reply waiting for delivery. Cancellation leaves session permissions in place.
-- In **1 Sessions**, press **r** to revoke access for the selected session on all targets or **d** to disconnect it. Applying new permissions also cancels that session's outstanding call. **Esc** in the access dialog keeps the previous settings.
-- Radverk discards pending edits and stops sending queued content, including snapshots, selection, history, results and database replies. It cannot recall bytes already sent or undo an edit already applied. Other sessions keep their own permissions.
+| Scope | Action |
+| --- | --- |
+| One operation | **Ctrl+E → 2 Activity → c** cancels the selected request, including an undelivered reply. Permissions stay active. |
+| All targets for one session | **Ctrl+E → 1 Sessions → r** revokes access. **d** disconnects. Other sessions keep their permissions. |
 
-Radverk checks the saved policy for each protected operation and again before sending its output. Changes to the profile or permissions file during a pending session edit can cancel it, even if a later change restores the same settings. While Rex has access to a saved profile, Radverk also checks for reductions in the background about every two seconds. The footer can briefly lag behind an external change. Restoring a saved permission does not restore session rights that were removed. Review **Agent access** again to enable them.
+Changing permissions cancels outstanding calls and pending edits. Revocation cannot recall delivered data or undo applied edits.
+
+Radverk checks saved permissions before protected operations and delivery. A profile or permission change can cancel an edit even if quickly reversed. Background checks run about every two seconds, so the footer can lag. Reapprove removed rights in **Agent access**.

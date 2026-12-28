@@ -2,13 +2,13 @@
 
 [Install on macOS](getting-started.md#macos) or [Linux](getting-started.md#linux). For independent checks, see [verify the installer](advanced-installation.md#verify-the-installer-before-running-it).
 
-On Linux, Radverk uses `$XDG_CONFIG_HOME/radverk` when `XDG_CONFIG_HOME` is an absolute path. The default is `~/.config/radverk`. An explicit `RADVERK_CONFIG_DIR` takes precedence. [Keep or move existing settings](manage-connections.md#choose-a-settings-directory).
+[Find or move your settings](manage-connections.md#choose-a-settings-directory) before switching installations.
 
-For builds that include `radverk.lua`, you can [connect a local agent in Rex on macOS or Linux](rex.md#set-up-the-plugin). You can also [install the agent skill](agent-skill.md) on either platform. Both steps are optional.
+Optional setup for agents includes [Rex Blocks](rex.md#set-up-the-plugin) and the [Radverk skill](agent-skill.md).
 
 ## Download size and minimal installation
 
-The installer downloads a private .NET 10 runtime for your processor and [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) from Microsoft, plus XELite and System.IO.Hashing for offline event files. It checks all four downloads and tests both tools before installation. Allow about 116 MiB of extra downloads and 260 MiB of disk space. No system .NET SDK is required. On minimal systems, install the C++ runtime, zlib and the distribution's ICU and OpenSSL libraries.
+Allow about 116 MiB of downloads and 260 MiB on disk for formatting, [SqlPackage](https://www.nuget.org/packages/Microsoft.SqlPackage/170.6.60) and event tools. The installer verifies the downloads and includes a private .NET 10 runtime. No system SDK is needed. Minimal Linux systems also need the C++ runtime, zlib, ICU and OpenSSL.
 
 | Distribution | ICU | OpenSSL |
 | --- | --- | --- |
@@ -48,14 +48,11 @@ Check that the printed version matches the release. Run `./radverk` and choose *
 
 ### Before upgrading or rolling back
 
-Before upgrading, close Radverk and its MCP servers. Make a private copy of the entire [settings directory](manage-connections.md#choose-a-settings-directory), including `config.toml` and `interface.json`. Keep the old executable with its matching helpers. The backup does not include credentials in the system keyring.
+**Back up first.** Close Radverk and its MCP servers. Copy the entire [settings directory](manage-connections.md#choose-a-settings-directory) to a private location. Keep the matching executable and helpers. Keyring passwords are separate.
 
-Radverk 0.8.1 can reject newer profiles with `Invalid Radverk config.toml`. It does not understand `[profiles.editor]` or the macOS `session_only` field, even when explicitly set to `false`. **Do not remove these fields to make the file load.** That can change the password policy or discard a read-only restriction.
+To roll back safely, close Radverk and MCP servers again. Preserve the current directory separately and restore the complete backup into its empty location with the matching tools. Never merge settings or remove fields to fix a load error. You could lose password or read-only restrictions. Without a matching backup, stay on the current installation.
 
-1. Close Radverk and its MCP servers. Move the entire newer settings directory to a separate private location. Keep it intact, including any changes made since the upgrade.
-2. Copy the pre-upgrade backup into the now vacant location. Never merge the two directories. If you have no matching backup, keep using the newer version until you can reconstruct the required settings safely.
-3. Switch back to the old executable and helpers. Check `radverk --version` and `radverk profile list` before connecting. Verify the target, credential policy and permissions independently. A restored profile can refer to an outdated keyring entry. Use a restricted database login to enforce read-only access.
-4. To return to the newer version, close both clients and servers, preserve any changes made during rollback separately and restore a copy of the newer directory with its matching executable and helpers.
+Check `radverk --version` and `radverk profile list` before reconnecting. Verify targets, credentials and permissions. Enforce read-only access with a restricted SQL login.
 
 ### Update the installation
 
@@ -65,7 +62,7 @@ Radverk 0.8.1 can reject newer profiles with `Invalid Radverk config.toml`. It d
 curl -fsSL https://radverk.dev/preview | sh
 ```
 
-Check the installed version with `radverk --version` or `radverk -V`. A preview can be older than the stable release.
+Check `radverk --version` or `radverk -V`. A preview may lag behind stable.
 
 If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change the end of the command to `| sh -s -- --replace`. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
 

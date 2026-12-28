@@ -22,21 +22,17 @@ On x86-64 or ARM64 Linux with glibc 2.34 or newer, run
 curl -fsSL https://radverk.dev/install | sh
 ```
 
-The installer detects `x86_64` or `aarch64` and installs the matching stable release in `~/.local/bin` without `sudo`. It includes SQL formatting and BACPAC/DACPAC tools. The tools require tar, ICU, OpenSSL and either unzip or Python 3.
-
-If you installed a preview, run the same command to switch to stable. Your profiles are preserved.
+The [Linux installer](installation.md#compatibility-and-requirements) detects your processor and installs stable Radverk in `~/.local/bin` without `sudo`. It preserves profiles when switching from preview. For bundled SQL tools, install tar, ICU, OpenSSL and either unzip or Python 3.
 
 ## Start the demo
 
-Run `radverk` (or `~/.local/bin/radverk` on Linux). With no saved profiles, **Connect to SQL Server** is highlighted. Press `↓` twice, then `Enter` to try the demo. You can also press `c` to connect, `i` to import a connection string or `d` to start the demo directly. Press `l` to manage local SQL Server containers in Docker or `F1` for help.
+Run `radverk` (Linux fallback `~/.local/bin/radverk`). Press `d` on the welcome screen to start the demo. Follow the [guided tour](index.md) or press `2`, `v`, `↓` and `Enter` to inspect Johan Berg, **Id 2**, in **dbo.Users**. Press `Enter` again to return.
 
-1. Press `2` to focus **Objects**. Keep **dbo.Users** selected.
-2. Press `v` to preview the table, then `↓` to select the second row.
-3. Press `Enter` to open **Row detail**. Check for **Id 2**, Johan Berg. Press `Enter` again to return to the grid.
+The demo returns fixed rows. Connection tests and profile changes are real. To connect, finish tasks, save edits, disconnect agents and press `c` in navigation mode. To quit, leave dialogs and editing with `Esc`, then press `q`.
 
-The demo returns fixed sample rows even if you change the SQL. Connection tests and changes to saved profiles are real. To connect from the demo, finish active tasks, save any edits and disconnect agents. Then press `c` in navigation mode. Use `Esc` to leave a dialog or editing mode, then `q` to quit.
+On the welcome screen, press `c` to connect, `i` to import a connection string, `l` to manage local SQL Server containers in Docker or `F1` for help.
 
-[Watch the tour](index.md) · [Run your first live query](connections.md#your-first-query) · [Installation options](installation.md) · [Build the SQL tools](advanced-installation.md)
+[Run your first live query](connections.md#your-first-query) · [Installation options](installation.md) · [Build the SQL tools](advanced-installation.md)
 
 [Customize the interface](interface.md) · [Open a saved profile](manage-connections.md#open-a-saved-profile)
 
@@ -75,7 +71,6 @@ The demo opens with three SQL files. In **[3] Queries**, the dot marks the open 
 </div>
 
 Press `z` again to restore the panels. Press `Esc` then `q` to quit.
-
 
 <a class="moved" id="download-size-and-minimal-installation" href="installation.md#download-size-and-minimal-installation">Continue to Download size and minimal installation</a>
 

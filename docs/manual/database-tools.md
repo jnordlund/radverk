@@ -14,95 +14,83 @@ For a BACPAC, DACPAC or live schema comparison, open the dialog first, then pres
 
 ## Certificate pins
 
-On macOS and Linux, install the matching Radverk helper and [pin the server certificate](passwords.md#pin-a-server-certificate) on a SQL login profile. Use that profile for BACPAC import and export, DACPAC extraction, comparison and publishing, or publishing a SQL project. For live schema comparisons, each side uses its own profile.
+If you [pin a server certificate](passwords.md#pin-a-server-certificate) on a SQL login profile, use the matching Radverk helper for packages, project publishing and live comparisons. Each side of a comparison uses its own profile.
 
-Radverk checks the certificate's validity and saved SHA-256 fingerprint before starting the helper. Each connection must use the verified copy, including connections DacFx creates during a transfer. The helper rejects a different server certificate even if the operating system trusts it. Radverk removes temporary copies when the helper exits.
+Radverk checks the certificate’s validity and saved SHA-256 fingerprint before starting the helper. Every DacFx connection using that profile must match the pin, even if the OS trusts another certificate.
 
-Review and publish are separate operations. If the certificate changes between them, verify the replacement independently, [update the pin](passwords.md#rotate-a-pinned-certificate) and start a new review. After an interrupted import or publish, check the target before retrying.
+If the certificate changes after review, verify the replacement independently, [rotate the pin](passwords.md#rotate-a-pinned-certificate) and review again. Check interrupted operations on the server before retrying.
 
 ## Back up or restore a database
 
-- **Backup** — Select the source, press `b` and enter an unused absolute path on the SQL Server host. The SQL Server service must be able to write there. Radverk verifies the file after writing it.
-- **Restore** — Press `o`, enter the path to a trusted full backup the SQL Server service can read, then press `Tab` or `↓` and enter a new database name. Check the source database and backup date before confirming.
+Backup and restore paths belong to the **SQL Server host**. Check service account permissions there.
 
-In **Backup**, enter a server folder ending in a slash or backslash and press `F3` for a dated filename. With an empty field, `F3` reuses the last verified backup folder on that server during this session. `F4` reads up to 50 completed backups for the selected database from `msdb`. The history requires access to the backup sets and database identity. It omits paths and does not verify that files still exist. Press `Esc` to return.
+- **Backup** — Select the source, press `b` and enter an unused absolute path. Radverk verifies the written file. For a dated filename, end a folder with a slash or backslash and press `F3`. In an empty field, `F3` reuses this session’s last verified folder on that server.
+- **History** — `F4` lists up to 50 completed backups from `msdb` with sufficient access. It omits paths and cannot confirm files still exist. `Esc` returns.
+- **Restore** — Press `o` and enter a trusted full backup path. Press `Tab` or `↓` for a new database name. `Enter` on a blank name suggests one from the header. Check source and backup date.
 
-In **Restore**, leave the database name blank and press `Enter` to suggest a name from the backup header. Edit it if needed. Press `Enter` again to inspect the file for review. The server checks the destination again before restoring.
-
-Press `Enter` to review and `y` to confirm. To stop a transfer, press `F6` and wait for the final message. **Finished** means the job ended. Check the result above the activity log before relying on the copy.
-
-After an interruption, check the destination on the server. A backup file may be missing, incomplete or written but unverified. An interrupted restore can leave a database in `RESTORING` with data and log files still on disk. Radverk does not remove these automatically. Use a fresh file path or database name for a new attempt.
+Press `Enter` to review and `y` to confirm. `F6` requests cancellation. Check the result even after **Finished**. An interruption may leave incomplete or unverified files or a database in `RESTORING`. Inspect the server and retry with a fresh path or name. Radverk does not remove leftover files.
 
 ## Import or export a BACPAC
 
-Use a BACPAC to transfer schema and data. Keep a native backup for recovery.
+A BACPAC transfers schema and data. Keep a native backup for recovery. Open **Objects → d DBs**.
 
-With a live connection, focus **Objects** and press `d` to open **DBs**.
+- **Import** — Press `i` and enter a local path such as `~/Downloads/Sample.bacpac`. Press `Tab` or `↓` for a new database name. Your login needs database creation rights.
+- **Export** — Select a database, press `x` and enter a new local path.
 
-- **Import** — Press `i`, enter a local file path such as `~/Downloads/Sample.bacpac`, then press `Tab` or `↓` and enter a new database name. Your login needs permission to create databases.
-- **Export** — Select the database, press `x` and enter a new file path such as `~/Sample.bacpac`.
-
-Press `Enter` to review the details. Check the server, database and file before confirming with `y`.
-
-After you confirm an import, Radverk checks the name on the server. If the name is available, DacFx creates the database and imports the schema and data. If the name is taken, Radverk stops, even if the database is empty.
-
-The check does not reserve the name. Avoid creating a database with the same name during import, since DacFx can use an empty database created after the check. If the import fails or you cancel it, check for a partially created database before retrying.
+Press `Enter`, verify the server, database and file, then confirm with `y`. Radverk rejects existing names but cannot reserve one. **Avoid concurrent creation** because DacFx can use an empty database created after the check. Check for partial imports before retrying.
 
 ### Read the activity log
 
-During import, the timer next to the database shows total time. **Step** shows how long the current operation has been running. Each event has a timestamp on the left. When a step finishes, its duration appears on the right if Radverk saw a matching start. Steps can overlap, so adding their durations can overstate the total.
+| Indicator | Meaning |
+| --- | --- |
+| Timer / **Step** | Total time / current operation. Steps may overlap. |
+| **Last event** | After three quiet seconds, Radverk checks for a server request. **Unavailable** can mean missing permissions or samples. Work may continue. |
+| **Paused** | Only scrolling has stopped. Use the wheel, arrows or page keys to read, `End` to follow again. |
+| **Finished** | Check the outcome. Reaching the last log entry alone does not mean success. |
 
-Radverk shows simple table and index names when DacFx provides them. An index event may only name the index. Unrecognized events appear as **DacFx step**. The log omits SQL text, connection details, row values and raw provider messages.
+Press `m` to minimize. Return through **BACPAC job** in the footer or `Ctrl+P`. `F6` requests cancellation on the original target. Check the result before retrying.
 
-After three seconds without an event, **Last event** shows how long the log has been quiet. Radverk checks for an active SQL Server request from this import. For example, **Alter table · Lock wait** means a table change is waiting for a lock. **Unavailable** means there is no recent sample, no matching request or insufficient access. The import can continue in all three cases.
-
-**Log position** shows the last visible event and the number received so far. Even at `201 / 201`, SQL Server may still be working. Wait for **Finished** and check the result. Press `F6` to request cancellation.
-
-Use the mouse wheel, arrow keys or `PgUp` and `PgDn` to read earlier events. **Paused** means the view has stopped following new events. The transfer continues and the timer keeps running. Press `End` to follow again.
-
-Press `m` during import or export to minimize the BACPAC job. Select **BACPAC job** in the footer or search for it in `Ctrl+P`. The job stays bound to its original target, including after `F6`. Check the final outcome before retrying. Quitting with a minimized job returns to its log first.
-
-Press `y` to copy the retained activity events. Check object names before sharing them. Radverk keeps the latest 500 events. After **Finished** appears, use `Home` for the oldest retained event and `End` for the result. Press `Enter` to close the log.
+`y` copies retained events (latest 500). Check object names before sharing. After completion, `Home` and `End` show the oldest entry and outcome. `Enter` closes the log.
 
 ## Compare a DACPAC with a database
 
-For interactive review, press `m` on the database in **DBs**, supply a trusted DACPAC, leave **Save SQL** blank and choose `F4 Select objects`. Verify the file and fixed target, then press `Enter`. Use the matching DacFx helper. Filter and inspect objects as for live comparisons below. Press `Space` to change selection, `g` to review generated SQL and `s` to save a new script. The package stays on the source side. This workflow cannot publish or execute the script. Reopen comparison after changing the package or target.
+In **DBs**, select the target and press `m`. Choose a trusted DACPAC and the matching DacFx helper. Use `Tab` or `↑ ↓` to move between fields.
 
-For a single report, follow these steps.
+- **Report** — Optionally supply a **Save SQL** path. `Tab` switches between differences and activity.
+- **Interactive** — Leave **Save SQL** blank. Press `F4 Select objects`, verify the package and fixed target, then press `Enter`. Use the selection and script controls below.
 
-Select the target in **DBs**, press `m` and choose a trusted local schema package. Use `Tab` or `↑` and `↓` to move between **DACPAC** and the optional **Save SQL** path. Review differences and use `Tab` to switch between the report and activity. Comparison leaves the target unchanged. Publishing is a separate operation.
+The package stays on the source side. Comparison never applies a script. Reopen after package or target changes.
 
 ## Compare two live database schemas
 
-In **Objects**, press `d` to open **DBs**. Highlight the source database and press `l` (lowercase L), click **Diff** or choose **Compare two live database schemas** from `Ctrl+P`. To compare a trusted DACPAC with a database, use `m`.
+In **Objects → d DBs**, highlight the source. Press `l` (lowercase L), click **Diff** or find **Compare two live database schemas** with `Ctrl+P`.
 
-1. Press `b` for **Target**. Choose a saved profile, then a database. Type to filter either list and press `Enter` to choose. You can use the same profile for both sides. Press `a` to change **Source**.
-2. Check both environments, servers and databases. Press `w` to swap them. Press `Enter` to compare or `F6` to cancel a running comparison.
-3. **Add**, **Delete** and **Change** describe what the target would need to match the source. Select a row and press `Enter` to inspect both definitions. Scroll with the arrows, page keys or mouse wheel. `Esc` goes back.
-4. Press `/` and type part of a name, action or object type. Press `Enter` to finish filtering. Toggle `F2` for possible data loss and `F3` for included rows. `F4` clears all filters. You must reveal every included change before generating SQL.
-5. Use `Space` to exclude or restore a change. DacFx groups some changes, marked `~`, with their parent object. For example, toggle the table to exclude a grouped column. Review the included rows after each change because dependencies can affect other selections.
-6. Press `g` to review the generated target SQL and `s` to save a new private `.sql` file. Existing files are never replaced. Radverk never applies the script. **!** flags possible data loss. Review all SQL and SQLCMD directives before running a script elsewhere. Definitions and scripts may contain sensitive text.
+1. Press `b` to choose the target profile and database. Type to filter and `Enter` to select. `a` changes source. `w` swaps sides. Check both environments, servers and databases before `Enter`. `F6` cancels.
+2. **Add**, **Delete** and **Change** describe changes to the target. `Enter` shows both definitions. Scroll with arrows, page keys or wheel. `Esc` returns.
+3. Filter with `/` and `Enter` by name, action or type. `F2` shows data loss risks, `F3` included changes and `F4` clears filters.
+4. Toggle inclusion with `Space`. For grouped changes (`~`), toggle the parent. Recheck dependencies and reveal all included rows.
+5. Press `g` to review SQL and `s` to save a new private `.sql` file. **!** flags possible data loss. Review SQL and SQLCMD directives before running elsewhere. Definitions and scripts can contain secrets.
 
-This requires the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac) and `VIEW DEFINITION` on both databases. For a source build, build the helper from the same checkout. On Linux with session passwords, supply each password in **Connections** with `u` first. The comparison stops if the report exceeds 10,000 changes or a helper response exceeds 32 MiB. A separate master script is unsupported.
+Use the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac) and `VIEW DEFINITION` on both databases. Supply Linux session passwords with `u` in Connections. Limits are 10,000 changes and 32 MiB per helper response. Separate master scripts are unsupported.
 
 ## Publish a DACPAC
 
-In the Publish form use `F4` to inspect the last 50 publication attempts across all targets in this session. The history includes the local time, package filename, profile, database and outcome. Report generation alone creates no entry. If completion is unconfirmed, check the target before retrying. Press `Esc` to return.
+**Back up the target first.** Use a trusted package and matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac). Avoid concurrent schema changes.
 
-In the deployment report press `F4` and type a name, action or risk marker to filter lines. Use `F5` for the read-only DacFx SQL preview. Blocked or oversized scripts have no preview. DacFx regenerates the deployment from the verified package and target. The preview itself is never executed. Press Esc to return to the full report and review it again before confirming. For an update, `F8` leaves the report for interactive Schema Compare and discards approval.
+1. Select the destination profile and open **Objects → d DBs**. Highlight the database for an update. Press `a`, click **Publish** or find **Publish a trusted DACPAC** with `Ctrl+P`.
+2. Enter the package path. For **Create new database**, press `Tab` or `↓` and type an unused name. For **Update selected**, press `F3`. The target is fixed.
+3. Press `Enter`. Verify the environment, server, database, CREATE or UPDATE, path and SHA-256. Review the entire report. `Esc` cancels.
+4. On **PROD**, retype the exact database name and press `Enter`. `Ctrl+U` clears mistakes. Pasting is disabled. Verification alone does not publish.
+5. At the end, confirm with `y` or **Publish DACPAC**. Radverk rechecks the package, target and report. Review again after any change.
+6. Monitor **Activity**. `F6` requests cancellation. **Check the server before retrying.** Failed or interrupted deployments can leave databases or changes in place.
 
-In update mode, `F7` opens a separate backup form for the selected database. `F8` opens a read-only comparison with the package path filled in. Both leave the publication form and require their own review. Return to Publish afterwards and obtain a fresh report.
+| Where | Review options |
+| --- | --- |
+| Publish form | `F4` shows this session’s last 50 publication attempts across targets. Reports alone are excluded. `Esc` returns. |
+| Report | `F4` filters by name, action or risk. `F5` previews SQL unless blocked or oversized. `Esc` returns to the full report. DacFx regenerates deployment from the verified inputs. |
+| Update | `F7` in the form opens backup. `F8` opens read-only comparison. Both leave publishing and require a fresh report. |
 
-Use a trusted local schema package and the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac). Publishing can change a SQL Server database. Back up the target first and avoid concurrent schema changes.
-
-1. Select the destination profile in **Connections**. Press `d` in **Objects** to open **DBs**. For an update, highlight the database first. Press `a`, click **Publish** or choose **Publish a trusted DACPAC** from `Ctrl+P`.
-2. Enter the path to the `.dacpac` file. **Create new database** is the default. Press `Tab` or `↓` and enter an unused name. To update the highlighted user database instead, press `F3` or click **Update selected**. The update target is read-only.
-3. Press `Enter` for a deployment report. Check the environment, server, database, **CREATE** or **UPDATE**, package path and SHA-256. Scroll with the arrows, page keys or mouse wheel. `Esc` cancels without publishing.
-4. On **PROD**, type the exact destination database name again and press `Enter` to verify it. Use `Ctrl+U` to clear a mistake. Pasting does not fill the verification field. Verification alone does not publish.
-5. At the end of the report, press `y` or click **Publish DACPAC** to apply the reviewed deployment. Radverk rechecks the package, target and report. Start a new review if anything changed.
-6. Follow **Activity**. `F6` requests cancellation. A failed or interrupted publish may have created a database or applied changes. Check the target before retrying. Radverk refreshes the database list and affected catalogs after publishing.
-
-Data loss protection stays on. Deployment alerts and reported drops, deletes or truncations block publication. Resolve them in the package or target and review again. Packages over 128 MiB, packages with table data or pre-plan, pre-deployment or post-deployment scripts, and reports over 501 lines or 24,000 characters are unsupported. For a read-only comparison with an existing database, use `m`.
+**Blocked** — Deployment alerts, drops, deletes and truncations. Resolve and review again. Packages cannot exceed 128 MiB or contain table data, pre-plan, pre-deployment or post-deployment scripts. Reports cannot exceed 501 lines or 24,000 characters.
 
 ## Work with a SQL database project
 
@@ -125,18 +113,18 @@ Open an SDK-style `.sqlproj` with `Ctrl+O` or run `radverk path/to/Store.sqlproj
 
 ### Build and review a deployment
 
-Use **n New object** and press **Tab** to choose a table, view, procedure or scalar function. Type a name or `schema.name` without brackets and press **Enter**. Review the unsaved draft and save it under the project as a `.sql` file with **Ctrl+S**. Creating a draft does not run SQL, write files or start MSBuild.
+**Create** — Press `n` and `Tab` for table, view, procedure or scalar function. Enter `schema.name` without brackets and press `Enter`. Review and save the draft under the project as `.sql` with `Ctrl+S`. Nothing executes.
 
-Press **/** to search saved script paths and SQL identifiers. For example, search for `dbo.Orders` to include definitions, qualified references and possible unqualified matches. This is a case-insensitive lexical search. It skips comments and strings, including dynamic SQL, and can include unrelated identifiers. **Enter** jumps to a match. **Ctrl+B** returns to the list and **Esc** returns to the project. If the script has changed since the search or the open tab differs from disk, Radverk stops the jump. Save any edits or reopen the file, then repeat the search. Search supports UTF-8 scripts up to 2 MiB each, 64 MiB total and 2,000 matches.
+**Search** — `/` searches saved paths and identifiers, ignoring case, comments and strings. Unqualified names can match unrelated objects. Dynamic SQL may be missed. `Enter` jumps to a match. If disk and editor differ, save or reopen before searching again. Limits are 2 MiB per UTF-8 script, 64 MiB total and 2,000 matches.
 
-1. Select a script with the arrows or mouse and press `Enter` to open it in a query tab. Use the usual editor controls and `Ctrl+S` to save. `Ctrl+B` opens or returns to the project. You can also search for **SQL project** in `Ctrl+P`.
-2. **Only build trusted projects.** MSBuild can execute project code and restore dependencies. Press `b` to build or `a` to build with [SQL code analysis](https://learn.microsoft.com/en-us/sql/tools/sql-database-projects/concepts/sql-code-analysis/sql-code-analysis). Review the project path and press `y` to trust this one build or analysis. `Esc` cancels without launching MSBuild. Both use the saved files on disk and treat T-SQL warnings as errors. `F6` or `Esc` cancels a running build.
-3. Press `Tab` or use `←` and `→` to switch between **Scripts** and **Diagnostics**. Select a diagnostic and press `Enter` to jump to the reported line and column when it points to an indexed script. Fix unresolved names or references, save and rebuild. Press `o` to open another project.
-4. After a successful build, press `Esc`, select a **LOCAL** or **DEV** profile and press `d` in **Objects**. Highlight an existing user database in **DBs**, press `Ctrl+B` and choose `p` to review the update. Follow the [DACPAC review](#publish-a-dacpac) and check the target and proposed changes before confirming. The review alone makes no changes.
+1. Open a script with `Enter`. Save changes. `Ctrl+B` returns to the project, `Esc` leaves search and `o` opens another project.
+2. **MSBuild can execute project code and restore dependencies.** Check the path before `y` authorizes one build (`b`) or [analysis](https://learn.microsoft.com/en-us/sql/tools/sql-database-projects/concepts/sql-code-analysis/sql-code-analysis) (`a`). Both read saved files and treat T-SQL warnings as errors. `F6` or `Esc` cancels.
+3. Use `Tab` or `← →` for Diagnostics. `Enter` jumps to an indexed location. Fix, save and rebuild.
+4. After success, press `Esc`. Select a **LOCAL** or **DEV** profile. In **Objects → d DBs**, highlight an existing user database. Press `Ctrl+B` then `p` for [DACPAC review](#publish-a-dacpac). Review alone changes nothing.
 
-**Requirements and scope.** Use a UTF-8 project with a `Microsoft.Build.Sql` SDK declaration on the Project element or a child Sdk element. Convert legacy SSDT projects first. The browser lists regular `.sql` files below the project directory, skipping symlinks, `bin`, `obj`, `.vs` and `.git`. This is a folder listing. MSBuild determines which files participate in the build. Linked files outside the directory are not indexed.
+**Requirements** — UTF-8 `Microsoft.Build.Sql` SDK project, compatible .NET SDK on PATH and NuGet dependencies online or cached. Convert SSDT projects first. The browser excludes symlinks, external files, `bin`, `obj`, `.vs` and `.git`. MSBuild determines build inputs.
 
-Building requires a compatible .NET SDK on `PATH` and access to the project's NuGet dependencies or a populated cache. Tested with .NET SDK 10 and Microsoft.Build.Sql 2.4.0. Publishing also requires the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac). Radverk accepts one DACPAC in a fresh temporary output directory. Starting another build discards the previous package, including on failure or cancellation. Rebuild after input changes, especially changes to external references that the local file checks cannot detect.
+Publishing needs the matching [DacFx helper](https://github.com/jnordlund/radverk/tree/main/tools/bacpac) and one DACPAC in fresh output. Starting a build discards the previous package even on failure. Rebuild whenever inputs change, including external references.
 
 ## Design a SQL Server table
 
@@ -161,20 +149,31 @@ Existing column names, identity settings and primary keys are protected. Tables 
 
 ## Create a table from CSV
 
-In either column preview, press `F3` to save a template beside the file. For `orders.csv` this creates `orders.csv.create.json` or `orders.csv.append.json` without replacing an existing file. These files contain column names and choices, so keep them private. They omit samples, credentials, the database and the destination table. Copy the template beside another CSV with the corresponding name. Choose the same format and press `F4` in the preview to load it. Source headers must match in order. With no header, check the positions yourself. Review the mappings and validate again before confirming.
+Use a UTF-8 CSV. SQL Server needs `OPENJSON` (compatibility level 130+) and your login needs the appropriate create and insert permissions.
 
-For **Append**, press `F6` in the path or mapping dialog to switch between Standard and Swedish. Check the format and normalized samples before confirming. Decimal and numeric destinations reject excess precision or scale. Date destinations accept ISO dates. Text is preserved literally. Use `F8` to copy cell errors with the original row and column numbers. Templates store mappings separately from this format choice.
+| Limit | Maximum |
+| --- | --- |
+| File size | 8 MiB |
+| Data rows | 10,000 |
+| Columns | 1,024 |
+| Data cells | 250,000 |
 
-By default, use a decimal point and ISO dates. In the file dialog press `F6` for **Swedish** to also accept decimal commas and dates like `31/12/2026`. Use a semicolon delimiter or quote decimal commas in comma-separated files. Do not use thousands separators. The sample shows the original input. Conversion applies to decimal and date destinations only. Choose `nvarchar` to keep the literal spelling. Leading plus signs and leading zeroes suggest text. When creating a table, validation checks every row, including those beyond the first 100. If a leading plus sign conflicts with a numeric type, select `nvarchar` for the reported column to keep the sign.
+**Create a new table**
 
-In **Objects** on a live connection, press `c`, click **CSV** or choose **Create a new table from CSV** from `Ctrl+P`. The destination is the database shown in Objects. To append to an **existing** table instead, open its fixed preview and use `c` in **Results**. Press `Enter` for exact header matches or `F2` to map columns. In the mapping preview, use `↑` and `↓` to inspect each source and its first value, `←` and `→` to cycle writable destinations and `x` to skip. Unmatched headers start skipped. Press `F2` to change the file or `Enter` to validate all records. Check every mapping, omission and sample before confirming. Required columns must occur exactly once. A changed header requires a new mapping. If append validation finds invalid values, press `F8` or click **Copy report**. The CSV lists all detected cell errors by data row and original source position, including positions after skipped columns. No values or column names are copied. Fix malformed records or quoting first so every field can be located.
+1. Check the database in **Objects**. Press `c`, click **CSV** or find **Create a new table from CSV** in `Ctrl+P`. Enter the path, existing schema (default `dbo`) and unused table name. `Tab` and `Shift+Tab` move, `Ctrl+U` clears.
+2. Use ◀ ▶, `← →` or `Space` for comma, semicolon, tab or pipe. `Space` toggles **Header row**. `Enter` previews five records. The first 100 inform type, size and nullability. Without headers, names start at `Column1`.
+3. Click or use arrows to select a column. `Enter` edits and saves its name, type or **Allow NULL**. `x` skips or restores it. Keep at least one. Types include `int`, `bigint`, `decimal(p,s)`, `bit`, `date`, `nvarchar(n)` and `nvarchar(max)`.
+4. Press `r` to validate all records. Correct the first invalid cell or copy the error report with `y` **in the column list**. Rename conflicting columns under the destination collation and revalidate.
+5. Review the database, row count and `CREATE TABLE`. Only `y` **in review** or **Create table** confirms, including on PROD. `Esc` goes back. Radverk rechecks the file and creates and fills the table in one transaction. If the name is taken, choose another. Existing objects stay untouched.
 
-1. Enter a UTF-8 file path, an existing schema (default `dbo`) and a new table name. Use `Tab` or `Shift+Tab` to move and `Ctrl+U` to clear a field. On **Delimiter**, click ◀ or ▶ or press `←` or `→` to cycle through comma, semicolon, tab and pipe. From comma, ◀ wraps to pipe. `Space` selects the next delimiter. Click **Header row** or press `Space` on that field to toggle it.
-2. Press `Enter` to preview up to five records. The first 100 data rows inform the proposed types, sizes and nullability. Without headers, columns start at `Column1`. Leading zeroes are preserved as text. Unquoted empty fields and unquoted `NULL` become SQL NULL. Use `""` for empty text and `"NULL"` for literal text. Radverk skips blank lines, so a one-column file needs `""` or `NULL` on a line for an empty value. Appending rows to an existing table follows the same rule.
-3. Use `↑` and `↓` or `←` and `→` to select a column. You can also click a column in the sample or the list. Both views highlight the same column. Press `Enter` to edit the name, SQL type or **Allow NULL**. Supported types are `int`, `bigint`, `decimal(p,s)`, `bit`, `date` (YYYY-MM-DD) and `nvarchar(n)` or `nvarchar(max)`. Press `Enter` to save the override.
-4. Press `x` to skip or restore a column. At least one column must be included. Press `r` to validate every data row against the included columns. Radverk selects the first invalid cell. Press `y` in the column list to copy a CSV report of all invalid cells with one-based data row and original column numbers. The report omits headers and values. Adjust the definition and try again. A quoted multiline field belongs to one record.
-5. Review the destination, row count and `CREATE TABLE` statement. Scroll with the arrows or mouse wheel. Only `y` or **Create table** confirms the write, including in PROD. `Esc` steps back. Radverk checks the file again, creates the table and inserts the rows in one transaction. If **Name already in use** appears, choose another name. An existing object stays untouched even if another session created it after review. After success, Objects reloads.
+**Append to an existing table**
 
-SQL Server may treat different spellings as the same column name under the destination collation. In that case the wizard returns to the columns and identifies the conflicting positions when available. Press `Enter` to rename a column, press `r` to validate again, then review and confirm the revised definition.
+Open its fixed preview and press `c` in **Results**. `Enter` accepts exact headers. `F2` opens mapping. Inspect sources with `↑ ↓`, select writable destinations with `← →` and skip with `x`. Unmatched headers start skipped. Map required columns exactly once. `F2` changes file. Remap changed headers.
 
-The import accepts up to 8 MiB, 10,000 data rows, 1,024 columns and 250,000 data cells. SQL Server must support `OPENJSON` (database compatibility level 130 or later). The login needs permission to create a table in the chosen schema and insert rows.
+Press `Enter` to validate all records. Check omissions, normalized samples and mappings before confirming. Excess decimal precision or scale is rejected. `F8` copies errors. Both reports give one-based data rows and original column positions without headers or values. Fix malformed quoting first.
+
+**Interpreting values**
+
+- Unquoted empty fields and `NULL` become SQL NULL. Use `""` and `"NULL"` for literal text. Blank lines are skipped. Quoted multiline fields count as one record.
+- Use decimal points and ISO dates. `F6` switches to **Swedish** for decimal commas and dates like `31/12/2026`. Quote decimal commas or use semicolons. Omit thousands separators. Conversion affects only decimal and date destinations. Use `nvarchar` to preserve leading zeroes, plus signs and literal spelling.
+- `F3` in either preview saves a new private template beside the CSV, such as `orders.csv.create.json` or `orders.csv.append.json`. Templates include column choices but omit samples, credentials and targets. Match filenames, format and header order before `F4` loads a template. Check positions without headers. Review and validate again.

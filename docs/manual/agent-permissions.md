@@ -24,13 +24,9 @@ A grant applies to the saved connection, name, database and identity. Changing t
 
 ## Upgrade a saved password
 
-An interactive `radverk profile test billing` can succeed even when an agent cannot read the password without a prompt. A `metadata` grant in `radverk profile list --json` confirms permission only. First check that Keychain or Secret Service is unlocked and accessible from the agent's session. Retry the request before editing the profile.
+A successful interactive login or a grant in `radverk profile list --json` does not guarantee password access. Agents need a credential saved for this environment and available without prompting. Unlock Keychain or Secret Service in the agent’s session and retry first.
 
-Older entries can still work for interactive connections. Agents require a password saved for the profile's environment. This prevents a copied profile relabeled from `PROD` to `DEV` from using the original password, even with a new grant. An access error alone cannot tell you whether the entry is old, missing or locked.
-
-If SQL Server [requires a password change](passwords.md#change-an-expired-sql-password), completing it with the saved login in Keychain or Secret Service upgrades the entry for the current environment. The profile keeps its identity and existing grants. Simply signing in or granting access leaves older entries unchanged.
-
-To upgrade an older entry manually, **save open SQL first**. Entering the password again in the profile editor creates a new workspace and profile identity. Only the operator should do this.
+[Changing an expired password](passwords.md#change-an-expired-sql-password) with the saved login updates the credential and preserves grants. Manually re-entering the password creates a new profile identity and workspace. **Save open SQL first.** Only the operator should proceed.
 
 1. Verify the environment, server, database and login independently.
 2. Press **1** then **p** to open **Profiles**. Edit the profile, enter the SQL password again and keep persistent storage enabled. Press **Ctrl+S** to review and **y** to save.
@@ -52,7 +48,7 @@ After verifying the login, the operator can attest to that setup and enable cust
 radverk profile access billing read
 ```
 
-Type `billing` to confirm that the login is dedicated and restricted. The older `--dedicated-reader` flag is still accepted and requires the same confirmation. Read access includes metadata.
+Type `billing` to confirm the dedicated, restricted login. Read access includes metadata.
 
 Radverk refuses custom reads for `sa` and profiles labeled `PROD` in `config.toml`. **PROD is a local label.** It helps prevent mistakes. Radverk cannot determine whether a server is production or prevent someone with your shell access from changing local controls. See [Isolate the agent](#isolate-the-agent).
 

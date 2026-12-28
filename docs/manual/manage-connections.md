@@ -4,16 +4,13 @@
 
 ## Open a saved profile
 
-With saved profiles, `radverk` shows **Open a saved profile**. To open one directly, run `radverk lab` with your profile name.
+Run `radverk` for the alphabetical picker or `radverk lab` to open a profile directly. After a normal exit, the picker highlights your last workspace profile when available. Browsing never connects.
 
-Run `radverk` again. After a normal exit, the picker highlights the last workspace profile if it still exists. It lists saved profiles alphabetically across groups without connecting or asking for credentials. Press `/` to search by name, group, host, environment or database. `Ctrl+U` clears the search and `Esc` returns to the full list. Select a row and press `F3` or click **Favorite** to add or remove a star. The picker and **Connections** share the same favorites. A star applies to the saved profile across databases and leaves the list order unchanged.
+1. Press `/` to search name, group, host, environment or database. `Ctrl+U` clears the search and `Esc` restores the list. Click or navigate with arrows, wheel, page keys, `Home` or `End`.
+2. Check environment, server, database and authentication. `F2` (**Saved tabs**) previews workspace metadata only. Scroll through all **PRODUCTION** and `!` targets. A dot marks the active tab and **SKIP** an unavailable target. `F2` or `Esc` returns.
+3. Press `Enter` or click **Open**. Restored files never run automatically. Check **LIVE SQL** and the active tab’s target. Objects loads the opened profile, but each restored tab retains its own target.
 
-1. Click a row or use `↑` and `↓`. For longer lists, use the mouse wheel, `Page Up`, `Page Down`, `Home` or `End`. Check the environment, server, database and authentication method before opening a profile.
-2. Press `F2` or click **Saved tabs** to preview file names, profiles and databases. The dot marks the saved active tab. Check **PRODUCTION** and any target marked `!`, including tabs outside the first page. **SKIP** means the saved target is unavailable. Use the arrow keys or mouse wheel to scroll. The preview reads only workspace metadata. It never opens SQL files, prompts for credentials or runs SQL. Press `F2` or `Esc` to return to the same search.
-3. Click **Open** or press `Enter`. Sign in as you would with `radverk lab` or `radverk --profile lab`. Radverk restores that profile’s saved workspace when available. Restored SQL files open without running.
-4. Check **LIVE SQL** and the active tab’s target. Objects load automatically for the opened profile. If the restored object tree pointed to another profile, Radverk loads the opened profile’s default database. Restored tabs retain their own targets.
-
-Right-click a row or press `F4` (**Menu**) to act on the selected profile, even during a search. Outside search, `M` also opens the menu. Use the arrows and `Enter`, click an action or use its shortcut.
+`F3` toggles a profile-wide favorite without reordering. Right-click or press `F4` for the menu, even during search. `M` also works outside search.
 
 - `n` opens the workspace with a new blank query on the selected profile’s default database. Existing tabs keep their targets.
 - `d` **inside the menu** opens the workspace and browses databases on the selected profile. In the main list, `d` still starts the demo.
@@ -31,12 +28,11 @@ In the demo, save or close edited tabs, finish running tasks and disconnect agen
 
 ### Start a query on another profile
 
-Press `Esc` to leave the editor, then `1` for **Connections**. Click once or use `↑` and `↓` to choose a profile. The `›` marks the target for new tabs. The `●` stays beside the active SQL tab’s profile. Browsing does not sign in or change the tab that `F5` will run.
+Press `Esc`, then `1`. Select a profile with one click or `↑ ↓`. **›** marks the target for new tabs. **●** marks the active SQL tab. Selecting a profile leaves the `F5` target unchanged.
 
-- Press `i` or click **Info** to compare the selected profile, the active tab and the source of the displayed results. Check the server and port or named instance, database and authentication method here if the list is clipped.
-- Press `Enter`, click **Connect** or double-click the profile to load **Objects**. Press `r` to retry. The status at the bottom of **Connections** describes the selected profile’s object lookup.
-
-Right-click a profile or press `M` to open its menu. Use `n` for a new query, `d` to browse databases, `t` to test the connection, `e` to edit the saved profile or `F3` to toggle its star. Testing can ask for credentials. Editing and cancelling leaves the saved profile unchanged.
+- `i` (**Info**) compares the selected profile, active tab and current result source.
+- `Enter`, **Connect** or a double-click loads **Objects**. Press `r` to retry.
+- Right-click or press `M` for actions. `d` browses databases, `t` tests (credentials may be required), `e` edits and `F3` toggles a star.
 
 | Status | Meaning |
 | --- | --- |
@@ -45,7 +41,7 @@ Right-click a profile or press `M` to open its menu. Use `n` for a new query, `d
 | ✓ Connected | The last lookup succeeded, even if your account cannot see any objects. |
 | ! Error | The last lookup failed. Check **Objects** or **Info** for details. |
 
-Press `n` or click **New** in **Connections** to open a blank query on the selected target. You can also right-click the profile or press `M` and choose **New query tab**. Opening this tab does not run SQL or save the previous tab. Each tab has its own SQL session and may need to sign in when you run a query.
+Press `n` or click **New** in **Connections** for a blank tab on the selected profile. Each tab has its own SQL session. Nothing runs or saves. In **Queries**, `n` uses the highlighted tab’s connection.
 
 ## Create a profile from the command line
 
@@ -84,13 +80,19 @@ If a saved Microsoft Entra ID or Kerberos profile fails, press `1`, then `p`, se
 
 ## Advanced settings and review
 
-Press `F1` for help with the current field. In **Advanced** (`F4`), use `F6` for certificates and `F7` for group and color. Collapsing a group keeps its values. `F9` restores certificate verification and clears the pin. `F10` clears group and color only.
+Press `F1` for field help. Open **Advanced** with `F4`.
 
-Press `F5` in **Advanced** to switch between groups and **Limits**. Enter whole seconds from 1 to 65535. The default connection timeout is 20 seconds and the editor query timeout is 60 seconds. Clear a value with `Ctrl+U` to use its default. In **Limits**, `F9` resets both timeouts and turns off **Read-only editor**.
+| Section | Controls |
+| --- | --- |
+| Certificates (`F6`) | `F9` restores certificate verification and clears the pin. |
+| Group and color (`F7`) | `F10` clears both. Collapsing keeps values. |
+| Limits (`F5`) | Set connection and editor timeouts in seconds (1–65535). `Ctrl+U` restores the default (20 and 60 respectively). `F9` resets both and disables **Read-only editor**. |
 
-**Read-only editor** checks the final SQL batch, including expanded SQLCMD input, before running it or generating a plan. It requires the [SQL helper](getting-started.md) and accepts only a single batch of SELECT statements. Use a restricted SQL Server login for real access control. This setting applies to editor execution. Other database tools and [agent permissions](agent-permissions.md) have separate controls.
+**Read-only editor** requires the [SQL helper](getting-started.md). It checks the final batch including SQLCMD expansion before execution or plan generation and accepts only one SELECT-only batch. Use a restricted SQL login for access control. Other tools and [agents](agent-permissions.md) have separate controls.
 
-In **Profiles** (`p`), edit a profile with `e`. Press `F8` to duplicate its settings with a new identity and no password or agent permissions. Press `Ctrl+S` to review changes before saving. Use `F2` to see all settings, including the default limits. The agent level is a snapshot from when you opened Profiles. Check the environment, server, database, TLS and password storage. Changing the login, target, storage or editor limits creates a new workspace and requires a fresh SQL password for password logins. Existing tabs retain their text and results and disconnect. Agent grants do not follow the new identity. If another session changes the profile during review, Radverk shows **Profile not saved** and disables retry. Close and reopen **Profiles** to load the latest version, then reapply your changes and review the target and agent access before pressing `y`.
+In **Profiles** (`p`), `e` edits and `F8` duplicates without passwords or grants. Press `Ctrl+S` to review and `F2` for full settings. Check target, TLS and storage. Agent access reflects when Profiles opened.
+
+Changing login, target, storage or limits creates a new workspace without inherited agent grants. Re-enter SQL passwords. Existing tabs disconnect but keep text and results. If another session changes the profile, reopen Profiles, reapply changes and review again before `y`.
 
 ## If a profile fails to save
 
@@ -106,15 +108,11 @@ Before running SQL, read the environment and database in **Query**. Each tab kee
 
 ## Manage profiles, passwords and query history
 
-You can pipe `radverk profile list` to a command such as `grep -q`. When the reader exits early, a successful profile command still exits with code 0. Other output errors and failed operations return a nonzero code.
+Press `Esc`, `1`, `p` or run `radverk profile list`. Environment labels are `LOCAL`, `DEV`, `STAGE` and `PROD`. Profiles live in `config.toml`. [Passwords](passwords.md) stay in the OS keyring or session memory.
 
-Press `Esc`, then `1` and `p` to manage profiles in **Connections**, or run `radverk profile list` in your terminal. Use `LOCAL`, `DEV`, `STAGE` or `PROD` to label each environment.
+**History is in memory by default.** `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including sensitive values. On exit, completed entries merge newest first (100 entries, 8 MiB). Clearing removes entries loaded by this session. Others can still save new queries.
 
-Radverk stores profiles in `config.toml`. Passwords stay in macOS Keychain, Linux Secret Service or session memory. History stays in memory by default. Starting with `radverk lab --local-history` saves submitted SQL for that profile **in plain text**, including any sensitive values.
-
-On a normal quit, terminal hangup (SIGHUP) or SIGTERM, Radverk tries to save the workspace and completed entries in enabled local history before restoring the terminal. The workspace stores file references, not unsaved SQL. A forced kill (SIGKILL) cannot save state. Check the server before retrying interrupted writes.
-
-Sessions using local history for the same profile merge completed entries on exit, newest first, up to 100 entries and 8 MiB of SQL. Clearing history removes the entries loaded by that session. Another session can still save its own new queries. Workspace and recent-file conflicts are handled separately.
+On quit, SIGHUP or SIGTERM, Radverk attempts to save enabled history and workspace file references. Unsaved SQL is excluded. SIGKILL prevents saving. Check interrupted writes on the server before retrying.
 
 ### Choose a settings directory
 
@@ -124,14 +122,12 @@ Radverk uses the first applicable directory for profiles, workspaces, the SQL li
 2. On Linux, an absolute `XDG_CONFIG_HOME` selects `$XDG_CONFIG_HOME/radverk`. Empty and relative values are ignored.
 3. Otherwise Radverk uses `~/.config/radverk`.
 
-If your profiles disappear after an upgrade, check the old location with `RADVERK_CONFIG_DIR="$HOME/.config/radverk" radverk profile list`. To keep using it, export that variable in your shell and set it for any MCP clients that launch Radverk.
+Missing profiles? Check `RADVERK_CONFIG_DIR="$HOME/.config/radverk" radverk profile list`. To keep this directory, set the variable for your shell and MCP clients.
 
-To switch to the Linux XDG location, close Radverk and its MCP servers, back up the old directory and move the entire `~/.config/radverk` directory to `$XDG_CONFIG_HOME/radverk`. Check that the destination does not already exist. Unset `RADVERK_CONFIG_DIR` and run `radverk profile list` to verify the move. Radverk never moves or merges settings automatically.
+To switch to XDG, close Radverk and MCP servers. Back up `~/.config/radverk` and move it intact to `$XDG_CONFIG_HOME/radverk` only if the destination does not exist. Unset `RADVERK_CONFIG_DIR` and verify with `radverk profile list`.
 
 ## Organize connections
 
-In **Connections** (`1`), press `p` to open **Profiles**. Select a profile and press `e`. Open **Advanced** with `F4` if needed. Set **Group** to a name such as `Team` or a path such as `Team/Orders`. Change the path to move the profile, or clear it with `Ctrl+U` to return it to the top level. Leave the password blank when only moving a profile. Press `Ctrl+S` to review and `y` to save.
-
-- In the connection tree, use `↑` and `↓` to browse, `PgUp` and `PgDn` to page through the list, or `Home` and `End` to jump to the first or last visible entry. Click a group or press `Enter` to toggle it. `←` collapses a group or moves to its parent. `→` expands it or selects its first child. A group never connects to SQL Server. The workspace remembers collapsed groups.
-- Select a group and press `g` or click **Edit group** to rename or move the entire branch and set its color. Use a free destination path. Review with `Ctrl+S` and confirm with `y`. Existing tabs keep their databases and sessions.
-- Enter a six-digit color such as `18BFAA`, or clear it to inherit. A profile's own diamond color takes precedence over the nearest group color. The environment label keeps its warning color.
+- **Move a profile** — In Connections press `p`, `e`, `F4`. Set **Group** to a path like `Team/Orders` or clear it with `Ctrl+U` for the top level. Leave the password blank for moves. Review with `Ctrl+S` and save with `y`.
+- **Browse** — Use `↑ ↓`, `PgUp`, `PgDn`, `Home` or `End`. Click or press `Enter` to toggle groups. `← →` collapses, expands or moves between parent and child. Groups remember their state and never connect.
+- **Move a branch** — Press `g` on a group. Choose an unused path and optional six-digit color such as `18BFAA`. Confirm with `Ctrl+S` then `y`. Tabs keep their sessions. Profile colors override inherited group colors. Environment warnings keep their color.

@@ -19,7 +19,7 @@ radverk profile list --json
 | --- | --- |
 | `ok: true` and `data: []` from profile listing | New profiles are private. As the operator, check `radverk profile access billing` with the intended name. Confirm the same OS user, home and configuration directory in both environments. |
 | `forbidden` | Check the exact database and [access level](agent-permissions.md). A renamed profile or changed target can invalidate a grant. Metadata alone does not permit `query` or `explain`. |
-| `authentication` | If Radverk could not read the password without a prompt, the failure was local. Check that the agent's session can access the unlocked credential store, even if `profile test` worked. For older profiles, read [Upgrade a saved password](agent-permissions.md#upgrade-a-saved-password) before editing. If SQL Server rejected the login, verify the SQL credentials and [change an expired password interactively](passwords.md#change-an-expired-sql-password). |
+| `authentication` | For a local password lookup failure, [check the credential store](agent-permissions.md#upgrade-a-saved-password) even if `profile test` passed. If SQL Server rejected the login, check credentials or [change an expired password](passwords.md#change-an-expired-sql-password). |
 | `connection_failed` | Have the operator test the same profile with `radverk profile test billing`. Check the SQL Server name, port, database, login and TLS certificate. |
 | `permission_denied` | Check the SQL login's permissions on the requested objects. An estimated plan also needs SHOWPLAN. A Radverk grant cannot add SQL Server permissions. |
 | `comparison_failed` | Verify the [matching DacFx helper](troubleshooting.md#sql-formatting-or-bacpac-tools-are-missing), both logins and database-level VIEW DEFINITION on both databases. |
@@ -54,7 +54,7 @@ If the agent is missing, verify that its native executable is on Radverk’s PAT
 
 If `rex block inspect` fails with `Operation not permitted`, the shell could not connect to the Unix socket. **Allow all** in Radverk cannot fix this. Leave the sandbox and managed policies in place.
 
-**Linux.** A blocked shell socket is expected with the tested Codex CLI 0.180.0. Choose [New Codex](rex.md#start-a-dedicated-codex-pane) and review both prompts. In that pane check `/mcp` for `radverk_rex`. Ask Codex to call its `guide` tool directly. If the block was removed or replaced, close that dedicated pane and start a fresh one. Its tools are bound to the original block ID.
+**Linux.** The shell socket is blocked by design in a [dedicated Codex pane](rex.md#start-a-dedicated-codex-pane). Review both prompts, check `/mcp` for `radverk_rex` and ask Codex to call `guide`. Replacing the block changes its ID and requires a new pane.
 
 **macOS.** Check the server with `rex whoami` in the operator pane. Use **New Codex** on a dedicated local server. The tested profile needs the network proxy for Unix socket access.
 
@@ -66,23 +66,18 @@ For [Rex block calls](rex-reference.md#call-the-block), match the full block ID 
 
 For `busy`, wait for the other call on this session to finish. For `timeout`, `cancelled` or a lost connection, check [Activity and the editor](rex.md#stop-a-rex-request). A missing reply does not tell you whether an edit took effect. Never replay the operation automatically. If you still need an edit, verify the current text and request a fresh edit ID.
 
-If Rex lists only editor methods, compare the module path from `rex config check` with the [packaged file](rex.md#set-up-the-plugin). A previous `cp -n` can leave an older copy in place. Update both components, reload and reconnect. Verify the flavor, advertised methods and running version via `guide` before sharing data. A failed call is a reason to stop, even if another transport is available.
+If only editor methods appear, compare the `rex config check` module path with the [packaged file](rex.md#set-up-the-plugin). `cp -n` skips existing files. Update both components, reload and reconnect. Verify `guide` and the advertised methods before sharing. Stop if a call fails.
 
-For an empty `list_databases` response, check the saved grant and [session permissions](rex.md#approve-database-access-in-rex) for the active query tab. Open **Ctrl+E → 1 Sessions → Enter**. Check **1** for metadata, **2** for reads and **3** for estimates. **A** selects available reads, drafts and direct editing. Confirm with **Enter**. The offline demo has no saved SQL target.
-
-For `pairing_failed`, check that the MCP process and Radverk run as the same user on the same host with access to the same temporary directory. Wait for in-flight calls to finish, then [create a new invitation](agent-tui.md). Invitations expire after two minutes and work once.
-
-For `not_shared`, check the selected session. In Rex check the active tab, target and **L** for selection access. **4** also shares the full editor. For `get_shared_context`, confirm the preview with **Ctrl+S**. Snapshots expire after five minutes. For `get_live_selection`, check the **LIVE selection** indicator and session number. Enable it with **l** then **y** only if you intend to share unmasked selections across tabs. Revocation and disconnection also prevent future reads.
-
-If Rex returns `400 bad_request` for `replace` because `sql` is null, input validation stopped the call before it reached Radverk. The [editor read](agent-tui.md#edit-sql-for-a-rex-session) returns `text`. Send the replacement in `sql` with a fresh `edit_id`, both as nonempty strings. With the new text bound to `$sql` in jq, use `{edit_id: .edit_id, sql: $sql}`. The shorthand `{edit_id, sql}` reads the missing `.sql` field.
-
-For `edit_unavailable`, check whether the editor already changed. Local input cancels a pending edit. For a Rex session with **E** enabled, check the idle tab and obtain a fresh `edit_id` from `current_sql` or `selection`. For one-time edits use **e** → **y** in Sessions and read the selection again. Live reads alone never grant permission to edit.
-
-For `masked_input`, the last read hid text and the replacement contains `?`. The editor is unchanged. Select only the visible SQL that needs correction and request a fresh read. Never guess a hidden value or reuse the rejected ID.
-
-For **Draft belongs to**, leave Sessions and switch to a tab on the indicated profile and database. Reopen Sessions and press **o** on the sender. A second approval on another database cannot move the draft.
-
-If **7** is unavailable, check for a completed run with messages or a current syntax error. The demo needs the SQL helper for syntax checks. For **8**, submit a query in the same profile and database first.
+| Symptom | What to check |
+| --- | --- |
+| Empty `list_databases` | The offline demo has no saved target. Check the active tab’s saved grant and [session permissions](rex.md#approve-database-access-in-rex) under **Ctrl+E → 1 Sessions → Enter**. Use **1** for metadata, **2** for reads and **3** for estimates. |
+| `pairing_failed` | For [MCP pairing](agent-tui.md), use the same host, user and temporary directory. Finish pending calls and [create a fresh invitation](agent-tui.md#pair-through-mcp). Each works once for two minutes. |
+| `not_shared` | Check the recipient, target and revocation status. Rex **L** shares the selection, **4** the whole editor. Confirm snapshots with **Ctrl+S**. They expire after five minutes. Enable [MCP live selections](agent-tui.md#live-sql-selection) with **l → y** only if you intend to share unmasked SQL across tabs. |
+| `400 bad_request` on `replace` | A read returns `text`. Supply nonempty `sql` and a fresh `edit_id`. In jq, bind the replacement to `$sql` and use `{edit_id: .edit_id, sql: $sql}`. |
+| `edit_unavailable` | Check the editor before retrying. Local input cancels approval. With [Rex session editing](agent-tui.md#edit-sql-for-a-rex-session) (**E**), read the idle tab again for a fresh ID. For [one edit](agent-tui.md#edit-the-current-selection-once), press **e → y** and reread the selection. |
+| `masked_input` | The editor is unchanged. Select only visible SQL and read again. Never guess hidden values or reuse the ID. |
+| **Draft belongs to** | Switch to the indicated profile and database, reopen Sessions and press **o** on the sender. |
+| **7** or **8** unavailable | **7** needs completed messages or a current syntax error (SQL helper). **8** needs history on this profile and database. |
 
 ## A proposal has an uncertain outcome
 

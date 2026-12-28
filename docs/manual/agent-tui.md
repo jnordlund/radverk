@@ -15,22 +15,20 @@ Choose the smallest permission that covers the task. For a first test, share a m
 | Make repeated changes in Rex | [Session editing](#edit-sql-for-a-rex-session) |
 | Review proposed SQL | [Open Inbox](agent-review.md) |
 
-**After pairing**, select SQL in edit mode. Open `Ctrl+E` → **1 Sessions**, select the recipient, then press `s` and `1`. Read the masked preview. Press `Ctrl+S` to share or `Esc` to cancel. Press `r` in Sessions to revoke future reads.
+**First share** — Select SQL in edit mode. In **Ctrl+E → 1 Sessions**, choose the recipient, press `s` then `1` and review the masked preview. `Ctrl+S` shares it. `Esc` cancels.
 
 [Block methods and limits](rex-reference.md) · [Troubleshooting](agent-troubleshooting.md)
 
-Check **Sessions** before granting access. **MCP** precedes the name supplied by a paired client, even when the client calls itself Rex or Codex. A local **Rex** session identifies the process and pane. **Activity** retains the actual transport for each call after disconnect. A process visible in the picker has no access until you confirm.
+Check the [session identity](#identify-a-session) before sharing. Discovery alone grants no access. Activity records the actual transport even after disconnection.
 
 ## Pair through MCP
 
-First [connect an MCP client](agent-mcp.md). Pairing is optional. It lets you review proposed SQL, share selected text and monitor the paired MCP process. It grants no database permissions. Each MCP process can pair with one TUI. A TUI can host up to eight local sessions.
+[Connect an MCP client](agent-mcp.md) first. Optional pairing enables sharing, proposals and monitoring without granting database access. Each MCP process can pair with one TUI. A workspace supports eight local sessions.
 
-1. Open a workspace, for example `radverk --profile billing`. In the TUI press **Ctrl+P**, search for **Agents** and press **Enter**.
-2. On **1 Sessions**, press **p** to create a single-use invitation. The code expires after two minutes. Press **p** again or close the panel with **Esc** to cancel an unused invitation.
-3. Have the intended local MCP client call `pair_tui` with the displayed `code` and an `origin` label of up to 40 printable ASCII characters. Keep the code out of logs, shared transcripts and configuration. The client must run under the same OS user on the same machine.
-4. Check the session number and label. The client chooses its own label. Use a fresh code for each additional client. Closing the panel keeps paired sessions connected.
-
-The local channel uses a private Unix socket. If pairing fails, check that the invitation is current, the workspace is still open and the two processes can access the same temporary directory. Pair only when the MCP server is idle.
+1. Open a workspace, such as `radverk --profile billing`. Choose **Ctrl+P → Agents → 1 Sessions**.
+2. Press **p** for a single-use invitation valid for two minutes. **p** again or **Esc** cancels an unused code.
+3. Have the idle client call `pair_tui` with the displayed `code` and an `origin` label (up to 40 printable ASCII characters). Both processes must share the same machine, OS user and temporary directory. Keep codes out of logs, chats and configuration.
+4. Verify the session number and client-supplied label. Closing the panel preserves connections. Use a fresh code for each client.
 
 ## Share selected context
 
@@ -49,13 +47,11 @@ Select SQL in the active editor or focus an object for that tab's database. Reop
 | **9** | Names of loaded profiles, excluding retired entries. No host, port, login or credentials. |
 | **r** | Toggle masking for literals, quoted names and comments in both the SQL selection and history. Changing either SQL choice resets masking. |
 
-History uses the database at submission time. It can include other tabs on that target and previously loaded entries when using `--local-history`. Large statements may be marked as omitted. Messages can contain values, SQL fragments or file names. An edited query may differ from the last run.
+**Review with PgUp and PgDn.** Identifiers, plans, messages and result cells can expose secrets even with masking. Only **4** includes cells. The grid may show a different query. History uses the database at submission and may include other tabs and `--local-history`. Large statements can be omitted.
 
-Inspect the exact preview with **PgUp** and **PgDn**. SQL and plans can contain sensitive information. Masking can miss secrets, especially in identifiers. Check the preview even with masking enabled. **Esc** cancels. **Ctrl+S** makes the displayed text available for five minutes through Rex `context` or MCP `get_shared_context` on that session. The limit is 64 KiB. Only option **4** includes result cells. Check their contents separately from the editor text. The grid may still show an earlier run. The agent can read the same share again until it expires or you replace it.
+**Ctrl+S** shares the preview (up to 64 KiB) via Rex `context` or MCP `get_shared_context`. The recipient can reread it for five minutes or until replaced or revoked. **Esc** cancels. Database permissions remain separate.
 
-For approved targets, use `list_databases` in Rex or [`list_profiles`](agent-mcp.md) in MCP. A snapshot never grants database access.
-
-In **Sessions**, use **r** to revoke both live and snapshot reads or **d** to disconnect. Neither action can recall content already delivered. Disconnection expires pending proposals and requests cancellation of active MCP calls. That MCP process must pair again before it can continue. Separate CLI calls and other MCP processes remain subject to their own grants.
+In **Sessions**, **r** revokes live and snapshot reads. **d** disconnects, expires pending proposals and requests cancellation of active MCP calls. Pair again to resume. Neither action recalls delivered content or changes separate CLI and MCP grants.
 
 ### Walk through a masked share
 
@@ -76,34 +72,31 @@ The example has one query in a maximized editor and one paired client. Start in 
 
 ## Live SQL selection
 
-Live sharing starts off. Only one session at a time can read live selections. Moving focus to another pane preserves the selection. The agent requests it when needed.
+Live access starts off and permits one recipient at a time. Moving focus preserves the selection.
 
-**Rex.** In **Agent access**, press **N**, then **L** and **Enter**. This gives the selected session access to `selection` on the approved target. It grants no whole-editor read, edit, draft or database access. Masking starts on. To share exact text including literals, comments and original line endings, review **R** before confirming. With masking off, check every selection for secrets. Press **r** in **Sessions** to revoke access.
-
-**MCP.** In **Sessions**, check the number and label, then press **l** and **y**. The footer shows **LIVE selection** and the recipient. Click it to open Agents. The client calls the tool with empty arguments.
+- **Rex** — In **Agent access**, press **N → L → Enter** for masked `selection` on this target only. Review **R** before allowing exact text, including comments and literals.
+- **MCP** — In **Sessions**, verify the recipient and press **l → y**. Check **LIVE selection** in the footer. Use this request to read the selection.
 
 ```json
 {"name":"get_live_selection","arguments":{}}
 ```
 
-The MCP response contains the exact selection in `data.text`, including lines outside the viewport. Switching tabs changes which editor is read. With either method, clearing the selection returns `""` without an edit ID. For `selection_too_large` or `context_too_large`, select less text. The selection limit is 64 KiB in UTF-8. Rex workspace reads also limit the encoded response to 64 KiB.
+**MCP live SQL is unmasked across tabs**, including offscreen text in `data.text`. The snapshot timer does not apply. Revoke with **r**, disconnect with **d** or close the session before selecting sensitive text.
 
-**MCP live SQL is unmasked**, including comments, literals and any secrets you select. Snapshot masking and the five-minute snapshot expiry apply only to snapshots. Live access lasts until you revoke it with **r**, disconnect with **d**, or close the session. Revoke before selecting sensitive text in any tab.
+Clearing the selection returns `""` without an edit ID. For `selection_too_large` or `context_too_large`, select less. The limit is 64 KiB of UTF-8. Rex also limits the encoded response to 64 KiB.
 
 ## Edit the current selection once
 
-Select just the SQL to replace, or press **Ctrl+A** in edit mode for the entire query. Open **Agents → Sessions**, highlight the intended recipient and press **e**. Check the recipient, then press **y** to allow one edit. **Esc** cancels. The footer shows **EDIT once** or **LIVE + EDIT**. This gives the recipient unmasked access to this selection for up to five minutes even if live sharing is off.
+1. Select the SQL, or use **Ctrl+A** in edit mode. In **Agents → Sessions**, choose the recipient and press **e**. Verify the recipient before **y**. **Esc** cancels.
+2. **EDIT once** or **LIVE + EDIT** grants unmasked access to this selection for up to five minutes, even with live sharing off. Switch focus to the agent pane.
+3. Rex uses `selection` then `replace`. MCP uses `get_live_selection` then `replace_selection` with `data.edit_id` and the new SQL. Only the latest read after approval is valid. Rereading never extends the deadline. Keep IDs and SQL out of logs.
+4. Review the unsaved replacement in the same tab. Nothing runs automatically. **Ctrl+Z** undoes the change. Separate live permissions remain active.
 
-Clicking **EDIT once** cancels the pending edit and opens the indicated session for review, even when another agent can send drafts. Use **Ctrl+E → 1 Sessions**, select the displayed session number and press **Enter** to review Rex access with the keyboard. Local input cancels the one-time edit. Reviewing permissions does not restore it.
+Click **EDIT once** to cancel and review the displayed recipient, or choose **Ctrl+E → 1 Sessions → Enter** on that session. Local input (including paste and clicks), resizing, changing tabs, target, document, revision or range, revocation and disconnection invalidate approval. Stale IDs return `edit_unavailable`.
 
-For Rex, use `selection` followed by `replace`. For MCP, ask the client to read the selection again with `get_live_selection`. The response now includes `data.edit_id`. The client passes this ID and replacement SQL to `replace_selection`. The edit appears in the same tab immediately. Radverk never saves or runs the replacement. Check the entire query before running it. **Ctrl+Z** undoes the replacement in one step.
+Selection and replacement each allow 64 KiB. Supply visible SQL. MCP replacement times out after five seconds. Cancellation or timeout while awaiting a reply disconnects the pairing.
 
-- Local keyboard, paste, mouse input or a resize cancels the outstanding permission. Switching focus to the other Rex pane is fine.
-- Only the latest selection read after approval supplies a valid ID. Reading again invalidates the previous ID and leaves the five-minute deadline unchanged. Keep IDs and SQL out of logs.
-- Changing the tab, target, document, revision or range invalidates the edit. Revoking or disconnecting also cancels it. A stale or reused ID returns `edit_unavailable`. Any separate live read permission remains active after the edit.
-- The selection and replacement are each limited to 64 KiB. Replacement text must contain visible SQL. A pending edit cannot create another tab, save a file or run SQL.
-- An MCP replacement has a five-second deadline. A cancellation or timeout while waiting for the reply disconnects that pairing. Pair again before requesting a fresh edit.
-- If the reply is lost, stop. The edit may already have arrived. Inspect the editor and use **Ctrl+Z** if necessary. Never replay the request. If a correction is still needed, select the intended text, approve a new edit and ask for a fresh read.
+**Lost reply?** Check the editor first. Never replay a request. Pair again if necessary, reselect, approve and request a fresh read.
 
 ### Check the recipient before an edit
 
@@ -129,13 +122,12 @@ In this simulated workspace, session **#1** can send drafts. Only **#2** should 
 
 ## Edit SQL for a Rex session
 
-In **Agent access**, press **N** to clear the preset and **E** to enable editing and SQL access. Check that masking is on. **Allow all** also enables other available permissions. Press **Enter** once. The footer shows **EDIT SQL**. The agent can change unsaved SQL in an active, unlocked tab on this approved profile and database. To prevent replacements in just one tab, choose **Lock agent edits for this tab** in `F2` or `Ctrl+P`. Reads remain available under the existing permissions. Unlocking requires a fresh read before replacement. Click the indicator and clear **E** to stop editing while keeping reads. Press **Enter** to apply.
+Press **N → E** in **Agent access**. Check masking and confirm with **Enter**. **EDIT SQL** allows repeated unsaved changes in active, unlocked tabs on the approved profile and database.
 
-Try this in a blank demo tab. Ask “Write a query for City from Places directly in this editor.” Then ask “Add Region and sort by City.” Both changes appear in the same editor without an intermediate draft or confirmation. In edit mode, **Ctrl+Z** undoes one change at a time. Review the SQL before saving or running it.
-
-For each change the agent reads `current_sql` for the whole editor, including an empty tab, or `selection` for a nonempty selection. The agent sends the returned `edit_id` and replacement `sql` to `replace` on stdin. The ID is valid once for that session, tab, revision and range. A new editor read, local input, changing tabs, revocation or five minutes of elapsed time invalidates it. When a call times out, inspect the editor before doing anything else.
-
-**Masking stays on with Allow all.** A read can replace literals, quoted names and comments with `?`. If that happened, Radverk rejects a replacement containing a question mark with `masked_input` and invalidates the ID. This includes a question mark intended as literal text. Radverk cannot reconstruct the hidden values. Select just the column to change and request a fresh `selection` read. Review **R** before sharing unmasked SQL.
+- Try “Write a query for City from Places” in a blank demo tab, then “Add Region and sort by City.” Undo each with **Ctrl+Z**. Review before running or saving.
+- Use **Lock agent edits for this tab** in `F2` or `Ctrl+P` to keep reads but block replacements. Unlocking requires a fresh read. Clear **E** and confirm to stop edits across the target.
+- Each `replace` takes `sql` and a single-use `edit_id` on stdin from `current_sql` (including blank tabs) or `selection`. A new read, local input, tab or revision change, revocation or five minutes invalidates it. Check the editor after a timeout.
+- **Allow all keeps masking on.** If the read masked text, any `?` in the replacement triggers `masked_input` and invalidates the ID. Select only visible SQL and read again. Review **R** before unmasking.
 
 ## Receive a query draft
 
@@ -145,38 +137,40 @@ A paired client can call `send_query_draft` with up to 64 KiB of SQL, even with 
 {"name":"send_query_draft","arguments":{"sql":"SELECT Id, City FROM dbo.Users ORDER BY City, Id;"}}
 ```
 
-`pending: true` means the draft is waiting. Each session has room for one draft. Open **Ctrl+E → 1 Sessions**, select the sender and press **o** to open a new unsaved tab or **x** to discard the draft. Opening a draft never runs it, saves it, adds it to query history or inherits an open transaction.
+Each session can have one draft (`pending: true`). In **Ctrl+E → 1 Sessions**, select the sender. **x** discards it. **o** opens an unsaved tab without running SQL, recording history or inheriting a transaction.
 
-- **Rex** binds the draft to the active tab's approved profile and database when it arrives. Check the target beside **Open draft**. If you switch targets, the draft stays pending even if the agent has access to both. Return to a tab on the original target and press **o**. Removing draft access on that target, replacing the profile, revoking the session or disconnecting drops the pending draft.
-- **MCP** drafts have no assigned target. Choose the intended tab before pressing **o**.
+- **Rex** — Check **Open draft**. Return to the profile and database approved at arrival. Permissions elsewhere cannot move it. Removing draft access, replacing the profile, revoking or disconnecting drops it.
+- **MCP** — Choose the target tab before opening. Drafts arrive unbound.
 
-If the active tab switched databases through SQL, choose a tab on the original profile database first. Check the target and SQL before running anything. For a tracked decision on a specific target use [proposals](agent-review.md).
+After a SQL database switch, choose a tab on the original profile database. Verify the SQL and target before execution. Use [proposals](agent-review.md) for tracked decisions.
 
 ## Monitor activity
 
-Press **2** to view the 128 most recent tool calls with the session number, target when authorized, local start time, duration and outcome. Press **End** to select the latest call. Press **c** to request cancellation, or select a row and click **Request cancellation**. Wait for the final outcome. A cancellation request can race with completion. A lost session can leave the outcome unknown. The activity list omits SQL, credentials and result values.
+| Key | Action |
+| --- | --- |
+| **2** / **End** | Show the last 128 calls / jump to the latest. The list omits SQL, credentials and result values. |
+| **a** in Sessions | Filter to one recipient. |
+| **c** | Request cancellation. Wait for the outcome. The call may already have completed. |
+| **Enter** | Inspect Rex query SQL, estimates, row counts or edit differences. Details can contain unmasked values. Up to 64 KiB per fragment stays in session memory. External MCP reports no SQL. |
+| **y** / **o** | Copy SQL or replacement text / open it unsaved on the active target. Verify the destination. |
+| **u** | Undo in the original idle tab if the document and revision still match. Otherwise inspect the difference. Nothing executes or saves. |
+| **3** | [Review proposals](agent-review.md). |
 
-Select a session and press **a** to show just that recipient's calls. Press **Enter** on a call to inspect it. Successful in-process Rex queries and estimates can show the submitted SQL and returned row count. Applied edits show the changed text before and after the edit. Details can contain unmasked values. Radverk retains up to 64 KiB per fragment in session memory only. External MCP telemetry supplies no SQL.
-
-Press **y** to copy SQL or the replacement text, or **o** to put it in a new unsaved tab on the active target. Verify the destination yourself. Press **u** to undo an applied edit in its original tab while that document and revision are still current and idle. After any intervening edit, use the displayed difference to review your own work. Undo never runs SQL or saves a file.
-
-Use **3** to [review proposals](agent-review.md) from paired clients. If an invitation fails or a share is unavailable, see [Agent troubleshooting](agent-troubleshooting.md).
+[Resolve pairing and sharing problems](agent-troubleshooting.md).
 
 ## Pause one session
 
-Press **Ctrl+E**, then **1**. Select the recipient and press **Shift+P** or click **P Pause**. Lowercase **p** still creates an MCP invitation. A paused session retains its permissions. Radverk blocks new workspace requests, cancels pending Rex calls and clears snapshots and outstanding edit approvals. Other sessions continue. Copies already delivered cannot be recalled.
+In **Ctrl+E → 1 Sessions**, press **Shift+P** or click **P Pause** on the recipient. Lowercase **p** creates an invitation. Pausing retains permissions but blocks workspace requests, cancels pending Rex calls and clears snapshots and edit approvals. Independent MCP database access and other sessions continue.
 
-Use **Shift+P** again to resume. Rex must still identify the same process in the original pane. If it changed, disconnect and review the new recipient separately. For MCP, the pause covers the paired workspace connection. Independent MCP database permissions remain separate.
-
-Use **r** to revoke access while keeping the connection, or **d** to disconnect. Press **3** for the [Inbox](agent-review.md#inbox).
+Press **Shift+P** again to resume. If the Rex process or pane changed, disconnect and review the new recipient. Use **r** to revoke or **d** to disconnect. **3** opens the [Inbox](agent-review.md#inbox).
 
 ### Identify a session
 
-In **Sessions**, select a row and press `i` or click **Session details**. Compare the session number, start time, process ID and Rex block before granting access to similarly named agents. Press `i` again to restore the sharing status. MCP labels are supplied by the client and have no verified Rex identity. Viewing details grants no access.
+Press `i` or click **Session details** to compare session number, start time, PID and Rex block. MCP names are client-supplied, even when labeled Rex. Press `i` again to restore sharing status.
 
 ### Inspect returned metadata
 
-Open **Activity**, select a completed local Rex metadata request and press Enter. Review the object and column names or both ends of a relationship. **Partial metadata** means the response or the local display was limited. Names stay in session memory and cannot be opened as executable SQL. External MCP telemetry does not include these details.
+Press **Enter** on a completed local Rex metadata call to inspect names and relationships. **Partial metadata** indicates a response or display limit. Names stay in memory and cannot open as SQL. External MCP omits these details.
 
 <a class="moved" id="try-the-two-pane-prototype-in-rex" href="rex.md#try-the-two-pane-prototype-in-rex">Continue to Try the two-pane prototype in Rex</a>
 

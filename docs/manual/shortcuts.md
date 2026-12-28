@@ -28,17 +28,13 @@
 
 <div id="shortcut-filter"></div>
 
-Use the modifiers shown for each workspace shortcut. For example, press `F5` alone to run SQL. If your terminal reports `Ctrl+F5`, `Shift+F5` or `Alt+F5`, Radverk ignores that combination. Some terminals send the same key with and without a modifier. Use **Settings** → **Test key** to check what Radverk receives.
+**All** covers demo and live workspaces. **Live** needs SQL Server. Keys depend on focus. In profile, Docker and CSV forms, clicking ◀ or ▶ focuses the field and acts like `←` or `→`.
 
-**All** applies in both the demo and a connected workspace. **Live** requires a SQL Server connection. Keys can have different meanings in different panels and dialogs. In profile, Docker and CSV forms, clicking ◀ or ▶ focuses the field and has the same effect as pressing `←` or `→` on it.
-
-Some terminals send a quick `Esc` followed by a character as one `Alt` shortcut. In the workspace, an unbound `Alt` character leaves the SQL, selection and mode unchanged. If you see **Unbound Alt key**, press `Esc` separately and wait for navigation mode before pressing the next key. Assigned shortcuts such as `Alt+N` and `Alt+P` still work.
+Use the modifiers shown. `F5` runs SQL. `Ctrl+F5`, `Shift+F5` and `Alt+F5` are ignored when reported distinctly. Check **Settings → Test key**. If rapid `Esc` and a letter produce **Unbound Alt key**, pause after `Esc`. Assigned `Alt+N` and `Alt+P` still work.
 
 ### Navigation
 
-In the SQL editor, press `Esc` and then `0`–`5` to navigate. Some terminals report the two keys as `Alt` plus the digit. Radverk treats that combination the same way. If `Esc` dismisses a suggestion or cancels an export and you are still editing, the combined key stops there. Press `Esc` to leave the editor before navigating.
-
-While **INSERT** is visible, plain digits and pasted text enter SQL. In navigation mode, Radverk ignores text that the terminal marks as a bracketed paste, even immediately after `Esc`. You can press `F5` to run or `F6` to cancel directly from the editor without pressing `Esc` first.
+Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` plus a digit. If `Esc` dismissed a suggestion or cancelled export, leave **INSERT** first. Navigation ignores bracketed paste. `F5` and `F6` also work while editing.
 
 | Key | Action | Context |
 | --- | --- | --- |
@@ -455,11 +451,11 @@ These keys apply in the focused Radverk terminal. The [optional Rex plugin](rex.
 
 Open **Settings** from `Ctrl+P`. Use `Tab` to switch layers, `/` to search, arrows to select, `Enter` to change, `r` to reset, `i` to import, `x` to export, `Ctrl+S` to apply and `Esc` to cancel.
 
-**Keys · Layout / Project** exchanges `F1` and `Ctrl+B` together. The help list and command palette show the applied bindings. Press `t` in Settings to test terminal key events. A reserved global binding is flagged as a conflict. Local bindings still depend on context. The test never runs a command. Press `Esc` to leave the test.
+[Edit workspace keys](#edit-workspace-keys) to swap `F1` and `Ctrl+B`. Help and Commands show the applied bindings. Settings flags conflicts with reserved keys. Press `t` to test keys without running commands and `Esc` to exit the test.
 
 ### Jobs and notifications
 
-Find **Jobs** with `Ctrl+P`. Filter with `a` (all), `r` (running), `!` (attention) or `u` (unread). Select with `↑` or `↓`, then use `Enter` to open the source, `F6` to request cancellation or `m` to mark one notice read. `Shift+M` marks all read. Press `d` to preview a local diagnostic report and `y` to copy that report.
+[Jobs](troubleshooting.md#jobs-and-notifications) via `Ctrl+P` — `a` all, `r` running, `!` attention, `u` unread. Select with `↑ ↓`. `Enter` opens the source, `F6` requests cancellation, `m` / `Shift+M` marks one / all read. `d` previews diagnostics and `y` copies.
 
 ### About and updates
 
@@ -511,9 +507,9 @@ Press `Ctrl+P` or click **Commands**. With an empty search, look for actions for
 | `!prod` | Connections and listed databases |
 | `~customer` | Saved query filenames in the local SQL library |
 
-Try `@accounts` in the demo. Select **dbo.Accounts** and press `Enter` to reveal the table. Right-click it or press uppercase `M` to see actions. Use `↑` or `↓` and `Enter`, or click a command. Press `Esc` to close the menu. If your terminal handles right-click itself, use **Menu** or `M` in navigation mode.
+Try `@accounts` in the demo. Select **dbo.Accounts**, press `Enter`, then right-click or use `M` for actions. Choose with `↑ ↓` and `Enter` or click. `Esc` closes the menu.
 
-Searching uses loaded metadata and local filenames. It never signs in or runs SQL. Choosing a tab switches the active query. Choosing a saved query shows it in the library. **Run** and **Quick Query** commands can execute SQL and change data. Read the selected command's warning and check its target before pressing `Enter`.
+Search uses local metadata and filenames. Selecting a tab switches queries. Saved queries open in the library. **Run** and **Quick Query** can change data. Check the warning and target before `Enter`.
 
 ## Edit workspace keys
 

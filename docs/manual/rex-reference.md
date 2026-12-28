@@ -29,7 +29,7 @@ rex do -s "$REX_BLOCK" -e 'local db=assert(rex.block("radverk")); return assert(
 | `draft -` | Accepts a JSON object with `sql` on stdin. The operator opens it in a new tab with **o**. |
 | `replace -` | Accepts `edit_id` and `sql` on stdin. Applies a single authorized edit in the current tab. |
 
-Check `.api.methods` in the inspection result before calling a method. If an older plugin lacks `guide`, use the installed skill's `references/rex.md` or `radverk skill guide --blocks` for documentation. If an advertised `guide` call fails, stop. Keep calls on the block. When updating Radverk, update both the plugin and the running Radverk binary. Reloading the plugin disconnects existing blocks.
+Check `.api.methods` first. If `guide` fails, stop. Keep calls on the block. [Update the plugin and executable together](rex.md#update-or-remove-the-plugin). Reloading disconnects existing blocks.
 
 Check the returned JSON for `error` even if Rex exits successfully. Use stdin for edits and drafts. Never put private SQL or edit IDs in command arguments. Radverk reserves `attach` for initialization. Editor methods cannot save or execute SQL. The separate `query` method accepts a bounded SELECT on an approved target. The [MCP examples](agent-mcp.md) use different method names and the same sharing controls.
 
@@ -81,7 +81,7 @@ JSON
 
 Each call has up to five seconds from socket acceptance through delivery, including queue time. A lost heartbeat can shorten this window. The SQL timeout above runs within that limit. The plugin allows six seconds for the local command, including startup and the reply, and three seconds for a heartbeat.
 
-Use the bundled Rex bridge for edits. It keeps both directions of the connection open until the reply. Older bridges that close their sending side early can still read, but Radverk cancels their replacements.
+Use the bundled Rex bridge for edits. Keep the connection open until the reply.
 
 If Radverk detects a disconnect before applying a replacement, the editor stays unchanged. If the acknowledgement is lost after the change, **check the editor first**. Never automatically repeat a draft, edit or query. A new edit requires a fresh read and a new `edit_id`. For a one-time edit, ask the operator to approve it again.
 

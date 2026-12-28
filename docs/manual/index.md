@@ -2,7 +2,9 @@
 
 Radverk puts the object tree, SQL editor and results side by side. [Install Radverk](getting-started.md) and run `radverk`. Choose **Try the demo** (`d`) to follow this tour without a SQL Server login.
 
-The walkthroughs show Radverk 0.9.2 at 120 × 40 with the default dark theme. Start with **Row detail** open beside the grid. The footer says **SIMULATED · Samples**. The elapsed time in the demo reflects local processing and can vary between runs. On a narrow terminal, press `2` to bring **Objects** into view. Select a key below any walkthrough, then use `←` and `→` to step through it. Open the image to read it at full size.
+The tours use a 120 × 40 terminal and the default dark theme. Start with **Row detail** open and **SIMULATED · Samples** in the footer. Press `2` to show **Objects** on narrow screens.
+
+Select a step, then press `←` or `→` to move through a tour. Open any image at full size.
 
 **Offline demo** · **Try it yourself** — Start with the sample grid. Preview Users and inspect row 2. Look for Johan Berg.
 

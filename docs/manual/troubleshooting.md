@@ -27,11 +27,9 @@ All three standard streams must be attached to a terminal. A Kerberos cache fail
 
 ### Check a package or schema comparison
 
-In the [database tool](database-tools.md) dialog, press `F2` or click **Diagnostics** before starting an import, export, extraction, comparison or publish review. Look for `[x]`. For a DACPAC deployment the choice carries through review and publish. You can also change it in the deployment report before confirming. Normal approval and cancellation rules still apply.
+Before a [package or schema operation](database-tools.md), press `F2` (**Diagnostics**) and check for `[x]`. Read details above **Activity** or in live comparison. DACPAC review carries the choice through publication unless changed in the report. Closing clears it.
 
-Read the details above **Activity** or in the live comparison dialog. Closing the operation clears the choice. **Check the target before retrying a failed import or publish.** Changes may already have been applied. Radverk never repeats the operation to obtain diagnostics.
-
-Diagnostics exclude raw provider text, credentials, device codes, connection strings and rows. Other parts of your terminal can still show profile details or a sign-in challenge. Review any screenshot before sharing. Agent commands, MCP and the agent audit log never receive these diagnostics.
+**Check the server before retrying an import or publish.** Changes may already exist. Diagnostics never repeat the operation. They omit provider text, credentials, codes, connection strings and rows and stay outside agent tools and audit logs. Review screenshots for sensitive details elsewhere.
 
 ## The terminal cannot find radverk
 
@@ -79,34 +77,30 @@ Install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Press `y` in **Re
 
 ## Entra MFA sign-in fails
 
-For a saved profile, press `F2` in **Connections** to [check the identity and request a new code](authentication.md#manage-a-saved-sign-in). If sign-in succeeds, use `t` to check database access separately. For integrated authentication, [check the local Kerberos ticket](authentication.md#check-the-local-ticket) before testing SQL access.
+In **Connections**, press `F2` to [check identity](authentication.md#manage-a-saved-sign-in), then `t` to test database access. To edit, press `p`, select the profile, press `e` and review [Entra settings](authentication.md#entra-mfa). Retry with `Ctrl+T`. For integrated authentication check the [Kerberos ticket](authentication.md#check-the-local-ticket).
 
-Open **Connections** (`1`), press `p`, select the profile and press `e`. Check [Entra MFA settings](authentication.md#entra-mfa) and press `Ctrl+T` to try again.
-
-- **Missing or invalid client ID** — Enter the public application GUID in **Client ID**. A saved value overrides `RADVERK_ENTRA_CLIENT_ID`. The tenant ID is a separate GUID.
-- **Sign-in denied** — Check that your organization allows device sign-in and that the registration permits public client flows and has delegated Azure SQL consent in the [correct cloud](authentication.md#azure-sql-endpoints-and-clouds).
-- **Account or tenant differs** — Sign in with the account named in the profile and check the directory ID. Use a private browser window if the browser keeps selecting another account.
-- **Code or token expired** — Press `t` on the saved profile to get a new code. Use an interactive terminal for `radverk profile test`. Keep codes and tokens out of logs and support requests.
-- **Device sign-in failed** — Synchronize your system clock. Radverk allows one minute of clock skew when validating the ID token. Check HTTPS access to the Microsoft login host for your cloud, including `/<tenant-id>/discovery/v2.0/keys` for the tenant in your profile. SQL certificate settings do not affect these checks.
+| Symptom | Action |
+| --- | --- |
+| Invalid client ID | Enter the public application GUID, distinct from the tenant ID. A saved value overrides `RADVERK_ENTRA_CLIENT_ID`. |
+| Sign-in denied | Check device sign-in policy, public client flows and delegated Azure SQL consent in the [correct cloud](authentication.md#azure-sql-endpoints-and-clouds). |
+| Account or tenant mismatch | Verify the directory and account. Try a private window. |
+| Expired code | Press `t` for a new code. Run `radverk profile test` interactively. Keep codes and tokens private. |
+| Device sign-in failed | Sync the clock (one minute tolerance). Check HTTPS access to the cloud login host and `/<tenant-id>/discovery/v2.0/keys`. SQL certificate settings are separate. |
 
 ## A profile could not be saved
 
-Check write access to the settings directory and close other settings editors. On macOS, unlock Keychain and allow Radverk to save the password. On Linux, check the desktop keyring and D-Bus session or [review session-only storage](manage-connections.md#if-a-profile-fails-to-save). If another process changed the profile, reopen **Profiles** and review the current settings.
+Check directory write access, unlock Keychain or Secret Service and close competing editors. Reopen Profiles after concurrent edits. [Review recovery and Linux session-only storage](manage-connections.md#if-a-profile-fails-to-save).
 
 ## Troubleshoot a SQL password connection
 
-If a [password change](passwords.md#change-an-expired-sql-password) stopped partway through, check the **Server**, **Login** and **Storage** steps before retrying. Use the recovery action shown for the failed step.
+For an interrupted [password change](passwords.md#change-an-expired-sql-password), check Server, Login and Storage before retrying. For a [saved password wait](editor.md#waiting-for-a-saved-password), resolve the macOS prompt or unlock the Linux keyring. Its 60-second limit is independent of [connection and query timeouts](manage-connections.md#advanced-settings-and-review).
 
-If **Objects** or **Results** shows a [saved password wait](editor.md#waiting-for-a-saved-password), check the macOS Keychain prompt or unlock your Linux desktop keyring. The 60-second limit is independent of the connection and query timeouts.
+- **Query waiting** — `F6` cancels in that tab. Late replies cannot start a cancelled query. Use `D` to copy stopped SQL to a new tab. Verify the target before rerunning.
+- **Schema unavailable** — Select the profile and press `R` to reload schema only.
+- **Rex cannot read credentials** — Agents cannot prompt. Resolve the system prompt yourself, then retry.
+- **Connection test** — After two seconds, check whether it is waiting for credentials or connecting. `Esc` keeps the draft. A late reply cannot start that login or approve a save. Retry with `Ctrl+T`.
 
-- To cancel a waiting query, press `F6` in that tab. Answering a system prompt after cancellation or timeout cannot start that query.
-- To recover a failed schema lookup, select the affected profile and click **Reload schema** or press `R` in navigation mode. This never repeats your SQL.
-- To recover a stopped query, choose **Copy SQL to new tab** or press `D` in navigation mode. Check the target and script before running it again.
-- A Rex agent cannot open a Keychain prompt. If it reports that the saved password is unavailable while Radverk is using Keychain, finish or dismiss the system prompt and retry the agent request.
-
-After two seconds the test expands to show elapsed time and whether it is waiting for credentials or connecting. A failure immediately shows the stage when available. Press `Esc` or click **Cancel** to keep your draft, then `Ctrl+T` to retry. A system password dialog may remain open. Its late reply cannot start the cancelled login or approve a save. Adjust the connection and query timeouts separately in [Advanced settings](manage-connections.md#advanced-settings-and-review).
-
-After a failed test in setup or **Profiles**, press `F2` for the stage and up to four SQL Server error numbers when available. The details exclude the raw driver message and connection string. The form still shows your profile settings.
+After failure, `F2` in setup or Profiles shows the stage and up to four error numbers. The form still displays profile details.
 
 | Stage | What to check |
 | --- | --- |
@@ -117,7 +111,7 @@ After a failed test in setup or **Profiles**, press `F2` for the stage and up to
 | Login, 18456 | Check **SQL user**, **Password** and whether the login is allowed to sign in. |
 | Database, 4060 or 916 | Check **Database** and whether the login can open it. This takes priority if 18456 also appears. |
 
-For example, if you entered the wrong database, press `F2` to check for 4060. In **Database**, press `Ctrl+U`, enter the correct name and press `Ctrl+T`. You can also press `F3` to choose an accessible database. If the login cannot access `master`, type the target database directly. You can keep the masked password in the draft. If the driver supplies no specific cause, check the target and ask the server administrator to review the failed login.
+For 4060, clear **Database** with `Ctrl+U` and enter the correct name or choose one with `F3`. Type it directly if `master` is inaccessible. Retry with `Ctrl+T`. Ask the administrator to review unexplained rejections.
 
 ## Resolve a certificate error
 
@@ -146,21 +140,20 @@ See [Agent troubleshooting](agent-troubleshooting.md) for client setup, saved cr
 
 ## Jobs and notifications
 
-Click **Run**, **!** or **New** on the status bar (compact labels **R**, **!** and **N**) to see running jobs, items needing attention or unread notices. The counters stay visible with the sidebar hidden. Open **Jobs and notifications** in `Ctrl+P` for the whole list. In the list use `a` for all, `r` for running, `!` for attention and `u` for unread. Use the arrow keys to select a job. Press `Enter` or click its row to open the source. Closed tabs cannot redirect you to another query.
+Choose **Ctrl+P → Jobs and notifications** or click **Run**, **!** or **New** (compact **R**, **!**, **N**). The latest 50 query completions stay in memory.
 
-Press `m` to mark just the selected notice read or `Shift+M` to mark all read. Errors and pending reviews stay visible. The latest 50 query completions are kept in memory.
+- Filter with `a` (all), `r` (running), `!` (attention) or `u` (unread). Select with arrows and press `Enter` or click to open the source.
+- `m` marks one read, `Shift+M` all. Errors and pending reviews remain visible.
+- **F6 Stop** targets the selected run, even in another tab or agent session. Reselect if filtering removes it. Check the final outcome under **All** and inspect partial changes before retrying.
+- For desktop alerts, set **Queries · notify after** above zero and enable **Queries · system alerts** in Session settings. Apply with `Ctrl+S`. Alerts require focus reporting and macOS notifications or Linux `/usr/bin/notify-send`. They omit query details, fire at most once per ten seconds and reset on launch.
 
-Use **F6 Stop** on the selected row when available. It targets that run, including a query in a different tab or an agent query. A cancellation request is not confirmation. Check the final status under **All** and inspect possible partial changes before retrying. If a row leaves the filter, select a job again before acting.
-
-For optional desktop alerts, set **Queries · notify after** to a positive threshold and enable **Queries · system alerts** in the Session layer of Settings. Apply with `Ctrl+S`. Alerts are off on each launch and excluded from settings files. The terminal must report loss of focus. Radverk requests at most one generic completion alert per ten seconds via macOS notifications or `/usr/bin/notify-send` on Linux. No query or connection details are included. If desktop delivery is unavailable, check Jobs.
-
-Press `d` for **Doctor**. Use `s` to include or remove system details and `t` for tool checks. Review the exact report before pressing `y` to copy. The report uses fixed labels, version and platform information and local presence checks. It excludes paths, SQL, query results, profiles, credentials and error text. Nothing is submitted. The same checks work outside the interface.
+Press `d` for **Doctor**, `s` for system details and `t` for tool checks. Review before copying with `y`. Reports omit paths, SQL, results, profiles, credentials and errors. Nothing is submitted.
 
 ```sh
 radverk doctor
 radverk doctor --json
 ```
 
-The system section shows the installation method and counts distinct Radverk files in absolute PATH directories. Multiple copies may explain an unexpected version. On macOS, Doctor uses Security.framework to check the current executable against an Apple signing anchor offline. A local or ad hoc build may be unverified. This check does not establish notarization, revocation status or the identity of a particular publisher. After replacing the executable, restart before checking.
+Check for multiple installations on PATH. Restart after replacing the executable. On macOS, the offline signing check uses an Apple anchor. It cannot verify notarization, revocation or a specific publisher. Local builds may appear unverified.
 
 A detected helper or clipboard tool may still need configuration. These checks do not run the tools, open a keyring, log in or test a server. Use `radverk --profile doctor` for a profile named `doctor`.
