@@ -67,6 +67,8 @@ pub enum Action {
     Table(usize),
     Preview(usize),
     Scripts,
+    Explore(crate::inspection::View),
+    InspectionCommand(crate::inspection::Command),
     Generate(db::script::Script),
     Inspect(db::metadata::Section, usize),
     ScrollMetadata(isize),

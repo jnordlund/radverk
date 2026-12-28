@@ -323,8 +323,19 @@ impl Canvas<'_, '_> {
                 ("r", "Refresh", Refresh),
             ],
             Pane::Objects if matches!(object_kind, Some(Kind::Procedure | Kind::Function)) => &[
-                ("F4", "Details", Sidebar(crate::sidebar::Command::Details)),
+                (
+                    "o",
+                    "Definition",
+                    Explore(crate::inspection::View::Definition),
+                ),
                 ("s", "Script as", Scripts),
+                (
+                    "L",
+                    "Dependencies",
+                    Explore(crate::inspection::View::Dependencies),
+                ),
+                ("F", "Search SQL", Explore(crate::inspection::View::Search)),
+                ("F4", "Details", Sidebar(crate::sidebar::Command::Details)),
                 ("Enter", "Expand", Table(app.table)),
                 ("g", "Design", Designer),
                 ("c", "CSV", NewCsv),

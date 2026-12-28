@@ -15,6 +15,7 @@ mod editor;
 mod editor_tools;
 mod export;
 mod history;
+mod inspection;
 mod inspector;
 mod layout;
 mod library;

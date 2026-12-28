@@ -34,6 +34,7 @@ impl Canvas<'_, '_> {
         let w = b.width - 4;
         let bottom = b.bottom() - 2;
         let title = match c.stage {
+            _ if c.operator.is_some() => " Query Store · Plan operators ",
             Baseline => " Compare plans · Choose baseline A ",
             Candidate => " Compare plans · Choose comparison B ",
             Changes => " Compare plans · Differences ",
@@ -48,6 +49,44 @@ impl Canvas<'_, '_> {
                 .title(title),
             b,
         );
+        if let Some(index) = c.operator {
+            let choice = &c.choices[c.selected];
+            self.put(x, y, w, &choice.label, ink(CYAN).bold());
+            self.put(
+                x,
+                y + 1,
+                w,
+                "Estimated rows   Operator and object",
+                ink(DIM),
+            );
+            let ops = &choice.statement.operators;
+            *page = (b.height - 9) as usize;
+            let first = index
+                .saturating_sub(*page / 2)
+                .min(ops.len().saturating_sub(*page));
+            for (i, op) in ops.iter().enumerate().skip(first).take(*page) {
+                let text = format!(
+                    "{:>14}   {}{}  {}",
+                    metric(op.estimate),
+                    "  ".repeat(op.depth.min(12)),
+                    op.name,
+                    op.object
+                );
+                self.item(
+                    b,
+                    y + 2 + (i - first) as u16,
+                    &display_text(&text),
+                    if index == i { selected() } else { ink(FG) },
+                    PlanCommand(C::Select(i)),
+                );
+            }
+            if let Some(op) = ops.get(index) {
+                self.put(x, bottom - 2, w, &label(Some(op)), ink(MINT));
+                self.put(x, bottom - 1, w, &display_text(&op.object), ink(FG));
+            }
+            self.button(x, bottom, " Esc Plans ", ink(CYAN), PlanCommand(C::Back));
+            return;
+        }
         let back = match c.stage {
             Baseline => " Esc Back ",
             Candidate => " Esc Baseline ",
@@ -91,30 +130,43 @@ impl Canvas<'_, '_> {
             return;
         }
         if c.stage == Changes {
-            self.button(
-                x,
-                bottom - 1,
-                " m Markdown ",
-                ink(CYAN),
-                PlanCommand(C::CopyPair),
-            );
-            self.button(
-                x + 13,
-                bottom - 1,
-                " a Share pair ",
-                ink(CYAN),
-                PlanCommand(C::SharePair),
-            );
+            if !c.history {
+                self.button(
+                    x,
+                    bottom - 1,
+                    " m Markdown ",
+                    ink(CYAN),
+                    PlanCommand(C::CopyPair),
+                );
+                self.button(
+                    x + 13,
+                    bottom - 1,
+                    " a Share pair ",
+                    ink(CYAN),
+                    PlanCommand(C::SharePair),
+                );
+            }
             self.button(x + 35, bottom, " s Swap ", ink(CYAN), PlanCommand(C::Swap));
         }
         if matches!(c.stage, Baseline | Candidate) {
-            self.button(
-                x,
-                bottom - 1,
-                " i Import .sqlplan ",
-                ink(CYAN),
-                PlanCommand(C::Import),
-            );
+            if c.history {
+                self.button(
+                    x,
+                    bottom - 1,
+                    "Space Operators",
+                    ink(CYAN),
+                    PlanCommand(C::Toggle),
+                );
+                self.put(x + 17, bottom - 1, w - 17, c.notice, ink(GOLD));
+            } else {
+                self.button(
+                    x,
+                    bottom - 1,
+                    " i Import .sqlplan ",
+                    ink(CYAN),
+                    PlanCommand(C::Import),
+                );
+            }
             if c.choices.is_empty() {
                 self.put(x, y, w, "Import saved plans · No SQL runs", ink(FG));
                 return;

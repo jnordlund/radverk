@@ -68,8 +68,11 @@ SELECT f.name, CASE
              ELSE N' NOT NULL' END
       + CASE WHEN c.default_object_id<>0 THEN N' CONSTRAINT '+QUOTENAME(d.name)+N' DEFAULT '+d.definition ELSE N'' END
     END AS definition, f.is_output, CASE WHEN f.is_user_defined=0 THEN f.type_name END AS type_name,
-    CAST(CASE WHEN pk.column_id IS NOT NULL AND (dep.nullable=1 OR @uncertain=1) THEN 1 ELSE 0 END AS bit) AS review_nullability
+    CAST(CASE WHEN pk.column_id IS NOT NULL AND (dep.nullable=1 OR @uncertain=1) THEN 1 ELSE 0 END AS bit) AS review_nullability,
+    CASE WHEN prm.has_default_value=1 THEN CONVERT(nvarchar(4000),prm.default_value) END,
+    prm.has_default_value, prm.is_readonly
 FROM typed f
+LEFT JOIN sys.parameters prm ON @P2=1 AND prm.object_id=@P1 AND prm.parameter_id=f.ordinal
 LEFT JOIN sys.tables t ON t.object_id=@P1
 LEFT JOIN sys.columns c ON c.object_id=@P1 AND c.column_id=f.ordinal
 LEFT JOIN sys.computed_columns cc ON cc.object_id=c.object_id AND cc.column_id=c.column_id

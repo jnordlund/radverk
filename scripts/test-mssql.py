@@ -362,6 +362,11 @@ GO
     run(*sqlcmd, input=sql.encode(), stdout=subprocess.DEVNULL)
 
 
+def seed_inspection(sqlcmd):
+    run(*sqlcmd, input=(ROOT / "scripts/inspection.sql").read_bytes(),
+        stdout=subprocess.DEVNULL, timeout=120)
+
+
 def seed_store_periods(sqlcmd):
     # Wait for a real bucket boundary. Never adjust the host or server clock.
     print("Capturing two one-minute intervals with different plans", flush=True)
@@ -372,10 +377,17 @@ CREATE TABLE dbo.PeriodFixture(id int PRIMARY KEY, category int NOT NULL);
 INSERT dbo.PeriodFixture SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)),
   ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_objects a CROSS JOIN sys.all_objects b;
 GO
+CREATE PROCEDURE dbo.PeriodRoutine AS
+    SELECT COUNT_BIG(*) AS RoutineProbe FROM dbo.PeriodFixture WHERE category=42 OPTION (MAXDOP 1);
+GO
+GRANT VIEW DEFINITION ON OBJECT::dbo.PeriodRoutine TO radverk_probe;
+GO
 IF DATEPART(second,SYSUTCDATETIME()) >= 55 WAITFOR DELAY '00:00:06';
 DECLARE @stmt nvarchar(max) = N'SELECT COUNT_BIG(*) AS PeriodProbe FROM dbo.PeriodFixture WHERE category=42 OPTION (MAXDOP 1);';
 EXEC sys.sp_executesql @stmt;
 EXEC sys.sp_executesql @stmt;
+EXEC dbo.PeriodRoutine;
+EXEC dbo.PeriodRoutine;
 EXEC sys.sp_query_store_flush_db;
 DECLARE @boundary datetimeoffset = (
  SELECT MAX(i.end_time) FROM sys.query_store_runtime_stats_interval i
@@ -388,6 +400,9 @@ IF @boundary IS NULL OR @boundary > DATEADD(second,65,SYSUTCDATETIME())
  THROW 51002, 'Missing one-minute Query Store interval', 1;
 WHILE SYSUTCDATETIME() <= @boundary WAITFOR DELAY '00:00:00.250';
 CREATE INDEX ix_category ON dbo.PeriodFixture(category);
+EXEC dbo.PeriodRoutine;
+EXEC dbo.PeriodRoutine;
+EXEC dbo.PeriodRoutine;
 EXEC sys.sp_executesql @stmt;
 EXEC sys.sp_executesql @stmt;
 EXEC sys.sp_executesql @stmt;
@@ -477,6 +492,10 @@ def main():
             sys.exit("Expected a Homebrew installation with the bundled BACPAC tool.")
         del sys.argv[2:]
     sql2025 = sys.argv[1:] == ["--server-2025"]
+    if sys.argv[1:] in (["--profiles-2025"], ["--trusted-tls-2025"], ["--store-periods-2025"],
+                       ["--interactive-2025"], ["--catalog-2025"]):
+        sql2025 = True
+        sys.argv[1] = sys.argv[1].removesuffix("-2025")
     periods = sys.argv[1:] == ["--store-periods"]
     interactive = sys.argv[1:] == ["--interactive"]
     profiles = sys.argv[1:] == ["--profiles"]
@@ -496,18 +515,19 @@ def main():
     if LINUX and (installed_binary or keychain):
         sys.exit("Homebrew and Keychain checks require macOS.")
     if sys.argv[1:] and not (sql2025 or periods or interactive or installed or databases or catalog or trusted or keychain or profiles or agents or packages or large_bacpac):
-        sys.exit("Usage: python3 scripts/test-mssql.py [--server-2025 | --store-periods | --interactive | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --scripts-2025 | --project | --catalog | --trusted-tls | --keychain | --profiles | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
+        sys.exit("Usage: python3 scripts/test-mssql.py [--server-2025 | --store-periods | --store-periods-2025 | --interactive | --interactive-2025 | --installed | --databases [--binary PATH] | --manual-tools --binary PATH | --dacpac | --profiler | --database-changes | --backup | --large-backup | --scripts | --scripts-2025 | --project | --catalog | --catalog-2025 | --trusted-tls | --trusted-tls-2025 | --keychain | --profiles | --profiles-2025 | --agent-cli | --agent-mcp | --agent-tui (Linux) | --packages | --large-bacpac (Linux)]")
     linux_ui = LINUX and (databases or installed or trusted)
     if profiles or agents or large_bacpac or linux_ui:
         build_release()
     elif packages:
         exe = test_binary("test", "packages")
     elif not (installed or databases or trusted):
+        inspection = "tests::inspection::isolated_inspection"
         period_test = "tests::store::isolated_store_periods"
         tests = ISOLATED_TESTS
         if sql2025:
             tests += ("tests::results::isolated_sql_server_2025",)
-        ui = checked_binary("bin", "radverk", CATALOG_TEST, INTERACTIVE_TEST, period_test, *tests)
+        ui = checked_binary("bin", "radverk", CATALOG_TEST, INTERACTIVE_TEST, period_test, inspection, *tests)
         if not (periods or interactive or catalog or keychain):
             exe = checked_binary("test", "mssql", LOGIN_TEST, "microsoft::reject_unknown_issuer_and_wrong_pin",
                                  "microsoft::bounded_stream", "microsoft::cancel_mid_stream")
@@ -577,7 +597,7 @@ def main():
                                              timeout=1200)
 
                 if trusted:
-                    with server(path / "mismatch", password) as (wrong_port, _):
+                    with server(path / "mismatch", password, version) as (wrong_port, _):
                         exercise(wrong_port)
                 else:
                     exercise(*sqlcmd)
@@ -592,7 +612,7 @@ def main():
                 return
             if trusted:
                 from trusted_sql import check_trusted
-                with server(path / "mismatch", password) as (wrong_port, _):
+                with server(path / "mismatch", password, version) as (wrong_port, _):
                     check_trusted(path, ca, port, wrong_port, password)
                 return
             if installed:
@@ -614,8 +634,12 @@ def main():
                     env=env, timeout=120)
             elif interactive:
                 print("Starting interactive SQL test", flush=True)
+                inspect = env.get("RADVERK_REX_INSPECTION") == "1"
                 if "RADVERK_REX_BOARD" in env:
                     seed_store(sqlcmd)
+                    if inspect:
+                        seed_live(sqlcmd, password)
+                        seed_inspection(sqlcmd)
                     # Use the isolated helper unless the Rex runner selected system pbcopy.
                     helper = Path(env["RADVERK_REX_PBCOPY"])
                     env["PATH"] = str(helper.parent) + os.pathsep + env["PATH"]
@@ -626,7 +650,7 @@ def main():
                         raise RuntimeError("Missing isolated clipboard helper")
                 run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", INTERACTIVE_TEST,
                     env=env, timeout=600)
-                if "RADVERK_REX_BOARD" in env:
+                if "RADVERK_REX_BOARD" in env and not inspect:
                     verify_changes(sqlcmd, rex=True)
             else:
                 # Keep the temporary CA out of the unknown-issuer test and the host trust store.
@@ -646,6 +670,8 @@ def main():
                 run(ui, "--ignored", "--nocapture", "--test-threads=1", "--exact", *tests,
                     env=env, timeout=90)
                 verify_changes(sqlcmd, rex=False)
+                seed_inspection(sqlcmd)
+                run(ui, "--ignored", "--exact", inspection, env=env, timeout=60)
 
 
 if __name__ == "__main__":

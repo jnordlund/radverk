@@ -25,7 +25,7 @@ def replay():
     ], text=True)
     binary, = (item['executable'] for item in map(json.loads, build.splitlines())
                if item.get('executable') and item['profile']['test'])
-    for suite in ('demo', 'agents', 'once', 'setup'):
+    for suite in ('demo', 'agents', 'once', 'setup', 'inspection'):
         with tempfile.TemporaryDirectory(dir=OUT) as home:
             config = Path(home) / 'config'
             env = dict(HOME=home, PATH=os.environ['PATH'], RADVERK_CONFIG_DIR=str(config),
@@ -132,6 +132,10 @@ def snapshots():
         'compare-5': ['Index Scan', 'Index Seek', '−25990'],
         'project-5': ['CREATE TABLE dbo.Products'],
         'tour-4': ['Johan'],
+        'routine-2': ['[decimal](12,2) OUTPUT'],
+        'links-2': ['Referenced by 1', '[sales].[InvoiceSummary]'],
+        'source-5': ['Line 11 / 14'],
+        'calls-2': ['Statements · Shop', '+100.0%'],
     }
     for stem, expected in outcomes.items():
         screen = ' '.join((FRAMES / (stem + '.txt')).read_text().split())

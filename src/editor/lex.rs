@@ -1,14 +1,14 @@
 //! SQL regions that suppress keyword coloring and parenthesis matching.
 //! Only the state at a line boundary survives scrolling.
 #[derive(Clone, Copy, Default)]
-pub(super) enum State {
+pub(crate) enum State {
     #[default]
     Code,
     Block(usize),
     Quoted(char),
 }
 
-pub(super) enum Region {
+pub(crate) enum Region {
     Code,
     Comment,
     String,

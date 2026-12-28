@@ -93,6 +93,21 @@ Saved and captured statements can be combined. Imports stay in the dialog. Use U
 
 For raw plan rows, close the tree and press `x`. Check filters and visible columns. These exports may contain SQL and object names.
 
+## Check a procedure
+
+Select a procedure in **Objects** or open its definition. Press `u` or choose **Performance**. The procedure cache shows whole calls across surviving plans. Radverk divides totals by total calls. The oldest cache timestamp is the earliest start among these plans. Recompiles and evictions can shorten coverage.
+
+**SQL Server required** · **Try it yourself** — Compare a procedure with its individual statements.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/calls-1.webp"><kbd>u</kbd> Check elapsed time for 120 calls across two cached plans</a></li>
+  <li><a href="assets/calls-2.webp"><kbd>Enter</kbd> Find the statement whose average duration doubled from 16 to 32 ms</a></li>
+</ol>
+</div>
+
+[Query Store](#compare-query-store-performance) counts statement executions. Branches may skip a statement and dynamic SQL may lack a procedure ID. A dash means unavailable. Zero is measured. Open a statement with `Enter`, then press `p` to inspect and [compare plans](#compare-two-captured-plans) from its observed intervals. Press `Space` on a plan to inspect its operators and estimated rows. Up to eight plan IDs are read, each up to 4 MiB. Missing permissions, unavailable plans or disabled capture can limit the view. Inspection leaves collection settings and plans unchanged.
+
 ## Compare Query Store performance
 
 In **Objects**, press `d`, highlight a database and press `u` (**Query Store**). This read-only dashboard ranks up to 50 query IDs. It neither enables capture nor runs displayed SQL. **Captured text may expose other users’ data.**

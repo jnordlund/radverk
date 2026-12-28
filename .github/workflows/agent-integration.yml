@@ -84,7 +84,7 @@ jobs:
         if: matrix.group != 'terminal'
         run: docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2022-latest
       - name: Prepare SQL Server 2025 Developer
-        if: matrix.group == 'interactive'
+        if: matrix.group == 'interactive' || matrix.group == 'sql' || matrix.group == 'stress'
         run: docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2025-latest
       - name: Install ScriptDom in the runner's home
         if: matrix.group == 'terminal' || matrix.group == 'interactive'

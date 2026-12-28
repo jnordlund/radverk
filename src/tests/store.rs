@@ -223,6 +223,49 @@ fn isolated_store_periods() {
     let mut panel = Panel::new(profile.clone(), login);
     panel.filter.hours = 1;
     panel.filter.end = Some(split + chrono::Duration::hours(1));
+    let routine = radverk::db::inspection::Item {
+        schema: "dbo".into(),
+        name: "PeriodRoutine".into(),
+        kind: "Procedure",
+        id: None,
+    };
+    let scoped = |request| {
+        store::fetch_scoped(&profile, login, Default::default(), request, Some(&routine)).unwrap()
+    };
+    let Response::Ranked(statements) = scoped(Request::Rank(panel.filter)) else {
+        panic!()
+    };
+    let q = statements
+        .queries
+        .iter()
+        .find(|q| q.preview.contains("RoutineProbe"))
+        .unwrap();
+    assert_eq!(q.periods.map(|t| t.runs), [3, 2]);
+    let Response::Details(measured) = scoped(Request::Inspect(statements.windows, q.id)) else {
+        panic!()
+    };
+    let ids: Vec<_> = measured.intervals.iter().map(|r| r.plan).collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    let plans = radverk::db::read_using(&profile, login, async |db| {
+        store::plans(db, &routine, q.id, &ids).await
+    })
+    .unwrap();
+    assert!(!plans.partial);
+    let mut comparison = crate::plan::comparison::Comparison::history(plans);
+    use crate::plan::Command as P;
+    comparison.command(P::Toggle, &[], 10);
+    assert_eq!(comparison.operator, Some(0));
+    comparison.command(P::Back, &[], 10);
+    comparison.command(P::Details, &[], 10);
+    comparison.command(P::Details, &[], 10);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while comparison.busy() {
+        assert!(Instant::now() < deadline);
+        comparison.tick();
+        std::thread::yield_now()
+    }
+    assert!(!comparison.changes.is_empty());
     app.dialog = Some(Dialog::Store(Box::new(panel)));
     let select = |app: &mut App, runs: [i64; 2]| {
         settle_with_timeout(app, Duration::from_secs(30));

@@ -61,6 +61,15 @@ WHERE o.object_id=OBJECT_ID(@P1) AND o.is_ms_shipped=0
   AND o.name COLLATE Latin1_General_100_BIN2=@P3;"#;
 
 pub async fn generate(client: &mut Client, object: &Object, action: Script) -> Result<Generated> {
+    generate_checked(client, object, action, None).await
+}
+
+pub async fn generate_checked(
+    client: &mut Client,
+    object: &Object,
+    action: Script,
+    expected: Option<i32>,
+) -> Result<Generated> {
     if !Script::options(object.kind).contains(&action) {
         return Err(UNSUPPORTED.into());
     }
@@ -72,6 +81,9 @@ pub async fn generate(client: &mut Client, object: &Object, action: Script) -> R
         .into_first_result();
     let row = rows.first().ok_or(UNAVAILABLE)?;
     let id = row.get::<i32, _>(0).ok_or(UNAVAILABLE)?;
+    if expected.is_some_and(|v| v != id) {
+        return Err(UNAVAILABLE.into());
+    }
     match (object.kind, row.get::<&str, _>(1).ok_or(UNAVAILABLE)?) {
         (Kind::Table, "U")
         | (Kind::View, "V")
