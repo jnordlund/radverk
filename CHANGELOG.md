@@ -1,11 +1,18 @@
-# Radverk 0.9.1-rc1
+# Radverk 0.9.1
 
-This release candidate improves how Radverk collects SQL Server results and adds SQL Server 2025 syntax support to the local SQL helper.
+You can now copy a long JSON or XML document straight from one cell. Queries that return many small result sets finish faster, and sorting stays responsive as rows arrive.
 
-- **Copy long JSON and XML results.** Radverk joins the chunks of a `FOR JSON` or `FOR XML` document into one cell. Check for **Partial** before using the document. The row and byte limits still apply.
-- **Sort while rows arrive.** The grid sorts incoming rows once per refresh and keeps the selected range tied to the same rows.
-- **Collect results faster.** The query worker can deliver bursts of small results between screen updates. The final elapsed time excludes the wait for the grid to finish displaying queued results.
-- **Check SQL Server 2025 syntax.** Local diagnostics, formatting and statement selection now understand regular expressions, JSON aggregates and indexes, vector indexes and search, and embedding expressions. Agent reads reject `AI_GENERATE_EMBEDDINGS` because a model can send input to an external service. Server support is still required to run the SQL.
+## Results
+
+- **Copy long JSON and XML results.** Radverk joins the chunks SQL Server sends for `FOR JSON` and `FOR XML` into a single cell. If a row or size limit cuts the document short, Radverk marks the result as **Partial**.
+- **Sort while rows arrive.** The grid sorts incoming rows once per refresh and keeps your selection on the same rows.
+- **See when a query finished.** Radverk collects results between screen updates. The final elapsed time excludes the time the grid spends displaying results already received.
+
+## SQL Server 2025
+
+The local SQL helper now recognizes regular expressions, JSON aggregates and indexes, vector indexes and search, and embedding expressions. You can check syntax, format SQL with F7 and run just the statement at the cursor with F8. Your server still needs to support the SQL you run.
+
+Radverk blocks agent read requests that use `AI_GENERATE_EMBEDDINGS` because the function can send data to an external model.
 
 # Radverk 0.9.0
 
