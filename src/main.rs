@@ -51,6 +51,7 @@ mod workspace;
 use radverk::grid;
 mod identity;
 mod input;
+mod inspection;
 mod inspector;
 mod ui;
 use crossterm::{

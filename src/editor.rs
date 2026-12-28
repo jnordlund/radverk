@@ -3,7 +3,7 @@ pub mod completion;
 mod context;
 pub(crate) use context::references;
 mod endings;
-mod lex;
+pub(crate) mod lex;
 mod parentheses;
 pub(crate) mod reserved;
 pub mod search;

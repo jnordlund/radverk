@@ -685,6 +685,12 @@ impl Commands {
                 }
             } else {
                 if app.focus == Pane::Objects {
+                    self.add(
+                        Objects,
+                        "F",
+                        "Search definitions",
+                        Explore(crate::inspection::View::Search),
+                    );
                     self.add(Objects, "c", "Create a new table from CSV", NewCsv);
                     self.add(Objects, "g", "Table designer · New or edit", Designer);
                     self.add(Objects, "/", "Find an object", FindObject);
@@ -701,6 +707,14 @@ impl Commands {
                 self.add(Objects, "v", "Preview up to 100 rows", Preview(i));
             }
             if let Some(obj) = obj {
+                use crate::inspection::View;
+                if obj.kind != radverk::db::Kind::Table {
+                    self.add(Objects, "o", "Read definition", Explore(View::Definition));
+                }
+                self.add(Objects, "L", "Dependencies", Explore(View::Dependencies));
+                if obj.kind == radverk::db::Kind::Procedure {
+                    self.add(Objects, "u", "Performance", Explore(View::Performance));
+                }
                 self.add(Objects, "s", "Script as…", Scripts);
                 self.add(
                     Objects,

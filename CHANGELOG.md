@@ -1,3 +1,7 @@
+# Radverk 0.9.3-rc1
+
+From Objects, read a procedure without changing your SQL tab. Follow its dependencies, search definitions across the database or compare cached calls with statement history in Query Store.
+
 # Radverk 0.9.2
 
 When you work with multiple agents in Rex, clicking **EDIT once** now opens the session shown in the footer. Previously, Radverk could open another agent’s permissions if that agent could send drafts. The click still cancels the pending edit.

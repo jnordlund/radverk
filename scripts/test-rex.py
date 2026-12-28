@@ -1165,8 +1165,8 @@ SELECT note FROM dbo.ReloadTest WHERE id=1;""")
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--system-clipboard"], ["--sql-tools"]):
-        sys.exit("Usage: python3 scripts/test-rex.py [--system-clipboard | --sql-tools]")
+    if sys.argv[1:] not in ([], ["--system-clipboard"], ["--sql-tools"], ["--inspection"]):
+        sys.exit("Usage: python3 scripts/test-rex.py [--system-clipboard | --sql-tools | --inspection]")
     if os.environ.get("ACCEPT_EULA") != "Y":
         sys.exit("Set ACCEPT_EULA=Y only if you accept the SQL Server Developer license.")
     if not HEADLESS and not Path(REX).is_file():
@@ -1201,56 +1201,121 @@ def main():
             subprocess.run([helper, "release"], env=env, check=True, timeout=10)
 
 
+def check_inspection(t, read_board):
+    t.expect("o Definition", "LIVE SQL", timeout=480, interval=0.5)
+    for width, height in ((80, 24), (132, 40)):
+        t.resize(width, height)
+        t.expect("o Definition", "Draft")
+        t.click("o Definition")
+        t.expect("p Parameters", "[sales].[InvoiceSummary]", "y Copy SQL")
+        t.click("y Copy SQL")
+        for _ in range(30):
+            try:
+                if "CREATE PROCEDURE sales.InvoiceSummary" in read_board():
+                    break
+            except (FileNotFoundError, subprocess.CalledProcessError):
+                # The clipboard worker may not have populated the board yet.
+                pass
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("Missing definition on isolated clipboard")
+        t.send("p")
+        t.expect("[decimal](12,2) OUTPUT")
+        t.click("p Source")
+        t.expect("L Dependencies")
+        t.click("L Dependencies")
+        t.expect("Depends on 1", "Referenced by", "[Invoices]")
+        t.send("\r")
+        t.expect("Table  [sales].[Invoices]", "Partial")
+        t.click("Esc Back")
+        t.expect("Depends on 1")
+        t.send_key("escape")
+        t.expect("u Performance")
+        t.send("u")
+        t.expect("3 calls", "Weighted mean")
+        t.click("Enter Query Store")
+        t.expect("Statements", "Top 50 by A")
+        t.send("\r")
+        t.expect("p Compare plans", "Runtime intervals")
+        t.click("p Compare plans")
+        t.expect("Space Operators")
+        t.click("Space Operators")
+        t.expect("Estimated rows")
+        for label in ("Space Operators", "p Compare plans", "Top 50 by A", "Weighted mean",
+                      "p Parameters", "o Definition"):
+            t.send_key("escape")
+            t.expect(label)
+        t.send("F")
+        t.expect("Enter Search")
+        t.paste("Å%_[")
+        t.click("Enter Search")
+        t.expect("4 matches", "Trigger")
+        t.click("Trigger")
+        t.expect("[sales].[AuditInvoice]", "Line 4 /")
+        t.send_key("escape")
+        t.expect("4 matches")
+        t.click("Esc Back")
+        t.expect("Draft", "o Definition")
+        print(f"PASS  Procedure, dependencies, Query Store and trigger search at {width}x{height}", flush=True)
+
+
 def run_fixture(directory, helper, token, read_board):
     label = "radverk-test-" + secrets.token_hex(4)
     print(f"Starting {label} with a disposable SQL Server", flush=True)
     # Rex can outlive the invoking shell. Use this run's helper, build and temporary paths.
-    env = [arg for key in ("HOME", "CARGO_HOME", "DOCKER_CONFIG", "DOTNET_ROOT", "TMPDIR")
+    env = [arg for key in ("HOME", "CARGO_HOME", "DOCKER_CONFIG", "DOTNET_ROOT", "TMPDIR", "RADVERK_E2E_PREBUILT")
            if key in os.environ for arg in ("--env", key)]
+    inspection = sys.argv[1:] == ["--inspection"]
+    if inspection:
+        env.extend(["--env", "RADVERK_REX_INSPECTION=1"])
     with rex_session(label, "--cwd", ROOT, "--shell=none", "--env", "PATH", *env,
                      "--env", "ACCEPT_EULA=Y",
                      "--env", f"RADVERK_CONFIG_DIR={directory / 'config'}",
                      "--env", f"RADVERK_REX_BOARD={token}",
                      "--env", f"RADVERK_REX_PBCOPY={helper}",
-                     "--", sys.executable, "scripts/test-mssql.py", "--interactive",
+                     "--", sys.executable, "scripts/test-mssql.py", "--interactive-2025" if inspection else "--interactive",
                      wait_for_cleanup=True) as (block, child):
         t = FixtureTerminal(block, child)
         try:
-            check_selection(t)
-            check_comparison(t, directory)
-            check_updates(t)
-            check_export(t)
-            check_return_to_dev(t)
-            check_guards(t)
-            check_tree(t)
-            check_editor(t, directory, read_board)
-            check_completion(t)
-            check_grid(t, directory, read_board)
-            check_inspector(t, directory, read_board)
-            check_production(t, directory)
-            if sys.argv[1:] == ["--sql-tools"]:
-                check_sql_tools(t, directory)
-            check_diagnostics(t, directory)
-            check_pages(t)
-            check_relations(t)
-            check_rows(t)
-            check_csv_and_excel(t, directory)
-            check_committed_reload(t, directory)
-            check_library(t, directory)
-            check_palette(t)
-            check_history(t, directory)
-            check_large_results(t, directory, read_board)
-            check_transactions(t, directory)
+            if inspection:
+                check_inspection(t, read_board)
+            else:
+                check_selection(t)
+                check_comparison(t, directory)
+                check_updates(t)
+                check_export(t)
+                check_return_to_dev(t)
+                check_guards(t)
+                check_tree(t)
+                check_editor(t, directory, read_board)
+                check_completion(t)
+                check_grid(t, directory, read_board)
+                check_inspector(t, directory, read_board)
+                check_production(t, directory)
+                if sys.argv[1:] == ["--sql-tools"]:
+                    check_sql_tools(t, directory)
+                check_diagnostics(t, directory)
+                check_pages(t)
+                check_relations(t)
+                check_rows(t)
+                check_csv_and_excel(t, directory)
+                check_committed_reload(t, directory)
+                check_library(t, directory)
+                check_palette(t)
+                check_history(t, directory)
+                check_large_results(t, directory, read_board)
+                check_transactions(t, directory)
         except Exception:
-            print(t.screen, file=sys.stderr)
+            if not inspection:
+                print(t.screen, file=sys.stderr)
             raise
         finally:
             if child.poll() is None:
-                for _ in range(2):
+                for _ in range(8 if inspection and sys.exc_info()[0] else 2):
                     t.send_key("escape")
                     time.sleep(0.12)
                 t.send("q")
-                if sys.exc_info()[0] is not None:
+                if not inspection and sys.exc_info()[0] is not None:
                     # A failed editor check can leave a dirty synthetic tab.
                     time.sleep(0.25)
                     if child.poll() is None:
@@ -1259,7 +1324,7 @@ def run_fixture(directory, helper, token, read_board):
                             t.send("y")
         if child.wait(timeout=30):
             raise RuntimeError("Rex fixture or SQL Server cleanup failed")
-    print("PASS  Rex committed rows, alternate database and fixture cleanup", flush=True)
+    print("PASS  Rex fixture cleanup", flush=True)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,9 @@
 //! Read-only Query Store snapshots on a disposable connection.
-use super::{Client, Login, read_cancellable};
+use super::{
+    Client, Login,
+    inspection::{Item, procedure},
+    read_cancellable,
+};
 use crate::storage::{Profile, Result};
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use mssql_rs::Row;
@@ -161,10 +165,31 @@ pub fn fetch(
     stop: CancellationToken,
     request: Request,
 ) -> Result<Response> {
-    read_cancellable(profile, login, stop, async |db| load(db, request).await)
+    fetch_scoped(profile, login, stop, request, None)
 }
 
-async fn load(db: &mut Client, request: Request) -> Result<Response> {
+pub fn fetch_scoped(
+    profile: &Profile,
+    login: Login,
+    stop: CancellationToken,
+    request: Request,
+    item: Option<&Item>,
+) -> Result<Response> {
+    read_cancellable(profile, login, stop, async |db| {
+        let scope = if let Some(item) = item {
+            let id = procedure(db, item).await?.id.ok_or(BAD)?;
+            if let Request::Inspect(_, query) = &request {
+                check_query(db, id, *query).await?;
+            }
+            Some(id)
+        } else {
+            None
+        };
+        load(db, request, scope).await
+    })
+}
+
+async fn load(db: &mut Client, request: Request, scope: Option<i32>) -> Result<Response> {
     let probe = db
         .simple_query(PROBE)
         .await
@@ -215,7 +240,7 @@ async fn load(db: &mut Client, request: Request) -> Result<Response> {
             let minutes = row.get::<i64, _>("interval_length_minutes").ok_or(BAD)?;
             let windows = Windows::new(now, minutes, filter)?;
             let [start, split, end] = windows.bounds();
-            let sql = ranking(filter);
+            let sql = ranking(filter, scope);
             let rows = db
                 .query(sql, &[&start, &split, &end])
                 .await
@@ -266,7 +291,11 @@ const RUNTIME: &str = "FROM sys.query_store_runtime_stats r
     JOIN sys.query_store_runtime_stats_interval i ON i.runtime_stats_interval_id=r.runtime_stats_interval_id
     WHERE i.start_time>=CONVERT(datetimeoffset,@P1) AND i.start_time<CONVERT(datetimeoffset,@P3)";
 
-fn ranking(filter: Filter) -> String {
+fn ranking(filter: Filter, scope: Option<i32>) -> String {
+    // Scope before ranking so unrelated busy statements cannot displace this procedure.
+    let restriction = scope.map(|id| {
+        format!("AND p.query_id IN (SELECT query_id FROM sys.query_store_query WHERE object_id={id})")
+    }).unwrap_or_default();
     let metric = match filter.metric {
         Metric::Duration => "a.duration_ms",
         Metric::Cpu => "a.cpu_ms",
@@ -281,7 +310,7 @@ fn ranking(filter: Filter) -> String {
     let side = filter.older as u8;
     format!("WITH totals AS (
         SELECT p.query_id, CASE WHEN i.start_time<CONVERT(datetimeoffset,@P2) THEN 1 ELSE 0 END AS older,
-               {TOTALS} {RUNTIME}
+               {TOTALS} {RUNTIME} {restriction}
         GROUP BY p.query_id, CASE WHEN i.start_time<CONVERT(datetimeoffset,@P2) THEN 1 ELSE 0 END
     ), ranked AS (
         SELECT TOP (50) a.*, {metric}{divisor} AS score FROM totals a
@@ -293,6 +322,60 @@ fn ranking(filter: Filter) -> String {
     LEFT JOIN sys.query_store_query q ON q.query_id=a.query_id
     LEFT JOIN sys.query_store_query_text t ON t.query_text_id=q.query_text_id
     ORDER BY a.score DESC,a.query_id")
+}
+
+async fn check_query(db: &mut Client, object: i32, query: i64) -> Result<()> {
+    if db
+        .query(
+            "SELECT 1 FROM sys.query_store_query WHERE query_id=@P1 AND object_id=@P2",
+            &[&query, &object],
+        )
+        .await
+        .map_err(|_| READ)?
+        .into_first_result()
+        .is_empty()
+    {
+        return Err("Statement changed. Refresh Query Store.".into());
+    }
+    Ok(())
+}
+
+pub struct Plans {
+    pub choices: Vec<(i64, super::plan::xml::Imported)>,
+    pub partial: bool,
+}
+pub async fn plans(db: &mut Client, item: &Item, query: i64, ids: &[i64]) -> Result<Plans> {
+    let id = procedure(db, item).await?.id.ok_or(BAD)?;
+    check_query(db, id, query).await?;
+    let mut plans = Plans {
+        choices: vec![],
+        partial: ids.len() > 8,
+    };
+    for plan in ids.iter().take(8) {
+        let rows = db
+            .query(
+                "SELECT CASE WHEN DATALENGTH(p.query_plan)<=4194304 THEN p.query_plan END
+          FROM sys.query_store_plan p JOIN sys.query_store_query q ON q.query_id=p.query_id
+          WHERE q.object_id=@P1 AND q.query_id=@P2 AND p.plan_id=@P3",
+                &[&id, &query, plan],
+            )
+            .await
+            .map_err(|_| READ)?
+            .into_first_result();
+        if let Some(items) = rows
+            .first()
+            .and_then(|r| r.get::<&str, _>(0))
+            .and_then(|s| super::plan::xml::parse(s).ok())
+        {
+            plans.choices.extend(items.into_iter().map(|p| (*plan, p)));
+        } else {
+            plans.partial = true
+        }
+    }
+    if plans.choices.is_empty() {
+        return Err("No readable plans · Missing, unsupported or over 4 MiB.".into());
+    }
+    Ok(plans)
 }
 
 async fn details(db: &mut Client, windows: Windows, id: i64, mode: Option<&str>) -> Result<Detail> {

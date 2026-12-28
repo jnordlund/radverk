@@ -87,7 +87,7 @@ fn predicates(op: Node) -> String {
     text
 }
 
-fn parse(xml: &str) -> Result<Vec<Imported>> {
+pub(crate) fn parse(xml: &str) -> Result<Vec<Imported>> {
     let doc = Document::parse_with_options(
         xml,
         ParsingOptions {

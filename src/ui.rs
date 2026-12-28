@@ -17,6 +17,7 @@ mod grid;
 mod help;
 mod history;
 mod insert;
+mod inspection;
 mod jobs;
 mod layout;
 mod library;

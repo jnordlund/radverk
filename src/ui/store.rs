@@ -35,10 +35,18 @@ impl Canvas<'_, '_> {
                 .title(" Query Store "),
             b,
         );
-        let target = format!(
-            "{} · {} / {}",
-            p.profile.environment, p.profile.name, p.profile.database
-        );
+        let target = if let Some(item) = &p.procedure {
+            format!(
+                "Statements · {} / {} · not procedure calls",
+                p.profile.database,
+                item.label()
+            )
+        } else {
+            format!(
+                "{} · {} / {}",
+                p.profile.environment, p.profile.name, p.profile.database
+            )
+        };
         self.put(
             x,
             y,
@@ -124,6 +132,15 @@ impl Canvas<'_, '_> {
                 },
                 ink(MINT).bold(),
             );
+            if p.procedure.is_some() && !p.busy() {
+                self.button(
+                    x,
+                    y + 4,
+                    "p Compare plans",
+                    ink(CYAN),
+                    StoreCommand(C::Plans),
+                );
+            }
             if count > 0 {
                 self.button(
                     x + width - 36,

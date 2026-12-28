@@ -30,7 +30,7 @@ def check_profiles(path, binary, port, password):
         t.expect("Edit connection profile", "Blank keeps password")
         t.click("F3 Databases")
         t.expect("Choose database", "radverk_test", "radverk_alt", absent=("radverk_hidden",))
-        t.click("Esc Back")
+        t.click("Esc Type manually")
         t.expect("Edit connection profile", "Group")
         t.click("Group")
         t.paste("Synthetic")

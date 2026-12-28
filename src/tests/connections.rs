@@ -210,6 +210,18 @@ fn large_catalog() {
 #[test]
 #[ignore = "manual terminal check via scripts/test-mssql.py --interactive"]
 fn interactive_sql() {
+    if std::env::var("RADVERK_REX_INSPECTION").as_deref() == Ok("1") {
+        let mut a = isolated_sources();
+        let s = &mut a.sources[0];
+        s.profile.database = "radverk_inspect".into();
+        s.profile.user = "radverk_live".into();
+        s.refresh();
+        settle_with_timeout(&mut a, Duration::from_secs(30));
+        a.table = a.sources[0].fixture_row("sales.InvoiceSummary");
+        a.active().editor = crate::editor::Editor::new("SELECT 42 AS Draft;");
+        a.act(Focus(Pane::Objects));
+        return crate::run_ui(a).unwrap();
+    }
     let mut app = isolated_app();
     app.active().editor =
         crate::editor::Editor::new("SELECT 1 AS First;\nGO\nSELECT 2 AS Second; PRINT 'Ready';");

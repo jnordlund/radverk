@@ -26,17 +26,21 @@ pub enum Command {
     Span,
     Shift(i32),
     Refresh,
+    Plans,
     Cancel,
     Back,
 }
 
 enum Loaded {
     Board(Board),
+    Plans(store::Plans),
     Detail(Details),
 }
 
 pub struct Panel {
     pub profile: Profile,
+    pub procedure: Option<radverk::db::inspection::Item>,
+    pub plans: Option<Box<crate::plan::Panel>>,
     login: Login,
     pub filter: Filter,
     pub board: Option<Board>,
@@ -79,6 +83,8 @@ impl Panel {
     pub fn new(profile: Profile, login: Login) -> Self {
         Self {
             profile,
+            procedure: None,
+            plans: None,
             login,
             filter: Filter::default(),
             board: None,
@@ -93,7 +99,7 @@ impl Panel {
     }
 
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.plans.as_ref().is_some_and(|p| p.busy())
     }
 
     fn load(&mut self, request: Request) {
@@ -102,27 +108,38 @@ impl Panel {
         self.stop = CancellationToken::new();
         let stop = self.stop.clone();
         self.message = "Reading Query Store…";
+        let procedure = self.procedure.clone();
         self.job = Some(start(move || {
-            Ok(match store::fetch(&profile, login, stop, request)? {
-                Response::Ranked(board) => Loaded::Board(board),
-                Response::Details(detail) => Loaded::Detail(Details::new(detail)),
-            })
+            Ok(
+                match store::fetch_scoped(&profile, login, stop, request, procedure.as_ref())? {
+                    Response::Ranked(board) => Loaded::Board(board),
+                    Response::Details(detail) => Loaded::Detail(Details::new(detail)),
+                },
+            )
         }));
     }
 
-    fn rank(&mut self) {
+    pub(crate) fn rank(&mut self) {
         self.selected = 0;
         self.board = None;
         self.load(Request::Rank(self.filter));
     }
 
     pub fn tick(&mut self) {
+        if let Some(p) = &mut self.plans {
+            p.tick()
+        }
         if let Some(response) = poll(&mut self.job) {
             self.message = "";
             match response {
                 Ok(Loaded::Board(board)) => {
                     self.filter.end = Some(board.windows.end);
                     self.board = Some(board);
+                }
+                Ok(Loaded::Plans(plans)) => {
+                    let mut p = crate::plan::Panel::offline();
+                    p.comparison = Some(crate::plan::comparison::Comparison::history(plans));
+                    self.plans = Some(Box::new(p))
                 }
                 Ok(Loaded::Detail(doc)) => self.detail = Some(doc),
                 Err(msg) => self.message = msg.message(),
@@ -135,6 +152,7 @@ impl Panel {
         use KeyCode::*;
         Some(Action::StoreCommand(match code {
             Esc => C::Back,
+            Char('p') if self.procedure.is_some() => C::Plans,
             F(6) => C::Cancel,
             Char('r') => C::Refresh,
             Up => C::Move(-1),
@@ -162,6 +180,10 @@ impl Panel {
     pub fn command(&mut self, cmd: Command) -> bool {
         use Command::*;
         if cmd == Back {
+            if self.job.take().is_some() {
+                self.stop.cancel();
+                self.message = "";
+            }
             if self.detail.take().is_some() {
                 self.scroll = 0;
                 return false;
@@ -177,7 +199,25 @@ impl Panel {
             return false;
         }
         if let Some(detail) = &mut self.detail {
-            if let Plan(d) = cmd {
+            if cmd == Plans
+                && let Some(item) = self.procedure.clone()
+                && let Some(board) = &self.board
+            {
+                let query = board.queries[self.selected].id;
+                let ids = detail.ids.clone();
+                let profile = self.profile.clone();
+                let login = self.login;
+                self.stop = CancellationToken::new();
+                let stop = self.stop.clone();
+                self.message = "Reading captured plans…";
+                self.job = Some(start(move || {
+                    radverk::db::read_cancellable(&profile, login, stop, async |db| {
+                        store::plans(db, &item, query, &ids)
+                            .await
+                            .map(Loaded::Plans)
+                    })
+                }));
+            } else if let Plan(d) = cmd {
                 detail.selected =
                     (detail.selected as isize + d).rem_euclid(detail.pages.len() as isize) as usize;
                 self.scroll = 0;
@@ -260,6 +300,7 @@ pub fn number(value: Option<f64>) -> String {
 }
 
 pub struct Details {
+    ids: Vec<i64>,
     pages: Vec<Document>,
     selected: usize,
 }
@@ -287,7 +328,18 @@ impl Details {
             }
             pages.push(Document::plain(&text, REVIEW_WIDTH, Format::Value));
         }
-        Self { pages, selected: 0 }
+        let ids = detail
+            .intervals
+            .iter()
+            .map(|i| i.plan)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        Self {
+            ids,
+            pages,
+            selected: 0,
+        }
     }
 
     pub fn document(&self) -> &Document {

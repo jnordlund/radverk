@@ -46,6 +46,8 @@ pub enum Stage {
 
 #[derive(Default)]
 pub struct Comparison {
+    pub history: bool,
+    pub operator: Option<usize>,
     pub stage: Stage,
     pub choices: Vec<Arc<Choice>>,
     pub pair: [usize; 2],
@@ -64,6 +66,30 @@ pub struct Comparison {
 }
 
 impl Comparison {
+    pub fn history(plans: radverk::db::store::Plans) -> Self {
+        Self {
+            history: true,
+            notice: if plans.partial {
+                "Partial · Up to 8 plans, 4 MiB each. Some unavailable."
+            } else {
+                ""
+            },
+            choices: plans
+                .choices
+                .into_iter()
+                .map(|(id, p)| {
+                    Arc::new(Choice {
+                        label: format!("Query Store · Plan {id} · S{}", p.statement.result + 1),
+                        statement: p.statement,
+                        params: vec![],
+                        tab: None,
+                    })
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
+
     pub fn open(tabs: &[Tab], current: usize, statement: usize) -> Self {
         let captures: Vec<_> = tabs
             .iter()
@@ -247,6 +273,30 @@ impl Comparison {
     pub fn command(&mut self, cmd: Command, tabs: &[Tab], page: usize) -> bool {
         use Command as C;
         use Stage::*;
+        if let Some(index) = self.operator {
+            let count = self.choices[self.selected].statement.operators.len();
+            match cmd {
+                C::Toggle | C::Back | C::Details => self.operator = None,
+                C::Move(delta) => {
+                    self.operator = Some(
+                        index
+                            .saturating_add_signed(delta)
+                            .min(count.saturating_sub(1)),
+                    )
+                }
+                C::Select(i) if i < count => self.operator = Some(i),
+                _ => {}
+            }
+            return false;
+        }
+        if self.history
+            && cmd == C::Toggle
+            && matches!(self.stage, Baseline | Candidate)
+            && !self.choices.is_empty()
+        {
+            self.operator = Some(0);
+            return false;
+        }
         if let Some(path) = &self.path {
             if cmd == C::Back {
                 self.importing = None;

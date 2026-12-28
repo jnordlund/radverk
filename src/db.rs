@@ -5,6 +5,7 @@ pub mod connection_test;
 pub mod designer;
 pub mod edit;
 pub mod execution;
+pub mod inspection;
 pub mod kerberos;
 pub mod live;
 mod login_wait;

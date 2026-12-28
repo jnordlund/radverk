@@ -208,6 +208,10 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Objects, "Space / ← →", "New table from CSV · Delimiter").sql(),
     entry(Objects, "↑ ↓ / ← →", "CSV preview · Select a column").sql(),
     entry(Objects, "g", "Table designer · New or edit").sql(),
+    entry(Objects, "o", "Read definition").sql(),
+    entry(Objects, "L", "Dependencies").sql(),
+    entry(Objects, "F", "Search definitions").sql(),
+    entry(Objects, "u", "Procedure performance").sql(),
     entry(Objects, "s", "Script as…").sql(),
     entry(
         Objects,

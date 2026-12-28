@@ -9,6 +9,10 @@ const fs = require('node:fs'),
     let files = fs.readdirSync(dir).filter((f) => /\.(webp|png)$/.test(f));
 
     const limit = process.argv.slice(2);
+    for (const stem of limit) {
+      if (!/^[a-z0-9-]+$/.test(stem)) throw Error('Expected a frame name');
+      if (!files.some((file) => file.split('.')[0] === stem)) files.push(stem + '.webp');
+    }
     for (const file of files) {
       const n = file.split('.')[0];
       if (limit.length && !limit.includes(n)) continue;

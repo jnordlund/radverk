@@ -169,6 +169,17 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>F2</kbd> | Cycle common types | Table designer column form |
 | <kbd>F7</kbd> / <kbd>F8</kbd> | Toggle unique key membership / cycle index role | New table columns |
 | <kbd>Ctrl+↑</kbd> / <kbd>Ctrl+↓</kbd> | Move the selected column | New table columns |
+| <kbd>o</kbd> | Read definition | Live modules |
+| <kbd>L</kbd> | Dependencies | Objects or definition |
+| <kbd>F</kbd> | Search definitions | Live |
+| <kbd>Tab</kbd> / <kbd>← →</kbd> | Edit schema or cycle type | Definition search |
+| <kbd>Enter</kbd> / <kbd>Esc</kbd> | Follow a link or match / go back | Dependencies and search |
+| <kbd>p</kbd> | Toggle parameters | Definition |
+| <kbd>/</kbd> / <kbd>n</kbd> / <kbd>y</kbd> | Find / next / copy SQL | Definition |
+| <kbd>u</kbd> | Procedure performance | Objects or definition |
+| <kbd>Enter</kbd> / <kbd>p</kbd> | Open Query Store / compare plans in statement details | Procedure performance |
+| <kbd>Space</kbd> | Inspect operators | Query Store plan picker |
+| <kbd>r</kbd> / <kbd>F6</kbd> | Refresh / cancel read | Object inspection |
 | <kbd>s</kbd> | Script as… | Live |
 | <kbd>c / a / d / e</kbd> | Script as · Create, alter, drop, exec | Live |
 

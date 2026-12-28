@@ -234,6 +234,10 @@ impl App {
             }
             Char('c') if live_objects => NewCsv,
             Char('g') if live_objects => Designer,
+            Char('o') if live_objects && !ctrl => Explore(crate::inspection::View::Definition),
+            Char('L') if live_objects && !ctrl => Explore(crate::inspection::View::Dependencies),
+            Char('F') if live_objects && !ctrl => Explore(crate::inspection::View::Search),
+            Char('u') if live_objects && !ctrl => Explore(crate::inspection::View::Performance),
             Char('s') if live_objects => Scripts,
             Char('c') if databases => CreateDatabase,
             Char('i') if databases => ImportBacpac,

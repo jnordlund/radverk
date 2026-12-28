@@ -45,6 +45,58 @@ In an **EXEC** template, uninitialized variables pass SQL NULL. To use a procedu
 
 To explore a relationship, [open related rows](results.md#follow-a-relationship) from a table preview.
 
+## Read a procedure
+
+Select a procedure in **Objects** and press `o`, or right-click and choose **Read definition**. Check the target and modification date. The original source opens without changing a tab. Use `↑ ↓` to move by line, `← →` to scroll sideways, `/` to find literal text and `n` for the next match. `y` copies the whole definition.
+
+**SQL Server required** · **Try it yourself** — Check an optional input and an output before drafting a script.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/routine-1.webp"><kbd>o</kbd> Read sales.InvoiceSummary and find the NULL default on line 2</a></li>
+  <li><a href="assets/routine-2.webp"><kbd>p</kbd> Check the precision, scale and OUTPUT direction of @total</a></li>
+  <li><a href="assets/routine-3.webp"><kbd>p</kbd> Return to the numbered source</a></li>
+  <li><a href="assets/routine-4.webp"><kbd>s</kbd> Choose a script for a new tab or press Esc to go back</a></li>
+</ol>
+</div>
+
+**Script as** opens an editable draft on the inspected database. Nothing runs. Use `u` for [performance](performance.md#check-a-procedure). Encrypted, restricted or oversized definitions may still have visible parameters. For T-SQL defaults check the source. Press `r` to refresh, `F6` to cancel a read and `Esc` to go back.
+
+## Follow dependencies
+
+Press `L` or choose **Dependencies** in the object menu. **Depends on** lists objects used directly. **Referenced by** lists their callers. Only visible, resolved references in this database appear. Dynamic SQL and cross-database calls can leave gaps.
+
+**SQL Server required** · **Try it yourself** — Follow a reference in either direction.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/links-1.webp"><kbd>L</kbd> Find the table used by InvoiceSummary and the report that calls it</a></li>
+  <li><a href="assets/links-2.webp"><kbd>Enter</kbd> Follow Invoices and check who references it</a></li>
+  <li><a href="assets/links-3.webp"><kbd>Esc</kbd> Return to the same selection</a></li>
+</ol>
+</div>
+
+Click a row or press `Enter` to follow one link at a time, including self-references. Use `o` for a module’s source. Radverk shows up to 500 direct links and keeps 32 steps of history. A permissions warning means the list could not be read.
+
+## Search definitions
+
+Press `F` or choose **Search definitions** in **Objects**. Search visible procedures, views, functions and SQL triggers in the selected database. Leave the schema blank to include database-level triggers. Text is case-sensitive. `%`, `_` and `[` are literal. Use `Tab` for an exact schema and `← →` for type.
+
+**SQL Server required** · **Try it yourself** — Find every use of a column in a test procedure.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/source-1.webp"><kbd>F</kbd> Check the database before searching</a></li>
+  <li><a href="assets/source-2.webp"><kbd>InvoiceStatus</kbd> Enter the column name</a></li>
+  <li><a href="assets/source-3.webp"><kbd>Enter</kbd> Check the match count, line and column</a></li>
+  <li><a href="assets/source-4.webp"><kbd>↓</kbd> Select the second occurrence</a></li>
+  <li><a href="assets/source-5.webp"><kbd>Enter</kbd> Inspect the highlighted occurrence on line 11</a></li>
+  <li><a href="assets/source-6.webp"><kbd>Esc</kbd> Return to the selected match and filters</a></li>
+</ol>
+</div>
+
+Click a match to open it. If the definition changed, go back and press `r` to search again. `Tab` edits the search. Counts can be partial at 500 hits, 1 MiB per definition or 8 MiB total. Hidden sources can also leave gaps.
+
 ## Find objects and columns
 
 Press `/` or click **Find** in **Objects**. Type an object name, `schema.name`, column or parameter. Matches come from the database selected in the tree. Exact names appear first.

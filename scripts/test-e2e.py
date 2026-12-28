@@ -29,14 +29,16 @@ GROUPS = {
         ("test-terminal.py",), ("test-workspace.py",),
         ("test-kerberos.py", BINARY), ("test-entra.py", BINARY),
     ],
-    "sql": sql("", "--profiles", "--packages", "--agent-cli", "--agent-mcp", "--agent-tui"),
+    "sql": sql("", "--server-2025", "--profiles", "--profiles-2025", "--packages",
+               "--agent-cli", "--agent-mcp", "--agent-tui"),
     "interactive": [
-        ("test-rex.py", "--sql-tools"), ("test-docker.py", BINARY),
+        ("test-rex.py", "--sql-tools"), ("test-rex.py", "--inspection"), ("test-docker.py", BINARY),
         *sql("--installed", "--trusted-tls", "--scripts", "--profiler",
-             "--server-2025", "--scripts-2025"),
+             "--scripts-2025", "--trusted-tls-2025"),
     ],
     "database": sql("--database-changes", "--backup", "--databases", "--dacpac", "--project"),
-    "stress": sql("--catalog", "--large-backup", "--large-bacpac"),
+    "stress": sql("--store-periods", "--store-periods-2025", "--catalog", "--catalog-2025",
+                  "--large-backup", "--large-bacpac"),
     "macos": SCRIPTDOM,
 }
 
