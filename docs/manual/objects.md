@@ -16,8 +16,8 @@ From a fresh demo, select `dbo.Accounts` and open the results at full width.
 <ol>
   <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Choose Try the demo (d) if prompted</a></li>
   <li><a href="assets/tour-1.webp"><kbd>2</kbd> Focus Objects</a></li>
-  <li><a href="assets/browse-2.webp"><kbd>↓</kbd> Select dbo.Accounts</a></li>
-  <li><a href="assets/browse-3.webp"><kbd>v</kbd> Preview up to 100 rows</a></li>
+  <li><a href="assets/browse-2.webp"><kbd>↓</kbd> Move the highlight from dbo.Users to dbo.Accounts</a></li>
+  <li><a href="assets/browse-3.webp"><kbd>v</kbd> Check Table preview and the first Balance value in Results</a></li>
   <li><a href="assets/browse-4.webp"><kbd>z</kbd> Maximize Results</a></li>
 </ol>
 </div>
@@ -69,7 +69,7 @@ If you know a column name, search for it directly. Here `Field23` is outside the
 <ol>
   <li><a href="assets/find-1.webp"><kbd>/</kbd> Search the catalog</a></li>
   <li><a href="assets/column-2.webp"><kbd>field23</kbd> Find Field23 in dbo.Accounts</a></li>
-  <li><a href="assets/column-3.webp"><kbd>Enter</kbd> Reveal the column in the table</a></li>
+  <li><a href="assets/column-3.webp"><kbd>Enter</kbd> Find the arrow beside Field23 under dbo.Accounts</a></li>
 </ol>
 </div>
 

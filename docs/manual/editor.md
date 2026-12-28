@@ -5,11 +5,11 @@
 <div class="walkthrough">
 <ol>
   <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Choose Try the demo (d) if prompted</a></li>
-  <li><a href="assets/query-1.webp"><kbd>4</kbd> Focus Query</a></li>
+  <li><a href="assets/query-1.webp"><kbd>4</kbd> Check active.sql and the DEV / Demo target in Query</a></li>
   <li><a href="assets/query-2.webp"><kbd>Enter</kbd> Start editing</a></li>
   <li><a href="assets/query-3.webp"><kbd>Ctrl+A</kbd> Select the sample SQL</a></li>
-  <li><a href="assets/query-4.webp"><kbd>Type</kbd> Replace with SELECT 42 AS Answer;</a></li>
-  <li><a href="assets/query-5.webp"><kbd>F5</kbd> Simulate execution</a></li>
+  <li><a href="assets/query-4.webp"><kbd>Type</kbd> Type SELECT 42 AS Answer; and look for SQL Changed above the grid</a></li>
+  <li><a href="assets/query-5.webp"><kbd>F5</kbd> Run the simulation and check that SQL Changed clears</a></li>
 </ol>
 </div>
 

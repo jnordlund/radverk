@@ -14,9 +14,9 @@ Press `/` to search. For example, type `export` to find the shortcut for saving 
 <div class="walkthrough">
 <ol>
   <li><a href="assets/tour-0.webp"><kbd>radverk</kbd> Choose Try the demo (d) if prompted</a></li>
-  <li><a href="assets/help-1.webp"><kbd>?</kbd> Open keyboard shortcuts</a></li>
+  <li><a href="assets/help-1.webp"><kbd>?</kbd> Open Keyboard shortcuts for the focused panel</a></li>
   <li><a href="assets/help-2.webp"><kbd>/</kbd> Search across categories</a></li>
-  <li><a href="assets/help-3.webp"><kbd>export</kbd> Find the export key in Results</a></li>
+  <li><a href="assets/help-3.webp"><kbd>export</kbd> Find x for Export CSV, JSON or Excel under Results</a></li>
 </ol>
 </div>
 

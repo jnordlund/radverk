@@ -6,13 +6,23 @@
 
 **SQL Changed** means the rows belong to an earlier revision of the SQL. Click **SQL Changed** to see the submitted SQL in **Messages**. If a level filter is active, press `f` until **All** appears. You can [review and copy an individual error](editor.md#review-run-messages) or click **Results** to return. Your draft, selected cells and column widths stay in place.
 
-Try this in the demo. Change the sample's `TOP (100)` to `TOP (3)` and press `Esc` without running it. Press `5` to focus **Results**, then `Shift+↓` to select two cells. Press `m` to check that **Messages** still shows `TOP (100)`. Scroll vertically or horizontally over **Messages**, then press `m` again to return to the same selection. The demo always uses sample rows.
+In a fresh demo, press `4`, `Enter` and `Ctrl+A`. Replace the sample with `SELECT TOP (3) Id, FirstName, LastName, City FROM dbo.Users;` and press `Esc` without running it. Press `5` to focus **Results**, then `Shift+↓` to select two cells. Press `m` to check that **Messages** still shows `TOP (100)`. Scroll vertically or horizontally over **Messages**, then press `m` again to return to the same selection. The demo always uses sample rows.
 
 A batch can change databases or reference several sources. **Mixed** shows the recorded database context of the selected result set or the starting context for messages. It cannot identify every table the batch read. Treat **Source unconfirmed** or **Unknown database** as a reason to check the script and connection before using the output.
 
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/changes-4.webp"><kbd>Edit</kbd> Change the query to request three rows. SQL Changed appears above the old results</a></li>
+  <li><a href="assets/changes-6.webp"><kbd>Esc → 5</kbd> Leave the draft unexecuted and focus Results</a></li>
+  <li><a href="assets/changes-7.webp"><kbd>Shift+↓</kbd> Check the 2 × 1 selection in the grid</a></li>
+  <li><a href="assets/changes-8.webp"><kbd>m</kbd> Compare TOP (100) in Messages with TOP (3) in Query</a></li>
+  <li><a href="assets/changes-9.webp"><kbd>m</kbd> Return to the same selection in Results</a></li>
+</ol>
+</div>
+
 ## Filter loaded rows
 
-This demo narrows 100 sample rows to the 17 containing Stockholm. It filters the rows already in memory.
+Start with the original active.sql tab in a fresh demo. Watch the Results count change to **17/100 rows** as you filter for Stockholm. It filters the rows already in memory.
 
 <div class="walkthrough">
 <ol>
@@ -85,7 +95,7 @@ Right-click in Results or use `M` for copy choices. `N` copies the field name, `
 
 ## Sum a range
 
-Start with the [Accounts preview](objects.md#preview-a-table) open and the first **Id** cell selected. The first three balances are 53, 106 and 159. Check their total without writing another query.
+Start with the [Accounts preview](objects.md#preview-a-table) open in the split view and the first **Id** cell selected. The first three balances are 53, 106 and 159. Check their total without writing another query.
 
 <div class="walkthrough">
 <ol>

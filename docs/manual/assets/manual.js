@@ -25,7 +25,7 @@ function walkthrough(container) {
   container.prepend(stage, controls, caption);
   const captions = links.map(link => {
     const key = link.querySelector("kbd");
-    const action = link.lastChild.textContent.trim();
+    const action = link.textContent.slice(key.textContent.length).trim();
     link.title = action;
     link.setAttribute("aria-label", link.textContent);
     link.replaceChildren(key);
@@ -67,6 +67,17 @@ function walkthrough(container) {
     }
   }
 
+  // Keep the keyboard on the selected step when navigating a walkthrough.
+  container.addEventListener("keydown", event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!links.includes(event.target)) return;
+    const steps = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: links.length - 1 };
+    if (!Object.hasOwn(steps, event.key)) return;
+    event.preventDefault();
+    started = true;
+    show(Math.max(0, Math.min(steps[event.key], links.length - 1)));
+    links[index].focus();
+  });
   play.onclick = () => show(index === frames.length - 1 ? 0 : index, !timer);
   back.onclick = () => show(index - 1);
   next.onclick = () => show(index + 1);

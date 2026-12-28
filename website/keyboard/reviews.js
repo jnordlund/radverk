@@ -81,15 +81,15 @@ function plans(view) {
     render() {
       const { name, sides } = operators[index];
       const [a, b] = sides;
-      const metrics = panel(name + ' · comparison', '<div class="heading metrics"><span>Metric</span><span>A</span><span>B</span><span>Δ B − A</span></div>'
+      const metrics = panel(name + ' · DEV / Shop', '<div class="heading metrics"><span>Metric</span><span>A</span><span>B</span><span>Δ B − A</span></div>'
         + metric('Actual rows', a.rows, b.rows) + metric('Est. rows', a.estimate, b.estimate)
         + metric('Est. cost', a.cost, b.cost));
       if (side !== null) {
         const op = sides[side];
         const tabs = ['A · Baseline', 'B · Comparison'].map((text, i) =>
           button(i ? 'ArrowRight' : 'ArrowLeft', text, `aria-pressed="${side === i}"`)).join('');
-        view.innerHTML = panel('Operator details · ' + name, `<div class="switch">${tabs}</div>` + fields([
-          ['Operator', op.method], ['Input', op.input], ['Actual rows', `<strong class="num">${format(op.rows)}</strong>`]
+        view.innerHTML = panel('Compare plans · Operator details', `<div class="switch">${tabs}</div>` + fields([
+          ['PhysicalOp', op.method], ['Argument', op.input], ['Rows', `<strong class="num">${format(op.rows)}</strong>`]
         ]), true) + metrics;
         if (index !== 1) return 'Press Esc and select Orders to compare how each plan accesses the table.';
         return side ? 'Plan B’s index seek returned 10 rows. Press ← to compare with the scan.'
@@ -97,8 +97,8 @@ function plans(view) {
       }
 
       const list = operators.map((op, i) => item(i, index, [op.name, ...op.sides.map(s => s.method)])).join('');
-      view.innerHTML = panel('Compare plans · DEV / Shop',
-        '<div class="heading"><span>Operator</span><span>A</span><span>B</span></div>' + list, true)
+      view.innerHTML = panel('Compare plans · Differences',
+        '<div class="heading"><span>Operator</span><span>A · Baseline</span><span>B · Comparison</span></div>' + list, true)
         + metrics;
       return index === 1 ? 'Press Enter to inspect the Orders scan, then → to compare the seek.'
         : 'Select Orders with ' + (index === 0 ? '↓' : '↑') + ' to find the biggest change in row count.';
@@ -126,7 +126,7 @@ function agents(view) {
       return screen === 'confirm' ? ['y'] : ['3'];
     },
     help: fields([
-      ['3', 'Return to the proposals list'],
+      ['3', 'Return to Inbox'],
       ['↑ ↓', 'Choose a proposal'],
       ['Enter', 'Inspect the selected SQL'],
       ['x', 'Reject the open proposal'],
@@ -158,7 +158,10 @@ function agents(view) {
       } else if (key === 'Escape' || key === '3') screen = 'list';
       else if (!decisions[index]) {
         if (key === 'e') screen = 'edit';
-        if (key === 'x') decisions[index] = 'Rejected';
+        if (key === 'x') {
+          decisions[index] = 'Rejected';
+          screen = 'list';
+        }
         if (key === 'F5') screen = 'confirm';
       }
     },
@@ -166,17 +169,19 @@ function agents(view) {
       const proposal = proposals[index];
       const status = decisions[index];
       const context = fields([
-        ['Agent', 'Billing assistant'], ['Target', 'DEV · billing / Billing'],
-        ['Server', 'localhost'], ['Request', proposal.reason]
+        ['Session', '#1 MCP · SQL helper'], ['Target', 'DEV · billing · localhost:1433 / Billing'],
+        ['Agent explanation (untrusted)', proposal.reason]
       ]);
       if (screen === 'list') {
         const list = proposals.map((p, i) => item(i, index, [p.id, 'Billing', decisions[i] || 'Pending'], 'proposal')).join('');
-        view.innerHTML = panel('[3] Proposals', list, true) + panel(proposal.id, context);
+        const pending = proposals.filter((_, i) => !decisions[i]).length;
+        view.innerHTML = panel('Local agents · 3 Inbox (' + pending + ' pending)', list, true) + panel(proposal.id, context);
+        if (status) return status + '. No SQL was sent. Press Enter to inspect the decision.';
         return 'Use ↑ or ↓ to choose a proposal. Press Enter to check the SQL against the request.';
       }
       if (screen === 'edit') {
         if (!view.querySelector('textarea')) {
-          view.innerHTML = panel(proposal.id, context) + panel('Local draft',
+          view.innerHTML = panel(proposal.id, context) + panel('Editing draft',
             '<textarea id="draft" aria-label="SQL draft" rows="4" maxlength="2048" spellcheck="false"></textarea>', true);
           const editor = view.querySelector('textarea');
           editor.value = drafts[index];
@@ -191,7 +196,7 @@ function agents(view) {
       view.innerHTML = panel(title, context) + panel(edited ? 'SQL · local draft' : 'SQL · proposed',
         '<pre class="sql"></pre>', true);
       view.querySelector('pre').textContent = drafts[index];
-      if (status) return status + '. No SQL was sent. Press Esc to return to proposals.';
+      if (status) return status + '. No SQL was sent. Press Esc to return to Inbox.';
       if (confirm) return 'Simulate this change in Billing? Press y to confirm or Esc to cancel. No SQL will be sent.';
       if (edited) return 'Check the draft against the request. Press e to edit, x to reject or F5 to review execution.';
       return proposal.hint;

@@ -8,10 +8,10 @@ Run `radverk` with no saved profiles. Use `↑` and `↓` to highlight an option
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/setup-welcome.png"><kbd>radverk</kbd> Start with Connect to SQL Server highlighted</a></li>
+  <li><a href="assets/setup-welcome.png"><kbd>radverk</kbd> Check the highlighted Connect to SQL Server option</a></li>
   <li><a href="assets/setup-form.png"><kbd>Enter</kbd> Click ◀ or ▶ to choose the environment, then enter the server and login details</a></li>
-  <li><a href="assets/setup-databases.png"><kbd>F3</kbd> Filter the database list and press <kbd>Enter</kbd> to choose Sample</a></li>
-  <li><a href="assets/setup-verified.png"><kbd>Ctrl+T</kbd> Test the login and check the server, database and TLS settings</a></li>
+  <li><a href="assets/setup-databases.png"><kbd>F3</kbd> Type sa to filter the list, then press Enter to choose Sample</a></li>
+  <li><a href="assets/setup-verified.png"><kbd>Ctrl+T</kbd> Check the verified target, TLS and password storage before saving</a></li>
   <li><a href="assets/setup-objects.png"><kbd>y</kbd> Save and open the profile in a new workspace</a></li>
   <li><a href="assets/setup-preview.png"><kbd>Double-click</kbd> Preview dbo.Customers in the test database</a></li>
 </ol>
@@ -216,7 +216,7 @@ From navigation mode, press `1` then `p` to open **Profiles**. In the new profil
 <div class="walkthrough">
 <ol>
   <li><a href="assets/auth-1.webp"><kbd>1</kbd> Focus Connections</a></li>
-  <li><a href="assets/auth-2.webp"><kbd>p</kbd> Manage profiles</a></li>
+  <li><a href="assets/auth-2.webp"><kbd>p</kbd> Open Connection profiles</a></li>
   <li><a href="assets/auth-3.webp"><kbd>a</kbd> Start a new profile</a></li>
   <li><a href="assets/auth-4.webp"><kbd>Shift+Tab</kbd> Select Authentication</a></li>
   <li><a href="assets/auth-5.webp"><kbd>→</kbd> Entra MFA shows the account, tenant and client ID fields</a></li>

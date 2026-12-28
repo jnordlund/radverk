@@ -25,10 +25,12 @@ In the intended Rex pane, use `rex version` to check the CLI and `rex whoami` to
 
 | Environment | Coverage |
 | --- | --- |
-| macOS, Preview 4 (revision 69) | The dedicated Codex launch was tested in isolated demo panes. The signed 0.8.1 build passed selection editing, undo and cancellation tests with a synthetic Rex client on Apple Silicon. Testing with two graphical clients is pending. |
+| macOS, Preview 4 (revision 69) | On Apple Silicon, the signed 0.9.2 build passed 11 demo cases each with Codex CLI 0.180.0 and Claude Code 2.1.352. These included masked selections, unsaved edits, undo and revocation. With both agents connected, a simulated click on **EDIT once** opened the displayed session at 80 × 24 and 132 × 40. |
 | Preview 3 (revision 65) | The CLI accepts the declaration. Preview 4 block key settings do not apply. |
 | Linux, Preview 4 (revision 69) | Requires Radverk 0.8.1 or later. On Ubuntu x86-64, Codex CLI 0.180.0 and Claude Code 2.1.358 each read a selection, applied an unsaved edit and lost read access after revocation in the demo. |
 | Remote panes or terminals without the local Rex integration | Use [MCP pairing](#pair-through-mcp) for sharing. The TUI, CLI and MCP work independently of Rex. |
+
+The macOS checks used local agent processes without sending prompts to a model. The 0.9.2 release candidate also passed read checks against AdventureWorks2025 and shortcut checks with two CLI clients. [Physical mouse input, two graphical Rex clients and protected Keychain prompts](https://github.com/jnordlund/radverk/issues/187) still need separate testing.
 
 Keep the Radverk terminal focused for **Ctrl+E** (Agents), **Ctrl+P** (Commands), **F5** (run) and **F6** (cancel). The companion block has no default shortcuts. If a viewer opens or keys go missing, [check the client's keymap](agent-troubleshooting.md#rex-intercepts-a-key).
 
@@ -36,7 +38,7 @@ Keep the Radverk terminal focused for **Ctrl+E** (Agents), **Ctrl+P** (Commands)
 
 Installing Radverk leaves your Rex settings alone. Enable the plugin explicitly on the machine that runs Rex Server and Radverk.
 
-Radverk 0.8.1 includes the local bridge on Linux and macOS. If you already use the 0.8.0 plugin, [update it](#update-or-remove-the-plugin) to use the bridge.
+Radverk 0.8.1 and later include the local bridge on Linux and macOS. If you already use the 0.8.0 plugin, [update it](#update-or-remove-the-plugin) to use the bridge.
 
 On Linux, Rex Server and Radverk must share the same local user, PID namespace and `/tmp`. Radverk uses `/proc` to verify agent processes and inotify to detect changes to saved permissions during an edit.
 
@@ -279,6 +281,19 @@ For Rex, use `selection` followed by `replace`. For MCP, ask the client to read 
 - An MCP replacement has a five-second deadline. A cancellation or timeout while waiting for the reply disconnects that pairing. Pair again before requesting a fresh edit.
 - If the reply is lost, stop. The edit may already have arrived. Inspect the editor and use **Ctrl+Z** if necessary. Never replay the request. If a correction is still needed, select the intended text, approve a new edit and ask for a fresh read.
 
+### Check the recipient before an edit
+
+In this simulated workspace, session **#1** can send drafts. Only **#2** should edit the selection. Both agents have the same name, so check the session number and pane before approving. The last step cancels the edit so you can inspect the recipient.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/once-1.webp"><kbd>Ctrl+E</kbd> In Sessions, select #2 and check that Drafts belongs to #1</a></li>
+  <li><a href="assets/once-2.webp"><kbd>e</kbd> Read the one-time permission and check the recipient and pane</a></li>
+  <li><a href="assets/once-3.webp"><kbd>y</kbd> Check that EDIT once points to #2 in the footer</a></li>
+  <li><a href="assets/once-4.webp"><kbd>Click EDIT once</kbd> Cancel the pending edit and inspect Agent access for #2</a></li>
+</ol>
+</div>
+
 ### Try a correction in the offline demo
 
 1. In edit mode, enter `SELECT FROM dbo.Users;`. Press **F5** to add it to simulated history. With the SQL helper installed, wait for the local syntax warning at line 1, column 8.
@@ -333,8 +348,8 @@ The example has one query in a maximized editor and one paired client. Start in 
 <div class="walkthrough">
 <ol>
   <li><a href="assets/agent-share-1.webp"><kbd>Ctrl+A</kbd> Select the only query in this example tab</a></li>
-  <li><a href="assets/agent-share-2.webp"><kbd>Ctrl+P</kbd> Choose Agents and check the recipient in Sessions</a></li>
-  <li><a href="assets/agent-share-3.webp"><kbd>s</kbd> Open the empty sharing preview</a></li>
+  <li><a href="assets/agent-share-2.webp"><kbd>Ctrl+E</kbd> Check #1 MCP · SQL helper in Sessions</a></li>
+  <li><a href="assets/agent-share-3.webp"><kbd>s</kbd> Open Share context before adding any text</a></li>
   <li><a href="assets/agent-share-4.webp"><kbd>1</kbd> Include the selection and check that a question mark replaces 42</a></li>
   <li><a href="assets/agent-share-5.webp"><kbd>Ctrl+S</kbd> Share the preview with session #1 for five minutes</a></li>
   <li><a href="assets/agent-share-6.webp"><kbd>r</kbd> Revoke future reads in Sessions</a></li>

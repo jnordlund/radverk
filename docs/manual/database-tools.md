@@ -112,11 +112,11 @@ This example opens a local project named `Store` and reads the definition of `db
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/project-1.webp"><kbd>Ctrl+O</kbd> Open a file</a></li>
+  <li><a href="assets/project-1.webp"><kbd>Ctrl+O</kbd> Open the file picker in the folder containing Store</a></li>
   <li><a href="assets/project-2.webp"><kbd>Type</kbd> Enter Store/Store.sqlproj</a></li>
   <li><a href="assets/project-3.webp"><kbd>Enter</kbd> Browse the two project scripts</a></li>
   <li><a href="assets/project-4.webp"><kbd>↓</kbd> Select Products.sql</a></li>
-  <li><a href="assets/project-5.webp"><kbd>Enter</kbd> Read the table definition in Query</a></li>
+  <li><a href="assets/project-5.webp"><kbd>Enter</kbd> Check Products.sql in the Query header and read the table definition</a></li>
   <li><a href="assets/project-6.webp"><kbd>Ctrl+B</kbd> Return to the project</a></li>
 </ol>
 </div>

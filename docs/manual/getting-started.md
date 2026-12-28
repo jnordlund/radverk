@@ -64,13 +64,13 @@ Drag a border or choose a divider in **F1 Layout** with `↑` and `↓`, then re
 
 ## Switch between query tabs
 
-The demo opens with three SQL files. Select `queue.sql` in **Queries** and give the editor the full terminal. Switching tabs leaves the other files open.
+The demo opens with three SQL files. In **[3] Queries**, the dot marks the open tab. Move the highlight to `queue.sql`, then press `Enter`. Check the filename in **[4] Query** before maximizing the editor. Switching tabs leaves the other files open.
 
 <div class="walkthrough">
 <ol>
   <li><a href="assets/tabs-1.webp"><kbd>3</kbd> Focus Queries</a></li>
   <li><a href="assets/tabs-2.webp"><kbd>↓</kbd> Select queue.sql</a></li>
-  <li><a href="assets/tabs-3.webp"><kbd>Enter</kbd> Switch to the Queue tab</a></li>
+  <li><a href="assets/tabs-3.webp"><kbd>Enter</kbd> Check that queue.sql now appears in the Query header</a></li>
   <li><a href="assets/tabs-4.webp"><kbd>4</kbd> Focus the SQL editor</a></li>
   <li><a href="assets/tabs-5.webp"><kbd>z</kbd> Maximize Query</a></li>
 </ol>

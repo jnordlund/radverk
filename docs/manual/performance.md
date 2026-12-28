@@ -31,7 +31,7 @@ In this sample plan, the Orders scan produced 26,000 rows against an estimate of
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/plan-1.webp"><kbd>t</kbd> Open the tree in Results</a></li>
+  <li><a href="assets/plan-1.webp"><kbd>t</kbd> Open Actual plan · Tree from Results</a></li>
   <li><a href="assets/plan-2.webp"><kbd>↓</kbd> Select Nested Loops</a></li>
   <li><a href="assets/plan-3.webp"><kbd>↓</kbd> Inspect the Orders index scan</a></li>
   <li><a href="assets/plan-4.webp"><kbd>Enter</kbd> Open the operator details</a></li>
@@ -61,7 +61,7 @@ This example compares the first statement in two captured plans. The Orders oper
   <li><a href="assets/compare-2.webp"><kbd>c</kbd> Choose a baseline</a></li>
   <li><a href="assets/compare-3.webp"><kbd>Enter</kbd> Use the first tab as A</a></li>
   <li><a href="assets/compare-4.webp"><kbd>Enter</kbd> Compare against the second tab as B</a></li>
-  <li><a href="assets/compare-5.webp"><kbd>↓</kbd> Check the change from scan to seek</a></li>
+  <li><a href="assets/compare-5.webp"><kbd>↓</kbd> Compare Index Scan in A with Index Seek in B under Differences</a></li>
   <li><a href="assets/compare-6.webp"><kbd>Enter</kbd> Inspect the original index scan</a></li>
   <li><a href="assets/compare-7.webp"><kbd>→</kbd> Inspect the index seek in B</a></li>
 </ol>

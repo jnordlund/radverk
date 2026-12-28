@@ -20,7 +20,7 @@ Use `propose_change` with an enabled profile and a unique ID, for example with t
 
 Submission requires at least metadata access. The TUI checks the profile fingerprint and the grant. It holds up to 128 proposals in one workspace session. SQL is limited to 64 KiB and the explanation to 1,024 UTF-8 bytes. Both must use LF or CRLF line endings. Radverk rejects a lone carriage return, which SQL Server treats as the end of a `--` comment, as well as control, direction and other invisible characters. Pending proposals expire after 15 minutes.
 
-Press **Ctrl+P**, choose **Agents** and press **3**. Select a proposal with **Enter**. Check the origin, explanation, profile, environment, server, database and SQL. Treat all agent text as untrusted. Opening a proposal sends no SQL. For a plan or execution, use an active tab on the exact proposed target.
+Press **Ctrl+E** to open **Local agents**, then **3** for **Inbox**. The pending count includes both proposals and drafts. Select a proposal with **Enter**. Check the origin, explanation, profile, environment, server, database and SQL. Treat all agent text as untrusted. Opening a proposal sends no SQL. For a plan or execution, use an active tab on the exact proposed target.
 
 ### Reject a proposal without running it
 
@@ -28,8 +28,8 @@ This walkthrough uses the proposal above. Press **x** in the review to reject it
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/agent-review-1.webp"><kbd>Ctrl+P</kbd> Choose Agents and check the pending proposal count</a></li>
-  <li><a href="assets/agent-review-2.webp"><kbd>3</kbd> Find invoice-lookup-01 and check its target</a></li>
+  <li><a href="assets/agent-review-1.webp"><kbd>Ctrl+E</kbd> Check the session and the Inbox count</a></li>
+  <li><a href="assets/agent-review-2.webp"><kbd>3</kbd> Find invoice-lookup-01 in Inbox and check the PROD target</a></li>
   <li><a href="assets/agent-review-3.webp"><kbd>Enter</kbd> Inspect the origin, explanation and proposed index</a></li>
   <li><a href="assets/agent-review-4.webp"><kbd>x</kbd> Reject the proposal and verify that no SQL was sent</a></li>
 </ol>

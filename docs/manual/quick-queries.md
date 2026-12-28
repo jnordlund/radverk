@@ -40,8 +40,8 @@ The sample profile targets **Operations** on **Northwind**. Check **Run on** bef
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/bind-6.webp"><kbd>Space</kbd> Check the Northwind profile and Operations database</a></li>
-  <li><a href="assets/bind-7.webp"><kbd>4</kbd> Review the saved SQL on PROD</a></li>
+  <li><a href="assets/bind-6.webp"><kbd>Space</kbd> Check Run on for PROD, Northwind and Operations</a></li>
+  <li><a href="assets/bind-7.webp"><kbd>4</kbd> Review the saved statement in Confirm SQL · PROD</a></li>
   <li><a href="assets/bind-8.webp"><kbd>Esc</kbd> Cancel without executing the query</a></li>
 </ol>
 </div>

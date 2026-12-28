@@ -11,7 +11,7 @@ Press `1`, then `p` and select a saved Microsoft Entra ID or Kerberos profile. C
 <div class="walkthrough">
 <ol>
   <li><a href="assets/diagnostics-0.webp"><kbd>t</kbd> Test with an empty Kerberos ticket cache</a></li>
-  <li><a href="assets/diagnostics-1.webp"><kbd>d</kbd> Check which step failed and what to do next</a></li>
+  <li><a href="assets/diagnostics-1.webp"><kbd>d</kbd> Read Stage, Code and Next for the new Kerberos test</a></li>
 </ol>
 </div>
 
@@ -47,7 +47,7 @@ If your keyboard intercepts `F1`, open **Commands** with `Ctrl+P` or a click. Se
 <ol>
   <li><a href="assets/palette-1.webp"><kbd>Ctrl+P</kbd> Open the command palette</a></li>
   <li><a href="assets/palette-2.webp"><kbd>layout</kbd> Find layout actions</a></li>
-  <li><a href="assets/palette-3.webp"><kbd>Enter</kbd> Choose Adjust panel layout</a></li>
+  <li><a href="assets/palette-3.webp"><kbd>Enter</kbd> Choose Adjust panel layout to open Panel layout</a></li>
   <li><a href="assets/palette-4.webp"><kbd>↓</kbd> Select Query height</a></li>
   <li><a href="assets/palette-5.webp"><kbd>→</kbd> Give the editor one more row</a></li>
 </ol>
