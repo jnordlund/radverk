@@ -1,6 +1,20 @@
-# Radverk 0.9.3-rc1
+# Radverk 0.9.3
 
-From Objects, read a procedure without changing your SQL tab. Follow its dependencies, search definitions across the database or compare cached calls with statement history in Query Store.
+Explore stored procedures directly from **Objects**. Read the original SQL, follow dependencies, find references across your database and investigate performance without leaving your current query or losing unsaved changes.
+
+## What’s new
+
+- **Read stored procedures.** Press `o` to open a read-only definition with syntax highlighting, line numbers, search and copy. Inspect parameters and modification dates, or use **Script as** to open an editable copy in a new tab.
+- **Follow dependencies.** Press `L` to see which objects a procedure uses and which objects reference it. Follow links in either direction and return to your previous selection with `Esc`.
+- **Search SQL definitions.** Press `F` to search across procedures, views, functions and triggers. Filter by schema or object type and jump directly to a matching line.
+- **Investigate procedure performance.** Press `u` to see execution counts, elapsed time, CPU and logical reads across cached plans. Compare two periods in Query Store, identify slower statements and inspect changes in execution plans.
+
+All four features respect SQL Server permissions. Inspection never executes a procedure or changes Query Store settings.
+
+## Documentation and compatibility
+
+- **Updated manual.** A shorter, reorganized manual with four new interactive walkthroughs and updated keyboard shortcuts.
+- **SQL Server 2022 and 2025.** Expanded automated testing covers the new inspection tools, restricted permissions, encrypted definitions, large databases, connection profiles and TLS.
 
 # Radverk 0.9.2
 
