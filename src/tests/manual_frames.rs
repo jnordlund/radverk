@@ -21,7 +21,13 @@ pub(crate) fn snap(a: &mut App, n: &str) {
     let (w, h) = (120u16, 40u16);
     // A resize would reset column paging and revoke pending edits.
     let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+    // The width of the elapsed time also affects the length of the results border.
+    let elapsed = a.tab().ms;
+    if a.tab().status == "Simulated" {
+        a.active().ms = 0;
+    }
     t.draw(|f| ui::draw(f, a)).unwrap();
+    a.active().ms = elapsed;
     let mut text = String::new();
     let mut rows = vec![];
     for row in t.backend().buffer().content.chunks_exact(w as usize) {
