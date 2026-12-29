@@ -60,7 +60,7 @@ python3 scripts/test-install.py
 
 Include an automated regression scenario with each new feature or bug fix. Use synthetic data, exercise the user action and check its outcome. When a change writes data, verify the result independently. Update this table when coverage changes.
 
-[End-to-end tests](.github/workflows/agent-integration.yml) run the first two groups on pull requests and pushes to `main`. The nightly run at 02:27 UTC and **Run workflow** run all six groups. The Ubuntu 24.04 x86-64 groups run in parallel after one shared build of the release CLI and four test executables. Each group downloads the binaries from the same workflow run and uses its own runner and fixtures. Linux CI runs ScriptDom checks with the release test executables. The macOS group builds independently. Before a release, run the full workflow on the candidate commit and check every group.
+[End-to-end tests](.github/workflows/agent-integration.yml) run the first two groups on pull requests and pushes to `main`. The nightly run at 02:27 UTC and **Run workflow** run all six groups. The Ubuntu 24.04 x86-64 groups run in parallel after three parallel release builds stage the CLI, unit test executables and integration test executables. Each group downloads the binaries from the same workflow run and uses its own runner and fixtures. Linux CI runs ScriptDom checks with the release test executables. The macOS group builds independently. Before a release, run the full workflow on the candidate commit and check every group.
 
 | Group | Automated checks | Job limit per group |
 | --- | --- | --- |
