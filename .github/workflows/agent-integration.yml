@@ -58,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["terminal","sql","interactive","database","stress"]' || '["terminal","sql"]') }}
+        group: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["terminal","sql-2022","sql-2025","sql-packages","interactive","database","stress"]' || '["terminal","sql-2022","sql-2025","sql-packages"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.group == 'stress' && 90 || 60 }}
     env:
@@ -81,10 +81,10 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openssl time dbus-daemon gnome-keyring libsecret-tools krb5-user python3-pexpect python3-pyte
       - name: Prepare SQL Server 2022 Developer
-        if: matrix.group != 'terminal'
+        if: matrix.group != 'terminal' && matrix.group != 'sql-2025'
         run: docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2022-latest
       - name: Prepare SQL Server 2025 Developer
-        if: matrix.group == 'interactive' || matrix.group == 'sql' || matrix.group == 'stress'
+        if: matrix.group == 'interactive' || matrix.group == 'sql-2025' || matrix.group == 'stress'
         run: docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2025-latest
       - name: Install ScriptDom in the runner's home
         if: matrix.group == 'terminal' || matrix.group == 'interactive'
