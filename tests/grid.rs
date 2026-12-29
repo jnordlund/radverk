@@ -11,6 +11,47 @@ fn column(values: Vec<Value>) -> Grid {
 }
 
 #[test]
+fn free_text_search_matches_display_labels_with_unicode_and_special_values() {
+    let mut g = column(vec![
+        Null,
+        Text(String::new()),
+        Text("NULL".into()),
+        Text("NuLL".into()),
+        Text("A\u{30a}東京🌍".into()),
+        Text("ΟΣ".into()),
+        Text("İSTANBUL".into()),
+        Text(":City".into()),
+        Number(i64::MIN),
+        Bit(true),
+        Bit(false),
+        Decimal {
+            units: -125,
+            scale: 2,
+        },
+        Float(1.25),
+    ]);
+    for needle in [
+        "NULL", "\"null\"", "\"\"", "a\u{30a}", "東京", "🌍", "ος", "i\u{307}", ":city", "-922",
+        "TRUE", "false", "1.25", "absent",
+    ] {
+        let expected: Vec<_> = g
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r[0].label().to_lowercase().contains(&needle.to_lowercase()))
+            .map(|(i, _)| i)
+            .collect();
+        g.filter = if needle.starts_with(':') {
+            format!(":{needle}")
+        } else {
+            needle.into()
+        };
+        g.refresh();
+        assert_eq!(g.visible, expected, "{needle}");
+    }
+}
+
+#[test]
 fn variant_sort_uses_numeric_values_and_exports_the_sorted_rows() {
     let mut grid = column(vec![
         Number(9),

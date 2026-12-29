@@ -1231,3 +1231,107 @@ fn isolated_sql_server_2025() {
     assert_eq!(json(0), serde_json::json!({"a": 1, "b": 2}));
     assert_eq!(json(1), serde_json::json!([1, 2]));
 }
+
+#[test]
+fn latest_large_filter_wins_while_navigation_and_streaming_continue() {
+    use crate::grid::Value::{Number, Text};
+    let text = "Malmö A\u{30a}東京🌍 ".repeat(292);
+    assert_eq!(text.len(), 6132);
+    let mut app = App::new();
+    app.focus(Pane::Results);
+    app.active().grid = super::compare::grid(
+        &["Id", "City"],
+        (0..10000)
+            .map(|id| vec![Number(id), Text(text.clone())])
+            .collect(),
+    );
+    app.active().grid.toggle_column(1).unwrap();
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("never_found".into()));
+    key(&mut app, Enter);
+    assert!(app.busy());
+    assert!(paint(&mut app, 160, 46).contains("Filtering…"));
+    assert!(app.export_error().is_some());
+    key(&mut app, Down);
+    assert_eq!(app.tab().grid.row, 1);
+
+    key(&mut app, Char('/'));
+    assert!(matches!(&app.dialog,Some(Dialog::Filter(p)) if p.order.text == "never_found"));
+    for _ in "never_found".chars() {
+        key(&mut app, Backspace);
+    }
+    app.input(Event::Paste("MALMÖ".into()));
+    key(&mut app, Enter);
+    key(&mut app, Down);
+    app.active().grid.append(vec![
+        vec![Number(10000), Text("Malmö".into())],
+        vec![Number(10001), Text("Other".into())],
+    ]);
+    settle_with_timeout(&mut app, Duration::from_secs(15));
+    let g = &app.tab().grid;
+    assert_eq!(g.filter, "MALMÖ");
+    assert_eq!(g.visible, (0..10001).collect::<Vec<_>>());
+    assert!(g.hidden_match);
+    assert_eq!(g.visible[g.row], 2);
+    assert!(app.export_error().is_none());
+}
+
+#[test]
+fn cancelling_a_pending_filter_keeps_the_committed_view() {
+    use crate::grid::Value::{Number, Text};
+    let mut app = App::new();
+    app.focus(Pane::Results);
+    app.active().grid = super::compare::grid(
+        &["Id", "Note"],
+        vec![
+            vec![Number(1), Text("a".repeat(300000))],
+            vec![Number(2), Text("short".into())],
+        ],
+    );
+    app.active().grid.filter = "short".into();
+    app.active().grid.refresh();
+    for mouse in [false, true] {
+        key(&mut app, Char('/'));
+        app.input(Event::Paste("er".into()));
+        key(&mut app, Enter);
+        assert!(app.busy());
+        if mouse {
+            paint(&mut app, 120, 34);
+            click(&mut app, Clear);
+        } else {
+            key(&mut app, Esc);
+        }
+        app.tick();
+        assert!(!app.busy());
+        assert_eq!(app.tab().grid.filter, "short");
+        assert_eq!(app.tab().grid.visible, [1]);
+    }
+}
+
+#[test]
+fn pending_filter_stays_with_its_result_set() {
+    use super::compare::{grid, pair};
+    use crate::grid::Value::Text;
+    let mut app = pair(
+        grid(
+            &["Note"],
+            vec![vec![Text("a".repeat(300000))], vec![Text("hit".into())]],
+        ),
+        grid(&["Note"], vec![vec![Text("other".into())]]),
+    );
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("hit".into()));
+    key(&mut app, Enter);
+    assert!(app.tab().grid.pending_filter().is_some());
+
+    app.active().change_result(1);
+    app.tick();
+    assert!(app.tab().grid.pending_filter().is_none());
+    assert!(app.tab().grid.filter.is_empty());
+    assert_eq!(app.tab().grid.visible, [0]);
+
+    app.active().change_result(-1);
+    settle(&mut app);
+    assert_eq!(app.tab().grid.filter, "hit");
+    assert_eq!(app.tab().grid.visible, [1]);
+}

@@ -1,4 +1,4 @@
-use super::{Action, App, Dialog, OpenedFile, Pane, Tab};
+use super::{Action, App, Dialog, OpenedFile, Pane};
 use crate::workspace::poll;
 
 const OPEN_FAILED: &str = "Open failed · ";
@@ -20,7 +20,10 @@ impl App {
             || self.project.busy()
             || self.databases.as_ref().is_some_and(|dbs| dbs.job.is_some())
             || self.sources.iter().any(|source| source.job.is_some())
-            || self.tabs.iter().any(Tab::busy)
+            || self
+                .tabs
+                .iter()
+                .any(|t| t.busy() || t.grid.pending_filter().is_some())
             || self.opening.is_some()
             || self.connections.saving_stars.is_some()
             || self.clipboard.is_some()
@@ -113,6 +116,11 @@ impl App {
             let running = tab.query_running();
             let first_page =
                 tab.read.is_some() && tab.cell.table.is_none() && tab.query.origin.is_none();
+            if tab.grid.poll_filter() && i == self.current {
+                self.drag = None;
+                self.last_click = None;
+                self.hits.clear();
+            }
             tab.tick_demo();
             if let Some(message) = tab.poll_page()
                 && i == self.current
