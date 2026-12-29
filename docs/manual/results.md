@@ -53,7 +53,7 @@ Find original column numbers in **v Columns**. They survive moves and hiding. In
 - Use `contains`, `starts`, `=`, `!=`, `>`, `<`, `between`, `in` and `null`. Separate lists and ranges with commas. Empty text differs from SQL NULL.
 - Numeric comparisons match `61.00` to 61. Invalid operands never match numbers, even with `!=`. Text preserves the distinction. Use `contains` or `starts` for a number’s text representation.
 - Surround `&&` and `||` with spaces. AND precedes OR. Use `:!` for case sensitivity and `::` for a literal leading colon.
-- Click a header or press `s` for a single sort. Shift-click or press `S` to add a key. Repeat to reverse. Arrows show priority and direction. Incoming rows reorder once per refresh while the cursor and range endpoints stay on their rows.
+- Click a header or press `s` for a single sort. Shift-click or press `S` to add a key. Repeat to reverse. Arrows show priority and direction. As rows arrive, they join the sorted view on each refresh. Rows with equal sort keys keep their arrival order. The cursor and range endpoints stay on their rows.
 
 ### Reuse local filters
 
