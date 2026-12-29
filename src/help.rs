@@ -212,6 +212,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Objects, "L", "Dependencies").sql(),
     entry(Objects, "F", "Search definitions").sql(),
     entry(Objects, "u", "Procedure performance").sql(),
+    entry(Objects, "E", "Execute procedure").sql(),
     entry(Objects, "s", "Script as…").sql(),
     entry(
         Objects,

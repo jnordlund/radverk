@@ -234,6 +234,7 @@ impl App {
             }
             Char('c') if live_objects => NewCsv,
             Char('g') if live_objects => Designer,
+            Char('E') if live_objects && !ctrl => ExecuteProcedure,
             Char('o') if live_objects && !ctrl => Explore(crate::inspection::View::Definition),
             Char('L') if live_objects && !ctrl => Explore(crate::inspection::View::Dependencies),
             Char('F') if live_objects && !ctrl => Explore(crate::inspection::View::Search),

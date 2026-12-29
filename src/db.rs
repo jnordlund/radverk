@@ -14,6 +14,7 @@ pub mod metadata;
 pub mod parameters;
 pub mod password;
 pub mod plan;
+pub mod procedure;
 pub mod profiler;
 pub mod provision;
 pub mod schema;

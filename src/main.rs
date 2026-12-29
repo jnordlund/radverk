@@ -53,6 +53,7 @@ mod identity;
 mod input;
 mod inspection;
 mod inspector;
+mod procedure;
 mod ui;
 use crossterm::{
     event::{

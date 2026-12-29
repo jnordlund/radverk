@@ -176,6 +176,12 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>Enter</kbd> / <kbd>Esc</kbd> | Follow a link or match / go back | Dependencies and search |
 | <kbd>p</kbd> | Toggle parameters | Definition |
 | <kbd>/</kbd> / <kbd>n</kbd> / <kbd>y</kbd> | Find / next / copy SQL | Definition |
+| <kbd>E</kbd> | Execute procedure | [Live procedures](objects.md#execute-a-procedure) |
+| <kbd>↑ ↓</kbd> / <kbd>← →</kbd> | Select parameter / cycle value, NULL and DEFAULT | Execute procedure |
+| <kbd>F7</kbd> / <kbd>Del</kbd> | Empty string / unset | Execute procedure |
+| <kbd>F4</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | Include field / save set / recall set | Execute procedure |
+| <kbd>F8</kbd> | Open an editable EXEC template | Execute procedure |
+| <kbd>F5</kbd> / <kbd>End</kbd> / <kbd>y</kbd> | Review / show final SQL / execute in a new tab | Execute procedure |
 | <kbd>u</kbd> | Procedure performance | Objects or definition |
 | <kbd>Enter</kbd> / <kbd>p</kbd> | Open Query Store / compare plans in statement details | Procedure performance |
 | <kbd>Space</kbd> | Inspect operators | Query Store plan picker |

@@ -568,13 +568,38 @@ impl App {
     }
     fn submit(
         &mut self,
-        mut approval: Approval,
+        approval: Approval,
         script: Option<Script>,
         quick: Option<crate::library::quick::Proof>,
     ) {
         let quick_file = quick.as_ref().map(|q| q.file().to_string());
         let params = quick.map(|q| q.params).unwrap_or_default();
+        self.submit_params(approval, script, quick_file, params);
+    }
+    pub(crate) fn run_procedure(
+        &mut self,
+        target: usize,
+        name: &str,
+        call: radverk::db::procedure::Call,
+    ) {
+        self.agents.cancel_edit();
+        self.tabs.push(self.blank(target, name, ""));
+        self.current = self.tabs.len() - 1;
+        self.tab_cursor = self.current;
+        self.focus(Pane::Results);
+        let mut approval = self.snapshot(Mode::Run, RowLimit::Standard, None);
+        approval.sql = call.sql;
+        self.submit_params(approval, None, None, call.params);
+    }
+    fn submit_params(
+        &mut self,
+        mut approval: Approval,
+        script: Option<Script>,
+        quick_file: Option<String>,
+        params: Vec<radverk::db::parameters::Parameter>,
+    ) {
         let bound = !params.is_empty();
+        let procedure = bound && quick_file.is_none();
         let sources = script.map(|script| {
             approval.sql = script.sql;
             script.sources
@@ -693,7 +718,9 @@ impl App {
                 tab.query.origin = None;
                 tab.query.outcome = None;
                 tab.query.source_offset = if mode == Mode::Run { 0 } else { first_line - 1 };
-                tab.query.submitted_scope = if approval.control.is_some() {
+                tab.query.submitted_scope = if procedure {
+                    "Stored procedure"
+                } else if approval.control.is_some() {
                     "Transaction control"
                 } else if approval.proposal.is_some() {
                     "Agent proposal"

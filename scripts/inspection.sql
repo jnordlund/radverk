@@ -49,6 +49,8 @@ BEGIN
     IF @region IS NOT NULL SELECT Id,InvoiceStatus FROM sales.Invoices WHERE InvoiceStatus=@region;
 END;
 GO
+GRANT EXECUTE ON sales.InvoiceSummary TO radverk_live;
+GO
 CREATE PROCEDURE archive.InvoiceSummary AS SELECT 1 AS ArchiveOnly;
 GO
 CREATE PROCEDURE sales.Report AS EXEC sales.InvoiceSummary;
@@ -106,4 +108,32 @@ GO
 CREATE PROCEDURE dbo.ExecuteOnly @amount int AS SELECT @amount;
 GO
 GRANT EXECUTE ON OBJECT::dbo.ExecuteOnly TO radverk_probe;
+GO
+USE radverk_inspect;
+GO
+CREATE TABLE changes.Invocations (label nvarchar(60), optional int);
+GO
+CREATE PROCEDURE changes.RecordCall @label nvarchar(60), @amount decimal(10,2),
+    @when date, @counter int OUTPUT, @optional int=73
+AS
+BEGIN
+    SET NOCOUNT ON;
+    INSERT changes.Invocations VALUES(@label,@optional);
+    PRINT N'Recorded one invocation';
+    SELECT @label AS label, @amount AS amount, @when AS [day];
+    SELECT @optional AS optional;
+    SET @counter+=1;
+    RETURN 17;
+END;
+GO
+CREATE PROCEDURE changes.NoArgs AS SELECT 42 AS Answer;
+GO
+GRANT EXECUTE ON SCHEMA::changes TO radverk_live;
+GRANT SELECT ON changes.Invocations TO radverk_live;
+GO
+CREATE PROCEDURE changes.SlowCall AS
+BEGIN
+    WAITFOR DELAY '00:00:15';
+    INSERT changes.Invocations VALUES('late',1);
+END;
 GO

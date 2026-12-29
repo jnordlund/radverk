@@ -62,6 +62,29 @@ Select a procedure in **Objects** and press `o`, or right-click and choose **Rea
 
 **Script as** opens an editable draft on the inspected database. Nothing runs. Use `u` for [performance](performance.md#check-a-procedure). Encrypted, restricted or oversized definitions may still have visible parameters. For T-SQL defaults check the source. Press `r` to refresh, `F6` to cancel a read and `Esc` to go back.
 
+## Execute a procedure
+
+Select a procedure in **Objects** and press `E` or right-click and choose **Execute procedure**. Type a value and move between parameters with `Tab` or `↑ ↓`. Use `← →` to switch between a value, `NULL` and `DEFAULT`. Use `F7` for an empty string. An unset field blocks review.
+
+**SQL Server required** · **Try it yourself** — Review an invoice summary without running it.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/execute-1.webp"><kbd>E</kbd> Check the database, procedure and parameter types</a></li>
+  <li><a href="assets/execute-2.webp"><kbd>North</kbd> Enter the region without SQL quotes</a></li>
+  <li><a href="assets/execute-3.webp"><kbd>↓</kbd> Select the decimal OUTPUT parameter</a></li>
+  <li><a href="assets/execute-4.webp"><kbd>→</kbd> Start the output at NULL</a></li>
+  <li><a href="assets/execute-5.webp"><kbd>F5</kbd> Check the bound values and target</a></li>
+  <li><a href="assets/execute-6.webp"><kbd>End</kbd> Inspect the call and return code column. Press Esc to go back</a></li>
+</ol>
+</div>
+
+**Run** · Press `F5`, review the SQL through the last line, then press `y`. This opens a new tab and session. Writes can commit independently of your current transaction. Use `F6` to cancel, `[ ]` to switch result sets and **Messages** for server output. The last set contains the return code and OUTPUT values.
+
+**Values** · Use a decimal point and dates like `2026-03-15`. Check the definition before choosing `DEFAULT` when the catalog cannot confirm a default. For OUTPUT, supply a value or `NULL`. Use `F8` for an editable EXEC template when a type is unsupported or you need non-ASCII text in a `varchar` or `char`.
+
+**Parameter sets** · Press `F4` on each field to include, then `F2` and enter a new name. Selected values are stored in plain text under `procedure-sets/` beside `config.toml`. Leave sensitive fields unchecked. Use `F3` and the same name to recall a set for this target and procedure. Radverk checks the signature and leaves omitted fields unset. Recalling a set never runs it.
+
 ## Follow dependencies
 
 Press `L` or choose **Dependencies** in the object menu. **Depends on** lists objects used directly. **Referenced by** lists their callers. Only visible, resolved references in this database appear. Dynamic SQL and cross-database calls can leave gaps.

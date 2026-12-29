@@ -93,7 +93,7 @@ dialogs! {
     Sidebar, Agents, ChangePassword, Certificate, Identity,
     Password,
     About,Jobs,Settings,Layout, TargetDetails, Docker, Profiles, Transactions, Columns, Compare, Summary, Tools, Project,
-    NewCsv, Designer, Schema, Inspection, Store, Profiler, Sql, SqlReview, Sqlcmd, SqlcmdError, Syntax, Scripts,
+    NewCsv, Designer, Schema, Inspection, Procedure, Store, Profiler, Sql, SqlReview, Sqlcmd, SqlcmdError, Syntax, Scripts,
     Database, Cell, Insert, Csv, PreparingDelete, RowWrite, Write, Palette, Library,
     QuickMenu, Plan, Quick, Help, Export, Checking, Overwrite, Conflict, Recovery, History, Prod, Approve,
     FindField, Filter, Relations, Server, FindDatabase, Objects, Metadata, Path, Discard,

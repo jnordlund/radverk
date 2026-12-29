@@ -523,11 +523,12 @@ def main():
         exe = test_binary("test", "packages")
     elif not (installed or databases or trusted):
         inspection = "tests::inspection::isolated_inspection"
+        procedure = "tests::procedure::isolated_procedure"
         period_test = "tests::store::isolated_store_periods"
         tests = ISOLATED_TESTS
         if sql2025:
             tests += ("tests::results::isolated_sql_server_2025",)
-        ui = checked_binary("bin", "radverk", CATALOG_TEST, INTERACTIVE_TEST, period_test, inspection, *tests)
+        ui = checked_binary("bin", "radverk", CATALOG_TEST, INTERACTIVE_TEST, period_test, inspection, procedure, *tests)
         if not (periods or interactive or catalog or keychain):
             exe = checked_binary("test", "mssql", LOGIN_TEST, "microsoft::reject_unknown_issuer_and_wrong_pin",
                                  "microsoft::bounded_stream", "microsoft::cancel_mid_stream")
@@ -672,6 +673,8 @@ def main():
                 verify_changes(sqlcmd, rex=False)
                 seed_inspection(sqlcmd)
                 run(ui, "--ignored", "--exact", inspection, env=env, timeout=60)
+                run(ui, "--ignored", "--exact", procedure,
+                    env=dict(env, RADVERK_CONFIG_DIR=str(path / "procedure")), timeout=60)
 
 
 if __name__ == "__main__":

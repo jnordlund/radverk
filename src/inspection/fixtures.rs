@@ -15,6 +15,35 @@ fn item(name: &str, kind: &'static str) -> Item {
 fn procedure() -> Item {
     item("InvoiceSummary", "Procedure")
 }
+pub(crate) fn procedure_signature() -> db::procedure::Signature {
+    use db::procedure::{Argument, Signature};
+    Signature {
+        name: "[Shop].[sales].[InvoiceSummary]".into(),
+        stamp: "A".repeat(64),
+        args: vec![
+            Argument {
+                name: "@region".into(),
+                kind: "nvarchar".into(),
+                bytes: 24,
+                precision: 0,
+                scale: 0,
+                output: false,
+                builtin: true,
+                optional: false,
+            },
+            Argument {
+                name: "@total".into(),
+                kind: "decimal".into(),
+                bytes: 9,
+                precision: 12,
+                scale: 2,
+                output: true,
+                builtin: true,
+                optional: false,
+            },
+        ],
+    }
+}
 fn fixture() -> App {
     let mut a = query_fixture("DEV");
     let s = &mut a.sources[0];
@@ -158,6 +187,13 @@ fn manual_frames_inspection() {
     );
     let mut a = fixture();
     manual_frames::seq(&mut a, "calls", 1, &["u", "enter"]);
+    let mut a = fixture();
+    manual_frames::seq(
+        &mut a,
+        "execute",
+        1,
+        &["E", "North", "down", "right", "F5", "end"],
+    );
 }
 
 #[test]
@@ -304,4 +340,38 @@ fn cancelled_and_stale_jobs_cannot_apply() {
         assert!(a.dialog.is_none());
         assert!(token.is_cancelled());
     }
+}
+
+#[test]
+fn procedure_review_requires_a_painted_call_and_the_same_target() {
+    use crate::procedure::Command as C;
+    let mut a = fixture();
+    a.sources[0].profile.editor.read_only = true;
+    key(&mut a, Char('E'));
+    assert!(a.dialog.is_none() && a.notice.contains("Read-only"));
+    a.sources[0].profile.editor.read_only = false;
+    key(&mut a, Char('E'));
+    key(&mut a, F(5));
+    assert!(paint(&mut a, 80, 24).contains("Enter a value"));
+    key(&mut a, Char('7'));
+    key(&mut a, Right);
+    key(&mut a, Left);
+    paint(&mut a, 80, 24);
+    click(&mut a, C::Select(1));
+    paint(&mut a, 80, 24);
+    click(&mut a, C::Mode(1));
+    paint(&mut a, 80, 24);
+    click(&mut a, C::Review);
+    settle(&mut a);
+    assert!(paint(&mut a, 80, 24).contains("@p1 = \"7\""));
+    key(&mut a, End);
+    key(&mut a, Char('y'));
+    assert!(paint(&mut a, 80, 24).contains("Execute"));
+    a.input(crossterm::event::Event::Paste("y".into()));
+    assert!(matches!(a.dialog, Some(Dialog::Procedure(_))));
+    a.sources[0].profile.database = "Other".into();
+    a.act(Action::Confirm);
+    assert!(a.dialog.is_none() && a.notice.contains("Target changed"));
+    assert_eq!(a.tabs.len(), 1);
+    assert_eq!(a.tab().editor.text(), "SELECT 42 AS Draft;");
 }

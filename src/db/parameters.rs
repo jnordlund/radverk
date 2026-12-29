@@ -1,6 +1,7 @@
 //! Quick Query declarations are comments. Only typed RPC values cross the wire.
 use crate::storage::Result;
 use mssql_rs::ToSql;
+use mssql_tds::datatypes::sqltypes::SqlType;
 use mssql_tds::message::parameters::rpc_parameters::{RpcParameter, StatusFlags};
 
 pub struct Field {
@@ -10,14 +11,8 @@ pub struct Field {
     pub required: bool,
 }
 pub struct Parameter {
-    name: String,
-    value: Value,
-}
-enum Value {
-    Int(i32),
-    Big(i64),
-    Bit(bool),
-    Text(String),
+    pub(super) name: String,
+    pub(super) value: SqlType,
 }
 
 pub fn declarations(sql: &str) -> Result<Vec<Field>> {
@@ -82,34 +77,40 @@ impl Field {
             return Err("A required parameter is empty.".into());
         }
         let value = match self.kind {
-            "int" => Value::Int(self.value.parse().map_err(|_| "Enter a valid int.")?),
-            "bigint" => Value::Big(self.value.parse().map_err(|_| "Enter a valid bigint.")?),
-            "bit" => Value::Bit(match self.value.as_str() {
+            "int" => self
+                .value
+                .parse::<i32>()
+                .map_err(|_| "Enter a valid int.")?
+                .to_sql(),
+            "bigint" => self
+                .value
+                .parse::<i64>()
+                .map_err(|_| "Enter a valid bigint.")?
+                .to_sql(),
+            "bit" => (match self.value.as_str() {
                 "1" | "true" => true,
                 "0" | "false" => false,
                 _ => return Err("Enter 0 or 1 for bit.".into()),
-            }),
+            })
+            .to_sql(),
             "nvarchar" if self.value.len() <= 4096 && !self.value.chars().any(char::is_control) => {
-                Value::Text(self.value.clone())
+                self.value.to_sql()
             }
             _ => return Err("Enter up to 4096 bytes of text on one line.".into()),
         };
         Ok(Parameter {
             name: format!("@{}", self.name),
-            value,
+            value: value.map_err(|_| "Cannot encode parameter.")?,
         })
     }
 }
 impl Parameter {
     pub(super) fn rpc(&self) -> RpcParameter {
-        let value = match &self.value {
-            Value::Int(n) => n.to_sql(),
-            Value::Big(n) => n.to_sql(),
-            Value::Bit(n) => n.to_sql(),
-            Value::Text(s) => s.to_sql(),
-        }
-        .expect("primitive SQL types have infallible encodings");
-        RpcParameter::new(Some(self.name.clone()), StatusFlags::NONE, value)
+        RpcParameter::new(
+            Some(self.name.clone()),
+            StatusFlags::NONE,
+            self.value.clone(),
+        )
     }
 }
 

@@ -28,6 +28,7 @@ mod objects;
 mod palette;
 mod plan;
 mod popup;
+mod procedure;
 mod profiler;
 mod profiles;
 mod project;

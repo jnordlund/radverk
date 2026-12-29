@@ -708,6 +708,9 @@ impl Commands {
             }
             if let Some(obj) = obj {
                 use crate::inspection::View;
+                if obj.kind == radverk::db::Kind::Procedure {
+                    self.add(Objects, "E", "Execute procedure", ExecuteProcedure);
+                }
                 if obj.kind != radverk::db::Kind::Table {
                     self.add(Objects, "o", "Read definition", Explore(View::Definition));
                 }
