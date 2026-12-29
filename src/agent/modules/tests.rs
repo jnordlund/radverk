@@ -10,6 +10,20 @@ fn module(name: &str, kind: &str, extra: &str) -> Row {
     Row::from_tds(&[], vec![sql("bill"), sql(name), sql(kind), sql(extra)])
 }
 
+fn link(name: &str, kind: &str, direction: &str, resolution: &str) -> Row {
+    Row::from_tds(
+        &[],
+        vec![
+            sql("bill"),
+            sql(name),
+            sql(kind),
+            sql(direction),
+            Null,
+            sql(resolution),
+        ],
+    )
+}
+
 fn unavailable() -> Row {
     Row::from_tds(&[], vec![Null, Null, Null, Null])
 }
@@ -103,9 +117,10 @@ fn records_are_atomic_with_byte_and_count_limits() {
 #[test]
 fn dependencies_distinguish_incomplete_links_from_missing_permissions() {
     let rows = [
-        module("Invoice", "U", "outbound"),
-        module("Reconcile", "P", "inbound"),
-        module("Set]Status", "P", "self"),
+        link("Invoice", "U", "outbound", "confirmed"),
+        link("Reconcile", "P", "inbound", "confirmed"),
+        link("Set]Status", "P", "self", "confirmed"),
+        link("OldReport", "P", "inbound", "possible"),
     ];
     let out = dependencies(procedure(), &rows, 4096).unwrap();
     assert!(out.partial);
@@ -121,9 +136,10 @@ fn dependencies_distinguish_incomplete_links_from_missing_permissions() {
     assert_eq!(
         out.data["links"],
         json!([
-            {"qualified_name":"[bill].[Invoice]", "kind":"table", "direction":"outbound"},
-            {"qualified_name":"[bill].[Reconcile]", "kind":"procedure", "direction":"inbound"},
-            {"qualified_name":"[bill].[Set]]Status]", "kind":"procedure", "direction":"self"}
+            {"qualified_name":"[bill].[Invoice]", "kind":"table", "direction":"outbound", "resolution":"confirmed"},
+            {"qualified_name":"[bill].[Reconcile]", "kind":"procedure", "direction":"inbound", "resolution":"confirmed"},
+            {"qualified_name":"[bill].[Set]]Status]", "kind":"procedure", "direction":"self", "resolution":"confirmed"},
+            {"qualified_name":"[bill].[OldReport]", "kind":"procedure", "direction":"inbound", "resolution":"possible"}
         ])
     );
     let out = dependencies(procedure(), &[unavailable()], 4096).unwrap();
@@ -139,7 +155,7 @@ fn dependencies_distinguish_incomplete_links_from_missing_permissions() {
 fn names_with_control_characters_are_omitted_without_failing_the_list() {
     let rows = [
         module("sensitive\tname", "P", "sensitive source"),
-        module("OnPaid", "TR", "UPDATE [Invoice]"),
+        link("OnPaid", "TR", "outbound", "confirmed"),
     ];
     let out = search(&rows, true, 4096).unwrap();
     assert!(out.partial);

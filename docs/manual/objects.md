@@ -87,13 +87,17 @@ Select a procedure in **Objects** and press `E` or right-click and choose **Exec
 
 ## Follow dependencies
 
-Press `L` or choose **Dependencies** in the object menu. **Depends on** lists objects used directly. **Referenced by** lists their callers. Only visible, resolved references in this database appear. Dynamic SQL and cross-database calls can leave gaps.
+Press `L` or choose **Dependencies**. **Depends on** and **Referenced by** show confirmed links between visible objects in this database.
+
+`EXEC dbo.MinProc` identifies a target. With `EXEC MinProc`, SQL Server can resolve the schema at run time. **Possible caller** marks the calling module. **Possible target** lists each visible match, such as `dbo.MinProc` and `archive.MinProc`. Even a single match is only a possibility.
+
+Zero confirmed callers does not mean a procedure is unused. Permissions, dynamic SQL, unresolved names and cross-database calls can leave gaps.
 
 **SQL Server required** · **Try it yourself** — Follow a reference in either direction.
 
 <div class="walkthrough">
 <ol>
-  <li><a href="assets/links-1.webp"><kbd>L</kbd> Find the table used by InvoiceSummary and the report that calls it</a></li>
+  <li><a href="assets/links-1.webp"><kbd>L</kbd> Compare MonthlyReport, a confirmed caller, with LegacyReport, a possible caller</a></li>
   <li><a href="assets/links-2.webp"><kbd>Enter</kbd> Follow Invoices and check who references it</a></li>
   <li><a href="assets/links-3.webp"><kbd>Esc</kbd> Return to the same selection</a></li>
 </ol>

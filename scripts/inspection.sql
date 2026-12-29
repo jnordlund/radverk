@@ -19,6 +19,19 @@ CREATE SCHEMA archive;
 GO
 CREATE SCHEMA changes;
 GO
+CREATE PROCEDURE dbo.MinProc AS SELECT 1;
+GO
+CREATE PROCEDURE archive.MinProc AS SELECT 2;
+GO
+CREATE PROCEDURE changes.LegacyCaller AS EXEC MinProc;
+GO
+CREATE PROCEDURE sales.HiddenCaller AS EXEC MinProc;
+GO
+DENY VIEW DEFINITION ON OBJECT::sales.HiddenCaller TO radverk_probe;
+GRANT EXECUTE ON OBJECT::sales.HiddenCaller TO radverk_probe;
+DENY VIEW DEFINITION ON OBJECT::archive.MinProc TO radverk_probe;
+GRANT EXECUTE ON OBJECT::archive.MinProc TO radverk_probe;
+GO
 CREATE PROCEDURE changes.Revise AS SELECT 1 AS BeforeRevision;
 GO
 GRANT ALTER ON SCHEMA::changes TO radverk_live;
@@ -52,6 +65,8 @@ GO
 GRANT EXECUTE ON sales.InvoiceSummary TO radverk_live;
 GO
 CREATE PROCEDURE archive.InvoiceSummary AS SELECT 1 AS ArchiveOnly;
+GO
+CREATE PROCEDURE sales.LegacyReport AS EXEC InvoiceSummary;
 GO
 CREATE PROCEDURE sales.Report AS EXEC sales.InvoiceSummary;
 GO

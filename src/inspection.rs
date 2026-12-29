@@ -202,7 +202,7 @@ impl Page {
         match &self.body {
             Body::Source(c) if c.params => c.data.parameters.len(),
             Body::Source(c) => c.lines.len(),
-            Body::Links(e) => e.inbound.len() + e.outbound.len(),
+            Body::Links(e) => link_rows(e).count(),
             Body::Search(s) => s.results.as_ref().map_or(0, |m| m.count),
             _ => 0,
         }
@@ -215,6 +215,17 @@ impl Page {
             .max((self.selected + 1).saturating_sub(size));
     }
 }
+pub(crate) fn link_rows(edges: &Edges) -> impl Iterator<Item = (&'static str, &Item)> {
+    [
+        ("Depends on", &edges.outbound),
+        ("Referenced by", &edges.inbound),
+        ("Possible target", &edges.possible_outbound),
+        ("Possible caller", &edges.possible_inbound),
+    ]
+    .into_iter()
+    .flat_map(|(label, items)| items.iter().map(move |item| (label, item)))
+}
+
 enum Reply {
     Body(Box<Body>),
     Hits(Matches),
@@ -609,13 +620,7 @@ impl Panel {
                 p.selected = index;
                 match &p.body {
                     Body::Links(e) => {
-                        let item = e
-                            .outbound
-                            .iter()
-                            .chain(&e.inbound)
-                            .nth(index)
-                            .unwrap()
-                            .clone();
+                        let item = link_rows(e).nth(index).unwrap().1.clone();
                         self.push(View::Dependencies, item, None)
                     }
                     Body::Search(s) => {

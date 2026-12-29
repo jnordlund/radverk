@@ -269,12 +269,13 @@ fn dependencies(mut data: Value, rows: &[Row], budget: usize) -> Result<Output> 
     data["available"] = json!(available);
     data["complete"] = json!(false);
     data["limitations"] = json!(
-        "Visible local SQL expression dependencies only. Dynamic SQL, unresolved names and external references are omitted."
+        "Visible local references only. Possible links match unqualified calls by name only. Zero confirmed callers does not mean unused. Dynamic SQL, unresolved names and external references can be missing."
     );
     let links = rows.iter().filter(|_| available).filter_map(|row| {
         let link = object(row).transpose()?;
         Some(link.and_then(|mut link| {
             link["direction"] = json!(row.get::<&str, _>(3).ok_or(READ_ERROR)?);
+            link["resolution"] = json!(row.get::<&str, _>(5).ok_or(READ_ERROR)?);
             Ok(link)
         }))
     });

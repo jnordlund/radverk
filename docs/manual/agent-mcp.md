@@ -67,6 +67,8 @@ Pass the exact `profile` to each database tool. The optional `database` argument
 | [Send a draft to the TUI](agent-tui.md#receive-a-query-draft) | `send_query_draft(sql)` |
 | [Propose SQL for review](agent-review.md) | `propose_change(profile, id, explanation, sql)`, `proposal_status(id)` |
 
+For `dependencies`, check each link’s `resolution`. A `possible` link is a [name match](objects.md#follow-dependencies), even when there is only one visible target.
+
 For MCP client developers, `tools/list` supplies JSON schemas and defaults. Read the version 1 response in `structuredContent`. The text block contains the same JSON. Check `isError`, `ok`, `target` and `partial`. Tool failures have a stable `error.code`. Invalid protocol requests use JSON-RPC errors. Radverk accepts up to four concurrent calls and 2 MiB per input line. Cancel a request with `notifications/cancelled`. Closing stdin ends the session.
 
 When `query` or `explain` returns `server_error`, check the optional integer fields `error.sql_number` and `error.batch_line`. The line counts from 1 in the submitted SQL and is omitted for procedure errors. Use the [SQL number guide](agent-cli.md#check-a-failed-query-or-estimate) to check the query. For example, on 207, use `describe_object` to verify the column names on the same target. Both fields can be absent. Radverk withholds the original server message and any rows read before the error.
