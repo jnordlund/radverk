@@ -253,7 +253,9 @@ impl Canvas<'_, '_> {
             }
         }
         let grid = &app.tab().grid;
-        let detail = if grid.visible.is_empty() && !grid.filter.is_empty() {
+        let detail = if grid.pending_filter().is_some() {
+            ("Esc", "Cancel filter", Action::Clear)
+        } else if grid.visible.is_empty() && !grid.filter.is_empty() {
             ("Esc", "Clear filter", Action::Clear)
         } else if grid.detail_visible() {
             ("Enter", "Close", Detail)

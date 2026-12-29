@@ -389,7 +389,8 @@ impl Canvas<'_, '_> {
                 ImportCsv,
             );
         }
-        if live && t.preview && g.filter.is_empty() {
+        let unfiltered = g.filter.is_empty() && g.pending_filter().is_none();
+        if live && t.preview && unfiltered {
             self.button(
                 r.x + 2,
                 r.bottom() - 1,
@@ -402,10 +403,18 @@ impl Canvas<'_, '_> {
                 Edit,
             );
         }
-        if live && g.filter.is_empty() && t.query.has_output() && !t.query.sets.is_empty() {
+        if live && unfiltered && t.query.has_output() && !t.query.sets.is_empty() {
             self.put(r.x + 2, r.bottom() - 1, 18, " Read-only grid ", ink(DIM));
         }
-        if !g.filter.is_empty() {
+        if g.pending_filter().is_some() {
+            self.button(
+                r.x + 2,
+                r.bottom() - 1,
+                " Filtering… Esc cancel × ",
+                ink(GOLD),
+                Action::Clear,
+            )
+        } else if !g.filter.is_empty() {
             let space = r.width.saturating_sub(if live && t.preview {
                 52
             } else if t.query.sets.len() > 1 {

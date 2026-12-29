@@ -243,6 +243,9 @@ impl App {
                     self.dialog = Some(Dialog::Filter(draft));
                 }
             }
+            Clear if self.tab().grid.pending_filter().is_some() => {
+                self.active().grid.cancel_filter()
+            }
             Clear => {
                 self.active().grid.remember_order();
                 let grid = &mut self.active().grid;

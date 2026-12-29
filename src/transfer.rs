@@ -192,6 +192,8 @@ impl App {
         let t = self.tab();
         if self.exporting.is_some() {
             Some("An export is already running")
+        } else if t.grid.pending_filter().is_some() {
+            Some("Wait for the local filter or cancel it")
         } else if t.read.is_some()
             || t.cell.pending.is_some()
             || t.job.is_some()

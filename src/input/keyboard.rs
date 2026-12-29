@@ -330,6 +330,7 @@ impl App {
             }
             Esc if self.tab().grid.messages => Results,
             _ if self.tab().grid.messages => return,
+            Esc if self.tab().grid.pending_filter().is_some() => Clear,
             Esc if self.tab().grid.detail_visible() => Detail,
             Esc if !self.tab().grid.filter.is_empty() => Clear,
             Char('v') if !ctrl => Columns,

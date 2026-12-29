@@ -410,7 +410,10 @@ pub struct FilterPanel {
 impl FilterPanel {
     pub fn new(g: &crate::grid::Grid) -> Self {
         Self {
-            order: g.local_order(),
+            order: g
+                .pending_filter()
+                .cloned()
+                .unwrap_or_else(|| g.local_order()),
             name: None,
             status: String::new(),
             next: 0,
@@ -503,7 +506,7 @@ impl App {
             }
             LocalFilter(5) => {
                 if let Some(v) = g.recent_filters.pop_front() {
-                    g.apply_order(v);
+                    g.request_filter(v);
                     self.dialog = None
                 } else {
                     p.status = "No earlier local view.".into()
@@ -520,8 +523,8 @@ impl App {
                 let order = std::mem::take(&mut p.order);
                 if order != g.local_order() {
                     g.remember_order();
-                    g.apply_order(order)
                 }
+                g.request_filter(order);
                 self.dialog = None
             }
             _ => self.prompt_action(action),

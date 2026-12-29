@@ -1,4 +1,5 @@
 mod local;
+mod search;
 pub use local::{Layout, LocalOrder};
 use std::{cmp::Ordering, sync::Arc};
 use unicode_width::UnicodeWidthStr;
@@ -141,6 +142,27 @@ impl Value {
             _ => self.raw(),
         }
     }
+    fn matches_label(&self, needle: &str, scratch: &mut String) -> bool {
+        use std::fmt::Write;
+        scratch.clear();
+        match self {
+            Self::Number(n) => write!(scratch, "{n}").unwrap(),
+            Self::Null => return "null".contains(needle),
+            Self::Bit(true) => return "true".contains(needle),
+            Self::Bit(false) => return "false".contains(needle),
+            Self::Text(s) if s.is_empty() => return "\"\"".contains(needle),
+            Self::Text(s) if s == "NULL" => return "\"null\"".contains(needle),
+            Self::Text(s) if s.is_ascii() => {
+                scratch.push_str(s);
+                scratch.make_ascii_lowercase();
+            }
+            // Whole-string lowercasing preserves contextual mappings such as final sigma.
+            Self::Text(s) => return s.to_lowercase().contains(needle),
+            _ => return self.label().to_lowercase().contains(needle),
+        }
+        scratch.contains(needle)
+    }
+
     pub fn detail(&self) -> String {
         match self {
             Self::Null => "SQL NULL".into(),
@@ -204,6 +226,7 @@ fn pretty_json(text: &str) -> Option<String> {
     Some(out)
 }
 
+#[derive(Clone)]
 pub struct Column {
     pub name: String,
     pub kind: String,
@@ -281,6 +304,7 @@ pub struct Grid {
     pub hide_empty: bool,
     pub layouts: std::collections::BTreeMap<String, Layout>,
     pub filter: String,
+    search: Option<search::Search>,
     pub filters: std::collections::BTreeMap<String, LocalOrder>,
     pub recent_filters: std::collections::VecDeque<LocalOrder>,
     pub hidden_match: bool,
@@ -390,6 +414,7 @@ impl Grid {
                 .find(|&&c| !hidden[c])
                 .unwrap();
         }
+        self.cancel_filter();
         // Refresh the filter once against the final set, even for reveal-only changes.
         for (col, hide) in self.cols.iter_mut().zip(hidden) {
             col.hidden = hide;
@@ -419,6 +444,7 @@ impl Grid {
         Ok(())
     }
     pub fn reset_columns(&mut self) {
+        self.cancel_filter();
         self.hidden_match = false;
         self.order = (0..self.cols.len()).collect();
         for c in &mut self.cols {
@@ -465,14 +491,20 @@ impl Grid {
         self.refresh();
     }
     pub fn refresh(&mut self) {
+        self.cancel_filter();
         let id = self.visible.get(self.row).copied();
         self.visible.clear();
         self.hidden_match = false;
-        self.extend_visible(0, id);
+        self.extend_visible(0, id, || false);
         self.anchor = None;
         self.scroll = None;
     }
-    fn extend_visible(&mut self, start: usize, selected: Option<usize>) {
+    fn extend_visible(
+        &mut self,
+        start: usize,
+        selected: Option<usize>,
+        cancelled: impl Fn() -> bool,
+    ) {
         let predicate = local::Predicate::parse(&self.filter, self.cols.len());
         let needle = if self.filter.starts_with("::") {
             &self.filter[1..]
@@ -480,7 +512,9 @@ impl Grid {
             &self.filter
         }
         .to_lowercase();
-        self.visible.extend((start..self.rows.len()).filter(|&id| {
+        let mut scratch = String::new();
+        let incoming = (start..self.rows.len()).take_while(|_| !cancelled());
+        self.visible.extend(incoming.filter(|&id| {
             if let Some(p) = &predicate {
                 return match p.row_match(&self.rows[id], &self.cols) {
                     local::RowMatch::None => false,
@@ -496,7 +530,7 @@ impl Grid {
             }
             let mut hidden = false;
             for (col, value) in self.cols.iter().zip(self.rows[id].iter()) {
-                if value.label().to_lowercase().contains(&needle) {
+                if value.matches_label(&needle, &mut scratch) {
                     if !col.hidden {
                         return true;
                     }
@@ -506,6 +540,9 @@ impl Grid {
             self.hidden_match |= hidden;
             hidden
         }));
+        if cancelled() {
+            return;
+        }
         if let Some((col, desc)) = self.sort {
             self.visible.sort_by(|&a, &b| {
                 for (i, reverse) in
@@ -538,7 +575,7 @@ impl Grid {
             let anchor = self
                 .anchor
                 .and_then(|(r, c)| self.visible.get(r).map(|&id| (id, c)));
-            self.extend_visible(start, self.visible.get(self.row).copied());
+            self.extend_visible(start, self.visible.get(self.row).copied(), || false);
             self.anchor = anchor
                 .and_then(|(id, c)| self.visible.iter().position(|&i| i == id).map(|r| (r, c)));
         }
