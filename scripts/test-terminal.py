@@ -153,6 +153,23 @@ def check_tab_names(t, root):
     t.expect("● plan.sql", "SELECT 101;", absent=("east/plan.sql", "west/plan.sql"))
     print("PASS  Same-name SQL tabs, mouse and keyboard switching, and close", flush=True)
 
+    t.resize(100, 32)
+    for region, sql in (("north", "SELECT 303;"), ("south", "SELECT 404;")):
+        name = f"monthly_reconciliation_{region}.sql"
+        (root / name).write_text(sql)
+        t.send("\x0f")
+        t.expect("Open UTF-8")
+        t.paste(f"~/{name}")
+        t.send("\r")
+        t.expect(sql, absent=("Open UTF-8",))
+    t.send("3")
+    t.expect("monthly_re…north.sql", "● monthly_re…south.sql")
+    t.click("monthly_re…north.sql")
+    t.expect("● monthly_re…north.sql", "SELECT 303;")
+    t.send("\x1b[B\r")
+    t.expect("● monthly_re…south.sql", "SELECT 404;")
+    print("PASS  Distinct long filenames at 100 columns", flush=True)
+
 
 def check_sql_files(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="sql-files-") as home:
@@ -166,10 +183,17 @@ def check_sql_files(binary):
         with rex_session(label, "--cwd", work, "--shell=none", "--", "/usr/bin/env",
                          f"HOME={home}", f"RADVERK_CONFIG_DIR={home}/config", binary) as pair:
             t = Terminal(*pair)
-            t.resize(120, 34)
+            t.resize(100, 32)
             t.expect("Try the demo")
             t.send("d")
-            t.expect("SIMULATED")
+            t.expect("SIMULATED", "FirstName", "Erik", "Sara", absent=("Row detail",))
+            t.click("Sara", double=True)
+            check_inspector(t, "Sara")
+            t.resize(120, 34)
+            t.expect("Erik", "Row detail")
+            t.send("\r")
+            t.expect("Sara", absent=("Row detail",))
+            print("PASS  Demo grid at 100 columns and explicit detail across resize", flush=True)
             t.send("\x0f")
             t.expect("Open UTF-8")
             t.paste("~/mixed file.sql")

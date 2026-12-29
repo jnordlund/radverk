@@ -14,7 +14,9 @@ use std::{
 };
 
 const INVALID: &str = "Unsupported settings. Check the version and values.";
-const IO: &str = "Cannot read or save settings. Check the path and permissions.";
+const INTERFACE_READ: &str = "Cannot read interface settings.";
+const READ: &str = "Cannot read settings file.";
+const WRITE: &str = "Cannot save settings file.";
 fn binary_option<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<u32>, D::Error> {
@@ -278,7 +280,13 @@ impl Item {
     }
 }
 pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    let meta = fs::symlink_metadata(path).io_context(IO)?;
+    read_with_context(path, READ)
+}
+fn read_with_context<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    operation: &'static str,
+) -> Result<T> {
+    let meta = fs::symlink_metadata(path).io_context(operation)?;
     if !meta.is_file() || meta.len() > MAX {
         return Err(INVALID.into());
     }
@@ -287,10 +295,10 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(path)
-        .io_context(IO)?
+        .io_context(operation)?
         .take(MAX + 1)
         .read_to_end(&mut bytes)
-        .io_context(IO)?;
+        .io_context(operation)?;
     if bytes.len() as u64 > MAX {
         return Err(INVALID.into());
     }
@@ -310,11 +318,11 @@ pub(crate) fn write<T: Serialize>(path: &Path, values: T, replace: bool) -> Resu
     if bytes.len() as u64 > MAX {
         return Err(INVALID.into());
     }
-    let mut temp =
-        tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new("."))).io_context(IO)?;
-    temp.write_all(&bytes).io_context(IO)?;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))
+        .io_context(WRITE)?;
+    temp.write_all(&bytes).io_context(WRITE)?;
     if replace {
-        temp.persist(path).io_context(IO)?;
+        temp.persist(path).io_context(WRITE)?;
     } else {
         temp.persist_noclobber(path)
             .io_context("Choose a new settings file.")?;
@@ -323,10 +331,10 @@ pub(crate) fn write<T: Serialize>(path: &Path, values: T, replace: bool) -> Resu
 }
 fn load() -> Result<Saved> {
     let path = Profiles::path()?.with_file_name("interface.json");
-    if !path.try_exists().io_context(IO)? {
+    if !path.try_exists().io_context(INTERFACE_READ)? {
         return Ok(Saved::default());
     }
-    read(&path)
+    read_with_context(&path, INTERFACE_READ)
 }
 fn save(old: Saved, new: Saved) -> Result<()> {
     let _lock = Profiles::lock()?;
@@ -420,7 +428,7 @@ pub struct Panel {
     pub mode: Mode,
     pub text: String,
     pub search: String,
-    pub message: &'static str,
+    pub message: String,
     job: Option<Job<Outcome>>,
 }
 impl Panel {
@@ -692,7 +700,7 @@ impl App {
         self.formats.presets.load();
         match load() {
             Ok(saved) => self.settings.saved = saved,
-            Err(e) => self.notice = e.message().into(),
+            Err(e) => self.notice = e.into(),
         }
     }
     pub fn settings_id(&self) -> &str {
@@ -717,7 +725,7 @@ impl App {
             mode: Mode::List,
             text: String::new(),
             search: String::new(),
-            message: "",
+            message: String::new(),
             job: None,
         })))
     }
@@ -731,13 +739,13 @@ impl App {
                 self.dialog = None;
                 self.notice = "Settings applied.".into();
             }
-            Some(Ok(Outcome::Exported)) => p.message = "Exported selected layer only.",
+            Some(Ok(Outcome::Exported)) => p.message = "Exported selected layer only.".into(),
             Some(Ok(Outcome::Imported(v))) => {
                 let desktop = p.layer().desktop;
                 *p.layer() = Values { desktop, ..v };
-                p.message = "Imported draft · Ctrl+S to apply."
+                p.message = "Imported draft · Ctrl+S to apply.".into()
             }
-            Some(Err(e)) => p.message = e.message(),
+            Some(Err(e)) => p.message = e.into(),
             None => {}
         }
     }
@@ -749,7 +757,7 @@ impl App {
         if p.busy() {
             return;
         }
-        p.message = "";
+        p.message.clear();
         if p.mode == Mode::Bind {
             match c {
                 C::Close => p.mode = Mode::List,
@@ -839,7 +847,7 @@ impl App {
             C::Next | C::Reset if p.visible().contains(&p.item) => {
                 let item = p.item;
                 if item == Item::Desktop && p.scope != 2 {
-                    p.message = "System alerts are session only. Select Session.";
+                    p.message = "System alerts are session only. Select Session.".into();
                     return;
                 }
                 let effective = p.draft.effective(&p.id, item).0;
@@ -873,7 +881,7 @@ pub struct Local<T> {
     saving: Option<Job<T>>,
     // Merge rapid changes against the latest request, never against stale disk state.
     requested: Option<T>,
-    pub status: &'static str,
+    pub status: String,
 }
 impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + Send + 'static>
     Local<T>
@@ -884,12 +892,12 @@ impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + 
             data: T::default(),
             saving: None,
             requested: None,
-            status: "",
+            status: String::new(),
         }
     }
     fn read(file: &str) -> Result<T> {
         let path = Profiles::path()?.with_file_name(file);
-        if path.try_exists().io_context(IO)? {
+        if path.try_exists().io_context(READ)? {
             read(&path)
         } else {
             Ok(T::default())
@@ -898,7 +906,7 @@ impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + 
     pub fn load(&mut self) {
         match Self::read(self.file) {
             Ok(v) => self.data = v,
-            Err(e) => self.status = e.message(),
+            Err(e) => self.status = e.into(),
         }
     }
     pub fn busy(&self) -> bool {
@@ -915,7 +923,7 @@ impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + 
         self.requested = Some(data.clone());
         let old = self.data.clone();
         let file = self.file;
-        self.status = "Saving…";
+        self.status = "Saving…".into();
         self.saving = Some(start(move || {
             let _guard = Profiles::lock()?;
             if Self::read(file)? != old {
@@ -937,9 +945,9 @@ impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + 
                         self.save(next);
                         return;
                     }
-                    "Saved"
+                    "Saved".into()
                 }
-                Err(e) => e.message(),
+                Err(e) => e.into(),
             }
         }
     }
@@ -948,6 +956,38 @@ impl<T: Default + Clone + PartialEq + Serialize + serde::de::DeserializeOwned + 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_failures_keep_the_operation_and_redact_input() {
+        use crate::tests::{paint, settle};
+        use std::io::{Error, ErrorKind};
+        let mut app = App::new();
+        app.open_settings();
+        for (kind, operation, reason) in [
+            (
+                ErrorKind::PermissionDenied,
+                INTERFACE_READ,
+                "Permission denied.",
+            ),
+            (ErrorKind::NotFound, READ, "File or directory not found."),
+            (ErrorKind::StorageFull, WRITE, "Disk full."),
+        ] {
+            let Some(Dialog::Settings(p)) = &mut app.dialog else {
+                panic!()
+            };
+            p.job = Some(start(move || {
+                Err(Error::new(kind, "/private/path password=marker SELECT 1"))
+                    .io_context(operation)
+            }));
+            settle(&mut app);
+            let screen = paint(&mut app, 80, 24);
+            assert!(
+                screen.contains(&format!("{reason} {operation}")),
+                "{screen}"
+            );
+            assert!(!screen.contains("marker") && !screen.contains("/private/path"));
+        }
+    }
+
     #[test]
     fn legacy_profile_import_session_priority_restart_and_portable_export() {
         let tmp = tempfile::tempdir().unwrap();

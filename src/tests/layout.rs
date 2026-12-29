@@ -263,6 +263,62 @@ fn panel_shortcuts_and_mouse_clicks_reach_the_same_named_panels() {
 }
 
 #[test]
+fn demo_starts_with_grid_rows_even_when_detail_would_cover_them() {
+    for (w, h, split) in [
+        (80, 24, true),
+        (99, 32, true),
+        (100, 24, false),
+        (100, 32, false),
+        (101, 32, false),
+        (102, 32, true),
+        (120, 40, true),
+    ] {
+        let mut a = App::new();
+        let screen = paint(&mut a, w, h);
+        assert_eq!(screen.contains("Row detail"), split, "{w}x{h}");
+        let header = find(&a, Sort(1));
+        for (offset, text) in [(0, "FirstName"), (2, "Erik"), (3, "Sara")] {
+            let start = usize::from((header.y + offset) * w + header.x);
+            let value: String = screen
+                .chars()
+                .skip(start)
+                .take(header.width.into())
+                .collect();
+            assert!(value.contains(text), "{w}x{h}: {value}");
+        }
+        assert_eq!(a.tab().grid.copy().unwrap(), "Sara");
+    }
+}
+
+#[test]
+fn demo_respects_explicit_detail_choices_after_resize() {
+    let mut a = App::new();
+    a.dialog = Some(Dialog::Profiles(Box::new(crate::profiles::Panel::welcome(
+        Default::default(),
+    ))));
+    paint(&mut a, 120, 40);
+    a.input(Event::Resize(100, 32));
+    paint(&mut a, 100, 32);
+    key(&mut a, Char('d'));
+    assert!(!paint(&mut a, 100, 32).contains("Row detail"));
+    key(&mut a, Enter);
+    for w in [100, 120, 101] {
+        a.input(Event::Resize(w, 32));
+        assert!(paint(&mut a, w, 32).contains("Row detail"));
+    }
+    click(&mut a, Detail);
+    for w in [101, 120, 100] {
+        a.input(Event::Resize(w, 32));
+        assert!(!paint(&mut a, w, 32).contains("Row detail"));
+    }
+    click(&mut a, Detail);
+    assert!(paint(&mut a, 100, 32).contains("Row detail"));
+    key(&mut a, Esc);
+    assert!(!paint(&mut a, 100, 32).contains("Row detail"));
+    assert_eq!(a.tab().grid.copy().unwrap(), "Sara");
+}
+
+#[test]
 fn fixed_sizes_keep_target_selection_and_hit_areas() {
     let mut a = App::new();
     for (w, h) in [(160, 46), (120, 34), (80, 24), (99, 25), (100, 24)] {

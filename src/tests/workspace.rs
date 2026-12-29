@@ -585,3 +585,70 @@ fn new_query_uses_the_connection_or_highlighted_tab_according_to_focus() {
         );
     }
 }
+
+#[test]
+fn clipped_file_names_follow_resize_switch_rename_and_save_as() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = query_fixture("DEV");
+    for (region, sql) in [("north", "SELECT 1;"), ("south", "SELECT 2;")] {
+        let path = dir
+            .path()
+            .join(format!("monthly_reconciliation_{region}.sql"));
+        std::fs::write(&path, sql).unwrap();
+        app.open(path);
+        settle(&mut app);
+    }
+    let narrow = paint(&mut app, 100, 32);
+    assert!(narrow.contains("monthly_re…north.sql"));
+    assert!(narrow.contains("● monthly_re…south.sql"));
+    click(&mut app, Switch(1));
+    assert_eq!(app.tab().editor.text(), "SELECT 1;");
+    let wide = paint(&mut app, 160, 40);
+    assert!(wide.contains("● monthly_reconciliation_north.sql"));
+    assert!(wide.contains("monthly_reconciliation_south.sql"));
+    app.focus(Pane::Queries);
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    assert_eq!(app.tab().editor.text(), "SELECT 2;");
+    app.focus(Pane::Queries);
+    key(&mut app, Char('r'));
+    app.input(Event::Paste("Summary".into()));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 100, 32).contains("● Summary"));
+    key(&mut app, Char('r'));
+    key(&mut app, Enter);
+    assert!(paint(&mut app, 100, 32).contains("● monthly_re…south.sql"));
+    ctrl(&mut app, 'g');
+    let copy = dir.path().join("monthly_reconciliation_east.sql");
+    app.input(Event::Paste(copy.to_string_lossy().into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 100, 32);
+    assert!(screen.contains("east.sql") && !screen.contains("south.sql"));
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), "SELECT 2;");
+}
+
+#[test]
+fn clipped_file_names_preserve_unicode_badges_and_disambiguate_shared_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = query_fixture("PROD");
+    for region in ["west", "east"] {
+        let path = dir
+            .path()
+            .join(format!("monthly_reconciliation_{region}_report.sql"));
+        std::fs::write(&path, "SELECT 1;").unwrap();
+        app.open(path);
+        settle(&mut app);
+    }
+    let narrow = paint(&mut app, 100, 32);
+    assert!(narrow.contains("#2 ") && narrow.contains("#3 "));
+    let path = dir.path().join("monthly_reconciliation_東e\u{301}.sql");
+    std::fs::write(&path, "SELECT 3;").unwrap();
+    app.open(path);
+    settle(&mut app);
+    app.active().editor.insert("-- draft\n");
+    app.active().query.transaction = true;
+    app.focus(Pane::Queries);
+    let compact = paint(&mut app, 80, 24);
+    assert!(compact.contains("●TX ") && compact.contains("e\u{301}.sql * PROD"));
+}

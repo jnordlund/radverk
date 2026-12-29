@@ -115,14 +115,7 @@ fn run() -> io::Result<u8> {
     let local = launch.local_history.then_some(launch.target);
     let mut app = app::App::launch(launch);
     if args.is_empty() {
-        match radverk::storage::Profiles::load() {
-            Ok(settings) => {
-                app.dialog = Some(app::Dialog::Profiles(Box::new(profiles::Panel::welcome(
-                    settings,
-                ))));
-            }
-            Err(error) => app.notice = error.into(),
-        }
+        welcome(&mut app);
     }
     if let Some(target) = local {
         let root = radverk::storage::Profiles::path()?.with_file_name("history");
@@ -131,6 +124,17 @@ fn run() -> io::Result<u8> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     app.start_rex_demo();
     run_ui(app).map(|()| 0)
+}
+
+fn welcome(app: &mut app::App) {
+    match radverk::storage::Profiles::load() {
+        Ok(settings) => {
+            app.dialog = Some(app::Dialog::Profiles(Box::new(profiles::Panel::welcome(
+                settings,
+            ))));
+        }
+        Err(error) => app.notice = error.into(),
+    }
 }
 
 static TERMINATING: AtomicBool = AtomicBool::new(false);

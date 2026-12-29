@@ -350,7 +350,7 @@ impl Panel {
                     app.styles = s;
                     "Style preferences saved.".into()
                 }
-                Err(e) => e.message().into(),
+                Err(e) => e.into(),
             };
         }
         if let Some(result) = self.job.as_mut().and_then(poll) {
@@ -362,7 +362,7 @@ impl Panel {
                             self.status = super::FAILED.into()
                         }
                     }
-                    Err(err) => self.status = err.message().into(),
+                    Err(err) => self.status = err.into(),
                 }
             }
         }

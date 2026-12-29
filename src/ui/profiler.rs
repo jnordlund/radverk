@@ -52,7 +52,7 @@ impl Modal for kind::Profiler {
     const PASTE: Paste<Self> = |p, text| p.paste(&text);
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(ProfilerCommand(C::Scroll(2 * d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(App::profiler_action);
-    const DRAW: Draw<Self> = |p, ui, app, r| ui.profiler(r, p, app.profiler_filters.status);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.profiler(r, p, &app.profiler_filters.status);
 }
 
 impl Canvas<'_, '_> {

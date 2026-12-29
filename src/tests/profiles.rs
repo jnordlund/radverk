@@ -1722,3 +1722,21 @@ fn saved_picker_rechecks_settings_before_testing_and_reviews_existing_edits() {
         assert!(panel(&app).form.is_none() && !app.quit && app.next_launch.is_none());
     });
 }
+
+#[test]
+fn startup_shows_the_config_location_without_the_source() {
+    with_temporary_config(|dir| {
+        let path = dir.join("config.toml");
+        let text = "[[profiles]]\nname = 'private_marker'\nhost =\n";
+        std::fs::write(&path, text).unwrap();
+        let mut app = App::launch(parse_launch(&[]));
+        crate::welcome(&mut app);
+        let screen = paint(&mut app, 80, 24);
+        assert!(
+            screen.contains("config.toml line 3 col 7: Missing value."),
+            "{screen}"
+        );
+        assert!(!screen.contains("private_marker"));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    });
+}

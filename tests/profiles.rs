@@ -529,3 +529,65 @@ user = "reader"
         Some(1)
     );
 }
+
+#[test]
+fn local_config_errors_are_located_and_redacted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_radverk"))
+            .env("RADVERK_CONFIG_DIR", dir.path())
+            .args(["profile", "list"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (source, reason) in [
+        ("host =\n", "line 3 col 7: Missing value."),
+        ("host =", "line 3 col 7: Missing value."),
+        ("host = 'Malmö' ?", "line 3 col 16: Invalid TOML syntax."),
+        (
+            "color = 'private_marker'",
+            "line 3 col 9: Invalid hex color.",
+        ),
+        (
+            "[profiles.entra]\nclient_id = 'private_marker'",
+            "line 4 col 13: Invalid UUID.",
+        ),
+        ("name = 'private_marker'", "line 3 col 1: Duplicate key."),
+        ("private_marker = 1", "line 3 col 1: Unknown field."),
+        ("port = 'private_marker'", "line 3 col 8: Wrong type."),
+        ("host = 'private_marker'", "line 1 col 1: Missing 'id'."),
+        (
+            "environment = 'private_marker'",
+            "line 3 col 15: Invalid value.",
+        ),
+    ] {
+        let text = format!("[[profiles]]\nname = 'å_private_marker'\n{source}");
+        fs::write(&path, &text).unwrap();
+        let out = cli(&[]);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            format!("Error: config.toml {reason}\n")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+    let out = cli(&["--json"]);
+    assert!(!out.status.success());
+    assert!(out.stderr.is_empty());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["error"]["code"], "config_error");
+    assert_eq!(json["error"]["message"], "Cannot load Radverk profiles.");
+    assert!(!json.to_string().contains("private_marker"));
+    // Successful deserialization must still run regular profile validation.
+    let text = "[[profiles]]\nid='private_marker'\nname='demo'\nenvironment='DEV'\ngroup=''\nhost='x'\ndatabase='db'";
+    fs::write(&path, text).unwrap();
+    let out = cli(&[]);
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "Error: Invalid profile. Check name, environment, host, port, database and user.\n"
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+}

@@ -98,6 +98,7 @@ impl App {
         active.execute(demo::SAMPLE.into());
         active.grid.select(1, 1, false);
         active.grid.detail = true;
+        active.grid.detail_needs_layout = true;
         Self {
             closing: Default::default(),
             recovery: Default::default(),

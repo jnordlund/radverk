@@ -16,7 +16,7 @@ impl Modal for kind::Columns {
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(ColumnCommand(C::Step(d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(App::column_action);
     const DRAW: Draw<Self> =
-        |p, ui, app, r| ui.columns(&app.tab().grid, p, r, app.result_layouts.status);
+        |p, ui, app, r| ui.columns(&app.tab().grid, p, r, &app.result_layouts.status);
 }
 
 impl Canvas<'_, '_> {
