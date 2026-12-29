@@ -78,6 +78,17 @@ fn starts_lazily_reuses_all_three_operations_and_closes_stdin() {
 }
 
 #[test]
+fn older_worker_keeps_diagnostics_without_highlights() {
+    let (_dir, mut worker) = fixture(DEADLINE);
+    let response = worker
+        .analyze("SELECT 1".into(), Default::default())
+        .blocking_recv()
+        .unwrap()
+        .unwrap();
+    assert_eq!(response, Output::Diagnostics(vec![]));
+}
+
+#[test]
 fn discards_broken_streams_and_recovers_on_the_next_request() {
     let (_dir, mut worker) = fixture(Duration::from_secs(1));
     for action in ["crash", "invalid", "oversized", "stale", "wrong", "stall"] {
