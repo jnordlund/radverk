@@ -23,14 +23,20 @@ def sql(*modes):
     return [("test-mssql.py", mode) if mode else ("test-mssql.py",) for mode in modes]
 
 
+SQL_SHARDS = {
+    "sql-2022": sql("", "--profiles", "--agent-cli", "--agent-mcp", "--agent-tui"),
+    "sql-2025": sql("--server-2025", "--profiles-2025"),
+    "sql-packages": sql("--packages"),
+}
+
 GROUPS = {
     "terminal": [
         *SCRIPTDOM, ("test-pty.py",), ("test-input.py", BINARY),
         ("test-terminal.py",), ("test-workspace.py",),
         ("test-kerberos.py", BINARY), ("test-entra.py", BINARY),
     ],
-    "sql": sql("", "--server-2025", "--profiles", "--profiles-2025", "--packages",
-               "--agent-cli", "--agent-mcp", "--agent-tui"),
+    **SQL_SHARDS,
+    "sql": [suite for shard in SQL_SHARDS.values() for suite in shard],
     "interactive": [
         ("test-rex.py", "--sql-tools"), ("test-rex.py", "--inspection"), ("test-docker.py", BINARY),
         *sql("--installed", "--trusted-tls", "--scripts", "--profiler",
