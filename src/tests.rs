@@ -28,6 +28,7 @@ mod paging;
 mod palette;
 mod paths;
 mod plan;
+mod procedure;
 mod profiles;
 mod project;
 mod relations;

@@ -67,6 +67,8 @@ pub enum Action {
     Table(usize),
     Preview(usize),
     Scripts,
+    ExecuteProcedure,
+    ProcedureCommand(crate::procedure::Command),
     Explore(crate::inspection::View),
     InspectionCommand(crate::inspection::Command),
     Generate(db::script::Script),

@@ -711,4 +711,4 @@ impl Panel {
 }
 
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;

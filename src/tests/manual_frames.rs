@@ -55,6 +55,7 @@ pub(crate) fn seq(a: &mut App, group: &str, start: usize, steps: &[&str]) {
         match *s {
             "" => {}
             "enter" => key(a, Enter),
+            "end" => key(a, End),
             "up" => key(a, Up),
             "down" => key(a, Down),
             "right" => key(a, Right),

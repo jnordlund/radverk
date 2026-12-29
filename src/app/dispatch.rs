@@ -118,6 +118,7 @@ impl App {
             ScrollObjects(delta) => self.scroll_objects(delta),
             Table(i) => self.select_object(i),
             Preview(i) => self.open_preview(i),
+            ExecuteProcedure => self.open_procedure(),
             Explore(view) => self.explore(view),
             Scripts => self.scripts(),
             Inspect(section, row) => self.inspect_metadata(section, row),
@@ -329,11 +330,11 @@ impl App {
             ProfileCommand(_) | PasswordStep(_) | PasswordField(_) | SearchCommand(_)
             | DatabaseCommand(_) | Generate(_) | ScrollMetadata(_) | DockerCommand(_)
             | ProjectCommand(_) | CsvCommand(_) | DesignCommand(_) | SchemaCommand(_)
-            | InspectionCommand(_) | StoreCommand(_) | ProfilerCommand(_) | LibraryCommand(_)
-            | HistoryCommand(_) | PlanCommand(_) | Locate(_) | PickCommand(_) | Shortcuts(_)
-            | RelationCommand(_) | RuleCommand(_) | RowCommand(_) | ColumnCommand(_)
-            | CompareCommand(_) | Resize(_) | Adjust(..) | Divider(_) | Inspector | Dismiss
-            | Confirm | ScrollReview(_) => {}
+            | ProcedureCommand(_) | InspectionCommand(_) | StoreCommand(_) | ProfilerCommand(_)
+            | LibraryCommand(_) | HistoryCommand(_) | PlanCommand(_) | Locate(_)
+            | PickCommand(_) | Shortcuts(_) | RelationCommand(_) | RuleCommand(_)
+            | RowCommand(_) | ColumnCommand(_) | CompareCommand(_) | Resize(_) | Adjust(..)
+            | Divider(_) | Inspector | Dismiss | Confirm | ScrollReview(_) => {}
         }
     }
 }
