@@ -320,3 +320,66 @@ fn hybrid_grid_keeps_the_cursor_and_manual_width_across_preview_pages() {
     next.replace_preview_row(0, vec![Text("short".into()), Number(2)].into());
     assert_eq!(next.layout(80).0, [(0, 44), (1, 6)]);
 }
+
+#[test]
+fn streaming_sort_matches_a_fresh_stable_sort_after_every_delivery() {
+    for chunk in [128, 640, 1024, 2048] {
+        for descending in [false, true] {
+            let mut grid = Grid::new(
+                vec![
+                    Column::new("group", "", 8),
+                    Column::new("key", "", 8),
+                    Column::new("keep", "", 8),
+                ],
+                vec![],
+            );
+            grid.filter = ":3 = 1".into();
+            grid.sort = Some((0, descending));
+            grid.secondary.push((1, !descending));
+            for start in (0..8195).step_by(chunk) {
+                let selected = grid.visible.get(grid.row).copied();
+                let anchor = grid.anchor.map(|(r, c)| (grid.visible[r], c));
+                let rows = (start..(start + chunk).min(8195))
+                    .map(|i| {
+                        vec![
+                            if i % 7 == 0 {
+                                Null
+                            } else {
+                                Number((i % 5) as i64)
+                            },
+                            Number((i % 11) as i64),
+                            Number(i64::from(i % 3 != 0)),
+                        ]
+                    })
+                    .collect();
+                grid.append(rows);
+                let mut expected: Vec<_> = (0..grid.rows.len()).filter(|i| i % 3 != 0).collect();
+                expected.sort_by(|&a, &b| {
+                    let cmp = grid.rows[a][0]
+                        .compare(&grid.rows[b][0])
+                        .then_with(|| grid.rows[b][1].compare(&grid.rows[a][1]));
+                    if descending { cmp.reverse() } else { cmp }
+                });
+                assert_eq!(grid.visible, expected);
+                if let Some(id) = selected {
+                    assert_eq!(grid.visible[grid.row], id);
+                    assert_eq!(grid.anchor.map(|(r, c)| (grid.visible[r], c)), anchor);
+                } else {
+                    grid.select(11, 0, false);
+                    grid.select(21, 1, true);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn streaming_sort_handles_empty_ordered_and_interleaved_deliveries() {
+    let mut grid = column(vec![Number(2), Number(1)]);
+    grid.sort_by(0);
+    grid.append(vec![]);
+    grid.append(vec![vec![Number(2)], vec![Number(3)]]);
+    assert_eq!(grid.visible, [1, 0, 2, 3]);
+    grid.append(vec![vec![Number(2)], vec![Null], vec![Number(1)]]);
+    assert_eq!(grid.visible, [5, 1, 6, 0, 2, 4, 3]);
+}

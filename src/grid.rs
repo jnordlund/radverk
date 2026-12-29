@@ -506,6 +506,7 @@ impl Grid {
         cancelled: impl Fn() -> bool,
     ) {
         let predicate = local::Predicate::parse(&self.filter, self.cols.len());
+        let previous = self.visible.len();
         let needle = if self.filter.starts_with("::") {
             &self.filter[1..]
         } else {
@@ -544,7 +545,7 @@ impl Grid {
             return;
         }
         if let Some((col, desc)) = self.sort {
-            self.visible.sort_by(|&a, &b| {
+            let compare = |&a: &usize, &b: &usize| {
                 for (i, reverse) in
                     std::iter::once((col, desc)).chain(self.secondary.iter().copied())
                 {
@@ -554,7 +555,24 @@ impl Grid {
                     }
                 }
                 Ordering::Equal
-            });
+            };
+            let ids = &mut self.visible;
+            ids[previous..].sort_by(compare);
+            if previous > 0
+                && previous < ids.len()
+                && compare(&ids[previous - 1], &ids[previous]).is_gt()
+            {
+                // Merge backwards. Only the incoming indices need scratch space.
+                // Insert after equal old keys to preserve arrival order across batches.
+                let incoming = ids[previous..].to_vec();
+                let mut end = previous;
+                for (offset, id) in incoming.into_iter().enumerate().rev() {
+                    let pos = ids[..end].partition_point(|old| !compare(old, &id).is_gt());
+                    ids.copy_within(pos..end, pos + offset + 1);
+                    ids[pos + offset] = id;
+                    end = pos;
+                }
+            }
         }
         self.row = selected
             .and_then(|id| self.visible.iter().position(|&i| i == id))
