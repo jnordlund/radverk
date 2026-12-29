@@ -55,6 +55,8 @@ pub use error::{Error, IoContext};
 pub type Result<T> = std::result::Result<T, Error>;
 pub type Secret = Zeroizing<String>;
 
+const INVALID_COLOR: &str = "Use six hexadecimal digits such as A78BFA, or default.";
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ProfileColor(pub u8, pub u8, pub u8);
@@ -65,7 +67,7 @@ impl TryFrom<String> for ProfileColor {
     fn try_from(value: String) -> Result<Self> {
         let hex = value.strip_prefix('#').unwrap_or(&value);
         if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Use six hexadecimal digits such as A78BFA, or default.".into());
+            return Err(INVALID_COLOR.into());
         }
         let [_, r, g, b] = u32::from_str_radix(hex, 16).unwrap().to_be_bytes();
         Ok(Self(r, g, b))
@@ -768,7 +770,7 @@ impl Profiles {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(Error::io("Cannot read Radverk settings.", e)),
         };
-        let settings: Self = toml::from_str(&text).map_err(|_| "Invalid Radverk config.toml.")?;
+        let settings: Self = toml::from_str(&text).map_err(|e| Error::config(&text, &e))?;
         for (i, p) in settings.profiles.iter().enumerate() {
             p.validate()?;
             if settings.profiles[..i]

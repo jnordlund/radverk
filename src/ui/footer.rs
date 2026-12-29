@@ -96,9 +96,14 @@ impl Canvas<'_, '_> {
                 CompareData,
             );
         }
-        // Keep Find and CSV clickable alongside Design at 80 columns.
-        let compact =
-            app.live() && app.focus == Pane::Objects && app.databases.is_none() && r.width < 94;
+        // Leave room for both the cause and the operation on narrow screens.
+        let panels = (r.width < COMPACT_WIDTH || app.panels[0].is_empty()) && !app.maximized;
+        let notice_width = (r.right() - x).saturating_sub(if panels { 38 } else { 30 });
+        let compact = app.notice.width() > usize::from(notice_width)
+            || (app.live()
+                && app.focus == Pane::Objects
+                && app.databases.is_none()
+                && r.width < 94);
         let end = r.right() - if compact { 19 } else { 30 };
         self.button(end, y, " ? Help ", ink(CYAN).bold(), Help);
         self.put(
@@ -111,10 +116,12 @@ impl Canvas<'_, '_> {
                 } else {
                     "OPEN TRANSACTION"
                 }
-            } else if compact {
+            } else if compact && app.live() {
                 "LIVE SQL"
             } else if app.live() {
                 "radverk · LIVE SQL"
+            } else if compact {
+                "SIMULATED"
             } else {
                 "SIMULATED · Samples"
             },
@@ -135,7 +142,7 @@ impl Canvas<'_, '_> {
             self.button(x, y, &label, ink(GOLD).bold(), LiveProfiler);
             x += 6;
         }
-        if (r.width < COMPACT_WIDTH || app.panels[0].is_empty()) && !app.maximized {
+        if panels {
             self.button(
                 x,
                 y,

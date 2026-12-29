@@ -67,6 +67,13 @@ impl Canvas<'_, '_> {
         let editable = t.editable().is_ok();
         let plan = t.has_plan();
         let g = &mut t.grid;
+        let can_split = area.width >= 74;
+        // The welcome picker can cover several frames and resizes. Decide
+        // once the demo is visible, then leave detail under user control.
+        if g.detail_needs_layout && !matches!(app.dialog, Some(Dialog::Profiles(_))) {
+            g.detail &= can_split;
+            g.detail_needs_layout = false;
+        }
         if !g.detail_visible() && !app.inspector.busy() {
             app.inspector = Default::default();
         }
@@ -326,7 +333,7 @@ impl Canvas<'_, '_> {
         }
         let mut data = area;
         if g.detail_visible() {
-            let width = if g.detail_max || area.width < 74 {
+            let width = if g.detail_max || !can_split {
                 area.width
             } else {
                 (area.width / 4).clamp(30, 40)

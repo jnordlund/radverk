@@ -23,8 +23,27 @@ fn tab_caption(app: &App, index: usize, width: u16, show_env: bool) -> String {
             .enumerate()
             .any(|(i, other)| i != index && other.file.as_ref().is_some_and(|f| f.path == doc.path))
     });
-    if repeated || (name.width() > usize::from(available) && name.contains('/')) {
+    let clipped = name.width() > usize::from(available);
+    if repeated || (clipped && name.contains('/')) {
         name = format!("#{} {name}", index + 1);
+    } else if clipped && available > 0 && tab.document_path().is_some() && tab.alias.is_none() {
+        // Keep at least the last nine cells (e.g. "north.sql") when possible.
+        let head_width = (available / 2).min(available.saturating_sub(10));
+        let head = clip(&name, head_width + 1);
+        let prefix = head.strip_suffix('…').unwrap_or(&head);
+        let tail = input_tail(&name, usize::from(available) - prefix.width());
+        let suffix = tail.strip_prefix('…').unwrap_or(&tail);
+        // The only difference may lie in the omitted middle.
+        if app.tabs.iter().enumerate().any(|(i, other)| {
+            i != index
+                && other.alias.is_none()
+                && other.name.starts_with(prefix)
+                && other.name.ends_with(suffix)
+        }) {
+            name = format!("#{} {name}", index + 1);
+        } else {
+            name = format!("{prefix}{tail}");
+        }
     }
     format!("{}{badge}{dirty}{env}", clip(&name, available))
 }

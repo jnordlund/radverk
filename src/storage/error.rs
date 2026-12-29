@@ -5,6 +5,10 @@ use std::{fmt, io};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Message(&'static str),
+    Config {
+        reason: &'static str,
+        position: Option<(usize, usize)>,
+    },
     Io {
         operation: &'static str,
         kind: io::ErrorKind,
@@ -44,6 +48,53 @@ impl Error {
         }
     }
 
+    pub(super) fn config(text: &str, error: &toml::de::Error) -> Self {
+        // A span is a UTF-8 byte range. Count characters from the start of
+        // the failing line, including an insertion point at EOF.
+        let span = error.span().and_then(|s| text.split_at_checked(s.start));
+        let position = span.map(|(before, _)| {
+            let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+            let col = before.rsplit('\n').next().unwrap().chars().count() + 1;
+            (line, col)
+        });
+        // The parser embeds untrusted keys and values even in message().
+        // Classify only, and never retain or interpolate its text.
+        let reason = match error.message() {
+            msg if msg.starts_with("duplicate key") || msg.starts_with("duplicate field") => {
+                "Duplicate key."
+            }
+            msg if msg.starts_with("unknown field") => "Unknown field.",
+            msg if msg.starts_with("invalid type:") => "Wrong type.",
+            super::INVALID_COLOR => "Invalid hex color.",
+            msg if msg.starts_with("UUID parsing failed:") => "Invalid UUID.",
+            msg if msg.starts_with("invalid value:") || msg.starts_with("unknown variant") => {
+                "Invalid value."
+            }
+            // A missing field points to its containing table, so also
+            // identify the expected field from a closed list of labels.
+            "missing field `id`" => "Missing 'id'.",
+            "missing field `name`" => "Missing 'name'.",
+            "missing field `environment`" => "Missing 'environment'.",
+            "missing field `group`" => "Missing 'group'.",
+            "missing field `host`" => "Missing 'host'.",
+            "missing field `database`" => "Missing 'database'.",
+            "missing field `path`" => "Missing 'path'.",
+            "missing field `sha256`" => "Missing 'sha256'.",
+            "missing field `method`" => "Missing 'method'.",
+            "missing field `tenant`" => "Missing 'tenant'.",
+            msg if msg.starts_with("missing field") => "Missing field.",
+            _ if span.is_some_and(|(before, after)| {
+                before.trim_end().ends_with('=')
+                    && (after.is_empty() || after.starts_with(['\n', '\r', '#']))
+            }) =>
+            {
+                "Missing value."
+            }
+            _ => "Invalid TOML syntax.",
+        };
+        Self::Config { reason, position }
+    }
+
     /// Agent replies must retain the original guidance, without local I/O details.
     pub(crate) fn guidance(self) -> &'static str {
         match self {
@@ -56,6 +107,7 @@ impl Error {
     pub fn message(self) -> &'static str {
         match self {
             Self::Message(text) | Self::Timeout(text) => text,
+            Self::Config { .. } => "Invalid Radverk config.toml.",
             Self::Io { kind, operation } => io_reason(kind).unwrap_or(operation),
             Self::ComparisonCancelled => "cancelled",
             Self::ViewDefinitionRequired => "VIEW DEFINITION required on both databases.",
@@ -103,6 +155,13 @@ fn io_reason(kind: io::ErrorKind) -> Option<&'static str> {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Self::Config { reason, position } = self {
+            f.write_str("config.toml")?;
+            if let Some((line, col)) = position {
+                write!(f, " line {line} col {col}")?;
+            }
+            return write!(f, ": {reason}");
+        }
         // Put the cause first so it stays visible in an 80-column terminal.
         if let Self::Io { operation, kind } = self {
             return match io_reason(*kind) {

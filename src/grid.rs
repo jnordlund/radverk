@@ -285,6 +285,7 @@ pub struct Grid {
     pub recent_filters: std::collections::VecDeque<LocalOrder>,
     pub hidden_match: bool,
     pub detail: bool,
+    pub detail_needs_layout: bool,
     pub scroll: Option<usize>,
     pub messages: bool,
     pub partial: bool,

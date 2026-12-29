@@ -22,7 +22,7 @@ impl Modal for kind::Compare {
     };
     const WHEEL: Wheel<Self> = |_, d, _, _| Some(CompareCommand(C::Step(d)));
     const ACTION: Actions<Self::State> = Actions::Workspace(App::compare_action);
-    const DRAW: Draw<Self> = |p, ui, app, r| ui.compare(p, r, app.comparison.status);
+    const DRAW: Draw<Self> = |p, ui, app, r| ui.compare(p, r, &app.comparison.status);
 }
 
 impl Canvas<'_, '_> {

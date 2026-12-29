@@ -118,3 +118,34 @@ fn isolated_path_paste() {
     settle_with_timeout(&mut app, Duration::from_secs(15));
     assert_eq!(app.tab().grid.rows[0][0].raw(), "222");
 }
+
+#[test]
+fn interface_settings_error_identifies_the_operation_beside_an_open_script() {
+    use std::os::unix::fs::PermissionsExt;
+    with_temporary_config(|dir| {
+        let config = dir.join("interface.json");
+        let script = dir.join("one.sql");
+        fs::write(&script, "SELECT 1;").unwrap();
+        fs::write(&config, "private-content").unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o000)).unwrap();
+        // Privileged test runners can read files regardless of mode.
+        if fs::File::open(&config).is_ok() {
+            return;
+        }
+        let mut app = App::launch(parse_launch(&[
+            "--file".into(),
+            script.display().to_string(),
+        ]));
+        app.load_settings();
+        settle(&mut app);
+        let screen = paint(&mut app, 80, 24);
+        assert!(screen.contains("SELECT 1;"));
+        assert!(
+            screen.contains("Permission denied. Cannot read interface settings."),
+            "{screen}"
+        );
+        assert!(screen.contains("SIMULATED") && !screen.contains("LIVE SQL"));
+        assert!(!screen.contains("private-content"));
+        assert!(!screen.contains(dir.to_str().unwrap()));
+    });
+}

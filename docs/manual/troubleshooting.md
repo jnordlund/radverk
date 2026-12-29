@@ -61,6 +61,12 @@ Press `Esc` to return to the workspace. Use `r` inside the layout dialog to rest
 
 Check [your version](index.md#which-version-am-i-using). If **SIMULATED** appears, [open a profile](connections.md). Demo results use fixed sample data. For an empty or partial result on a live connection, check **Messages** with `5` then `m`, the active tab's database and any [filters](results.md).
 
+## Settings failed to load
+
+For a `config.toml` error, open the file in your [settings directory](manage-connections.md#choose-a-settings-directory) and check the reported line and column. For a missing field, check the indicated section. Correct the file and run `radverk profile list` to verify it. Radverk leaves the file unchanged.
+
+**Permission denied. Cannot read interface settings.** Check read access to `interface.json` in the same directory. Your SQL file can still open.
+
 ## My tab says Missing or Loading
 
 **Save your SQL before quitting.** Radverk restores tabs, file paths, database targets and layout when you reopen a profile. The workspace excludes unsaved text and result rows. For unsaved SQL, see [optional local recovery copies](files.md#recover-a-workspace).

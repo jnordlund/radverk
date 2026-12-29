@@ -39,7 +39,7 @@ If the destination exists or an external edit conflicts with your save, compare 
 
 If two open files have the same name, **Queries** and the editor show enough of each path to tell them apart, such as `finance/report.sql` and `support/report.sql`. Press `3` in navigation mode and use `↑` or `↓`, then `Enter`, or click a tab. Press `z` in **Queries** to see more of a long path.
 
-A prefix such as `#2` identifies the tab by its position when a path is shortened or the same file is open on multiple connections. Closing a tab or using **Save As** updates the labels automatically.
+In a narrow **Queries** panel, long filenames keep their endings, like `monthly_re…north.sql` and `monthly_re…south.sql`. A prefix such as `#2` identifies the tab by position when shortened names still match, a path is shortened or the same file is open on multiple connections. Closing a tab or using **Save As** updates the labels automatically.
 
 Radverk preserves LF and CRLF line endings when you save, run or copy SQL, even when both occur in one file. When you paste SQL or insert a saved snippet from **F3 → Snippets**, Radverk keeps the incoming line endings so multiline strings retain their values. Press `Ctrl+Z` to undo the insertion in one step.
 

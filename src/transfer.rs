@@ -62,9 +62,9 @@ impl App {
             9 => {
                 if let Some(v) = f.presets.data[f.slot] {
                     *o = v;
-                    f.presets.status = "Loaded"
+                    f.presets.status = "Loaded".into()
                 } else {
-                    f.presets.status = "Empty profile"
+                    f.presets.status = "Empty profile".into()
                 }
             }
             _ => {}
