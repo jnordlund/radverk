@@ -302,7 +302,8 @@ def exercise(binary, port, ca, sqlcmd, password):
             assert "InvoiceStatus" in call("get_definition", name=module)["data"]["definition"]
             for name, direction in [(module, "outbound"), ("dbo.Invoices", "inbound")]:
                 deps = call("dependencies", name=name)
-                assert deps["partial"] and deps["data"]["links"][0]["direction"] == direction
+                first = deps["data"]["links"][0]
+                assert deps["partial"] and first["direction"] == direction and first["resolution"] == "confirmed"
             for source, target, action in [("billing", "alt", "add"), ("alt", "billing", "remove")]:
                 comparison = call("compare_schema", source, target=target)
                 result = comparison["data"]
@@ -315,6 +316,17 @@ def exercise(binary, port, ca, sqlcmd, password):
                 assert any("InvoiceStatus" in c["name"] for c in changes)
             same = cli("compare-schema", "--profile", "billing", "--target", "billing")
             assert same["data"]["difference"]["equal"]
+            subprocess.run(sqlcmd, check=True, timeout=15, input=b"""
+USE Billing;
+GO
+CREATE PROCEDURE dbo.LegacyCaller AS EXEC MarkInvoice;
+GO
+""")
+            for name, direction, other in [(module, "inbound", "LegacyCaller"), ("dbo.LegacyCaller", "outbound", "MarkInvoice")]:
+                links = call("dependencies", name=name)["data"]["links"]
+                possible, = [link for link in links if link["resolution"] == "possible"]
+                assert possible["direction"] == direction and possible["qualified_name"] == f"[dbo].[{other}]"
+                assert links == cli("dependencies", name, "--profile", "billing")["data"]["links"]
             sql = "SELECT Id FROM dbo.Invoices ORDER BY Id"
             call("query", sql=sql, error="forbidden")
             grant(binary, "billing", "read")
@@ -351,6 +363,7 @@ GO
             assert encrypted["data"]["definition"] is None
             assert not call("search_modules", term="InvoiceStatus", snippets=True)["data"]["matches"]
             assert not call("dependencies", name="dbo.Invoices")["data"]["links"]
+            assert not call("dependencies", name="dbo.LegacyCaller")["data"]["links"]
             # Both local grants still exist. The helper must check the SQL grant too.
             subprocess.run(sqlcmd, check=True, timeout=15, input=b"""
 USE BillingAlt;

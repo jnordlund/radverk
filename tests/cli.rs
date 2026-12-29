@@ -1,11 +1,14 @@
-use std::{io, process::Command};
+#[path = "support/cli.rs"]
+mod cli;
+use std::io;
 
 #[test]
 fn help_and_version_allow_a_pipe_reader_to_exit_early() {
+    let dir = tempfile::tempdir().unwrap();
     for flag in ["--help", "--version"] {
         let (reader, writer) = io::pipe().unwrap();
         drop(reader);
-        let output = Command::new(env!("CARGO_BIN_EXE_radverk"))
+        let output = cli::isolated(&dir)
             .arg(flag)
             .stdout(writer)
             .output()
@@ -18,8 +21,7 @@ fn help_and_version_allow_a_pipe_reader_to_exit_early() {
 #[test]
 fn redirected_diagnostics_stop_before_profile_lookup() {
     let dir = tempfile::tempdir().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_radverk"))
-        .env("RADVERK_CONFIG_DIR", dir.path())
+    let out = cli::isolated(&dir)
         .args(["profile", "test", "private", "--diagnostics"])
         .output()
         .unwrap();
@@ -32,11 +34,7 @@ fn redirected_diagnostics_stop_before_profile_lookup() {
 }
 
 fn invoke(dir: &tempfile::TempDir, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_radverk"))
-        .env("RADVERK_CONFIG_DIR", dir.path())
-        .args(args)
-        .output()
-        .unwrap()
+    cli::isolated(dir).args(args).output().unwrap()
 }
 
 #[test]
@@ -275,4 +273,36 @@ fn search_accepts_options_on_either_side_of_the_verb() {
         let error: serde_json::Value = serde_json::from_slice(&duplicate.stdout).unwrap();
         assert_eq!(error["error"]["code"], "invalid_input");
     }
+    cli::assert_mirrored_audit(&dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_config_still_mirrors_audit_to_the_xdg_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let xdg = dir.path().join("xdg");
+    let output = cli::isolated(&dir)
+        .env("XDG_CONFIG_HOME", &xdg)
+        .args([
+            "modules",
+            "search",
+            "term",
+            "--profile",
+            "unknown",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let audit = std::fs::read(dir.path().join("agent-audit.jsonl")).unwrap();
+    assert!(!audit.is_empty());
+    assert_eq!(
+        std::fs::read(xdg.join("radverk/agent-audit.jsonl")).unwrap(),
+        audit
+    );
+    assert!(
+        !dir.path()
+            .join(".config/radverk/agent-audit.jsonl")
+            .exists()
+    );
 }

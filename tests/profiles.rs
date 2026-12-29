@@ -1,5 +1,9 @@
+#[path = "support/cli.rs"]
+mod cli;
 use radverk::storage::Profiles;
-use std::{fs, process::Command};
+use std::fs;
+#[cfg(target_os = "linux")]
+use std::process::Command;
 
 #[test]
 fn profile_color_preserves_existing_settings_and_requires_no_password() {
@@ -23,8 +27,7 @@ user = "reader"
             .remove(0)
     };
     let cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_radverk"))
-            .env("RADVERK_CONFIG_DIR", dir.path())
+        cli::isolated(&dir)
             .arg("profile")
             .args(args)
             .output()
@@ -127,8 +130,7 @@ fn linux_config_directory_precedence() {
 fn linux_cli_manages_settings_without_a_terminal_or_keyring() {
     let dir = tempfile::tempdir().unwrap();
     let cli = |args: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_radverk"))
-            .env("RADVERK_CONFIG_DIR", dir.path())
+        let output = cli::isolated(&dir)
             .arg("profile")
             .args(args)
             .output()
@@ -159,8 +161,7 @@ fn linux_cli_manages_settings_without_a_terminal_or_keyring() {
 fn named_instances_are_listed_and_ambiguous_edits_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_radverk"))
-            .env("RADVERK_CONFIG_DIR", dir.path())
+        cli::isolated(&dir)
             .arg("profile")
             .args(args)
             .output()
@@ -189,8 +190,7 @@ fn unavailable_secret_service_preserves_the_saved_profile() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_radverk"))
-            .env("RADVERK_CONFIG_DIR", dir.path())
+        cli::isolated(&dir)
             .env(
                 "DBUS_SESSION_BUS_ADDRESS",
                 format!("unix:path={}/missing", dir.path().display()),
@@ -235,8 +235,7 @@ fn unavailable_secret_service_preserves_the_saved_profile() {
 fn entra_cli_add_edit_and_remove_never_require_password_storage() {
     let dir = tempfile::tempdir().unwrap();
     let cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_radverk"))
-            .env("RADVERK_CONFIG_DIR", dir.path())
+        cli::isolated(&dir)
             .env("PATH", dir.path())
             .arg("profile")
             .args(args)
@@ -323,8 +322,7 @@ fn kerberos_profiles_round_trip_without_sql_credentials_or_a_domain() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_radverk"))
-            .env("RADVERK_CONFIG_DIR", dir.path())
+        cli::isolated(&dir)
             .env(
                 "KRB5CCNAME",
                 format!("FILE:{}/missing", dir.path().display()),
@@ -407,8 +405,7 @@ fn pin_profiles_without_disabling_tls_or_prompting_for_credentials() {
     let dir = tempfile::tempdir().unwrap();
     let cert = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/server.pem");
     let cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_radverk"))
-            .env("RADVERK_CONFIG_DIR", dir.path())
+        cli::isolated(&dir)
             .arg("profile")
             .args(args)
             .output()
@@ -497,10 +494,8 @@ user = "reader"
     }
     fs::write(&path, profile).unwrap();
     let cli = |args: &[&str]| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_radverk"));
-        cmd.env("RADVERK_CONFIG_DIR", dir.path())
-            .arg("profile")
-            .args(args);
+        let mut cmd = cli::isolated(&dir);
+        cmd.arg("profile").args(args);
         cmd
     };
     for args in [&["list"][..], &["list", "--json"]] {
@@ -528,6 +523,7 @@ user = "reader"
             .code(),
         Some(1)
     );
+    cli::assert_mirrored_audit(&dir);
 }
 
 #[test]
@@ -535,8 +531,7 @@ fn local_config_errors_are_located_and_redacted() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_radverk"))
-            .env("RADVERK_CONFIG_DIR", dir.path())
+        cli::isolated(&dir)
             .args(["profile", "list"])
             .args(args)
             .output()

@@ -92,19 +92,27 @@ pub(super) fn respond(p: &mut Panel, jump: &Option<Jump>) -> bool {
         View::Dependencies => {
             let invoice = item("Invoices", "Table");
             let report = item("MonthlyReport", "Procedure");
-            let (outbound, inbound) = if item_now == procedure() {
-                (vec![invoice], vec![report])
-            } else if item_now == report {
-                (vec![procedure()], vec![])
-            } else {
-                (vec![], vec![procedure()])
-            };
-            Body::Links(Edges {
+            let legacy = item("LegacyReport", "Procedure");
+            let mut edges = Edges {
                 item: item_now,
-                outbound,
-                inbound,
+                outbound: vec![],
+                inbound: vec![],
+                possible_outbound: vec![],
+                possible_inbound: vec![],
                 partial: false,
-            })
+            };
+            if edges.item == procedure() {
+                edges.outbound.push(invoice);
+                edges.inbound.push(report);
+                edges.possible_inbound.push(legacy);
+            } else if edges.item == report {
+                edges.outbound.push(procedure());
+            } else if edges.item == legacy {
+                edges.possible_outbound.push(procedure());
+            } else {
+                edges.inbound.push(procedure());
+            }
+            Body::Links(edges)
         }
         View::Performance => Body::Stats(Cache {
             item: item_now,
@@ -274,7 +282,17 @@ fn routes_preserve_sql_history_and_occurrence() {
         assert_eq!(panel(&mut a).page.selected, 10);
         paint(&mut a, w, h);
         click(&mut a, Command::Show(View::Dependencies));
-        assert!(paint(&mut a, w, h).contains("Referenced by"));
+        let links = paint(&mut a, w, h);
+        assert!(links.contains("Referenced by 1") && links.contains("Possible caller"));
+        click(&mut a, Command::Open(2));
+        let links = paint(&mut a, w, h);
+        assert!(links.contains("Possible target") && links.contains("does not mean unused"));
+        key(&mut a, Enter);
+        assert!(paint(&mut a, w, h).contains("Possible caller"));
+        key(&mut a, Esc);
+        key(&mut a, Esc);
+        assert_eq!(panel(&mut a).page.selected, 2);
+        paint(&mut a, w, h);
         click(&mut a, Command::Open(0));
         assert!(paint(&mut a, w, h).contains("Table  [sales].[Invoices]"));
         key(&mut a, Enter);

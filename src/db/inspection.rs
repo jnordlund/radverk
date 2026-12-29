@@ -186,6 +186,8 @@ pub struct Edges {
     pub item: Item,
     pub outbound: Vec<Item>,
     pub inbound: Vec<Item>,
+    pub possible_outbound: Vec<Item>,
+    pub possible_inbound: Vec<Item>,
     pub partial: bool,
 }
 pub async fn dependencies(db: &mut Client, item: &Item) -> Result<Edges> {
@@ -203,16 +205,26 @@ pub async fn dependencies(db: &mut Client, item: &Item) -> Result<Edges> {
         item,
         outbound: vec![],
         inbound: vec![],
+        possible_outbound: vec![],
+        possible_inbound: vec![],
         partial: rows.len() > LIMIT,
     };
     for row in rows.iter().take(LIMIT) {
         let dir = row.get::<&str, _>(3).ok_or(denied)?;
         let other = Item::row(row, 4)?;
-        if dir != "inbound" {
-            edges.outbound.push(other.clone())
-        }
-        if dir != "outbound" {
-            edges.inbound.push(other)
+        let (outbound, inbound) = match row.get::<&str, _>(5) {
+            Some("confirmed") => (&mut edges.outbound, &mut edges.inbound),
+            Some("possible") => (&mut edges.possible_outbound, &mut edges.possible_inbound),
+            _ => return Err(READ.into()),
+        };
+        match dir {
+            "outbound" => outbound.push(other),
+            "inbound" => inbound.push(other),
+            "self" => {
+                outbound.push(other.clone());
+                inbound.push(other);
+            }
+            _ => return Err(READ.into()),
         }
     }
     Ok(edges)

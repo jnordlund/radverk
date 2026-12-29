@@ -267,14 +267,14 @@ impl Canvas<'_, '_> {
                     x,
                     y + 2,
                     w,
-                    "Direct, visible objects only. Dynamic SQL, unresolved names and",
+                    "Visible local links only. Dynamic SQL and external calls may be missing.",
                     ink(DIM),
                 );
                 self.put(
                     x,
                     y + 3,
                     w,
-                    "external references may be missing. Follow a row to see its links.",
+                    "Possible = name only. Zero confirmed callers does not mean unused.",
                     ink(DIM),
                 );
                 self.put(
@@ -282,11 +282,12 @@ impl Canvas<'_, '_> {
                     y + 4,
                     w,
                     &format!(
-                        "Depends on {}   Referenced by {}  {}",
+                        "Depends on {}  Referenced by {}  Possible {}  {}",
                         e.outbound.len(),
                         e.inbound.len(),
+                        e.possible_outbound.len() + e.possible_inbound.len(),
                         if e.partial {
-                            "Partial · first 500 links"
+                            "Partial · first 500"
                         } else {
                             ""
                         }
@@ -296,24 +297,16 @@ impl Canvas<'_, '_> {
                 if count == 0 {
                     self.put(x, y + 5, w, "No visible references.", ink(DIM))
                 }
-                for (i, o) in e
-                    .outbound
-                    .iter()
-                    .chain(&e.inbound)
+                for (i, (dir, o)) in crate::inspection::link_rows(e)
                     .enumerate()
                     .skip(first)
                     .take(size)
                 {
-                    let dir = if i < e.outbound.len() {
-                        "Depends on"
-                    } else {
-                        "Referenced by"
-                    };
                     let badge = if o == &e.item { "(self) " } else { "" };
                     self.item(
                         b,
                         y + 5 + (i - first) as u16,
-                        &format!("{dir:<15}{:<11}{badge}{}", o.kind, pan(&o.label())),
+                        &format!("{dir:<17}{:<11}{badge}{}", o.kind, pan(&o.label())),
                         style(i),
                         C::Open(i),
                     );

@@ -136,6 +136,7 @@ def snapshots():
         'execute-4': ['@total decimal(12,2) OUTPUT NULL'],
         'execute-5': ['@p1 = "North"', 'Scroll to review SQL'],
         'execute-6': ['EXEC @rv_return', 'y Execute'],
+        'links-1': ['Possible caller', '[sales].[LegacyReport]', 'Referenced by 1'],
         'links-2': ['Referenced by 1', '[sales].[InvoiceSummary]'],
         'source-5': ['Line 11 / 14'],
         'calls-2': ['Statements · Shop', '+100.0%'],

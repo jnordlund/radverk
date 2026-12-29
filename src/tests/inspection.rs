@@ -123,6 +123,23 @@ async fn check_metadata(db: &mut mssql_rs::Client) -> radverk::storage::Result<I
             .len(),
         1
     );
+    let legacy = item("changes", "LegacyCaller", "Procedure");
+    let calls = dependencies(db, &legacy).await?;
+    assert!(calls.outbound.is_empty());
+    assert_eq!(calls.possible_outbound.len(), 2);
+    for schema in ["archive", "dbo"] {
+        let target = dependencies(db, &item(schema, "MinProc", "Procedure")).await?;
+        assert!(calls.possible_outbound.contains(&target.item));
+        assert!(target.inbound.is_empty());
+        assert_eq!(target.possible_inbound.len(), 2);
+        assert!(target.possible_inbound.contains(&calls.item));
+        assert!(
+            target
+                .possible_inbound
+                .iter()
+                .any(|o| o.name == "HiddenCaller")
+        );
+    }
     let l = dependencies(db, &invoice).await?;
     assert!(l.partial && l.inbound.len() == LIMIT);
     let cycle = dependencies(db, &procedure("CycleA")).await?;
@@ -215,6 +232,11 @@ fn isolated_inspection() {
             assert!(d.source.is_empty())
         }
         assert!(dependencies(db, &secret).await.is_err());
+        let calls = dependencies(db, &item("changes", "LegacyCaller", "Procedure")).await?;
+        let target = dependencies(db, &item("dbo", "MinProc", "Procedure")).await?;
+        assert!(calls.outbound.is_empty() && target.inbound.is_empty());
+        assert!(calls.possible_outbound == [target.item]);
+        assert!(target.possible_inbound == [calls.item]);
         let refs = dependencies(db, &summary).await?;
         assert!(!refs.partial && refs.inbound.iter().any(|o| o.name == "Report"));
         assert!(!refs.inbound.iter().any(|o| o.name == "Secret"));
@@ -294,6 +316,20 @@ fn isolated_inspection() {
         })
         .unwrap()
     };
+    change("ALTER PROCEDURE changes.LegacyCaller AS EXEC dbo.MinProc;");
+    db::read_using(&profile, login, async |db| {
+        let calls = dependencies(db, &item("changes", "LegacyCaller", "Procedure")).await?;
+        let target = dependencies(db, &item("dbo", "MinProc", "Procedure")).await?;
+        let other = dependencies(db, &item("archive", "MinProc", "Procedure")).await?;
+        assert!(calls.possible_outbound.is_empty() && calls.outbound == [target.item]);
+        assert!(other.inbound.is_empty() && target.inbound == [calls.item]);
+        for possible in [target.possible_inbound, other.possible_inbound] {
+            assert_eq!(possible.len(), 1);
+            assert_eq!(possible[0].name, "HiddenCaller");
+        }
+        Ok(())
+    })
+    .unwrap();
     let revision = item("changes", "Revise", "Procedure");
     a.sources[1].install(vec![revision.object().unwrap()].into());
     key(&mut a, Char('o'));
