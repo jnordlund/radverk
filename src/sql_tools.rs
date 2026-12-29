@@ -22,6 +22,9 @@ pub enum Output {
         style: styles::Style,
     },
     Diagnostics(Vec<crate::syntax::Diagnostic>),
+    Completion {
+        completion: crate::editor::Names,
+    },
     Statement {
         start: usize,
         end: usize,

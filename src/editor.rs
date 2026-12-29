@@ -1,7 +1,7 @@
 pub mod commands;
 pub mod completion;
 mod context;
-pub(crate) use context::references;
+pub(crate) use context::{Names, references};
 mod endings;
 pub(crate) mod lex;
 mod parentheses;
@@ -130,6 +130,7 @@ pub struct Editor {
     pub document_id: uuid::Uuid,
     pub revision: u64,
     pub choices: Vec<completion::Suggestion>,
+    pending_completion: Option<Box<completion::Plan>>,
     replacement: std::ops::Range<usize>,
     pub choice: usize,
     completion_rev: u64,
@@ -205,6 +206,7 @@ impl Editor {
             document_id: uuid::Uuid::new_v4(),
             revision: 0,
             choices: vec![],
+            pending_completion: None,
             replacement: 0..0,
             choice: 0,
             completion_rev: 0,
@@ -462,6 +464,7 @@ impl Editor {
         self.cancel_choices();
     }
     pub fn cancel_choices(&mut self) {
+        self.pending_completion = None;
         self.choices.clear();
         self.due = None;
         self.generation = self.generation.wrapping_add(1);

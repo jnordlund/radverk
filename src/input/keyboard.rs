@@ -42,7 +42,10 @@ impl App {
             }
             if k.code == Esc
                 && (self.tab().editor.due.is_some()
-                    || self.completion.is_some()
+                    || self
+                        .completion
+                        .as_ref()
+                        .is_some_and(|r| r.current(self.tab()))
                     || self.tab().editor.snippet_active())
             {
                 self.completion = None;
@@ -143,7 +146,8 @@ impl App {
                 }
                 self.active().editor.cancel_choices()
             } else {
-                self.active().editor.key(k)
+                self.active().editor.key(k);
+                self.start_completions(false);
             }
             return;
         }
