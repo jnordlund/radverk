@@ -19,6 +19,10 @@ const DEADLINE: Duration = Duration::from_secs(10);
 #[serde(rename_all = "lowercase")]
 pub enum Operation {
     Diagnostics,
+    // Opt in on a diagnostics request so an older helper can keep its pipe
+    // open and return ordinary diagnostics, which completion ignores.
+    #[serde(rename = "diagnostics")]
+    Completion,
     Styled,
     Fix,
     Format,
@@ -29,6 +33,7 @@ pub enum Operation {
 struct Request {
     id: u64,
     operation: Operation,
+    completion: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     style: Option<super::styles::Style>,
     highlight: bool,
@@ -115,6 +120,7 @@ impl Worker {
             operation,
             highlight: catalog.is_some(),
             catalog,
+            completion: matches!(operation, Operation::Completion),
             style: settings.map(|x| x.0),
             caret: settings.map(|x| x.1),
             sql,
@@ -131,9 +137,9 @@ impl Worker {
 
 impl Running {
     fn start(program: impl Fn() -> Option<PathBuf> + Send + 'static, deadline: Duration) -> Self {
-        // At most one live check and one dialog are normally pending. Dismissed
+        // Allow a live check, a completion and a dialog request. Dismissed
         // dialogs cannot build up an unbounded queue of editor snapshots.
-        let (queue, rx) = mpsc::channel(2);
+        let (queue, rx) = mpsc::channel(3);
         let stop = CancellationToken::new();
         let cancel = stop.clone();
         let thread = thread::Builder::new()
@@ -302,6 +308,8 @@ async fn exchange(
             Some(data @ (Output::Diagnostics(_) | Output::Analysis { .. })),
             Operation::Diagnostics,
         )
+        | (0, Some(data @ Output::Diagnostics(_)), Operation::Completion)
+        | (0, Some(data @ Output::Completion { .. }), Operation::Completion)
         | (0, Some(data @ Output::Styled { .. }), Operation::Styled)
         | (0, Some(data @ Output::Fix { .. }), Operation::Fix)
         | (0, Some(data @ Output::Statement { .. }), Operation::Statement)

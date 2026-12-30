@@ -29,7 +29,16 @@ pub(super) fn word_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '$' | '#' | '@')
 }
 
-fn tokens(sql: &str, cursor: usize, mut excluded: impl FnMut(Range<usize>)) -> Option<Vec<Token>> {
+fn tokens(sql: &str, cursor: usize, excluded: impl FnMut(Range<usize>)) -> Option<Vec<Token>> {
+    scan(sql, cursor, excluded, None)
+}
+
+fn scan(
+    sql: &str,
+    cursor: usize,
+    mut excluded: impl FnMut(Range<usize>),
+    mut names: Option<&mut Names>,
+) -> Option<Vec<Token>> {
     let mut result = Vec::new();
     let mut chars = sql.char_indices().peekable();
     while let Some((start, c)) = chars.next() {
@@ -111,6 +120,12 @@ fn tokens(sql: &str, cursor: usize, mut excluded: impl FnMut(Range<usize>)) -> O
             if start >= cursor {
                 break;
             }
+            if let Some(names) = names.as_deref_mut() {
+                declarations(sql, &result, names);
+                if go {
+                    names.variables.clear();
+                }
+            }
             result.clear();
             continue;
         }
@@ -120,6 +135,10 @@ fn tokens(sql: &str, cursor: usize, mut excluded: impl FnMut(Range<usize>)) -> O
             name,
             quoted,
         });
+    }
+    if let Some(names) = names {
+        let before = result.partition_point(|t| t.end <= cursor);
+        declarations(sql, &result[..before], names);
     }
     Some(result)
 }
@@ -219,9 +238,46 @@ pub(super) fn search_spans(sql: &str, role: usize) -> Vec<Range<usize>> {
     spans
 }
 
-// Bind a nested SELECT to its own FROM list. Function arguments and grouping
-// parentheses still use the enclosing query.
-fn query_scope(tokens: &[Token], cursor: usize) -> &[Token] {
+// T-SQL also permits consecutive statements without a semicolon. Preserve
+// the WITH list across UNION arms, but never into a new top-level query.
+fn statement_at(tokens: &[Token], cursor: usize) -> &[Token] {
+    let mut depth = 0usize;
+    let mut start = 0;
+    let mut select = false;
+    for (i, t) in tokens.iter().enumerate() {
+        if t.is("(") {
+            depth += 1;
+        }
+        if t.is(")") {
+            depth = depth.saturating_sub(1);
+        }
+        if depth != 0 {
+            continue;
+        }
+        if t.is("UNION") || t.is("INTERSECT") || t.is("EXCEPT") {
+            select = false;
+        }
+        if select
+            && ["SELECT", "UPDATE", "DELETE", "INSERT", "MERGE"]
+                .iter()
+                .any(|w| t.is(w))
+        {
+            if t.start >= cursor {
+                return &tokens[start..i];
+            }
+            start = i;
+            select = false;
+        }
+        if t.is("SELECT") {
+            select = true;
+        }
+    }
+    &tokens[start..]
+}
+
+// Keep enclosing SELECTs for correlated expressions. A CTE or ordinary
+// derived table starts an independent scope.
+fn query_scopes(tokens: &[Token], cursor: usize) -> Vec<&[Token]> {
     let mut openings = Vec::new();
     for (i, t) in tokens
         .iter()
@@ -235,50 +291,96 @@ fn query_scope(tokens: &[Token], cursor: usize) -> &[Token] {
             openings.pop();
         }
     }
-    let Some(start) = openings
+    let mut scopes = Vec::new();
+    let mut include_root = true;
+    for i in openings
         .into_iter()
         .rev()
-        .map(|i| i + 1)
-        .find(|&i| tokens.get(i).is_some_and(|t| t.is("SELECT")))
-    else {
-        return tokens;
-    };
-    let mut depth = 0;
-    for (i, t) in tokens.iter().enumerate().skip(start) {
+        .filter(|i| tokens.get(i + 1).is_some_and(|t| t.is("SELECT")))
+    {
+        let end = closing(tokens, i).unwrap_or(tokens.len());
+        scopes.push(&tokens[i + 1..end]);
+        // Keep malformed, deeply nested drafts from multiplying the work.
+        if scopes.len() >= 16
+            || i > 0
+                && ["FROM", "JOIN", "AS", "APPLY"]
+                    .iter()
+                    .any(|w| tokens[i - 1].is(w))
+        {
+            include_root = false;
+            break;
+        }
+    }
+    if include_root {
+        scopes.push(tokens);
+    }
+    for scope in &mut scopes {
+        *scope = &scope[query_arm(scope, cursor)];
+    }
+    scopes
+}
+
+fn query_arm(scope: &[Token], cursor: usize) -> Range<usize> {
+    let mut depth = 0usize;
+    let mut start = 0;
+    let mut end = scope.len();
+    for (i, t) in scope.iter().enumerate() {
         if t.is("(") {
             depth += 1;
         }
         if t.is(")") {
-            if depth == 0 {
-                return &tokens[start..i];
+            depth = depth.saturating_sub(1);
+        }
+        if depth == 0 && (t.is("UNION") || t.is("INTERSECT") || t.is("EXCEPT")) {
+            if t.start >= cursor {
+                end = i;
+                break;
             }
-            depth -= 1;
+            start = i + 1;
         }
     }
-    &tokens[start..]
+    start..end
 }
 
-pub(super) struct Source {
+#[derive(serde::Deserialize, Debug, PartialEq)]
+pub struct Source {
     pub schema: Option<String>,
     pub table: String,
     pub alias: Option<String>,
+    pub columns: Option<Vec<String>>,
+    pub outer: bool,
+}
+
+impl Source {
+    pub fn name(&self) -> &str {
+        self.alias.as_deref().unwrap_or(&self.table)
+    }
+}
+
+#[derive(serde::Deserialize, Debug, Default, PartialEq)]
+pub struct Names {
+    pub locals: Vec<(String, Vec<String>)>,
+    pub variables: Vec<(String, String)>,
+    pub sources: Vec<Source>,
 }
 
 pub(super) struct Context {
-    pub locals: Vec<(String, Vec<String>)>,
+    pub names: Names,
     pub replace: Range<usize>,
     pub prefix: String,
     pub qualifiers: Vec<String>,
-    pub sources: Vec<Source>,
     pub table: bool,
     pub join: bool,
 }
 
 impl Context {
     pub fn parse(sql: &str, cursor: usize) -> Option<Self> {
-        let tokens = tokens(sql, cursor, |_| {})?;
-        let mut locals = locals(sql, cursor, &tokens);
-        let tokens = query_scope(&tokens, cursor);
+        let mut names = Names::default();
+        let statement = scan(sql, cursor, |_| {}, Some(&mut names))?;
+        let statement = statement_at(&statement, cursor);
+        ctes(cursor, statement, &mut names);
+        let mut scopes = query_scopes(statement, cursor).into_iter();
+        let tokens = scopes.next()?;
         let mut replace = cursor..cursor;
         let mut prefix = String::new();
         let mut before = tokens.partition_point(|t| t.start < cursor);
@@ -325,78 +427,103 @@ impl Context {
         let prev = before.checked_sub(1).map(|i| &tokens[i]);
         let join = prev.is_some_and(|t| t.is("JOIN"));
         let table = join || prev.is_some_and(|t| t.is("FROM") || t.is("UPDATE") || t.is("INTO"));
-        let mut sources = vec![];
-        // Drop nested SELECT scopes instead of binding a subquery's alias in its parent.
-        let mut depth = 0usize;
-        for (i, t) in tokens.iter().enumerate() {
-            if t.is("(") {
-                depth += 1;
-            }
-            if t.is(")") {
-                depth = depth.saturating_sub(1);
-            }
-            if depth != 0 || !(t.is("FROM") || t.is("JOIN")) || (table && i + 1 == before) {
-                continue;
-            }
-            let mut j = i + 1;
-            if tokens.get(j).is_some_and(|t| t.is("("))
-                && tokens.get(j + 1).is_some_and(|t| t.is("SELECT"))
-                && let Some(end) = closing(tokens, j)
-                && let Some(alias) = tokens
-                    .get(end + 1 + usize::from(tokens.get(end + 1).is_some_and(|t| t.is("AS"))))
-                    .filter(|t| t.can_be_alias())
-            {
-                locals.push((alias.name.clone(), projected(&tokens[j + 2..end], false)));
-                sources.push(Source {
-                    schema: None,
-                    table: alias.name.clone(),
-                    alias: None,
+        names.sources = sources(tokens, table.then_some(before), false);
+        if !table {
+            for outer in scopes {
+                let mut enclosing = sources(outer, None, true);
+                enclosing.retain(|s| {
+                    !names
+                        .sources
+                        .iter()
+                        .any(|inner| super::completion::eq(inner.name(), s.name()))
                 });
-                continue;
+                names.sources.extend(enclosing);
             }
-            let Some(first) = tokens.get(j).filter(|v| v.identifier()) else {
-                continue;
-            };
-            j += 1;
-            let (schema, name) = if tokens.get(j).is_some_and(|t| t.is(".")) {
-                let Some(second) = tokens.get(j + 1).filter(|t| t.identifier()) else {
-                    continue;
-                };
-                j += 2;
-                (Some(first.name.clone()), second.name.clone())
-            } else {
-                (None, first.name.clone())
-            };
-            if tokens.get(j).is_some_and(|t| t.is(".") || t.is("(")) {
-                continue;
-            }
-            if tokens.get(j).is_some_and(|t| t.is("AS")) {
-                j += 1;
-            }
-            let alias = tokens
-                .get(j)
-                .filter(|t| t.can_be_alias())
-                .map(|t| t.name.clone());
-            sources.push(Source {
-                schema,
-                table: name,
-                alias,
-            });
         }
         Some(Self {
-            locals,
+            names,
             replace,
             prefix,
             qualifiers,
-            sources,
             table,
             join,
         })
     }
 }
 
-// Only infer explicit names. Wildcards and calculated expressions without aliases
-// do not identify a column reliably without a database query.
+fn sources(tokens: &[Token], editing: Option<usize>, outer: bool) -> Vec<Source> {
+    let mut sources = vec![];
+    // Drop nested SELECT scopes instead of binding a subquery's alias in its parent.
+    let mut depth = 0usize;
+    for (i, t) in tokens.iter().enumerate() {
+        if t.is("(") {
+            depth += 1;
+        }
+        if t.is(")") {
+            depth = depth.saturating_sub(1);
+        }
+        if depth != 0 || !(t.is("FROM") || t.is("JOIN")) || editing == Some(i + 1) {
+            continue;
+        }
+        let mut j = i + 1;
+        if tokens.get(j).is_some_and(|t| t.is("("))
+            && tokens.get(j + 1).is_some_and(|t| t.is("SELECT"))
+            && let Some(end) = closing(tokens, j)
+            && let at = end + 1 + usize::from(tokens.get(end + 1).is_some_and(|t| t.is("AS")))
+            && let Some(alias) = tokens.get(at).filter(|t| t.can_be_alias())
+        {
+            let columns = if tokens.get(at + 1).is_some_and(|t| t.is("(")) {
+                closing(tokens, at + 1)
+                    .map(|k| projected(&tokens[at + 2..k], true))
+                    .unwrap_or_default()
+            } else {
+                projected(&tokens[j + 2..end], false)
+            };
+            sources.push(Source {
+                schema: None,
+                table: alias.name.clone(),
+                alias: None,
+                columns: Some(columns),
+                outer,
+            });
+            continue;
+        }
+        let Some(first) = tokens.get(j).filter(|v| v.identifier()) else {
+            continue;
+        };
+        j += 1;
+        let (schema, name) = if tokens.get(j).is_some_and(|t| t.is(".")) {
+            let Some(second) = tokens.get(j + 1).filter(|t| t.identifier()) else {
+                continue;
+            };
+            j += 2;
+            (Some(first.name.clone()), second.name.clone())
+        } else {
+            (None, first.name.clone())
+        };
+        if tokens.get(j).is_some_and(|t| t.is(".") || t.is("(")) {
+            continue;
+        }
+        if tokens.get(j).is_some_and(|t| t.is("AS")) {
+            j += 1;
+        }
+        let alias = tokens
+            .get(j)
+            .filter(|t| t.can_be_alias())
+            .map(|t| t.name.clone());
+        sources.push(Source {
+            schema,
+            table: name,
+            alias,
+            columns: None,
+            outer,
+        });
+    }
+    sources
+}
+
+// Only suggest columns with a known output name. In particular, the last
+// operand of a calculation isn't a projected column.
 fn projected(tokens: &[Token], definition: bool) -> Vec<String> {
     let mut names = vec![];
     let mut depth = 0usize;
@@ -408,20 +535,52 @@ fn projected(tokens: &[Token], definition: bool) -> Vec<String> {
         if t.is(")") {
             depth = depth.saturating_sub(1);
         }
-        if depth == 0 && (t.is(",") || t.is("FROM") || i + 1 == tokens.len()) {
-            let end = i + usize::from(!t.is(",") && !t.is("FROM"));
+        if depth != 0 {
+            continue;
+        }
+        let stop = !definition
+            && [
+                "FROM",
+                "WHERE",
+                "UNION",
+                "INTERSECT",
+                "EXCEPT",
+                "ORDER",
+                "GROUP",
+            ]
+            .iter()
+            .any(|w| t.is(w));
+        if stop || t.is(",") || i + 1 == tokens.len() {
+            let end = i + usize::from(!stop && !t.is(","));
             let part = &tokens[start..end];
-            let name = if definition {
-                part.first()
-            } else {
-                part.last()
+            let candidate = match part {
+                [first, ..] if definition => Some(first),
+                [first, eq, ..] if eq.is("=") => Some(first),
+                [only] => Some(only),
+                [.., prev, last]
+                    if (prev.is(".")
+                        && part.iter().enumerate().all(|(i, t)| {
+                            if i % 2 == 0 {
+                                t.identifier()
+                            } else {
+                                t.is(".")
+                            }
+                        }))
+                        || prev.is("AS")
+                        || prev.is(")")
+                        || prev.identifier()
+                        || prev.name.is_empty() =>
+                {
+                    Some(last)
+                }
+                _ => None,
             };
-            if let Some(n) = name.filter(|n| {
-                n.identifier() && (n.quoted || !n.name.starts_with(|c: char| c.is_ascii_digit()))
-            }) {
+            if let Some(n) =
+                candidate.filter(|n| n.can_be_alias() && (n.quoted || !n.name.starts_with('@')))
+            {
                 names.push(n.name.clone());
             }
-            if t.is("FROM") {
+            if stop {
                 break;
             }
             start = i + 1;
@@ -446,46 +605,140 @@ fn closing(tokens: &[Token], i: usize) -> Option<usize> {
     None
 }
 
-fn locals(sql: &str, cursor: usize, statement: &[Token]) -> Vec<(String, Vec<String>)> {
-    let mut result = vec![];
-    if sql.contains('#')
-        && let Some(all) = tokens(&sql[..cursor], usize::MAX, |_| {})
-    {
-        for (i, w) in all.windows(4).enumerate() {
-            if w[0].is("CREATE")
-                && w[1].is("TABLE")
-                && w[2].name.starts_with('#')
-                && w[3].is("(")
-                && let Some(end) = closing(&all, i + 3)
+fn declarations(sql: &str, all: &[Token], names: &mut Names) {
+    let mut i = 0;
+    while i < all.len() {
+        let token = &all[i];
+        i += 1;
+        if token.is("DECLARE") {
+            while let Some(var) = all.get(i).filter(|t| !t.quoted && t.name.starts_with('@')) {
+                i += 1;
+                if all.get(i).is_some_and(|t| t.is("AS")) {
+                    i += 1;
+                }
+                let Some(ty) = all.get(i).filter(|t| t.identifier() && !t.is("TABLE")) else {
+                    break;
+                };
+                i += 1;
+                if all.get(i).is_some_and(|t| t.is("."))
+                    && all.get(i + 1).is_some_and(Token::identifier)
+                {
+                    i += 2;
+                }
+                if all.get(i).is_some_and(|t| t.is("(")) {
+                    let Some(end) = closing(all, i) else { break };
+                    i = end + 1;
+                }
+                names
+                    .variables
+                    .push((var.name.clone(), sql[ty.start..all[i - 1].end].to_owned()));
+                if all.get(i).is_some_and(|t| t.is("=")) {
+                    while let Some(t) = all.get(i) {
+                        if t.is(",")
+                            || t.is(";")
+                            || t.is("DECLARE")
+                            || t.is("SELECT")
+                            || t.is("CREATE")
+                            || t.is("DROP")
+                        {
+                            break;
+                        }
+                        if t.is("(") {
+                            i = closing(all, i).unwrap_or(all.len());
+                        }
+                        i += 1;
+                    }
+                }
+                if !all.get(i).is_some_and(|t| t.is(",")) {
+                    break;
+                }
+                i += 1;
+            }
+        } else if (token.is("CREATE") || token.is("DROP"))
+            && all.get(i).is_some_and(|t| t.is("TABLE"))
+        {
+            i += 1;
+            if token.is("DROP")
+                && all.get(i).is_some_and(|t| t.is("IF"))
+                && all.get(i + 1).is_some_and(|t| t.is("EXISTS"))
             {
-                result.push((w[2].name.clone(), projected(&all[i + 4..end], true)));
+                i += 2;
+            }
+            while let Some(name) = all.get(i).filter(|t| t.identifier()) {
+                i += 1;
+                if name.name.starts_with('#') {
+                    names
+                        .locals
+                        .retain(|(n, _)| !super::completion::eq(n, &name.name));
+                    if token.is("CREATE")
+                        && all.get(i).is_some_and(|t| t.is("("))
+                        && let Some(end) = closing(all, i)
+                    {
+                        names
+                            .locals
+                            .push((name.name.clone(), projected(&all[i + 1..end], true)));
+                        i = end + 1;
+                    }
+                }
+                if !token.is("DROP") || !all.get(i).is_some_and(|t| t.is(",")) {
+                    break;
+                }
+                i += 1;
             }
         }
     }
-    for (i, w) in statement.windows(3).enumerate() {
-        if !(w[0].is("WITH") || w[0].is(",")) || !w[1].identifier() {
-            continue;
-        }
+}
+
+fn ctes(cursor: usize, statement: &[Token], names: &mut Names) {
+    let Some(mut i) = statement.iter().position(|t| t.is("WITH")) else {
+        return;
+    };
+    while let Some(name) = statement.get(i + 1).filter(|t| t.can_be_alias()) {
         let mut j = i + 2;
         let mut fields = None;
-        if w[2].is("(")
+        if statement.get(j).is_some_and(|t| t.is("("))
             && let Some(end) = closing(statement, j)
         {
             fields = Some(projected(&statement[j + 1..end], true));
             j = end + 1;
         }
-        if statement.get(j).is_some_and(|t| t.is("AS"))
-            && statement.get(j + 1).is_some_and(|t| t.is("("))
-            && statement.get(j + 2).is_some_and(|t| t.is("SELECT"))
-            && let Some(end) = closing(statement, j + 1)
+        if !statement.get(j).is_some_and(|t| t.is("AS"))
+            || !statement.get(j + 1).is_some_and(|t| t.is("("))
         {
-            result.push((
-                w[1].name.clone(),
-                fields.unwrap_or_else(|| projected(&statement[j + 3..end], false)),
-            ));
+            break;
+        }
+        let Some(end) = closing(statement, j + 1) else {
+            break;
+        };
+        let body = &statement[j + 2..end];
+        if !body.first().is_some_and(|t| t.is("SELECT")) {
+            break;
+        }
+        if statement[end].end > cursor {
+            // Only a UNION ALL member can refer back to the current CTE.
+            let arm = query_arm(body, cursor);
+            if let Some(fields) = fields
+                && arm.start > 0
+                && body[arm.start - 1].is("UNION")
+                && let [all, member @ ..] = &body[arm]
+                && all.is("ALL")
+                && let Some(select) = member.iter().find(|t| !t.is("("))
+                && select.is("SELECT")
+                && select.start < cursor
+            {
+                names.locals.push((name.name.clone(), fields));
+            }
+            break;
+        }
+        names.locals.push((
+            name.name.clone(),
+            fields.unwrap_or_else(|| projected(&statement[j + 3..end], false)),
+        ));
+        i = end + 1;
+        if !statement.get(i).is_some_and(|t| t.is(",")) {
+            break;
         }
     }
-    result
 }
 
 pub(super) fn parameter(sql: &str, cursor: usize) -> Option<(String, usize)> {

@@ -26,6 +26,9 @@ pub enum Output {
         diagnostics: Vec<crate::syntax::Diagnostic>,
         highlights: Vec<crate::editor::highlight::Span>,
     },
+    Completion {
+        completion: crate::editor::Names,
+    },
     Statement {
         start: usize,
         end: usize,

@@ -11,9 +11,35 @@ Type a table alias followed by a dot, or press `Ctrl+Space` to open suggestions.
 - Column suggestions add brackets around SQL Server reserved names. For example, select **Percent** after typing `i.` to insert `i.[Percent]`. Ordinary names such as `i.Status` stay unquoted. Use brackets when typing a reserved alias yourself, as in `FROM dbo.Items AS [Plan]`.
 - Column details use cached types, length, nullability, key flags and available SQL Server column descriptions. Function details show signatures. For supported built-in functions the argument hint follows the cursor as you type.
 - Type a space after `JOIN` to see declared relationships. Check the full **ON** predicate, including all parts of a composite key. Options marked **via** insert two joins through an intermediate table. Check the join types before running the query.
-- Simple CTEs, derived tables and temporary table definitions can supply names from the open script. These local suggestions are approximate. Refresh the connection to update the cached schema. Requesting suggestions never runs your SQL.
+- After `FROM` or `JOIN`, look for tables, views and sources defined in the script. In expressions, look for columns, declared variables and functions. Refresh the connection to update the cached schema. Requesting suggestions never runs your SQL.
 
 With the list closed, open **Editor tools** (`F2`) and choose **Auto suggestions** to cycle between immediate, 150 ms, 350 ms and off for this tab. Manual completion remains available.
+
+### Complete names from the current script
+
+Open a scratch tab in the offline demo and paste this example into **Query**. Leave the script unexecuted.
+
+```sql
+DECLARE @Minimum decimal(12, 2) = 100.00;
+CREATE TABLE #Orders (CustomerId int, Amount decimal(12, 2));
+
+WITH Totals AS (
+    SELECT CustomerId, SUM(Amount) AS Total
+    FROM #Orders
+    GROUP BY CustomerId
+)
+SELECT t
+FROM Totals AS t
+WHERE t.Total >= @Minimum;
+```
+
+1. Put the cursor after `t` in `SELECT t` and type a dot. Choose **Total** with `↓` and `Tab`. The CTE exposes `CustomerId` and `Total`. Its input column `Amount` stays inside the CTE.
+2. Inside the CTE, shorten `FROM #Orders` to `FROM #`. Press `Ctrl+Space` and accept **#Orders**. Before `SUM`, press `Ctrl+Space` to see the temporary table’s columns.
+3. Shorten the last `@Minimum` to `@Mi` and press `Ctrl+Space`. Check the declared type in the details and accept the suggestion. Press `Ctrl+Z` to undo the insertion.
+
+A CTE belongs to one statement. An explicit column list on a CTE or derived table determines the names you can use outside it. In a correlated subquery you can refer to an outer alias unless an inner source reuses that alias. `GO` ends the scope of local variables. An explicitly created temporary table can remain available across `GO` until a `DROP TABLE` in the script.
+
+The editor offers local suggestions while you type. With [live syntax checks](formatting.md#check-t-sql-syntax-while-editing) enabled, the matching SQL helper can refine them in the background. Basic suggestions still work with incomplete SQL or without the helper. Give calculated columns an alias to make their names available. The editor does not infer a column list from `SELECT *` inside a CTE or derived table.
 
 ### Wrap lines and fold a SQL block
 

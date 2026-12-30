@@ -60,7 +60,9 @@ static int Worker(TSqlParser parser, Stream input, Stream output)
             request.end < request.start || (request.end > 0 && request.end > request.sql.EnumerateRunes().Count()))
             return 1;
 
-        var result = Analyze(parser, request.operation, request.sql, request.start, request.end, request.style, request.caret, request.highlight);
+        var result = request.operation == "diagnostics" && request.completion
+            ? Completion.Analyze(parser, request.sql, Offset(request.sql, request.start))
+            : Analyze(parser, request.operation, request.sql, request.start, request.end, request.style, request.caret, request.highlight);
         response.SetLength(0);
         JsonSerializer.Serialize(response, new { request.id, result.status, result.data });
         BinaryPrimitives.WriteInt32BigEndian(header, (int)response.Length);
@@ -329,7 +331,7 @@ static Token[] Tokens(TSqlParser parser, string sql)
     return tokens.Where(t => t.TokenType is not (Kind.WhiteSpace or Kind.EndOfFile)).ToArray();
 }
 
-sealed record Request(long id, string operation, string sql, int start, int end, Style? style = null, int? caret = null, bool highlight = false);
+sealed record Request(long id, string operation, string sql, int start, int end, Style? style = null, int? caret = null, bool highlight = false, bool completion = false);
 sealed record Style(bool lower, int indent, bool columns, bool leading, bool join, bool on,
     bool predicates, int width, bool align);
 sealed record Result(int status, object? data = null);
