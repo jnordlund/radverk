@@ -65,6 +65,11 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup override set stable
+      - &rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -85,7 +90,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - &checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - *setup-dotnet
@@ -94,6 +100,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup override set stable
+      - *rust-cache
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -106,6 +113,19 @@ jobs:
           target/pty-env/bin/python -B scripts/test-agent-selection.py target/debug/radverk
           target/pty-env/bin/python -B scripts/test-exit.py target/debug/radverk
           target/pty-env/bin/python -B scripts/test-rex-link.py target/debug/radverk
+
+  # The packaged CLI uses a separate release build with remapped source paths.
+  # Keep both jobs on Apple Silicon and test the installer from a clean checkout.
+  macos-install:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - name: Prepare stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+      - *rust-cache
       - run: python3 scripts/test-notices.py
       - run: python3 scripts/test-install-archive.py
       - name: Check the installed release binary and packaged notices
