@@ -1,5 +1,6 @@
 """Exercise terminal shutdown with synthetic data and a private configuration."""
 from contextlib import contextmanager
+import errno
 import json
 import os
 from pathlib import Path
@@ -43,16 +44,23 @@ class Terminal:
     def send(self, keys):
         os.write(self.fd, keys.encode())
 
-    def drain(self):
+    def drain(self, timeout=0.05):
         if self.fd is None:
             time.sleep(0.01)
-        elif select.select([self.fd], [], [], 0.05)[0]:
-            try:
-                data = os.read(self.fd, 65536)
-            except OSError:
-                return  # Linux returns EIO after the slave closes.
-            self.output.extend(data)
-            self.stream.feed(data)
+            return False
+        if not select.select([self.fd], [], [], timeout)[0]:
+            return False
+        try:
+            data = os.read(self.fd, 65536)
+        except OSError as error:
+            if error.errno == errno.EIO:  # Linux PTY slave closed.
+                return False
+            raise
+        if not data:
+            return False
+        self.output.extend(data)
+        self.stream.feed(data)
+        return True
 
     def expect(self, *labels, absent=()):
         deadline = time.monotonic() + 5
@@ -77,8 +85,11 @@ class Terminal:
                 self.pid = None
                 assert os.waitstatus_to_exitcode(status) == int(fail_save), (how, status)
                 if self.fd is not None:
-                    self.drain()
-                    assert b"\x1b[?1000l" in self.output and b"\x1b[?1049l" in self.output
+                    # A reaped child can leave several short reads queued on the PTY.
+                    while self.drain(timeout=0):
+                        pass
+                    assert b"\x1b[?1000l" in self.output, (how, "mouse capture still enabled")
+                    assert b"\x1b[?1049l" in self.output, (how, "alternate screen still active")
                 return
         raise TimeoutError(how)
 
