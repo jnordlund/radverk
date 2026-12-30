@@ -1,3 +1,10 @@
+# Radverk 0.9.5-rc1
+
+- **Query editor** · Type a dot after a CTE or derived table alias to see its projected columns. Press `Ctrl+Space` for local variables and temporary tables. Suggestions respect nested query scopes.
+- **SQL highlighting** · With live syntax checks enabled, the local SQL helper refines colors for functions, types, aliases and other identifiers after you pause. Neither highlighting nor suggestions run your SQL.
+- **Results** · Jump across wide grids faster and preview large text in Row detail while the rest is indexed. The grid reuses memory while drawing cells and keeps seven-digit row numbers distinct.
+- **CSV import** · Files larger than 8 MiB now report the size limit even when the read stops inside a UTF-8 character.
+
 # Radverk 0.9.4
 
 Select a stored procedure in **Objects** and press `E` to enter typed parameters, review the call and run it. You can save selected values for reuse.
