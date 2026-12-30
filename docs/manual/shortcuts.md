@@ -179,7 +179,10 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>E</kbd> | Execute procedure | [Live procedures](objects.md#execute-a-procedure) |
 | <kbd>↑ ↓</kbd> / <kbd>← →</kbd> | Select parameter / cycle value, NULL and DEFAULT | Execute procedure |
 | <kbd>F7</kbd> / <kbd>Del</kbd> | Empty string / unset | Execute procedure |
-| <kbd>F4</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | Include field / save set / recall set | Execute procedure |
+| <kbd>F4</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | Include field / save new set / list saved sets | Execute procedure |
+| <kbd>↑ ↓</kbd> / <kbd>Enter</kbd> | Select / recall a set, clearing omitted fields | Saved sets |
+| <kbd>F2</kbd> / <kbd>Del</kbd> | Replace with checked fields / delete set | Saved sets |
+| <kbd>Enter</kbd> / <kbd>Esc</kbd> | Confirm / cancel replacement or deletion | Saved sets |
 | <kbd>F8</kbd> | Open an editable EXEC template | Execute procedure |
 | <kbd>F5</kbd> / <kbd>End</kbd> / <kbd>y</kbd> | Review / show final SQL / execute in a new tab | Execute procedure |
 | <kbd>u</kbd> | Procedure performance | Objects or definition |

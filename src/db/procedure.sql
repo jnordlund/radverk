@@ -8,7 +8,8 @@ SELECT DB_NAME() AS db, DB_ID() AS db_id, o.object_id AS id,
                     THEN 1 ELSE 0 END AS bit) AS builtin
         FROM sys.parameters p LEFT JOIN sys.types t ON t.user_type_id=p.user_type_id
         WHERE p.object_id=o.object_id AND p.parameter_id>0
-        ORDER BY p.parameter_id FOR JSON PATH) AS args
+        ORDER BY p.parameter_id FOR JSON PATH) AS args,
+       CONVERT(varchar(64),HASHBYTES('SHA2_256',OBJECT_DEFINITION(o.object_id)),2) AS body
 FROM sys.procedures o JOIN sys.schemas s ON o.schema_id=s.schema_id
 WHERE o.object_id=OBJECT_ID(@rv_name) AND o.type IN ('P','PC') AND o.is_ms_shipped=0
 FOR JSON PATH, WITHOUT_ARRAY_WRAPPER

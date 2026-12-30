@@ -1,17 +1,11 @@
 use super::*;
-use crate::procedure::{Command as C, Panel};
+use crate::procedure::{Command as C, Panel, Preset};
 use radverk::db::procedure::Input;
 
 impl Modal for kind::Procedure {
     type State = Box<Panel>;
-    type Screen = (usize, Option<bool>, bool);
-    const SCREEN: ScreenKey<Self> = |p, _| {
-        (
-            p.selected,
-            p.preset.as_ref().map(|(s, _)| *s),
-            p.review.is_some(),
-        )
-    };
+    type Screen = (usize, Option<Preset>, usize, bool);
+    const SCREEN: ScreenKey<Self> = |p, _| (p.selected, p.preset, p.set_index, p.review.is_some());
     const APPROVAL: ApprovalHook<Self> = |p| {
         p.review
             .as_mut()
@@ -76,77 +70,89 @@ impl Canvas<'_, '_> {
         if p.busy() {
             return;
         }
-        if let Some((save, name)) = &p.preset {
-            self.put(
-                x,
-                y + 3,
-                w,
-                if *save {
-                    "Save parameter set · New name"
-                } else {
-                    "Recall parameter set · Enter saved name"
-                },
-                ink(MINT).bold(),
-            );
-            self.put(
-                x,
-                y + 4,
-                w,
-                &input_tail(&format!("{name}▏"), w as usize),
-                selected(),
-            );
-            if *save {
+        if let Some(mode) = p.preset {
+            if mode == Preset::List {
+                self.put(
+                    x,
+                    y + 3,
+                    w,
+                    "Saved sets · ↑ ↓ Select · Recall clears omitted fields",
+                    ink(MINT).bold(),
+                );
+                let height = usize::from(bottom - y - 6);
+                let first = (p.set_index + 1).saturating_sub(height);
+                for (i, entry) in p.sets.iter().enumerate().skip(first).take(height) {
+                    let line = y + 4 + (i - first) as u16;
+                    let flag = if entry.changed {
+                        " · Needs review"
+                    } else {
+                        ""
+                    };
+                    let style = if i == p.set_index {
+                        selected()
+                    } else {
+                        ink(FG)
+                    };
+                    self.put(x, line, w, &format!("{}{flag}", entry.name), style);
+                    self.hits.push((Rect::new(x, line, w, 1), C::Select(i)));
+                }
+                if !p.sets.is_empty() {
+                    self.button(x + 12, bottom, "Enter Recall", ink(MINT).bold(), C::Apply);
+                    self.button(x + 28, bottom, "F2 Replace", ink(CYAN), C::Replace);
+                    self.button(x + 42, bottom, "Del Delete", ink(GOLD), C::DeleteSet);
+                }
+                return;
+            }
+            let (title, action) = match mode {
+                Preset::New => ("Save parameter set · New name", "Enter Save set"),
+                Preset::Replace => ("Replace saved parameter set?", "Enter Replace set"),
+                Preset::Delete => ("Delete saved parameter set?", "Enter Delete set"),
+                Preset::List => unreachable!(),
+            };
+            let name = if mode == Preset::New {
+                format!("{}▏", p.set_name)
+            } else {
+                p.sets[p.set_index].name.clone()
+            };
+            self.put(x, y + 3, w, title, ink(MINT).bold());
+            self.put(x, y + 4, w, &input_tail(&name, w as usize), selected());
+            if mode == Preset::Delete {
                 self.put(
                     x,
                     y + 6,
                     w,
-                    "Included values are saved as plain text in procedure-sets/.",
+                    "Deletes the file. Current inputs stay in the form.",
                     ink(GOLD),
-                );
-                self.put(
-                    x,
-                    y + 7,
-                    w,
-                    "Use Esc and F4 to omit sensitive values. Existing sets stay intact.",
-                    ink(FG),
-                );
-                let included = p.include.iter().filter(|v| **v).count();
-                self.put(
-                    x,
-                    y + 8,
-                    w,
-                    &format!(
-                        "{included} of {n} parameters included · Omitted fields reopen unset."
-                    ),
-                    ink(FG),
                 );
             } else {
                 self.put(
                     x,
                     y + 6,
                     w,
-                    "Checks the target and signature, then replaces the fields.",
-                    ink(FG),
+                    "Plain text in procedure-sets/ beside config.toml. Omit secrets.",
+                    ink(GOLD),
                 );
+                let included = p.include.iter().filter(|v| **v).count();
                 self.put(
                     x,
                     y + 7,
                     w,
-                    "Nothing runs until you review and confirm.",
+                    &format!("{included} of {n} fields included · Omitted fields reopen unset."),
+                    ink(FG),
+                );
+                self.put(
+                    x,
+                    y + 8,
+                    w,
+                    if mode == Preset::Replace {
+                        "Replaces all previous values in this set. Esc cancels."
+                    } else {
+                        "Esc to change the selection with F4."
+                    },
                     ink(FG),
                 );
             }
-            self.button(
-                x + 12,
-                bottom,
-                if *save {
-                    "Enter Save set"
-                } else {
-                    "Enter Recall"
-                },
-                ink(MINT).bold(),
-                C::Apply,
-            );
+            self.button(x + 12, bottom, action, ink(MINT).bold(), C::Apply);
             return;
         }
         self.button(x + 11, bottom, "F8 Script as EXEC", ink(CYAN), C::Script);
@@ -185,6 +191,7 @@ impl Canvas<'_, '_> {
                     style,
                 );
                 let text = match &p.inputs[j] {
+                    Input::Missing if p.needs_review[j] => "‹unset · review›".into(),
                     Input::Missing => "‹unset›".into(),
                     Input::Value(s) => format!("{s:?}"),
                     Input::Null => "NULL".into(),
@@ -207,8 +214,12 @@ impl Canvas<'_, '_> {
                 );
             }
             let a = &s.args[p.selected];
-            let hint = if !a.supported() {
-                "Unsupported · F8 for an editable script"
+            let hint = if !a.supported() && a.output {
+                "Cannot bind OUTPUT · F8 for EXEC"
+            } else if !a.supported() && a.optional {
+                "Optional · DEFAULT only or F8 for EXEC"
+            } else if !a.supported() {
+                "Default unknown · DEFAULT only or F8 for EXEC"
             } else if a.optional {
                 "Optional · DEFAULT available"
             } else {
@@ -246,8 +257,8 @@ impl Canvas<'_, '_> {
             );
             self.button(x + 44, bottom - 3, "F7 Empty", ink(CYAN), C::Empty);
             self.button(x + 31, bottom, "F2 Save", ink(CYAN), C::Preset(true));
-            self.button(x + 41, bottom, "F3 Recall", ink(CYAN), C::Preset(false));
         }
+        self.button(x + 41, bottom, "F3 Sets", ink(CYAN), C::Preset(false));
         self.button(x + w - 11, bottom, "F5 Review", ink(MINT).bold(), C::Review);
     }
 }
