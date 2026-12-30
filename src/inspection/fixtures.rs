@@ -20,6 +20,7 @@ pub(crate) fn procedure_signature() -> db::procedure::Signature {
     Signature {
         name: "[Shop].[sales].[InvoiceSummary]".into(),
         stamp: "A".repeat(64),
+        legacy_stamp: "A".repeat(64),
         args: vec![
             Argument {
                 name: "@region".into(),
@@ -202,6 +203,20 @@ fn manual_frames_inspection() {
         1,
         &["E", "North", "down", "right", "F5", "end"],
     );
+    // Model a completed submission locally. The manual never connects.
+    let Some(Dialog::Procedure(p)) = &a.dialog else {
+        panic!("missing form")
+    };
+    a.procedure_inputs.remember(p);
+    key(&mut a, Esc);
+    key(&mut a, Esc);
+    manual_frames::seq(&mut a, "execute", 7, &["E"]);
+    key(&mut a, Delete);
+    manual_frames::seq(&mut a, "execute", 8, &["South", "F5"]);
+    key(&mut a, Esc);
+    key(&mut a, F(4));
+    key(&mut a, F(2));
+    manual_frames::seq(&mut a, "execute", 10, &["Region", "enter", "F3", "enter"]);
 }
 
 #[test]
@@ -369,6 +384,7 @@ fn procedure_review_requires_a_painted_call_and_the_same_target() {
     assert!(a.dialog.is_none() && a.notice.contains("Read-only"));
     a.sources[0].profile.editor.read_only = false;
     key(&mut a, Char('E'));
+    settle(&mut a);
     key(&mut a, F(5));
     assert!(paint(&mut a, 80, 24).contains("Enter a value"));
     key(&mut a, Char('7'));

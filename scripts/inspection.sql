@@ -152,3 +152,14 @@ BEGIN
     INSERT changes.Invocations VALUES('late',1);
 END;
 GO
+CREATE PROCEDURE changes.TypedCall @legacy datetime, @precise datetime2(7),
+    @amount money, @ratio float, @clock time(7), @small float(24), @payload xml = N'<default/>'
+AS
+BEGIN
+    SET NOCOUNT ON;
+    INSERT changes.Invocations VALUES('typed',1);
+    SELECT CONVERT(varchar(23),@legacy,121), CONVERT(varchar(27),@precise,121),
+           CONVERT(varchar(32),@amount,2), CONVERT(varchar(32),@ratio,3),
+           CONVERT(varchar(16),@clock), @small, CONVERT(nvarchar(32),@payload);
+END;
+GO

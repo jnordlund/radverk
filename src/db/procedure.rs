@@ -2,17 +2,18 @@
 //! catalog projection on the execution connection before invoking the procedure.
 use super::{Client, Object, parameters::Parameter, quote};
 use crate::storage::Result;
+use chrono::{NaiveDate, NaiveTime, Timelike};
 use mssql_rs::ToSql;
-use mssql_tds::datatypes::{decoder::DecimalParts, sqltypes::SqlType};
+use mssql_tds::datatypes::{column_values::SqlMoney, decoder::DecimalParts, sqltypes::SqlType};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
 const CATALOG: &str = include_str!("procedure.sql");
 const MISSING: &str = "Procedure unavailable. Check permissions and refresh Objects.";
-const UNSUPPORTED: &str = "Unsupported type. Use Script as → EXEC to edit the call.";
+const UNSUPPORTED: &str = "Cannot bind this type. Choose DEFAULT if defined or F8 for EXEC.";
 pub const MAX_INPUT: usize = 4096;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Argument {
     pub name: String,
     #[serde(default)]
@@ -37,6 +38,7 @@ struct Metadata {
 pub struct Signature {
     pub args: Vec<Argument>,
     pub stamp: String,
+    pub legacy_stamp: String,
     pub name: String,
 }
 #[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -58,8 +60,13 @@ pub async fn load(client: &mut Client, object: &Object) -> Result<Signature> {
     if name.chars().any(char::is_control) {
         return Err(MISSING.into());
     }
+    // 0.9.4 files have only positional values and the original metadata hash.
+    // Reconstruct that exact hash before using their positions.
     let sql = format!(
-        "DECLARE @rv_name nvarchar(517)=@P1, @meta nvarchar(max); SET @meta=({CATALOG}); SELECT @meta, CONVERT(varchar(64),HASHBYTES('SHA2_256',@meta),2);"
+        "DECLARE @rv_name nvarchar(517)=@P1, @meta nvarchar(max);
+         SET @meta=({CATALOG});
+         SELECT @meta, CONVERT(varchar(64),HASHBYTES('SHA2_256',@meta),2),
+                CONVERT(varchar(64),HASHBYTES('SHA2_256',JSON_MODIFY(@meta,'$.body',NULL)),2);"
     );
     let row = client
         .query(&sql, &[&name])
@@ -88,6 +95,7 @@ pub async fn load(client: &mut Client, object: &Object) -> Result<Signature> {
     Ok(Signature {
         args: meta.args,
         stamp,
+        legacy_stamp: row.get::<&str, _>(2).ok_or(MISSING)?.to_owned(),
         name: format!("{}.{name}", quote(&meta.db)),
     })
 }
@@ -119,6 +127,12 @@ impl Argument {
                     | "bigint"
                     | "bit"
                     | "date"
+                    | "time"
+                    | "datetime"
+                    | "datetime2"
+                    | "money"
+                    | "float"
+                    | "real"
                     | "decimal"
                     | "numeric"
                     | "nvarchar"
@@ -128,6 +142,24 @@ impl Argument {
                     | "uniqueidentifier"
             )
     }
+    pub fn validate(&self, input: &Input) -> Result<()> {
+        self.checked_value(input).map(drop)
+    }
+
+    fn checked_value(&self, input: &Input) -> Result<Option<SqlType>> {
+        match input {
+            _ if self.output && !self.supported() => {
+                Err("Cannot bind this OUTPUT type. Use F8 for an editable EXEC.".into())
+            }
+            Input::Default if !self.output => Ok(None),
+            Input::Default => Err("DEFAULT cannot collect OUTPUT. Use NULL, a value or F8.".into()),
+            _ if !self.supported() => Err(UNSUPPORTED.into()),
+            Input::Missing => Err("Enter a value or choose Empty, NULL or DEFAULT.".into()),
+            Input::Null => Ok(None),
+            Input::Value(s) => self.bind(s).map(Some),
+        }
+    }
+
     fn bind(&self, s: &str) -> Result<SqlType> {
         if s.len() > MAX_INPUT || s.chars().any(char::is_control) {
             return Err("Use a single line of up to 4096 bytes.".into());
@@ -147,12 +179,68 @@ impl Argument {
                 .parse::<uuid::Uuid>()
                 .map_err(|_| "Enter a UUID.")?
                 .to_sql(),
-            "date" => {
-                let date = chrono::NaiveDate::parse_from_str(s, "%F")
-                    .ok()
-                    .filter(|d| s.len() == 10 && !s.starts_with("0000") && d.to_string() == s)
-                    .ok_or("Use YYYY-MM-DD.")?;
-                date.to_sql()
+            "date" => date(s)?.to_sql(),
+            "time" => time(s, self.scale)?.to_sql(),
+            "datetime" | "datetime2" => {
+                let (day, clock) = s
+                    .split_once(['T', ' '])
+                    .ok_or("Use YYYY-MM-DD HH:MM:SS[.fraction].")?;
+                let day = date(day)?;
+                let legacy = self.kind == "datetime";
+                let clock = time(clock, if legacy { 3 } else { self.scale })?;
+                if legacy {
+                    if day < NaiveDate::from_ymd_opt(1753, 1, 1).unwrap() {
+                        return Err("Use a date from 1753-01-01 to 9999-12-31.".into());
+                    }
+                    if !matches!((clock.nanosecond() / 1_000_000) % 10, 0 | 3 | 7) {
+                        return Err("Use datetime milliseconds ending in 0, 3 or 7.".into());
+                    }
+                }
+                day.and_time(clock).to_sql()
+            }
+            "money" => {
+                let invalid = "Use a money amount in range with up to 4 decimal places.";
+                let (whole, fraction) = s.split_once('.').unwrap_or((s, ""));
+                let digits = whole.strip_prefix(['+', '-']).unwrap_or(whole);
+                if digits.is_empty()
+                    || fraction.len() > 4
+                    || !digits
+                        .bytes()
+                        .chain(fraction.bytes())
+                        .all(|b| b.is_ascii_digit())
+                {
+                    return Err(invalid.into());
+                }
+                // Parse the signed, scaled integer directly, including i64::MIN.
+                let scaled = format!("{whole}{fraction:0<4}")
+                    .parse::<i64>()
+                    .map_err(|_| invalid)?;
+                return Ok(SqlType::Money(Some(SqlMoney {
+                    msb_part: (scaled >> 32) as i32,
+                    lsb_part: scaled as i32,
+                })));
+            }
+            "float" | "real" => {
+                let invalid = "Use a finite number in range, e.g. -1.25e3.";
+                let zero = !s
+                    .split(['e', 'E'])
+                    .next()
+                    .unwrap()
+                    .bytes()
+                    .any(|b| matches!(b, b'1'..=b'9'));
+                if self.kind == "real" || self.precision <= 24 {
+                    s.parse::<f32>()
+                        .ok()
+                        .filter(|v| v.is_normal() || (*v == 0.0 && zero))
+                        .ok_or(invalid)?
+                        .to_sql()
+                } else {
+                    s.parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_normal() || (*v == 0.0 && zero))
+                        .ok_or(invalid)?
+                        .to_sql()
+                }
             }
             "numeric" | "decimal" => {
                 if !s
@@ -182,6 +270,29 @@ impl Argument {
     }
 }
 
+fn date(s: &str) -> Result<NaiveDate> {
+    NaiveDate::parse_from_str(s, "%F")
+        .ok()
+        .filter(|d| s.len() == 10 && !s.starts_with("0000") && d.to_string() == s)
+        .ok_or_else(|| "Use YYYY-MM-DD.".into())
+}
+
+fn time(s: &str, scale: u8) -> Result<NaiveTime> {
+    let invalid = "Use HH:MM:SS with at most the declared fractional digits.";
+    let (clock, fraction) = s.split_once('.').unwrap_or((s, ""));
+    if clock.len() != 8
+        || fraction.len() > usize::from(scale)
+        || s.ends_with('.')
+        || !fraction.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(invalid.into());
+    }
+    NaiveTime::parse_from_str(s, "%H:%M:%S%.f")
+        .ok()
+        .filter(|t| t.nanosecond() < 1_000_000_000 && t.format("%H:%M:%S").to_string() == clock)
+        .ok_or_else(|| invalid.into())
+}
+
 impl Signature {
     pub fn prepare(&self, inputs: &[Input]) -> std::result::Result<Call, (usize, &'static str)> {
         if inputs.len() != self.args.len()
@@ -208,27 +319,17 @@ impl Signature {
         let mut values = vec![];
         let mut results = vec!["@rv_return AS [Return code]".to_string()];
         for (i, (a, v)) in self.args.iter().zip(inputs).enumerate() {
-            if !a.supported() {
-                return Err((i, UNSUPPORTED));
-            }
+            let bound = a.checked_value(v).map_err(|e| (i, e.message()))?;
             let local = format!("@v{}", i + 1);
             let param = format!("@p{}", i + 1);
             let (expr, shown) = match v {
-                Input::Missing => {
-                    return Err((i, "Enter a value or choose Empty, NULL or DEFAULT."));
-                }
+                Input::Missing => unreachable!(),
                 Input::Null => ("NULL".to_string(), "NULL".to_string()),
-                Input::Default if a.output => {
-                    return Err((
-                        i,
-                        "DEFAULT cannot collect OUTPUT. Use NULL, a value or Script as.",
-                    ));
-                }
                 Input::Default => ("DEFAULT".to_string(), "DEFAULT".to_string()),
                 Input::Value(s) => {
                     params.push(Parameter {
                         name: param.clone(),
-                        value: a.bind(s).map_err(|e| (i, e.message()))?,
+                        value: bound.expect("validated input value"),
                     });
                     (param.clone(), format!("{param} = {s:?}"))
                 }
@@ -308,6 +409,48 @@ mod tests {
     }
 
     #[test]
+    fn typed_boundaries_reject_rounding_overflow_and_invalid_dates() {
+        for (kind, valid, invalid) in [
+            ("datetime", "1753-01-01 00:00:00", "1752-12-31 23:59:59"),
+            (
+                "datetime",
+                "9999-12-31T23:59:59.997",
+                "9999-12-31T23:59:59.999",
+            ),
+            (
+                "datetime",
+                "2024-02-29 12:00:00.007",
+                "2024-02-29 12:00:00.001",
+            ),
+            ("datetime2", "0001-01-01 00:00:00.00", "0000-01-01 00:00:00"),
+            (
+                "datetime2",
+                "9999-12-31 23:59:59.99",
+                "2026-01-01 12:00:00.123",
+            ),
+            ("datetime2", "2024-02-29T23:59:59", "2025-02-29T23:59:59"),
+            ("time", "00:00:00", "24:00:00"),
+            ("time", "23:59:59.99", "23:59:59.999"),
+            ("time", "12:00:00.2", "12:00:60"),
+            ("money", "-922337203685477.5808", "-922337203685477.5809"),
+            ("money", "922337203685477.5807", "922337203685477.5808"),
+            ("money", "+12.5", "12.00001"),
+            ("float", "1.7976931348623157e308", "1e309"),
+            ("float", "-2.2250738585072014e-308", "1e-500"),
+            ("float", "0e-500", "NaN"),
+            ("float", "-1.2e-6", "-inf"),
+            ("real", "3.4e38", "3.5e38"),
+        ] {
+            let mut a = argument(kind);
+            if kind == "float" {
+                a.precision = 53;
+            }
+            assert!(a.bind(valid).is_ok(), "{kind} {valid}");
+            assert!(a.bind(invalid).is_err(), "{kind} {invalid}");
+        }
+    }
+
+    #[test]
     fn only_placeholders_enter_the_batch() {
         use Input::*;
         let mut a = argument("nvarchar");
@@ -315,6 +458,7 @@ mod tests {
         let mut sig = Signature {
             name: "[Shop].[sales].[InvoiceSummary]".into(),
             stamp: "A".repeat(64),
+            legacy_stamp: "A".repeat(64),
             args: vec![a],
         };
         let text = "Ö'); SELECT 3;--";
@@ -338,6 +482,14 @@ mod tests {
         assert!(sig.prepare(&[Default]).is_err());
         assert!(sig.prepare(&[Null]).unwrap().sql.contains("@v1 OUTPUT"));
         sig.args[0].builtin = false;
+        assert!(sig.prepare(&[Null]).err().unwrap().1.contains("OUTPUT"));
+        sig.args[0].output = false;
         assert_eq!(sig.prepare(&[Null]).err().unwrap().1, UNSUPPORTED);
+        sig.args[0].kind = "xml".into();
+        let call = sig.prepare(&[Default]).unwrap();
+        assert!(call.sql.contains("InvoiceSummary] DEFAULT;"));
+        assert!(!call.sql.contains("DECLARE @v1"));
+        assert_eq!(call.params.len(), 1);
+        assert!(sig.prepare(&[Value("<x/>".into())]).is_err());
     }
 }

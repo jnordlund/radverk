@@ -81,9 +81,54 @@ Select a procedure in **Objects** and press `E` or right-click and choose **Exec
 
 **Run** · Press `F5`, review the SQL through the last line, then press `y`. This opens a new tab and session. Writes can commit independently of your current transaction. Use `F6` to cancel, `[ ]` to switch result sets and **Messages** for server output. The last set contains the return code and OUTPUT values.
 
-**Values** · Use a decimal point and dates like `2026-03-15`. Check the definition before choosing `DEFAULT` when the catalog cannot confirm a default. For OUTPUT, supply a value or `NULL`. Use `F8` for an editable EXEC template when a type is unsupported or you need non-ASCII text in a `varchar` or `char`.
+### Enter values
 
-**Parameter sets** · Press `F4` on each field to include, then `F2` and enter a new name. Selected values are stored in plain text under `procedure-sets/` beside `config.toml`. Leave sensitive fields unchecked. Use `F3` and the same name to recall a set for this target and procedure. Radverk checks the signature and leaves omitted fields unset. Recalling a set never runs it.
+Enter one line per field, up to 4,096 bytes. Press `Del` to unset a field before typing a replacement. Empty text (`F7`), the text `NULL` and SQL `NULL` are distinct.
+
+| SQL type | What to enter |
+| --- | --- |
+| `tinyint`, `smallint`, `int`, `bigint` | A whole number in the type’s range. |
+| `bit`, `uniqueidentifier` | `0`, `1`, `true` or `false` for a bit. Use a UUID for an identifier. |
+| `decimal`, `numeric`, `money` | Use a decimal point, without currency symbols or separators. Respect precision and scale. Money ranges from `-922337203685477.5808` to `922337203685477.5807`. |
+| `float`, `real` (including `float(24)`) | Zero or a finite, normal floating-point number such as `-1.25e3`. These types are approximate. |
+| `date`, `time` | `YYYY-MM-DD` or `HH:MM:SS`. A time can include fractional seconds up to the declared scale, for example `14:30:00.1234567` for `time(7)`. |
+| `datetime2`, `datetime` | Combine date and time with a space or `T`, without a time zone. For `datetime2`, respect the declared scale. For `datetime`, start at 1753-01-01 and use milliseconds ending in 0, 3 or 7, such as `2026-03-15 14:30:00.007`. |
+| `nvarchar`, `nchar`, `varchar`, `char` | Type plain text without surrounding SQL quotes. Stay within the declared length. Use ASCII for `varchar` and `char`. |
+
+**Defaults and other types** · The catalog may report an optional argument. For **Default unknown**, check the procedure definition. Choosing `DEFAULT` passes that keyword to SQL Server even for an unsupported input type. SQL Server rejects the call if there is no usable default. For OUTPUT, supply a value or `NULL`. For other types, encrypted parameters or non-ASCII `varchar` and `char`, press `F8` or use **Script as → EXEC** to open an editable template without running it.
+
+### Edit and run again
+
+Press `E` on the same procedure and target. Radverk remembers the last submitted inputs, including sensitive values, in memory until you quit. Unsaved edits and previous approvals are never restored. Changing only the procedure body keeps compatible values. After a signature change, Radverk matches names, checks type, size, precision, scale and direction, and flags new or incompatible fields. A change after review blocks the call. Reopen and review again.
+
+**SQL Server required** · **Try it yourself** — After running the invoice summary with North and NULL, change the region and review the new bindings.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/execute-7.webp"><kbd>E</kbd> Reopen the procedure with the last submitted values</a></li>
+  <li><a href="assets/execute-8.webp"><kbd>Del South</kbd> Change only the region and keep the OUTPUT input</a></li>
+  <li><a href="assets/execute-9.webp"><kbd>F5</kbd> Review South and NULL. To run again, use End and y</a></li>
+</ol>
+</div>
+
+### Manage named sets
+
+Use `F4` or the checkboxes to select fields, then `F2`, a new name and `Enter`. Selected values persist in plain text under `procedure-sets/` beside `config.toml`. Leave sensitive fields unchecked. Recalling a set replaces the whole form, clears omitted fields and runs nothing.
+
+**SQL Server required** · **Try it yourself** — From the review above, press `Esc` and select the region with `F4`. Save it, then recall it to see what happens to the unchecked field.
+
+<div class="walkthrough">
+<ol>
+  <li><a href="assets/execute-10.webp"><kbd>F2 Region</kbd> Name the set and check which fields will be saved</a></li>
+  <li><a href="assets/execute-11.webp"><kbd>Enter</kbd> Save the selected field on disk</a></li>
+  <li><a href="assets/execute-12.webp"><kbd>F3</kbd> Select a set to recall, replace or delete</a></li>
+  <li><a href="assets/execute-13.webp"><kbd>Enter</kbd> Recall the region. The omitted OUTPUT field is unset</a></li>
+</ol>
+</div>
+
+Press `F3` and use `↑ ↓` or click a name. `Enter` recalls compatible fields. **Needs review** marks sets to check, including older sets from 0.9.4 whose original parameter order can no longer be verified. Those older sets reopen with all fields unset if their metadata has changed.
+
+To replace a set, select the fields in the form first, then open `F3`, select the set and press `F2`. To delete it, press `Del` in the list. Confirm either action with `Enter` or cancel with `Esc`. Deleted names are available again.
 
 ## Follow dependencies
 

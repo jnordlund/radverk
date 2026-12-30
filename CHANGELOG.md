@@ -1,3 +1,13 @@
+# Radverk 0.9.5 (unreleased)
+
+**Run a stored procedure again** · Press `E` in Objects to reopen the last submitted inputs for this target and procedure during this session. Edit one field and review again with `F5`. Changes to the procedure body preserve compatible inputs. Changes after review require a fresh review.
+
+Use `F4` to select fields and `F2` to save them in plain text. `F3` lists sets for recall, replacement or deletion. Omitted fields reopen unset. Older 0.9.4 files require unchanged metadata because they lack parameter names.
+
+- Added `datetime`, `datetime2`, `time`, `money`, `float` and `real`. Use `YYYY-MM-DD HH:MM:SS` or `HH:MM:SS` with optional fractions up to the declared scale. For `datetime`, use dates from 1753 and milliseconds ending in 0, 3 or 7. Use a decimal point and up to four fractional digits for money. Floating-point inputs accept zero or finite normal numbers, including scientific notation.
+- Also supported are `tinyint`, `smallint`, `int`, `bigint`, `bit` (0/1), `uniqueidentifier` (UUID), `decimal`, `numeric`, `date` (YYYY-MM-DD), `nvarchar`, `nchar`, `varchar` and `char`. Text is a single line of up to 4,096 bytes, ASCII only for `varchar` and `char`.
+- `DEFAULT` passes through to SQL Server even for unsupported inputs. Check the definition when the default is unknown. OUTPUT requires a value or NULL. Press `F8` for an editable EXEC script when the form cannot bind a value.
+
 # Radverk 0.9.4
 
 Select a stored procedure in **Objects** and press `E` to enter typed parameters, review the call and run it. You can save selected values for reuse.
