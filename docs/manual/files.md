@@ -51,9 +51,13 @@ When you reopen a profile, Radverk restores its layout, tabs, active tab, target
 
 Choose **Restore previous workspace** in `Ctrl+P` on a live profile. Press `w` to reopen previous files alongside your current tabs. For a missing file, select its row and use `l` to locate it, `r` to retry or `s` to skip the file and keep a blank tab.
 
-**Automatic SQL copies are off by default.** Press `t` in the recovery panel to toggle them for the active tab’s profile. While enabled, Radverk copies unsaved SQL every 30 seconds. Copies contain plain text, including any secrets in the script. They are stored under `recovery` in the configuration directory with access restricted to your user. Normal exit removes this session's automatic copies. Use **Keep local draft** during close to keep a copy explicitly, even with automatic copies off.
+**Automatic SQL copies are off by default.** The first time you use a profile, click **Auto-copy SQL** above the footer or open **Restore previous workspace** with `Ctrl+P`. Press `t` to enable copies or `k` to keep them off. Radverk remembers this choice for the active tab’s profile. Press `t` in the same panel to change it later.
 
-After an unexpected exit, review available copies by time, target and file. Press `o` for an unsaved draft or `b` to open both the draft and the current disk file. Saving the draft requires a path. To remove a stored copy, press `d`, check the selection and press `d` again. On startup, Radverk removes inactive copies older than seven days for loaded profiles.
+While enabled, Radverk copies unsaved SQL every 30 seconds. Copies contain plain text, including any secrets in the script. They are stored under `recovery` in the configuration directory with access restricted to your user. Normal exit removes this session's automatic copies. Use **Keep local draft** during close to keep a copy explicitly, even with automatic copies off.
+
+If Radverk can save the workspace when your terminal closes, it marks tabs with unsaved edits without recording their SQL in the workspace. On reopening, the warning identifies empty untitled tabs, files reopened from disk and unavailable files. Edits before the first copy or after the last copy can be lost. With copies off, unsaved edits have no automatic backup.
+
+Press `Enter` to review available copies or settings, or `Esc` to dismiss the warning. Check the time, target and file of each copy. Press `o` for an unsaved draft or `b` to open both the draft and the current disk file. Saving the draft requires a path. To remove a stored copy, press `d`, check the selection and press `d` again. On startup, Radverk removes inactive copies older than seven days for loaded profiles.
 
 ## Review a close or exit
 

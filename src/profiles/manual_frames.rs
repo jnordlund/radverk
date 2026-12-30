@@ -73,7 +73,13 @@ fn manual_frames_setup() {
     app.table = app.sources[0].fixture_row("Customers");
     key(&mut app, Esc);
     key(&mut app, Char('2'));
+    app.init_recovery();
     snap(&mut app, "setup-objects");
+    crate::tests::click(&mut app, crate::app::Action::RestoreWorkspace);
+    snap(&mut app, "setup-recovery");
+    key(&mut app, Char('k'));
+    settle(&mut app);
+    key(&mut app, Esc);
     let sql = "SELECT TOP (100) *\nFROM [dbo].[Customers];";
     let mut tab = app.blank(0, "Customers", sql);
     tab.grid = Grid::new(

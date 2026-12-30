@@ -21,7 +21,8 @@ Run `radverk` with no saved profiles. Use `↑` and `↓` to highlight an option
   <li><a href="assets/setup-databases.png"><kbd>F3</kbd> Type sa to filter the list, then press Enter to choose Sample</a></li>
   <li><a href="assets/setup-verified.png"><kbd>Ctrl+T</kbd> Check the verified target, TLS and password storage before saving</a></li>
   <li><a href="assets/setup-objects.png"><kbd>y</kbd> Save and open the profile in a new workspace</a></li>
-  <li><a href="assets/setup-preview.png"><kbd>Double-click</kbd> Preview dbo.Customers in the test database</a></li>
+  <li><a href="assets/setup-recovery.webp"><kbd>Click</kbd> Choose Auto-copy SQL above the footer. Press k to keep copies off, then Esc</a></li>
+  <li><a href="assets/setup-preview.png"><kbd>2×</kbd> Double-click dbo.Customers to preview the table in the test database</a></li>
 </ol>
 </div>
 
@@ -37,6 +38,8 @@ Run `radverk` with no saved profiles. Use `↑` and `↓` to highlight an option
 - Press `Ctrl+T` for **Test connection**. Local validation keeps this label. After a failed attempt, press `F2` or click **Details** to see the stage and any available SQL Server codes. This does not reconnect. Use `F2` or `Esc` to hide the details.
 - Check the highlighted field and the [failure message](troubleshooting.md#troubleshoot-a-sql-password-connection). Press `Ctrl+U` to clear just that field, enter the correction and retry with `Ctrl+T`. The other values stay filled.
 - After a successful test, press `Esc` to edit or `y` to **Save and open**. Check **LIVE SQL** and the target in **Query**. Demo tabs and sample results stay out of the new workspace.
+
+The first time you open a profile, choose whether to save [SQL recovery copies](files.md#recover-a-workspace). They contain local plain text, including any secrets in the script. You can change the choice later in **Ctrl+P → Restore previous workspace**.
 
 ## Your first query
 
