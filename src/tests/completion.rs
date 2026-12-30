@@ -643,6 +643,44 @@ fn local_declarations_obey_batch_and_statement_lifetimes() {
     assert_eq!(labels(&a), ["b"]);
 }
 
+const RECURSIVE_CTE_CASES: &[(&str, &[&str])] = &[
+    (
+        "WITH q(id) AS (SELECT 1 UNION ALL SELECT q.| FROM q WHERE id < 10) SELECT * FROM q",
+        &["id"],
+    ),
+    (
+        "WITH q(id) AS (SELECT 1 UNION ALL SELECT r.| FROM q r UNION ALL SELECT id FROM q) SELECT * FROM q",
+        &["id"],
+    ),
+    (
+        "WITH p(n) AS (SELECT 1), q(id) AS (SELECT n FROM p UNION ALL SELECT p.| FROM q JOIN p ON p.n=q.id) SELECT * FROM q",
+        &["n"],
+    ),
+    (
+        "WITH q(id) AS (SELECT 1 UNION ALL SELECT later.| FROM later), later(n) AS (SELECT 2) SELECT * FROM q",
+        &[],
+    ),
+    (
+        "WITH q(id) AS (SELECT 1 UNION SELECT q.| FROM q) SELECT * FROM q",
+        &[],
+    ),
+    (
+        "WITH q(id) AS (SELECT q.| FROM q UNION ALL SELECT id FROM q) SELECT * FROM q",
+        &[],
+    ),
+    (
+        "WITH q(id) AS (SELECT d.n FROM (SELECT 1 AS n UNION ALL SELECT 2) d JOIN q ON d.n=q.|) SELECT * FROM q",
+        &[],
+    ),
+];
+
+#[test]
+fn recursive_cte_columns_are_visible_in_recursive_members() {
+    for &(sql, expected) in RECURSIVE_CTE_CASES {
+        assert_eq!(labels(&fixture(sql)), expected, "{sql}");
+    }
+}
+
 #[test]
 fn derived_lists_correlated_aliases_and_shadowing() {
     for sql in [
@@ -688,6 +726,11 @@ fn typing_a_dot_offers_projection_even_without_the_helper() {
 #[test]
 #[ignore = "requires the current ScriptDom helper"]
 fn scriptdom_completion_refines_incomplete_queries_and_preserves_input() {
+    for &(sql, expected) in RECURSIVE_CTE_CASES {
+        let mut a = fixture(sql);
+        settle_with_timeout(&mut a, Duration::from_secs(15));
+        assert_eq!(labels(&a), expected, "{sql}");
+    }
     for (sql, expected) in [
         (TOTALS, vec!["CustomerId", "Total"]),
         (

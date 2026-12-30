@@ -315,27 +315,31 @@ fn query_scopes(tokens: &[Token], cursor: usize) -> Vec<&[Token]> {
         scopes.push(tokens);
     }
     for scope in &mut scopes {
-        let mut depth = 0usize;
-        let mut start = 0;
-        let mut end = scope.len();
-        for (i, t) in scope.iter().enumerate() {
-            if t.is("(") {
-                depth += 1;
-            }
-            if t.is(")") {
-                depth = depth.saturating_sub(1);
-            }
-            if depth == 0 && (t.is("UNION") || t.is("INTERSECT") || t.is("EXCEPT")) {
-                if t.start >= cursor {
-                    end = i;
-                    break;
-                }
-                start = i + 1;
-            }
-        }
-        *scope = &scope[start..end];
+        *scope = &scope[query_arm(scope, cursor)];
     }
     scopes
+}
+
+fn query_arm(scope: &[Token], cursor: usize) -> Range<usize> {
+    let mut depth = 0usize;
+    let mut start = 0;
+    let mut end = scope.len();
+    for (i, t) in scope.iter().enumerate() {
+        if t.is("(") {
+            depth += 1;
+        }
+        if t.is(")") {
+            depth = depth.saturating_sub(1);
+        }
+        if depth == 0 && (t.is("UNION") || t.is("INTERSECT") || t.is("EXCEPT")) {
+            if t.start >= cursor {
+                end = i;
+                break;
+            }
+            start = i + 1;
+        }
+    }
+    start..end
 }
 
 #[derive(serde::Deserialize, Debug, PartialEq)]
@@ -706,7 +710,23 @@ fn ctes(cursor: usize, statement: &[Token], names: &mut Names) {
         let Some(end) = closing(statement, j + 1) else {
             break;
         };
-        if !statement[j + 2].is("SELECT") || statement[end].end > cursor {
+        let body = &statement[j + 2..end];
+        if !body.first().is_some_and(|t| t.is("SELECT")) {
+            break;
+        }
+        if statement[end].end > cursor {
+            // Only a UNION ALL member can refer back to the current CTE.
+            let arm = query_arm(body, cursor);
+            if let Some(fields) = fields
+                && arm.start > 0
+                && body[arm.start - 1].is("UNION")
+                && let [all, select, ..] = &body[arm]
+                && all.is("ALL")
+                && select.is("SELECT")
+                && select.start < cursor
+            {
+                names.locals.push((name.name.clone(), fields));
+            }
             break;
         }
         names.locals.push((

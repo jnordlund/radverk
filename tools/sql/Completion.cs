@@ -55,7 +55,23 @@ sealed class Completion(string sql, int cursor) : TSqlFragmentVisitor
     {
         if (!Contains(node) || node.WithCtesAndXmlNamespaces == null) return;
         foreach (var cte in node.WithCtesAndXmlNamespaces.CommonTableExpressions)
-            if (Before(cte)) locals[cte.ExpressionName.Value] = Projection(cte.Columns, cte.QueryExpression);
+        {
+            if (Before(cte) || (cte.Columns.Count != 0 && InRecursiveMember(cte.QueryExpression)))
+                locals[cte.ExpressionName.Value] = Projection(cte.Columns, cte.QueryExpression);
+            if (!Before(cte)) break;
+        }
+    }
+
+    bool InRecursiveMember(QueryExpression query)
+    {
+        // Set operators are left-associative. Visit only the arm containing the cursor.
+        while (query is BinaryQueryExpression binary)
+        {
+            if (Contains(binary.SecondQueryExpression))
+                return binary.BinaryQueryExpressionType == BinaryQueryExpressionType.Union && binary.All;
+            query = binary.FirstQueryExpression;
+        }
+        return false;
     }
 
     public override void Visit(QueryDerivedTable node)
