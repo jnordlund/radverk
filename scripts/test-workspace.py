@@ -279,6 +279,14 @@ def check_layout(root, files, port):
                 t.resize(120, 34)
                 t.expect("Restored", "DEV / Green", "F1 Layout")
                 if phase == "edit":
+                    # Resolve the two-row first-use prompt before measuring the layout.
+                    t.expect("Auto-copy SQL for restore?")
+                    t.click("Auto-copy SQL")
+                    t.expect("K Keep off", "T Enable")
+                    t.click("K Keep off")
+                    t.expect("Recovery updated.", "Auto-copy OFF")
+                    t.send("\x1b")
+                    t.expect("F1 Layout", absent=("Workspace recovery", "Auto-copy SQL"))
                     # Rex mouse positions are one-based. Start on an unused part of each border.
                     for x, y, u, v in [(31, 12, 39, 12), (115, 9, 115, 12),
                                        (8, 6, 8, 8), (16, 26, 16, 24)]:
