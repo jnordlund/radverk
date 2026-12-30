@@ -4,7 +4,10 @@ use crate::{
     grid::{Grid, Row, Value},
     workspace::{Job, poll, start},
 };
-use std::sync::{Arc, Weak};
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Default)]
 pub struct Inspector {
@@ -13,7 +16,8 @@ pub struct Inspector {
     raw: bool,
     order: Vec<usize>,
     document: Option<Document>,
-    pending: Option<Job<Document>>,
+    pending: Option<Job<Option<Document>>>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl Inspector {
@@ -23,24 +27,26 @@ impl Inspector {
 
     pub fn tick(&mut self) {
         if let Some(result) = poll(&mut self.pending) {
-            self.document = result.ok();
+            self.document = result.ok().flatten();
         }
     }
 
     pub fn prepare(&mut self, grid: &Grid, width: u16) -> Option<&Document> {
-        // At most one worker, even when moving rapidly through large rows.
-        if self.busy() {
-            return None;
-        }
         let row = &grid.rows[grid.visible[grid.row]];
         let order = grid.detail_order();
         let raw = grid.raw_detail;
-        if self.raw != raw
+        let changed = self.raw != raw
             || self.order != order
             || self.width != width
-            || !self.row.ptr_eq(&Arc::downgrade(row))
-            || self.document.is_none()
-        {
+            || !self.row.ptr_eq(&Arc::downgrade(row));
+        // Let the old worker stop before allocating another full index.
+        if self.busy() {
+            if changed {
+                self.cancel.store(true, Ordering::Relaxed);
+            }
+            return None;
+        }
+        if changed || self.document.is_none() {
             self.row = Arc::downgrade(row);
             self.width = width;
             self.order = order;
@@ -64,8 +70,12 @@ impl Inspector {
                 + headings.iter().map(|(_, s)| s.len()).sum::<usize>();
             if bytes > 8192 || row.len() > 128 {
                 let row = Arc::clone(row);
+                self.cancel.store(false, Ordering::Relaxed);
+                let cancel = self.cancel.clone();
                 self.pending = Some(start(move || {
-                    Ok(Document::inspect(&row, headings, width, raw))
+                    Ok(Document::inspect_until(&row, headings, width, raw, || {
+                        cancel.load(Ordering::Relaxed)
+                    }))
                 }));
             } else {
                 self.document = Some(Document::inspect(row, headings, width, raw));

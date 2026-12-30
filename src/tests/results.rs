@@ -1335,3 +1335,33 @@ fn pending_filter_stays_with_its_result_set() {
     assert_eq!(app.tab().grid.filter, "hit");
     assert_eq!(app.tab().grid.visible, [1]);
 }
+
+#[test]
+fn large_row_ordinals_keep_headers_dividers_and_cell_hits_aligned() {
+    use radverk::grid::{Column, Grid, Value};
+    let mut app = App::new();
+    let mut grid = Grid::new(
+        vec![Column::new("id", "int", 8)],
+        vec![vec![Value::Number(1)]],
+    );
+    grid.visible = vec![0; 1_000_000];
+    app.active().grid = grid;
+    app.focus(Pane::Results);
+    for (w, h) in [(80, 24), (160, 46)] {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        for n in [99_999, 100_000, 999_999, 1_000_000] {
+            app.active().grid.select(n - 1, 0, false);
+            app.active().grid.top = 0;
+            term.draw(|f| ui::draw(f, &mut app)).unwrap();
+            let cell = find(&app, Cell(n - 1, 0));
+            let label: String = (cell.x - 7..cell.x)
+                .map(|x| term.backend().buffer()[(x, cell.y)].symbol())
+                .collect();
+            assert_eq!(label.trim(), n.to_string());
+            assert_eq!(find(&app, Sort(0)).x, cell.x);
+            assert_eq!(find(&app, Divider(0)).x, cell.right());
+            click(&mut app, Cell(n - 2, 0));
+            assert_eq!(app.tab().grid.row, n - 2);
+        }
+    }
+}

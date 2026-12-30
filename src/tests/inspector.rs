@@ -10,7 +10,10 @@ fn inspector_reaches_the_end_of_a_large_value_and_discards_stale_rows() {
         vec![vec![Text(long.clone())], vec![Text("next row".into())]],
     );
     key(&mut app, Enter);
-    assert!(paint(&mut app, 80, 24).contains("Preparing row"));
+    let first = paint(&mut app, 80, 24);
+    assert!(app.inspector.busy());
+    assert!(first.contains("Payload  nvarchar") && first.matches("START").count() == 2);
+    assert!(!first.contains("Preparing row"));
     key(&mut app, Down);
     settle(&mut app);
     let r = find(&app, Inspector);
@@ -208,4 +211,45 @@ fn find_pin_and_copy_only_visible_source_fields() {
         assert!(text.contains("Malley") && !text.contains("secret"));
     }
     assert!(a.history.is_empty());
+}
+
+#[test]
+fn pending_detail_tracks_selection_width_and_full_value_search() {
+    use radverk::grid::{Column, Grid, Value::Text};
+    let mut app = App::new();
+    let large = "A\u{30a}🌍東京ö👩‍💻abc ".repeat(20_000);
+    let second = format!("SECOND\n{large}needle");
+    app.active().grid = Grid::new(
+        vec![Column::new("Payload", "text", 12)],
+        vec![
+            vec![Text(format!("FIRST\n{large}"))],
+            vec![Text(second.clone())],
+        ],
+    );
+    key(&mut app, Enter);
+    for (row, w, expected, other) in [
+        (0, 80, "FIRST", "SECOND"),
+        (1, 160, "SECOND", "FIRST"),
+        (0, 120, "FIRST", "SECOND"),
+        (1, 80, "SECOND", "FIRST"),
+    ] {
+        app.active().grid.select(row, 0, false);
+        let mut term = Terminal::new(TestBackend::new(w, 24)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        let r = find(&app, Inspector);
+        let text: String = (r.y..r.bottom())
+            .flat_map(|y| (r.x..r.right()).map(move |x| (x, y)))
+            .map(|xy| term.backend().buffer()[xy].symbol())
+            .collect();
+        assert!(text.contains(expected) && !text.contains(other));
+    }
+    settle(&mut app);
+    paint(&mut app, 80, 24);
+    settle(&mut app);
+    assert_eq!(app.tab().grid.copy().unwrap(), second);
+    key(&mut app, Char('G'));
+    app.input(Event::Paste("needle".into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(app.tab().grid.detail_search, "needle");
 }

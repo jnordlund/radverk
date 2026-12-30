@@ -1,5 +1,5 @@
 //! Sparse display lines shared by row inspection and SQL review.
-use crate::grid::Row;
+use crate::grid::{Row, Value};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -21,6 +21,14 @@ pub struct Document {
     pub lines: usize,
 }
 
+fn plain_value(text: &str, raw: bool) -> bool {
+    if text.is_empty() || text == "NULL" {
+        return false;
+    }
+    let trimmed = text.trim_start();
+    raw || (!trimmed.is_empty() && !trimmed.starts_with(['[', '{']))
+}
+
 impl Document {
     pub fn plain(text: &str, width: u16, format: Format) -> Self {
         let mut doc = Self::default();
@@ -32,21 +40,64 @@ impl Document {
         Self::inspect(row, headings, width, false)
     }
     pub fn inspect(row: &Row, headings: Vec<(usize, String)>, width: u16, raw: bool) -> Self {
+        Self::inspect_until(row, headings, width, raw, || false).unwrap()
+    }
+
+    pub fn inspect_until(
+        row: &Row,
+        headings: Vec<(usize, String)>,
+        width: u16,
+        raw: bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<Self> {
         let mut doc = Self::default();
         for (i, heading) in headings {
+            if cancelled() {
+                return None;
+            }
             if doc.lines > 0 {
                 doc.newline();
             }
             doc.headings.push(doc.lines);
             doc.wrap(&heading, width, Format::Heading);
-            let text = if raw && matches!(&row[i],crate::grid::Value::Text(v) if !v.is_empty()) {
-                row[i].label()
-            } else {
-                row[i].detail()
+            let owned;
+            let text = match &row[i] {
+                Value::Text(s) if plain_value(s, raw) => s.as_str(),
+                v if raw && matches!(v, Value::Text(s) if !s.is_empty()) => {
+                    owned = v.label();
+                    &owned
+                }
+                v => {
+                    owned = v.detail();
+                    &owned
+                }
             };
-            doc.wrap(&text, width, Format::Value);
+            doc.wrap_until(text, width, Format::Value, &cancelled)?;
         }
-        doc
+        Some(doc)
+    }
+
+    // Only preview a field whose representation is known from a bounded
+    // prefix. JSON and whitespace may need the complete value to format.
+    pub fn preview(heading: &str, value: &Value, width: u16, raw: bool) -> Option<Self> {
+        let Value::Text(text) = value else {
+            return None;
+        };
+        let end = text.floor_char_boundary(16 * 1024);
+        let mut prefix = &text[..end];
+        if end < text.len() {
+            // The final grapheme can continue beyond the byte limit.
+            let (last, _) = prefix.grapheme_indices(true).next_back()?;
+            prefix = &prefix[..last];
+        }
+        if !plain_value(prefix, raw) {
+            return None;
+        }
+        let mut doc = Self::default();
+        doc.headings.push(0);
+        doc.wrap(heading, width, Format::Heading);
+        doc.wrap(prefix, width, Format::Value);
+        Some(doc)
     }
 
     fn newline(&mut self) {
@@ -58,8 +109,21 @@ impl Document {
     }
 
     fn wrap(&mut self, text: &str, width: u16, format: Format) {
+        self.wrap_until(text, width, format, || false).unwrap();
+    }
+
+    fn wrap_until(
+        &mut self,
+        text: &str,
+        width: u16,
+        format: Format,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<()> {
         let mut used = 0;
-        for g in text.graphemes(true) {
+        for (index, g) in text.graphemes(true).enumerate() {
+            if index.is_multiple_of(1024) && cancelled() {
+                return None;
+            }
             if !matches!(format, Format::Heading) && matches!(g, "\n" | "\r\n") {
                 self.newline();
                 used = 0;
@@ -84,6 +148,7 @@ impl Document {
             used += cells;
         }
         self.newline();
+        Some(())
     }
 
     pub fn initial(&self, col: usize, height: usize) -> usize {
@@ -270,5 +335,20 @@ mod tests {
             }
         }
         assert_eq!(joined, value);
+    }
+}
+
+#[test]
+fn preview_uses_complete_graphemes_and_matches_the_full_index() {
+    let row = vec![Value::Text("A\u{30a}🌍東京ö👩‍💻abc ".repeat(2_000))];
+    for width in [9, 33, 75] {
+        let doc = Document::new(&row, vec![(0, "field".into())], width);
+        let preview = Document::preview("field", &row[0], width, false).unwrap();
+        assert!(preview.lines > 24);
+        assert!(preview.page(0, 24).eq(doc.page(0, 24)));
+        assert!(doc.text.starts_with(preview.text.trim_end_matches('\n')));
+    }
+    for text in ["  ", "[1,2]", "NULL", ""] {
+        assert!(Document::preview("field", &Value::Text(text.into()), 12, false).is_none());
     }
 }
