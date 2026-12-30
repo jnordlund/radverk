@@ -4,7 +4,8 @@ use crate::{
         Action::{self, Editor},
         App, Dialog,
     },
-    sql_tools::{Job, Operation, Output, poll},
+    editor::highlight::Span,
+    sql_tools::{Job, Output, poll},
 };
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,8 @@ pub struct Live {
     delay: usize,
     counts: std::collections::HashMap<uuid::Uuid, (u64, usize)>,
     pub errors: Vec<Diagnostic>,
+    highlights: Vec<Span>,
+    catalog: Option<crate::workspace::Catalog>,
     pub selected: Option<usize>,
     pub status: Option<Pause>,
     document: Option<(uuid::Uuid, u64)>,
@@ -70,6 +73,20 @@ impl Live {
         !self.disabled
             && !t.sqlcmd
             && self.document == Some((t.editor.document_id, t.editor.revision))
+    }
+    fn same_catalog(&self, t: &crate::app::Tab) -> bool {
+        match (&self.catalog, &t.editor.catalog) {
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+    pub fn highlights(&self, t: &crate::app::Tab) -> &[Span] {
+        if self.matches(t) && self.same_catalog(t) {
+            &self.highlights
+        } else {
+            &[]
+        }
     }
     pub fn count(&self, t: &crate::app::Tab) -> usize {
         if self.disabled || t.sqlcmd {
@@ -106,7 +123,9 @@ impl App {
         let document = (!live.disabled && !tab.sqlcmd && tab.restoring.is_none())
             .then_some((tab.editor.document_id, tab.editor.revision));
         let mut changed = false;
-        if live.document != document {
+        if live.document != document || (document.is_some() && !live.same_catalog(tab)) {
+            live.highlights.clear();
+            live.catalog = document.and(tab.editor.catalog.clone());
             live.counts
                 .retain(|id, _| self.tabs.iter().any(|t| t.editor.document_id == *id));
             live.errors.clear();
@@ -126,7 +145,19 @@ impl App {
         if let Some(result) = live.job.as_mut().and_then(poll) {
             live.job = None;
             match result {
-                Ok(Output::Diagnostics(errors)) if live.due.is_none() && document.is_some() => {
+                Ok(output) if live.due.is_none() && document.is_some() => {
+                    let errors = match output {
+                        Output::Analysis {
+                            diagnostics,
+                            highlights,
+                        } => {
+                            live.highlights = highlights;
+                            diagnostics
+                        }
+                        // Older helpers and incomplete scripts still provide diagnostics.
+                        Output::Diagnostics(errors) => errors,
+                        _ => unreachable!("worker validates the operation"),
+                    };
                     live.counts
                         .insert(tab.editor.document_id, (tab.editor.revision, errors.len()));
                     live.errors = errors;
@@ -151,7 +182,10 @@ impl App {
                 live.status = Some(Pause::TooLarge);
                 changed = true;
             } else if !sql.trim().is_empty() {
-                live.job = Some(self.sql_worker.submit(Operation::Diagnostics, sql, 0..0));
+                live.job = Some(
+                    self.sql_worker
+                        .analyze(sql, live.catalog.clone().unwrap_or_default()),
+                );
             }
         }
         let caret = tab.editor.caret();
@@ -181,6 +215,8 @@ impl App {
                 live.counts.clear();
                 live.disabled = !live.disabled;
                 live.job = None;
+                live.highlights.clear();
+                live.catalog = None;
                 live.errors.clear();
                 live.selected = None;
                 live.status = None;
@@ -225,6 +261,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::highlight::Role;
     use tokio::sync::oneshot;
 
     fn stale_job(app: &mut App) -> oneshot::Sender<radverk::storage::Result<Output>> {
@@ -239,7 +276,7 @@ mod tests {
         let mut app = App::new();
         let now = Instant::now();
         app.poll_syntax(now);
-        for change in 0..3 {
+        for change in 0..4 {
             let tx = stale_job(&mut app);
             let start = now + Duration::from_secs(change);
             match change {
@@ -259,21 +296,51 @@ mod tests {
                     app.act(Action::Switch(0));
                     app.poll_syntax(start);
                 }
+                2 => {
+                    app.active().editor.catalog = Some(Default::default());
+                    app.poll_syntax(start);
+                }
                 _ => app.act(ToggleSyntax),
             }
-            let sent = tx.send(Ok(Output::Diagnostics(vec![Diagnostic {
-                line: 1,
-                column: 1,
-                message: "stale".into(),
-            }])));
+            let sent = tx.send(Ok(Output::Analysis {
+                highlights: vec![Span(0, 0, 1, Role::Function)],
+                diagnostics: vec![Diagnostic {
+                    line: 1,
+                    column: 1,
+                    message: "stale".into(),
+                }],
+            }));
             assert_eq!(sent.is_err(), app.syntax.disabled);
             app.poll_syntax(start + Duration::from_millis(200));
             assert!(app.syntax.errors.is_empty() && app.syntax.job.is_none());
+            assert!(app.syntax.highlights.is_empty());
         }
         assert_eq!(app.syntax.timeout(now), Duration::MAX);
         app.act(ToggleSyntax);
         app.poll_syntax(now);
         assert_eq!(app.syntax.timeout(now), PAUSE);
+    }
+
+    #[test]
+    fn only_current_colors_reach_the_editor_and_large_scripts_fall_back() {
+        let mut app = App::new();
+        let now = Instant::now();
+        app.poll_syntax(now);
+        stale_job(&mut app)
+            .send(Ok(Output::Analysis {
+                diagnostics: vec![],
+                highlights: vec![Span(0, 0, 6, Role::Keyword)],
+            }))
+            .unwrap();
+        app.poll_syntax(now);
+        assert_eq!(app.syntax.highlights(app.tab()).len(), 1);
+        app.active().editor.insert("x");
+        assert!(app.syntax.highlights(app.tab()).is_empty());
+        app.active().editor = crate::editor::Editor::new(&"x".repeat(MAX_BYTES + 1));
+        app.poll_syntax(now);
+        app.poll_syntax(now + PAUSE);
+        assert_eq!(app.syntax.status, Some(Pause::TooLarge));
+        assert!(app.syntax.highlights.is_empty() && app.syntax.job.is_none());
     }
 
     #[test]

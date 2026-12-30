@@ -2,6 +2,26 @@
 
 Use the [matching SQL helper](advanced-installation.md#sql-formatting-and-syntax-checks) to check and format SQL locally.
 
+## See SQL highlighting in the editor
+
+Paste this example into **Query** in the offline demo and pause briefly without running it.
+
+```sql
+/* Draft query
+   SELECT only paid orders */
+DECLARE @Minimum decimal(12, 2) = 100.00;
+SELECT o.[Order], SUM(o.Amount) AS Total
+FROM dbo.Orders AS o
+WHERE o.Amount >= @Minimum
+GROUP BY o.[Order];
+```
+
+As you type, the editor colors keywords, comments, strings and numbers. The first `SELECT` stays inside the comment. After the live syntax check, look for distinct colors on the type `decimal`, the function `SUM`, the column `[Order]` and the alias `Total`. The check also identifies variables such as `@Minimum` and operators such as `>=`.
+
+On a connection, the editor can distinguish a view by its schema and name using the tab’s cached catalog. Highlighting never runs SQL or requests database metadata. Colors do not guarantee that an object exists.
+
+Basic highlighting stays available while you edit, when the script has syntax errors, and when checks are off, paused or unavailable. Older helpers and scripts with unusually many tokens can also show basic colors only.
+
 ## Check T-SQL syntax while editing
 
 With the matching [SQL helper](https://github.com/jnordlund/radverk/tree/main/tools/sql), Radverk checks the active tab locally after a 400 ms pause, including in the offline demo. It never connects to SQL Server for this check, resolves object names or blocks execution. For a source build, build the helper from the same checkout.

@@ -60,7 +60,7 @@ static int Worker(TSqlParser parser, Stream input, Stream output)
             request.end < request.start || (request.end > 0 && request.end > request.sql.EnumerateRunes().Count()))
             return 1;
 
-        var result = Analyze(parser, request.operation, request.sql, request.start, request.end, request.style, request.caret);
+        var result = Analyze(parser, request.operation, request.sql, request.start, request.end, request.style, request.caret, request.highlight);
         response.SetLength(0);
         JsonSerializer.Serialize(response, new { request.id, result.status, result.data });
         BinaryPrimitives.WriteInt32BigEndian(header, (int)response.Length);
@@ -70,20 +70,20 @@ static int Worker(TSqlParser parser, Stream input, Stream output)
     }
 }
 
-static Result Analyze(TSqlParser parser, string operation, string sql, int first, int last, Style? style = null, int? caret = null)
+static Result Analyze(TSqlParser parser, string operation, string sql, int first, int last, Style? style = null, int? caret = null, bool highlight = false)
 {
     try
     {
-        return Run(parser, operation, sql, first, last, style, caret);
+        return Run(parser, operation, sql, first, last, style, caret, highlight);
     }
     catch (InvalidDataException) { return new(3); }
 }
 
-static Result Run(TSqlParser parser, string operation, string sql, int firstPosition, int lastPosition, Style? style, int? caret)
+static Result Run(TSqlParser parser, string operation, string sql, int firstPosition, int lastPosition, Style? style, int? caret, bool highlight)
 {
     if (operation == "diagnostics")
     {
-        parser.Parse(new StringReader(sql), out var errors);
+        var tree = parser.Parse(new StringReader(sql), out var errors);
         // Convert UTF-16 offsets in one forward pass, including supplementary
         // characters and all GO batches. Positions on the wire are one-based.
         int offset = 0, line = 1, column = 1;
@@ -98,6 +98,9 @@ static Result Run(TSqlParser parser, string operation, string sql, int firstPosi
             }
             diagnostics.Add(new { line, column, message = error.Message });
         }
+        // Preserve the one-shot and older worker contracts. Never walk a partial tree.
+        if (highlight && errors.Count == 0)
+            return new(0, new { diagnostics, highlights = Highlighting.Build(tree, sql) });
         return new(0, diagnostics);
     }
 
@@ -326,7 +329,7 @@ static Token[] Tokens(TSqlParser parser, string sql)
     return tokens.Where(t => t.TokenType is not (Kind.WhiteSpace or Kind.EndOfFile)).ToArray();
 }
 
-sealed record Request(long id, string operation, string sql, int start, int end, Style? style = null, int? caret = null);
+sealed record Request(long id, string operation, string sql, int start, int end, Style? style = null, int? caret = null, bool highlight = false);
 sealed record Style(bool lower, int indent, bool columns, bool leading, bool join, bool on,
     bool predicates, int width, bool align);
 sealed record Result(int status, object? data = null);

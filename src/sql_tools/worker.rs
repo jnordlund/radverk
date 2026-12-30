@@ -31,6 +31,9 @@ struct Request {
     operation: Operation,
     #[serde(skip_serializing_if = "Option::is_none")]
     style: Option<super::styles::Style>,
+    highlight: bool,
+    #[serde(skip)]
+    catalog: Option<crate::workspace::Catalog>,
     sql: String,
     start: usize,
     end: usize,
@@ -77,7 +80,10 @@ impl Drop for Running {
 
 impl Worker {
     pub fn submit(&mut self, operation: Operation, sql: String, range: Range<usize>) -> Job {
-        self.request(operation, sql, range, None)
+        self.request(operation, sql, range, None, None)
+    }
+    pub fn analyze(&mut self, sql: String, catalog: crate::workspace::Catalog) -> Job {
+        self.request(Operation::Diagnostics, sql, 0..0, None, Some(catalog))
     }
     pub fn styled(
         &mut self,
@@ -86,7 +92,7 @@ impl Worker {
         caret: usize,
         style: super::styles::Style,
     ) -> Job {
-        self.request(Operation::Styled, sql, range, Some((style, caret)))
+        self.request(Operation::Styled, sql, range, Some((style, caret)), None)
     }
     fn request(
         &mut self,
@@ -94,6 +100,7 @@ impl Worker {
         sql: String,
         range: Range<usize>,
         settings: Option<(super::styles::Style, usize)>,
+        catalog: Option<crate::workspace::Catalog>,
     ) -> Job {
         let (reply, job) = oneshot::channel();
         if sql.len() > MAX_FRAME {
@@ -106,6 +113,8 @@ impl Worker {
         let request = Request {
             id: 0,
             operation,
+            highlight: catalog.is_some(),
+            catalog,
             style: settings.map(|x| x.0),
             caret: settings.map(|x| x.1),
             sql,
@@ -237,7 +246,7 @@ async fn serve(
             continue;
         };
         let result = timeout(deadline, exchange(process, frame, id, request.operation)).await;
-        let answer = match result {
+        let mut answer = match result {
             Ok(Ok(Ok(Output::Styled { style, .. }))) if Some(style) != request.style => {
                 Err(SETUP.into())
             }
@@ -257,6 +266,11 @@ async fn serve(
                 )
             }
         };
+        if let Ok(Output::Analysis { highlights, .. }) = &mut answer
+            && let Some(catalog) = request.catalog
+        {
+            crate::editor::highlight::resolve(highlights, &catalog);
+        }
         let _ = request.reply.send(answer);
     }
 }
@@ -283,7 +297,11 @@ async fn exchange(
         return Err(ErrorKind::InvalidData.into());
     }
     Ok(match (response.status, response.data, op) {
-        (0, Some(data @ Output::Diagnostics(_)), Operation::Diagnostics)
+        (
+            0,
+            Some(data @ (Output::Diagnostics(_) | Output::Analysis { .. })),
+            Operation::Diagnostics,
+        )
         | (0, Some(data @ Output::Styled { .. }), Operation::Styled)
         | (0, Some(data @ Output::Fix { .. }), Operation::Fix)
         | (0, Some(data @ Output::Statement { .. }), Operation::Statement)

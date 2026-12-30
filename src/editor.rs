@@ -3,6 +3,8 @@ pub mod completion;
 mod context;
 pub(crate) use context::references;
 mod endings;
+pub(crate) mod highlight;
+use highlight::{Role, Span};
 pub(crate) mod lex;
 mod parentheses;
 pub(crate) mod reserved;
@@ -113,6 +115,12 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "OUTPUT",
     "FOR",
 ];
+
+#[derive(Default)]
+pub struct Overlays<'a> {
+    pub hits: &'a [search::Hit],
+    pub highlights: &'a [Span],
+}
 
 pub struct Editor {
     state: EditorState,
@@ -844,7 +852,7 @@ impl Editor {
         active: bool,
         base: Style,
         accent: Color,
-        hits: &[search::Hit],
+        Overlays { hits, highlights }: Overlays<'_>,
     ) {
         let mut colors = vec![];
         if active
@@ -950,44 +958,59 @@ impl Editor {
             {
                 add(h.col, h.end, base.bg(Color::Rgb(102, 74, 24)));
             }
-            let mut state = self.syntax.start(&self.state.lines, r);
-            let mut i = 0;
-            while i < end_col {
-                let start = i;
-                let ch = line[i];
-                let color = match state.next(line, &mut i) {
-                    lex::Region::Comment => Color::Rgb(136, 158, 183),
-                    lex::Region::String => accent,
-                    lex::Region::Name => continue,
-                    lex::Region::Code if ch.is_alphanumeric() || ch == '_' => {
-                        while i < line.len() && (line[i].is_alphanumeric() || line[i] == '_') {
-                            i += 1
+            if highlights.is_empty() || other_word.is_some() {
+                let mut state = self.syntax.start(&self.state.lines, r);
+
+                let mut i = 0;
+                // Selected word matches take precedence over either source of colors.
+                while i < end_col {
+                    let start = i;
+                    let ch = line[i];
+                    let role = match state.next(line, &mut i) {
+                        lex::Region::Comment => Role::Comment,
+                        lex::Region::String => Role::String,
+                        lex::Region::Name => continue,
+                        lex::Region::Code if ch.is_alphanumeric() || ch == '_' => {
+                            while i < line.len() && (line[i].is_alphanumeric() || line[i] == '_') {
+                                i += 1
+                            }
+                            if i <= start_col && other_word.is_none() {
+                                continue;
+                            }
+                            let word: String = line[start..i].iter().collect();
+                            if remaining > 0
+                                && other_word
+                                    .as_ref()
+                                    .is_some_and(|s| word.eq_ignore_ascii_case(s))
+                                && !selected.is_some_and(|(a, _)| a.row == r && a.col == start)
+                            {
+                                remaining -= 1;
+                                add(start, i, base.bg(Color::Rgb(39, 77, 74)));
+                                continue;
+                            }
+                            if KEYWORDS.contains(&word.to_uppercase().as_str()) {
+                                Role::Keyword
+                            } else if ch.is_ascii_digit() {
+                                Role::Number
+                            } else {
+                                continue;
+                            }
                         }
-                        if i <= start_col && other_word.is_none() {
-                            continue;
-                        }
-                        let word: String = line[start..i].iter().collect();
-                        if remaining > 0
-                            && other_word
-                                .as_ref()
-                                .is_some_and(|s| word.eq_ignore_ascii_case(s))
-                            && !selected.is_some_and(|(a, _)| a.row == r && a.col == start)
-                        {
-                            remaining -= 1;
-                            add(start, i, base.bg(Color::Rgb(39, 77, 74)));
-                            continue;
-                        }
-                        if KEYWORDS.contains(&word.to_uppercase().as_str()) {
-                            Color::Rgb(213, 150, 250)
-                        } else if ch.is_ascii_digit() {
-                            Color::Rgb(243, 216, 113)
-                        } else {
-                            continue;
-                        }
+                        lex::Region::Code => continue,
+                    };
+                    if highlights.is_empty() {
+                        add(start, i, base.fg(role.color(accent)));
                     }
-                    lex::Region::Code => continue,
-                };
-                add(start, i, base.fg(color));
+                }
+            }
+            // ScriptDom returns ordered, non-overlapping, line-local ranges.
+            let first =
+                highlights.partition_point(|Span(row, _, end, _)| (*row, *end) <= (r, start_col));
+            for Span(row, start, end, role) in &highlights[first..] {
+                if *row != r || *start >= end_col {
+                    break;
+                }
+                add(*start, (*end).min(line.len()), base.fg(role.color(accent)));
             }
         }
         let mut projected;
@@ -1186,7 +1209,7 @@ mod tests {
                     true,
                     Style::default(),
                     Color::Cyan,
-                    &[],
+                    Overlays::default(),
                 )
             })
             .unwrap();
@@ -1218,7 +1241,7 @@ mod tests {
                         true,
                         Style::default(),
                         Color::Cyan,
-                        &[],
+                        Overlays::default(),
                     );
                 })
                 .unwrap();
@@ -1279,7 +1302,7 @@ mod tests {
                 true,
                 Style::default(),
                 Color::Cyan,
-                &[],
+                Overlays::default(),
             )
         })
         .unwrap();
@@ -1364,7 +1387,14 @@ mod tests {
             terminal
                 .draw(|f| {
                     let area = Rect::new(6, 0, 74, 24);
-                    editor.draw(f, area, true, Style::default(), Color::Cyan, &[]);
+                    editor.draw(
+                        f,
+                        area,
+                        true,
+                        Style::default(),
+                        Color::Cyan,
+                        Overlays::default(),
+                    );
                 })
                 .unwrap();
         };
