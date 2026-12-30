@@ -720,8 +720,9 @@ fn ctes(cursor: usize, statement: &[Token], names: &mut Names) {
             if let Some(fields) = fields
                 && arm.start > 0
                 && body[arm.start - 1].is("UNION")
-                && let [all, select, ..] = &body[arm]
+                && let [all, member @ ..] = &body[arm]
                 && all.is("ALL")
+                && let Some(select) = member.iter().find(|t| !t.is("("))
                 && select.is("SELECT")
                 && select.start < cursor
             {

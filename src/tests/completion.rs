@@ -649,6 +649,10 @@ const RECURSIVE_CTE_CASES: &[(&str, &[&str])] = &[
         &["id"],
     ),
     (
+        "WITH q(id) AS (SELECT 1 UNION ALL (SELECT r.| FROM q r)) SELECT * FROM q",
+        &["id"],
+    ),
+    (
         "WITH q(id) AS (SELECT 1 UNION ALL SELECT r.| FROM q r UNION ALL SELECT id FROM q) SELECT * FROM q",
         &["id"],
     ),
