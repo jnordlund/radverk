@@ -1,6 +1,10 @@
-# Radverk 0.9.4-rc1
+# Radverk 0.9.4
 
-Run stored procedures with typed parameters and save selected values for reuse. The **Dependencies** view distinguishes confirmed links from possible calls made without a schema. Local settings errors are easier to locate, long SQL filenames are easier to tell apart and the demo keeps the results grid in view.
+Select a stored procedure in **Objects** and press `E` to enter typed parameters, review the call and run it. You can save selected values for reuse.
+
+- **Dependencies** distinguishes confirmed links from possible procedure calls made without a schema.
+- **Results** stays responsive while filtering large grids. When you sort a result that is still loading, Radverk merges new rows into the sorted view as they arrive.
+- **Settings and files** make it easier to locate configuration errors and tell long SQL filenames apart. The demo keeps the results grid in view.
 
 CLI integration tests now keep synthetic events out of your agent audit log.
 
