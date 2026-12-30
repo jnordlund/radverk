@@ -122,6 +122,8 @@ def digest(data):
 def snapshots():
     # Keep these outcomes independent of the reviewed image and caption hashes.
     outcomes = {
+        'setup-objects': ['Auto-copy SQL for lab?', '[CSV]'],
+        'setup-recovery': ['T Enable', 'K Keep off', 'Plain text', '30 seconds'],
         'column-3': ['› Field23', 'First columns ↑'],
         'agent-review-2': ['DEV · billing'],
         'agent-review-4': ['Rejected. No SQL sent.'],

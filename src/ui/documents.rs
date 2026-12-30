@@ -348,8 +348,15 @@ impl Canvas<'_, '_> {
 use crate::recovery::Cmd as R;
 impl Modal for kind::Recovery {
     type State = Box<crate::recovery::Panel>;
-    type Screen = (usize, bool, bool);
-    const SCREEN: ScreenKey<Self> = |p, app| (p.index, p.deleting, app.recovery.job.is_some());
+    type Screen = (usize, bool, bool, bool);
+    const SCREEN: ScreenKey<Self> = |p, app| {
+        (
+            p.index,
+            p.deleting,
+            app.recovery.job.is_some(),
+            p.interrupted.is_empty(),
+        )
+    };
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Local(
         |p| p.read.is_some(),
@@ -359,7 +366,10 @@ impl Modal for kind::Recovery {
             }
         },
     );
-    const KEY: Key<Self> = |_, k, s| {
+    const KEY: Key<Self> = |p, k, s| {
+        if !p.interrupted.is_empty() {
+            return input::message_key(k, s);
+        }
         use crossterm::event::KeyCode::*;
         Some(
             match k.code {
@@ -370,7 +380,8 @@ impl Modal for kind::Recovery {
                 Char('b') => R::Both,
                 Char('o') => R::Open,
                 Char('d') if k.kind == crossterm::event::KeyEventKind::Press => R::Delete,
-                Char('t') => R::Toggle,
+                Char('t') if k.kind == crossterm::event::KeyEventKind::Press => R::Toggle,
+                Char('k') => R::KeepOff,
                 Char('l') => R::Locate,
                 Char('r') => R::Retry,
                 Char('s') => R::Skip,
@@ -383,6 +394,14 @@ impl Modal for kind::Recovery {
     const PASTE: Paste<Self> = |_, _| {};
     const ACTION: Actions<Self::State> = Actions::Workspace(|app, a| match a {
         Recover(c) => app.recover(c),
+        Confirm => {
+            if let Some(Dialog::Recovery(p)) = &mut app.dialog
+                && !p.interrupted.is_empty()
+            {
+                p.interrupted.clear();
+                app.dialog_scroll = 0;
+            }
+        }
         Dismiss => app.dialog = None,
         _ => {}
     });
@@ -390,15 +409,61 @@ impl Modal for kind::Recovery {
         let b = ui.sheet(r, " Workspace recovery ");
         let (x, y, w, end) = (b.x, b.y, b.width, b.bottom());
         let s = &app.recovery.store;
+        if !p.interrupted.is_empty() {
+            ui.put(x, y, w, "The terminal closed with unsaved SQL.", ink(GOLD));
+            ui.put(
+                x,
+                y + 1,
+                w,
+                "The workspace did not restore these edits:",
+                ink(FG),
+            );
+            let rows = b.height as usize - 7;
+            let top = usize::from(app.dialog_scroll).min(p.interrupted.len().saturating_sub(rows));
+            app.dialog_scroll = top as u16;
+            for (row, line) in p.interrupted.iter().skip(top).take(rows).enumerate() {
+                ui.put(
+                    x,
+                    y + 3 + row as u16,
+                    w,
+                    &clip(&display_text(line), w),
+                    ink(FG),
+                );
+            }
+            if p.interrupted.len() > rows {
+                ui.put(x, end - 4, w, "↑ ↓ Scroll", ink(DIM));
+            }
+            if s.copies.is_empty() {
+                ui.put(x, end - 2, w, "No recovery copies available.", ink(GOLD));
+                ui.button(x, end - 1, " Enter Recovery settings ", ink(CYAN), Confirm);
+            } else {
+                ui.put(
+                    x,
+                    end - 2,
+                    w,
+                    "Recovery copies may be missing recent edits.",
+                    ink(GOLD),
+                );
+                ui.button(x, end - 1, " Enter Review copies ", ink(CYAN), Confirm);
+            }
+            return;
+        }
         if app.recovery.job.is_some() {
             ui.put(x, y, w, "Updating recovery copies…", ink(GOLD));
             return;
         }
-        let enabled = s.enabled.contains(&app.place_key(app.tab().target));
+        let id = app.place_key(app.tab().target);
+        let enabled = s.enabled.contains(&id);
+        let ask = s.needs_choice(&id);
+        if ask {
+            ui.button(x + 13, y, " K Keep off ", ink(CYAN), R::KeepOff);
+        }
         ui.button(
             x,
             y,
-            if enabled {
+            if ask {
+                " T Enable "
+            } else if enabled {
                 " T Auto-copy ON · 30s "
             } else {
                 " T Auto-copy OFF "
@@ -407,9 +472,9 @@ impl Modal for kind::Recovery {
             R::Toggle,
         );
         ui.put(
-            x + 24,
+            x + 26,
             y,
-            w - 24,
+            w - 26,
             &display_text(&app.tab_target(app.current)),
             ink(FG),
         );
@@ -418,6 +483,13 @@ impl Modal for kind::Recovery {
             y + 1,
             w,
             "Private local SQL · Plain text · Removed after 7 days on startup",
+            ink(GOLD),
+        );
+        ui.put(
+            x,
+            y + 2,
+            w,
+            "Auto-copy every 30 seconds. Recent edits can be lost.",
             ink(GOLD),
         );
         let n = s.copies.len();

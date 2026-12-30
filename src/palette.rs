@@ -653,10 +653,10 @@ impl Commands {
                 self.add(Databases, "r", "Refresh databases", Refresh);
                 if app.focus == Pane::Objects {
                     self.add(Databases, "/", "Find a database", FindObject);
-                    self.add(Databases, "c", "Create database", CreateDatabase);
+                    self.add(Databases, "", "Create database", CreateDatabase);
                     self.add(Databases, "a", "Publish a trusted DACPAC", PublishDacpac);
                     self.add(Databases, "i", "Import BACPAC", ImportBacpac);
-                    self.add(Databases, "o", "Restore database (.bak)", RestoreDatabase);
+                    self.add(Databases, "", "Restore database (.bak)", RestoreDatabase);
                     let i = app.table;
                     if let Some(db) = dbs.entries.get(i).filter(|db| db.accessible) {
                         self.add(Databases, "Enter", "Select database", Table(i));
@@ -691,7 +691,7 @@ impl Commands {
                         "Search definitions",
                         Explore(crate::inspection::View::Search),
                     );
-                    self.add(Objects, "c", "Create a new table from CSV", NewCsv);
+                    self.add(Objects, "", "Create a new table from CSV", NewCsv);
                     self.add(Objects, "g", "Table designer · New or edit", Designer);
                     self.add(Objects, "/", "Find an object", FindObject);
                 }

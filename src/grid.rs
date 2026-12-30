@@ -646,16 +646,7 @@ impl Grid {
         }
         self.left = self.left.min(free.len().saturating_sub(1));
         if let Some(pos) = free.iter().position(|&i| i == self.col) {
-            self.left = self.left.min(pos);
-            while self.left < pos
-                && free[self.left..=pos]
-                    .iter()
-                    .map(|&c| usize::from(size(c)))
-                    .sum::<usize>()
-                    > usize::from(remaining)
-            {
-                self.left += 1
-            }
+            self.left = visible_left(self.left, pos, remaining, |i| size(free[i]));
         }
         for &c in &free[self.left..] {
             if remaining < 5 {
@@ -689,5 +680,61 @@ impl Grid {
             }
         }
         (out, hidden)
+    }
+}
+
+// Walk back from the cursor. Stop at the old viewport edge or the first
+// column that does not fit, even when the cursor itself needs clipping.
+fn visible_left(
+    left: usize,
+    pos: usize,
+    mut room: u16,
+    mut size: impl FnMut(usize) -> u16,
+) -> usize {
+    if left >= pos {
+        return pos;
+    }
+    for i in (left..=pos).rev() {
+        let Some(rest) = room.checked_sub(size(i)) else {
+            return (i + 1).min(pos);
+        };
+        room = rest;
+    }
+    left
+}
+
+#[test]
+fn jumps_match_repeated_width_sums_and_visit_each_column_at_most_once() {
+    for count in [250, 500, 1000] {
+        let mut visits = 0;
+        assert_eq!(
+            visible_left(0, count - 1, 112, |_| {
+                visits += 1;
+                7
+            }),
+            count - 16
+        );
+        assert_eq!(visits, 17);
+        visits = 0;
+        assert_eq!(
+            visible_left(0, count - 1, u16::MAX, |_| {
+                visits += 1;
+                7
+            }),
+            0
+        );
+        assert_eq!(visits, count);
+    }
+    let widths = [6, 12, 61, 8, 24, 9];
+    for room in 0..=128 {
+        for left in 0..widths.len() {
+            for pos in 0..widths.len() {
+                let mut expected = left.min(pos);
+                while expected < pos && widths[expected..=pos].iter().sum::<u16>() > room {
+                    expected += 1;
+                }
+                assert_eq!(visible_left(left, pos, room, |i| widths[i]), expected);
+            }
+        }
     }
 }

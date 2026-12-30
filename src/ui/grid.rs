@@ -1,26 +1,52 @@
 use super::*;
 use crate::grid::Value;
+use std::{borrow::Cow, fmt::Write};
 
 // Keep frame cost bounded even for multi-megabyte cells. The inspector,
 // clipboard and exports still use the original value.
-fn cell_label(value: &Value, width: u16) -> String {
-    let Value::Text(text) = value else {
-        return clip(&value.label(), width);
-    };
-    if text.is_empty() || text == "NULL" {
-        return clip(&value.label(), width);
+fn cell_label<'a>(value: &'a Value, width: u16, scratch: &'a mut String) -> Cow<'a, str> {
+    if let Value::Text(text) = value
+        && !text.is_empty()
+        && text != "NULL"
+    {
+        return text_label(text, width);
     }
+    scratch.clear();
+    let label = match value {
+        Value::Null => "NULL",
+        Value::Bit(true) => "true",
+        Value::Bit(false) => "false",
+        Value::Number(n) => {
+            write!(scratch, "{n}").unwrap();
+            scratch.as_str()
+        }
+        _ => {
+            *scratch = value.label();
+            scratch.as_str()
+        }
+    };
+    if label.len() <= usize::from(width) {
+        Cow::Borrowed(label)
+    } else {
+        Cow::Owned(clip(label, width))
+    }
+}
+
+fn text_label(text: &str, width: u16) -> Cow<'_, str> {
     let (first, last) = if text.len() > 1024 {
         (
             &text[..text.floor_char_boundary(512)],
             &text[text.ceil_char_boundary(text.len() - 512)..],
         )
     } else {
+        if !text.chars().any(char::is_control) && text.width() <= usize::from(width) {
+            return Cow::Borrowed(text);
+        }
         let clean = display_text(text);
         if clean.width() <= usize::from(width) {
-            return clean;
+            return Cow::Owned(clean);
         }
-        (text.as_str(), text.as_str())
+        (text, text)
     };
     let mut label = String::new();
     let mut left = usize::from(width / 2);
@@ -43,7 +69,7 @@ fn cell_label(value: &Value, width: u16) -> String {
     }
     label.push('…');
     label.push_str(&suffix[start..]);
-    label
+    Cow::Owned(label)
 }
 
 impl Canvas<'_, '_> {
@@ -54,7 +80,10 @@ impl Canvas<'_, '_> {
             .min(g.row)
             .max((g.row + 1).saturating_sub(h))
             .min(g.visible.len().saturating_sub(h));
-        let (cols, hidden) = g.layout(r.width - 6);
+        // Keep the six-cell gutter through the supported SQL result limits.
+        let digits = g.visible.len().checked_ilog10().unwrap_or(0) as u16 + 1;
+        let gutter = digits.max(6);
+        let (cols, hidden) = g.layout(r.width.saturating_sub(gutter));
         let (rows, selection) = g.selection();
         self.put(
             r.x,
@@ -70,9 +99,17 @@ impl Canvas<'_, '_> {
             self.f
                 .buffer_mut()
                 .set_style(Rect::new(r.x, y, r.width, 1), ink(FG).bg(bg));
-            self.put(r.x, y, 6, &format!("{:>5}", i + 1), ink(DIM).bg(bg));
+            let alignment = if gutter == 6 { 5 } else { gutter as usize };
+            self.put(
+                r.x,
+                y,
+                gutter,
+                &format!("{:>alignment$}", i + 1),
+                ink(DIM).bg(bg),
+            );
         }
-        let mut x = r.x + 6;
+        let mut x = r.x + gutter;
+        let mut scratch = String::new();
         for (c, w) in cols {
             let col = &g.cols[c];
             let dir = g
@@ -117,7 +154,7 @@ impl Canvas<'_, '_> {
                 }
                 let cell = Rect::new(x, y, w, 1);
                 self.f.buffer_mut().set_style(cell, style);
-                let label = cell_label(v, w.saturating_sub(2));
+                let label = cell_label(v, w.saturating_sub(2), &mut scratch);
                 let at = if v.is_numeric() {
                     x + w - 1 - label.width() as u16
                 } else {
@@ -262,7 +299,27 @@ impl Canvas<'_, '_> {
         let body = Rect::new(r.x + 2, r.y + 2, r.width - 3, r.height - 2);
         let height = body.height as usize;
         let Some(doc) = inspector.prepare(g, body.width) else {
-            self.put(body.x, body.y, body.width, "Preparing row…", ink(DIM));
+            let column = &g.cols[g.col];
+            let value = &g.rows[g.visible[g.row]][g.col];
+            if g.scroll.is_none()
+                && let Some(page) = crate::document::Document::preview(
+                    &format!("{}  {}", column.name, column.kind),
+                    value,
+                    body.width,
+                    g.raw_detail,
+                )
+            {
+                for (i, (heading, line)) in page.page(0, height).enumerate() {
+                    let style = if heading.is_some() {
+                        ink(MINT).bold()
+                    } else {
+                        ink(FG)
+                    };
+                    self.put(body.x, body.y + i as u16, body.width, line, style);
+                }
+            } else {
+                self.put(body.x, body.y, body.width, "Preparing row…", ink(DIM));
+            }
             return;
         };
         let order = g.detail_order();
@@ -309,4 +366,43 @@ impl Canvas<'_, '_> {
             }
         }
     }
+}
+
+#[test]
+fn reused_labels_preserve_special_values_and_clipping() {
+    use Value::*;
+    let mut scratch = String::new();
+    for width in [2, 4, 8, 24] {
+        for value in [
+            Number(i64::MIN),
+            Number(2),
+            Null,
+            Bit(true),
+            Bit(false),
+            Text(String::new()),
+            Text("NULL".into()),
+            Decimal {
+                units: -125,
+                scale: 2,
+            },
+            Float(4.5),
+        ] {
+            assert_eq!(
+                cell_label(&value, width, &mut scratch),
+                clip(&value.label(), width)
+            );
+        }
+    }
+    assert!(matches!(
+        cell_label(&Text("東京".into()), 4, &mut scratch),
+        Cow::Borrowed("東京")
+    ));
+    assert_eq!(
+        cell_label(&Text("one\ntwo".into()), 8, &mut scratch),
+        "one�two"
+    );
+    assert_eq!(
+        cell_label(&Text("a👩‍💻long東京".into()), 6, &mut scratch),
+        "a👩‍💻…京"
+    );
 }

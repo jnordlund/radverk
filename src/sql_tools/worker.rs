@@ -19,6 +19,10 @@ const DEADLINE: Duration = Duration::from_secs(10);
 #[serde(rename_all = "lowercase")]
 pub enum Operation {
     Diagnostics,
+    // Opt in on a diagnostics request so an older helper can keep its pipe
+    // open and return ordinary diagnostics, which completion ignores.
+    #[serde(rename = "diagnostics")]
+    Completion,
     Styled,
     Fix,
     Format,
@@ -29,8 +33,12 @@ pub enum Operation {
 struct Request {
     id: u64,
     operation: Operation,
+    completion: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     style: Option<super::styles::Style>,
+    highlight: bool,
+    #[serde(skip)]
+    catalog: Option<crate::workspace::Catalog>,
     sql: String,
     start: usize,
     end: usize,
@@ -77,7 +85,10 @@ impl Drop for Running {
 
 impl Worker {
     pub fn submit(&mut self, operation: Operation, sql: String, range: Range<usize>) -> Job {
-        self.request(operation, sql, range, None)
+        self.request(operation, sql, range, None, None)
+    }
+    pub fn analyze(&mut self, sql: String, catalog: crate::workspace::Catalog) -> Job {
+        self.request(Operation::Diagnostics, sql, 0..0, None, Some(catalog))
     }
     pub fn styled(
         &mut self,
@@ -86,7 +97,7 @@ impl Worker {
         caret: usize,
         style: super::styles::Style,
     ) -> Job {
-        self.request(Operation::Styled, sql, range, Some((style, caret)))
+        self.request(Operation::Styled, sql, range, Some((style, caret)), None)
     }
     fn request(
         &mut self,
@@ -94,6 +105,7 @@ impl Worker {
         sql: String,
         range: Range<usize>,
         settings: Option<(super::styles::Style, usize)>,
+        catalog: Option<crate::workspace::Catalog>,
     ) -> Job {
         let (reply, job) = oneshot::channel();
         if sql.len() > MAX_FRAME {
@@ -106,6 +118,9 @@ impl Worker {
         let request = Request {
             id: 0,
             operation,
+            highlight: catalog.is_some(),
+            catalog,
+            completion: matches!(operation, Operation::Completion),
             style: settings.map(|x| x.0),
             caret: settings.map(|x| x.1),
             sql,
@@ -122,9 +137,9 @@ impl Worker {
 
 impl Running {
     fn start(program: impl Fn() -> Option<PathBuf> + Send + 'static, deadline: Duration) -> Self {
-        // At most one live check and one dialog are normally pending. Dismissed
+        // Allow a live check, a completion and a dialog request. Dismissed
         // dialogs cannot build up an unbounded queue of editor snapshots.
-        let (queue, rx) = mpsc::channel(2);
+        let (queue, rx) = mpsc::channel(3);
         let stop = CancellationToken::new();
         let cancel = stop.clone();
         let thread = thread::Builder::new()
@@ -237,7 +252,7 @@ async fn serve(
             continue;
         };
         let result = timeout(deadline, exchange(process, frame, id, request.operation)).await;
-        let answer = match result {
+        let mut answer = match result {
             Ok(Ok(Ok(Output::Styled { style, .. }))) if Some(style) != request.style => {
                 Err(SETUP.into())
             }
@@ -257,6 +272,11 @@ async fn serve(
                 )
             }
         };
+        if let Ok(Output::Analysis { highlights, .. }) = &mut answer
+            && let Some(catalog) = request.catalog
+        {
+            crate::editor::highlight::resolve(highlights, &catalog);
+        }
         let _ = request.reply.send(answer);
     }
 }
@@ -283,7 +303,13 @@ async fn exchange(
         return Err(ErrorKind::InvalidData.into());
     }
     Ok(match (response.status, response.data, op) {
-        (0, Some(data @ Output::Diagnostics(_)), Operation::Diagnostics)
+        (
+            0,
+            Some(data @ (Output::Diagnostics(_) | Output::Analysis { .. })),
+            Operation::Diagnostics,
+        )
+        | (0, Some(data @ Output::Diagnostics(_)), Operation::Completion)
+        | (0, Some(data @ Output::Completion { .. }), Operation::Completion)
         | (0, Some(data @ Output::Styled { .. }), Operation::Styled)
         | (0, Some(data @ Output::Fix { .. }), Operation::Fix)
         | (0, Some(data @ Output::Statement { .. }), Operation::Statement)

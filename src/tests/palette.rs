@@ -806,3 +806,73 @@ fn isolated_job_cancel_only_selected_query() {
     assert_eq!(a.tabs[second].status, "Done");
     assert_eq!(a.tabs[second].grid.rows[0][0].raw(), "222");
 }
+
+#[test]
+fn switching_object_lists_does_not_turn_demo_or_read_keys_into_database_commands() {
+    let mut demo = App::new();
+    key(&mut demo, Char('2'));
+    key(&mut demo, Char('c'));
+    assert!(matches!(demo.dialog, Some(Dialog::Profiles(_))));
+
+    let mut app = query_fixture("DEV");
+    app.sources[0].login = |_| Err("Offline fixture".into());
+    for c in "co".chars() {
+        key(&mut app, Char(c));
+    }
+    assert_eq!(app.tab().editor.text(), "co");
+    key(&mut app, Esc);
+    key(&mut app, Char('2'));
+    key(&mut app, Char('c'));
+    assert!(app.dialog.is_none());
+    key(&mut app, Char('M'));
+    assert!(
+        panel(&app)
+            .entries
+            .iter()
+            .any(|e| e.action == NewCsv && e.key.is_empty())
+    );
+    app.input(Event::Paste("table from csv".into()));
+    key(&mut app, Enter);
+    assert!(matches!(app.dialog, Some(Dialog::NewCsv(_))));
+    key(&mut app, Esc);
+    key(&mut app, Char('d'));
+    assert!(app.databases.is_some());
+    for c in ['c', 'o'] {
+        key(&mut app, Char(c));
+        assert!(app.dialog.is_none());
+    }
+    settle(&mut app);
+    for (action, label) in [
+        (RestoreDatabase, "Restore database"),
+        (CreateDatabase, "Create database"),
+    ] {
+        ctrl(&mut app, 'p');
+        assert!(
+            panel(&app)
+                .entries
+                .iter()
+                .any(|e| e.action == action && e.key.is_empty())
+        );
+        app.input(Event::Paste(label.into()));
+        key(&mut app, Enter);
+        assert!(matches!(app.dialog, Some(Dialog::Database(_))));
+        for c in ['c', 'o'] {
+            key(&mut app, Char(c));
+        }
+        let Some(Dialog::Database(form)) = &app.dialog else {
+            panic!("Input closed the database form");
+        };
+        match action {
+            RestoreDatabase => assert_eq!(form.file, "co"),
+            CreateDatabase => assert_eq!(form.name, "co"),
+            _ => unreachable!(),
+        }
+        key(&mut app, Esc);
+        assert!(app.dialog.is_none() && !app.busy());
+    }
+    key(&mut app, Char('d'));
+    assert!(app.databases.is_none());
+    key(&mut app, Char('c'));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.tab().editor.text(), "co");
+}

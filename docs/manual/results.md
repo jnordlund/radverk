@@ -88,7 +88,7 @@ Open **Columns** with `v`.
 
 Click or use arrows to move. A wheel step moves three rows vertically or one visible column horizontally. Drag or use `Shift+Arrows` for a range. **2 × 3 selected** includes offscreen cells. Click once to clear. The active cell is bold and others underlined, even with `NO_COLOR=1 radverk` on supported terminals.
 
-Press `Enter` to open or close **Row detail**. Click a field or use arrows. Scroll with `Alt+↓` or `Alt+↑`.
+Press `Enter` to open or close **Row detail**. Click a field or use arrows. Scroll with `Alt+↓` or `Alt+↑`. For large text values, the selected field can appear while Radverk prepares the full row. Formatted JSON may take longer. Copy and search use the complete value.
 
 | Task | Keys |
 | --- | --- |

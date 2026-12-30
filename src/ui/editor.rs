@@ -333,7 +333,15 @@ impl Canvas<'_, '_> {
         let area = Rect::new(r.x + 7, r.y + 2, r.width - 9, r.height - 3);
         t.editor.show_agent_change =
             t.agent_revision == Some(t.editor.revision) && app.agents.edit_label(t).is_some();
-        t.editor.draw(self.f, area, edit, ink(FG), MINT, hits);
+        let highlights = app.syntax.highlights(t);
+        t.editor.draw(
+            self.f,
+            area,
+            edit,
+            ink(FG),
+            MINT,
+            crate::editor::Overlays { hits, highlights },
+        );
         self.hits.push((area, Editor));
         let t = app.tab();
         for (i, error) in app.syntax.errors.iter().enumerate().rev() {

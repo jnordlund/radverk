@@ -525,3 +525,85 @@ fn recovery_expires_only_recognized_private_drafts() {
     assert!(load().copies.is_empty());
     assert!(other.exists() && !path.exists());
 }
+
+#[test]
+fn recovery_choice_is_private_to_each_profile_and_can_be_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("recovery");
+    let mut a = query_fixture("DEV");
+    a.sources.push(query_fixture("PROD").sources.remove(0));
+    let first = a.place_key(0);
+    let second = a.place_key(1);
+    let load = || {
+        crate::recovery::Store::load(root.clone(), [first.clone(), second.clone()].into()).unwrap()
+    };
+    a.recovery.store = load();
+    let screen = paint(&mut a, 80, 24);
+    assert!(screen.contains("Auto-copy SQL for fixture?"));
+    assert!(screen.contains("Local plain text every 30s. Recent edits can be lost."));
+    click(&mut a, RestoreWorkspace);
+    assert!(paint(&mut a, 80, 24).contains("K Keep off"));
+    key(&mut a, Esc);
+    assert!(!root.exists());
+    a.act(RestoreWorkspace);
+    paint(&mut a, 80, 24);
+    click(&mut a, R::KeepOff);
+    settle(&mut a);
+    key(&mut a, Esc);
+    a.recovery.store = load();
+    assert!(!paint(&mut a, 80, 24).contains("Auto-copy SQL for"));
+    assert!(a.recovery.store.enabled.is_empty());
+    assert!(a.recovery.store.needs_choice(&second));
+    a.act(RestoreWorkspace);
+    key(&mut a, Char('t'));
+    settle(&mut a);
+    a.recovery.store = load();
+    assert!(a.recovery.store.enabled.contains(&first));
+    assert!(!a.recovery.store.needs_choice(&first));
+    assert!(a.recovery.store.needs_choice(&second));
+    key(&mut a, Char('t'));
+    settle(&mut a);
+    let store = load();
+    assert!(store.enabled.is_empty() && !store.needs_choice(&first));
+}
+
+#[test]
+fn interrupted_workspace_warns_only_for_dirty_tabs_without_storing_their_sql() {
+    use crate::restore::Workspace;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    let file = dir.path().canonicalize().unwrap().join("saved.sql");
+    fs::write(&file, "SELECT 12;").unwrap();
+    let mut a = query_fixture("DEV");
+    Workspace::load(path.clone(), &mut a).unwrap();
+    a.act(New);
+    a.active().editor.insert("draft one");
+    a.tabs
+        .push(a.file_tab(0, crate::files::load(file).unwrap()));
+    a.tabs[2].editor.insert("draft two");
+    let missing = dir.path().canonicalize().unwrap().join("gone.sql");
+    fs::write(&missing, "SELECT 34;").unwrap();
+    a.tabs
+        .push(a.file_tab(0, crate::files::load(missing.clone()).unwrap()));
+    a.tabs[3].editor.insert("draft three");
+    fs::remove_file(missing).unwrap();
+    a.workspace.as_ref().unwrap().save(&a).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("draft") && !saved.contains("SELECT"));
+    let mut b = query_fixture("DEV");
+    b.sources = a.sources;
+    Workspace::load(path, &mut b).unwrap();
+    assert!(b.notice.contains("1 unavailable files"));
+    b.review_recovery();
+    let screen = paint(&mut b, 80, 24);
+    assert!(!screen.contains("Previous tab 1"));
+    assert!(screen.contains("Previous tab 2 · Untitled · empty editor"));
+    assert!(screen.contains("Previous tab 3 · Saved version only · saved.sql"));
+    assert!(screen.contains("Previous tab 4 · Missing · gone.sql"));
+    assert!(screen.contains("No recovery copies available."));
+    key(&mut b, Esc);
+    settle(&mut b);
+    assert!(b.tabs[1].editor.text().is_empty());
+    assert_eq!(b.tabs[2].editor.text(), "SELECT 12;");
+    assert!(b.tabs.iter().all(|t| !t.editor.dirty()));
+}

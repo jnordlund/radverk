@@ -1,5 +1,7 @@
 # Keyboard shortcuts
 
+**Changed in 0.9.5** · In navigation mode, `c` still opens connection setup in the demo. In live **Objects**, use **[CSV]** to create a table from a file. In **Databases**, use **[Create]** or **[Restore]**. Press `M` or `Ctrl+P` to find these commands by name. Switching lists with `d` no longer changes `o` from reading a definition to opening a database restore form.
+
 ## 15 everyday shortcuts
 
 | Key | Action |
@@ -158,7 +160,7 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>i</kbd> | Show indexes | Live |
 | <kbd>t</kbd> | Show triggers | Live |
 | <kbd>Type</kbd> | Filter open metadata details | Live |
-| <kbd>c</kbd> | Create a new table from CSV | Live |
+| <kbd>M</kbd> / <kbd>Ctrl+P</kbd> | Create a new table from CSV | Live |
 | <kbd>Space</kbd> / <kbd>← →</kbd> | Change delimiter | New table from CSV |
 | <kbd>↑ ↓</kbd> / <kbd>← →</kbd> | Select a column | CSV preview |
 | <kbd>x</kbd> / <kbd>y</kbd> | Skip or restore column / copy validation errors | New CSV table preview |
@@ -199,7 +201,7 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>Enter</kbd> | Select database | Live |
 | <kbd>/</kbd> | Find a database | Live |
 | <kbd>d</kbd> | Return to objects | Live |
-| <kbd>c</kbd> | Create database | Live |
+| <kbd>M</kbd> / <kbd>Ctrl+P</kbd> | Create database | Live |
 | <kbd>F2</kbd> | Rename database | Live |
 | <kbd>/</kbd> · <kbd>F2</kbd> · <kbd>F3</kbd> · <kbd>F4</kbd> | Search · risk only · included only · clear filters | Live schema differences |
 | <kbd>F2</kbd> | [Toggle diagnostics for this operation](troubleshooting.md#diagnose-one-operation) | BACPAC, DACPAC or live schema comparison dialog |
@@ -209,7 +211,7 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>m</kbd> / <kbd>y</kbd> | Minimize a transfer / copy the activity log | BACPAC |
 | <kbd>x</kbd> | Export BACPAC | Live |
 | <kbd>b</kbd> | Database backup (.bak) | Live |
-| <kbd>o</kbd> | Restore database (.bak) | Live |
+| <kbd>M</kbd> / <kbd>Ctrl+P</kbd> | Restore database (.bak) | Live |
 | <kbd>F3</kbd> / <kbd>F4</kbd> | [Suggest a filename / show backup history](database-tools.md#back-up-or-restore-a-database) | Backup |
 | <kbd>s</kbd> | Export DACPAC | Live |
 | <kbd>m</kbd> | Compare schema from DACPAC | Live |
@@ -399,6 +401,9 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>F6</kbd> / <kbd>F7</kbd> | File picker · Toggle pin or create folder | All |
 | <kbd>F8</kbd> / <kbd>F9</kbd> | Open · Mark SQL file / Save as · Use suggested name | All |
 | <kbd>Ctrl+P</kbd> | [Restore previous workspace](files.md#recover-a-workspace) · Review copies or missing files | Live |
+| <kbd>t</kbd> / <kbd>k</kbd> | Recovery · Toggle copies / keep off | Live |
+| <kbd>Enter</kbd> / <kbd>Esc</kbd> | Recovery warning · Review / dismiss | Live |
+| <kbd>o</kbd> / <kbd>b</kbd> | Recovery · Open draft / both versions | Live |
 | <kbd>s</kbd> / <kbd>a</kbd> / <kbd>d</kbd> / <kbd>c</kbd> | [Close review](files.md#review-a-close-or-exit) · Save, save all, toggle discard or finish | All |
 | <kbd>k</kbd> / <kbd>F12</kbd> | Close review · Keep local draft or review transaction | Live |
 | <kbd>w</kbd> / <kbd>F6</kbd> / <kbd>Esc</kbd> | Close review · Toggle waiting, cancel query or return | All |

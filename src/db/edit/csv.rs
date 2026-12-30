@@ -21,16 +21,42 @@ fn read(path: &Path) -> Result<String> {
     if !meta.is_file() {
         return Err("Choose a regular CSV file.".into());
     }
-    let mut data = String::new();
+    let mut data = Vec::new();
     fs::File::open(path)
         .io_context(FILE_ERROR)?
         .take(MAX_BYTES + 1)
-        .read_to_string(&mut data)
-        .io_context("Cannot read CSV as UTF-8.")?;
+        .read_to_end(&mut data)
+        .io_context(FILE_ERROR)?;
     if data.len() as u64 > MAX_BYTES {
         return Err("CSV exceeds 8 MiB.".into());
     }
-    Ok(data)
+    // The extra byte can land inside a multi-byte character.
+    String::from_utf8(data)
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))
+        .io_context("Cannot read CSV as UTF-8.")
+}
+
+#[test]
+fn size_limit_precedes_decoding_a_truncated_character() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.csv");
+    let limit = MAX_BYTES as usize;
+    for n in [limit - 3, limit - 2] {
+        fs::write(&path, format!("C1\n{}東京\n", "x".repeat(n))).unwrap();
+        assert_eq!(read(&path).unwrap_err().to_string(), "CSV exceeds 8 MiB.");
+    }
+    let mut exact = "x".repeat(limit - 3);
+    exact.push('東');
+    fs::write(&path, &exact).unwrap();
+    assert_eq!(read(&path).unwrap(), exact);
+    exact.push('x');
+    fs::write(&path, exact).unwrap();
+    assert_eq!(read(&path).unwrap_err().to_string(), "CSV exceeds 8 MiB.");
+    fs::write(&path, [0xff]).unwrap();
+    assert_eq!(
+        read(&path).unwrap_err().to_string(),
+        "Invalid file data. Cannot read CSV as UTF-8."
+    );
 }
 
 // A blank line holds no record. Editors and spreadsheets often leave one at

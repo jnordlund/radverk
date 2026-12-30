@@ -1,4 +1,11 @@
-# Radverk 0.9.5 (unreleased)
+# Radverk 0.9.5-rc2
+
+- **Workspace recovery** · Choose whether to keep local plain-text SQL copies every 30 seconds for each profile. Automatic copies are off by default. After a terminal hangup, review affected tabs and any available drafts. Your latest edits may be missing.
+- **Changed shortcuts** · In live Objects, use **[CSV]** instead of `c` to create a table. In Databases, use **[Create]** and **[Restore]** instead of `c` and `o`. All three commands are in `M` and `Ctrl+P`. Demo `c` still opens connection setup and Objects `o` still reads definitions.
+- **Query editor** · Type a dot after a CTE or derived table alias to see its projected columns. Press `Ctrl+Space` for local variables and temporary tables. Suggestions respect nested query scopes.
+- **SQL highlighting** · With live syntax checks enabled, the local SQL helper refines colors for functions, types, aliases and other identifiers after you pause. Neither highlighting nor suggestions run your SQL.
+- **Results** · Jump across wide grids faster and preview large text in Row detail while the rest is indexed. The grid reuses memory while drawing cells and keeps seven-digit row numbers distinct.
+- **CSV import** · Files larger than 8 MiB now report the size limit even when the read stops inside a UTF-8 character.
 
 **Run a stored procedure again** · Press `E` in Objects to reopen the last submitted inputs for this target and procedure during this session. Edit one field and review again with `F5`. Changes to the procedure body preserve compatible inputs. Changes after review require a fresh review.
 

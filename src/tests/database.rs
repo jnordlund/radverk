@@ -97,7 +97,7 @@ fn database_review_is_modal_and_never_retargets_a_query() {
         app.act(ListDatabases);
         settle(&mut app);
         let page = paint(&mut app, w, h);
-        assert!(page.contains("c Create") && page.contains("i Import BACPAC"));
+        assert!(page.contains("[Create]") && page.contains("i Import BACPAC"));
         click(&mut app, CreateDatabase);
         app.input(Event::Paste("test]123".into()));
         key(&mut app, Enter);
@@ -483,7 +483,7 @@ fn native_backup_requires_a_reviewed_server_path_and_never_uses_editor_sql() {
         assert!(app.dialog.is_none() && app.notice.contains("Protected"));
         key(&mut app, Down);
         let page = paint(&mut app, w, h);
-        assert!(page.contains("b Backup") && page.contains("o Restore"));
+        assert!(page.contains("b Backup") && page.contains("[Restore]"));
         click(&mut app, BackupDatabase(1));
         key(&mut app, F(4));
         settle(&mut app);
@@ -514,6 +514,9 @@ fn native_backup_requires_a_reviewed_server_path_and_never_uses_editor_sql() {
         key(&mut app, Enter);
         assert!(app.dialog.is_none() && !app.busy());
         key(&mut app, Char('o'));
+        assert!(app.dialog.is_none());
+        paint(&mut app, w, h);
+        click(&mut app, RestoreDatabase);
         app.input(Event::Paste("/data/test.bak".into()));
         paint(&mut app, w, h);
         click(&mut app, DatabaseField(false));

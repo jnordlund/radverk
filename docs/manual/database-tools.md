@@ -4,11 +4,11 @@ With a live connection, press `2` then `d` for **DBs**. Check the highlighted da
 
 Press `Shift+M` or click **M Tools** (**M** in a narrow sidebar) in the focused database list. Search for a tool and check **Selected** against the active tab. A blocked item shows the reason and cannot start a job. The menu distinguishes server backup paths from local package files. Restore and BACPAC import require a new name. Radverk rejects names already in the list before contacting the server.
 
-| Goal | Key in DBs | File |
+| Goal | Action in DBs | File |
 | --- | --- | --- |
 | Transfer schema and data | `x` export, `i` import | Local `.bacpac` |
 | Extract or compare a schema | `s` extract, `m` compare | Local `.dacpac` |
-| Back up or restore on the server | `b` backup, `o` restore | Server-side `.bak` |
+| Back up or restore on the server | `b` backup, **[Restore]** to restore | Server-side `.bak` |
 
 For a BACPAC, DACPAC or live schema comparison, open the dialog first, then press `F2` or click **Diagnostics** to [diagnose one operation](troubleshooting.md#diagnose-one-operation). In the database list itself, `F2` renames a database.
 
@@ -20,13 +20,17 @@ Radverk checks the certificate’s validity and saved SHA-256 fingerprint before
 
 If the certificate changes after review, verify the replacement independently, [rotate the pin](passwords.md#rotate-a-pinned-certificate) and review again. Check interrupted operations on the server before retrying.
 
+## Create a database
+
+Press `2` to focus **Objects**, then `d` to show **Databases**. Click **[Create]** or press `M` and choose **Create database**. Type an unused name and press `Enter` to review the SQL and target. Press `y` to create or `Esc` to cancel.
+
 ## Back up or restore a database
 
 Backup and restore paths belong to the **SQL Server host**. Check service account permissions there.
 
 - **Backup** — Select the source, press `b` and enter an unused absolute path. Radverk verifies the written file. For a dated filename, end a folder with a slash or backslash and press `F3`. In an empty field, `F3` reuses this session’s last verified folder on that server.
 - **History** — `F4` lists up to 50 completed backups from `msdb` with sufficient access. It omits paths and cannot confirm files still exist. `Esc` returns.
-- **Restore** — Press `o` and enter a trusted full backup path. Press `Tab` or `↓` for a new database name. `Enter` on a blank name suggests one from the header. Check source and backup date.
+- **Restore** — Click **[Restore]** or press `M` and choose **Restore database (.bak)**. Enter a trusted full backup path. Press `Tab` or `↓` for a new database name. `Enter` on a blank name suggests one from the header. Check source and backup date.
 
 Press `Enter` to review and `y` to confirm. `F6` requests cancellation. Check the result even after **Finished**. An interruption may leave incomplete or unverified files or a database in `RESTORING`. Inspect the server and retry with a fresh path or name. Radverk does not remove leftover files.
 
@@ -160,7 +164,7 @@ Use a UTF-8 CSV. SQL Server needs `OPENJSON` (compatibility level 130+) and your
 
 **Create a new table**
 
-1. Check the database in **Objects**. Press `c`, click **CSV** or find **Create a new table from CSV** in `Ctrl+P`. Enter the path, existing schema (default `dbo`) and unused table name. `Tab` and `Shift+Tab` move, `Ctrl+U` clears.
+1. Check the database in **Objects**. Click **[CSV]** or choose **Create a new table from CSV** in `M` or `Ctrl+P`. Enter the path, existing schema (default `dbo`) and unused table name. `Tab` and `Shift+Tab` move, `Ctrl+U` clears.
 2. Use ◀ ▶, `← →` or `Space` for comma, semicolon, tab or pipe. `Space` toggles **Header row**. `Enter` previews five records. The first 100 inform type, size and nullability. Without headers, names start at `Column1`.
 3. Click or use arrows to select a column. `Enter` edits and saves its name, type or **Allow NULL**. `x` skips or restores it. Keep at least one. Types include `int`, `bigint`, `decimal(p,s)`, `bit`, `date`, `nvarchar(n)` and `nvarchar(max)`.
 4. Press `r` to validate all records. Correct the first invalid cell or copy the error report with `y` **in the column list**. Rename conflicting columns under the destination collation and revalidate.

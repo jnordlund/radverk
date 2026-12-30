@@ -34,6 +34,8 @@ struct Destination {
 struct SavedTab {
     target: Destination,
     file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    interrupted: bool,
     #[serde(default, skip_serializing_if = "at_start")]
     position: [usize; 4],
 }
@@ -272,6 +274,7 @@ impl Workspace {
                 .iter()
                 .map(|t| SavedTab {
                     target: target(t.target, t.query.database.as_ref()),
+                    interrupted: !app.quit && t.editor.dirty(),
                     position: if t.file.is_some() {
                         t.editor.position()
                     } else {
@@ -381,9 +384,13 @@ impl Snapshot {
         let mut skipped = 0;
         let mut tabs = Vec::new();
         let mut current = 0;
+        let mut interrupted = Vec::new();
         for (i, saved) in self.tabs.into_iter().enumerate() {
-            let Some(target) = app.database_target(&saved.target.profile, &saved.target.database)
-            else {
+            let target = app.database_target(&saved.target.profile, &saved.target.database);
+            if saved.interrupted {
+                interrupted.push((i + 1, target.map(|_| tabs.len())));
+            }
+            let Some(target) = target else {
                 skipped += 1;
                 continue;
             };
@@ -407,6 +414,18 @@ impl Snapshot {
             tabs.push(tab);
         }
         read_documents(&mut tabs, load);
+        for (number, index) in interrupted {
+            // Derive the warning from references only, before a launch file can replace a tab.
+            let detail = match index.map(|i| &tabs[i]) {
+                None => "Profile unavailable · tab skipped".into(),
+                Some(t) if t.file.is_some() => format!("Saved version only · {}", t.name),
+                Some(t) if t.missing_file.is_some() => t.name.clone(),
+                Some(_) => "Untitled · empty editor".into(),
+            };
+            app.recovery
+                .interrupted
+                .push(format!("Previous tab {number} · {detail}"));
+        }
         let missing = tabs
             .iter()
             .filter(|t| t.missing_file.is_some() && t.restoring.is_none())
@@ -436,6 +455,8 @@ impl Snapshot {
         app.focus(focus.unwrap_or(Pane::Connections));
         app.notice = if skipped + missing > 0 {
             format!("Skipped {skipped} tabs · {missing} unavailable files")
+        } else if !app.recovery.interrupted.is_empty() {
+            "Unsaved edits were not restored.".into()
         } else {
             "Restored".into()
         };

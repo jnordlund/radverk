@@ -32,6 +32,7 @@ pub struct Draft {
 pub struct Store {
     root: PathBuf,
     pub enabled: BTreeSet<String>,
+    decided: BTreeSet<String>,
     live: BTreeMap<Uuid, (PathBuf, File)>,
     pub copies: Vec<(PathBuf, Draft)>,
 }
@@ -68,6 +69,8 @@ impl Store {
                 continue;
             }
             private(&path)?;
+            // Earlier versions left the private directory behind when switched off.
+            s.decided.insert(id.clone());
             if path
                 .join("enabled")
                 .symlink_metadata()
@@ -114,12 +117,18 @@ impl Store {
         s.copies.sort_by(|a, b| b.1.time.cmp(&a.1.time));
         Ok(s)
     }
-    fn toggle(&mut self, id: String) -> Result<()> {
+    pub fn needs_choice(&self, id: &str) -> bool {
+        !self.root.as_os_str().is_empty() && !self.decided.contains(id)
+    }
+    fn configure(&mut self, id: String, enable: bool) -> Result<()> {
         let dir = folder(&self.root, &id)?;
         private(&self.root)?;
         private(&dir)?;
         let flag = dir.join("enabled");
-        if self.enabled.contains(&id) {
+        if enable {
+            File::create_new(flag).io_context(ERROR)?;
+            self.enabled.insert(id.clone());
+        } else if self.enabled.contains(&id) {
             fs::remove_file(flag).io_context(ERROR)?;
             self.enabled.remove(&id);
             let retain = self
@@ -129,10 +138,11 @@ impl Store {
                 .map(|(key, _)| *key)
                 .collect();
             self.cleanup(&retain)?;
-        } else {
-            File::create_new(flag).io_context(ERROR)?;
-            self.enabled.insert(id);
+        } else if flag.try_exists().io_context(ERROR)? {
+            // Another session enabled copies after this profile was opened.
+            return Err(ERROR.into());
         }
+        self.decided.insert(id);
         Ok(())
     }
     fn write(&mut self, id: Uuid, d: Draft, keep: bool) -> Result<()> {
@@ -202,6 +212,8 @@ pub struct Recovery {
     pub kept: BTreeMap<Uuid, (Uuid, u64)>,
     pub message: String,
     failed: bool,
+    pub interrupted: Vec<String>,
+    pending_review: bool,
 }
 impl Recovery {
     pub fn timeout(&self, now: Instant) -> Duration {
@@ -231,6 +243,7 @@ pub enum Cmd {
     Open,
     Delete,
     Toggle,
+    KeepOff,
     Retry,
     Locate,
     Skip,
@@ -242,6 +255,7 @@ impl From<Cmd> for Action {
     }
 }
 pub struct Panel {
+    pub interrupted: Vec<String>,
     pub index: usize,
     pub missing: Vec<Uuid>,
     pub disk: Option<files::Document>,
@@ -261,17 +275,21 @@ impl App {
                 if !self.recovery.store.enabled.is_empty() {
                     self.recovery.due = Some(Instant::now() + INTERVAL)
                 }
-                if !self.recovery.store.copies.is_empty()
-                    && self.dialog.is_none()
-                    && self.opening.is_none()
-                {
-                    self.review_recovery()
-                } else if !self.recovery.store.copies.is_empty() {
-                    self.notice =
-                        "Recovery copies available · Ctrl+P Restore previous workspace".into()
-                }
             }
             Err(e) => self.notice = e.into(),
+        }
+        self.recovery.pending_review =
+            !self.recovery.interrupted.is_empty() || !self.recovery.store.copies.is_empty();
+        self.offer_recovery();
+    }
+    // A login dialog or an explicit file open takes precedence at startup.
+    pub fn offer_recovery(&mut self) {
+        if self.recovery.pending_review
+            && self.dialog.is_none()
+            && self.opening.is_none()
+            && self.recovery.job.is_none()
+        {
+            self.review_recovery();
         }
     }
     fn recovery_draft(&self, i: usize) -> Draft {
@@ -367,7 +385,9 @@ impl App {
             .filter(|t| t.missing_file.is_some())
             .map(|t| t.id)
             .collect();
+        self.recovery.pending_review = false;
         self.dialog = Some(Dialog::Recovery(Box::new(Panel {
+            interrupted: std::mem::take(&mut self.recovery.interrupted),
             index: 0,
             missing,
             disk: None,
@@ -408,9 +428,12 @@ impl App {
                     .and_then(|(_, d)| d.file.clone())
                     .map(|path| start(move || files::load(path)));
             }
-            Toggle if self.live() && !self.recovery.store.root.as_os_str().is_empty() => {
+            Toggle | KeepOff if self.live() && !self.recovery.store.root.as_os_str().is_empty() => {
                 let id = self.place_key(self.tab().target);
-                self.recovery.update(move |s| s.toggle(id));
+                if c == Toggle || self.recovery.store.needs_choice(&id) {
+                    let enable = c == Toggle && !self.recovery.store.enabled.contains(&id);
+                    self.recovery.update(move |s| s.configure(id, enable));
+                }
             }
             Delete if i < n => {
                 if p.deleting && p.delete_shown {

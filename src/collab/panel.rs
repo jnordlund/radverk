@@ -1129,7 +1129,7 @@ impl Hub {
                     true,
                     base,
                     CYAN,
-                    &[],
+                    Default::default(),
                 );
                 line(
                     f,

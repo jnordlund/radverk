@@ -42,7 +42,10 @@ impl App {
             }
             if k.code == Esc
                 && (self.tab().editor.due.is_some()
-                    || self.completion.is_some()
+                    || self
+                        .completion
+                        .as_ref()
+                        .is_some_and(|r| r.current(self.tab()))
                     || self.tab().editor.snippet_active())
             {
                 self.completion = None;
@@ -143,10 +146,13 @@ impl App {
                 }
                 self.active().editor.cancel_choices()
             } else {
-                self.active().editor.key(k)
+                self.active().editor.key(k);
+                self.start_completions(false);
             }
             return;
         }
+        // Switching lists with d must not turn a read or demo shortcut into
+        // a create or restore command. Keep those actions in the menu.
         let live_objects = self.live() && self.focus == Pane::Objects && self.databases.is_none();
         let databases = self.focus == Pane::Objects && self.databases.is_some();
         let col = self.tab().grid.col;
@@ -232,7 +238,6 @@ impl App {
                 };
                 Inspect(section, self.table)
             }
-            Char('c') if live_objects => NewCsv,
             Char('g') if live_objects => Designer,
             Char('E') if live_objects && !ctrl => ExecuteProcedure,
             Char('o') if live_objects && !ctrl => Explore(crate::inspection::View::Definition),
@@ -240,10 +245,8 @@ impl App {
             Char('F') if live_objects && !ctrl => Explore(crate::inspection::View::Search),
             Char('u') if live_objects && !ctrl => Explore(crate::inspection::View::Performance),
             Char('s') if live_objects => Scripts,
-            Char('c') if databases => CreateDatabase,
             Char('i') if databases => ImportBacpac,
             Char('b') if databases => BackupDatabase(self.table),
-            Char('o') if databases => RestoreDatabase,
             F(2) if databases => RenameDatabase(self.table),
             Delete if databases => DeleteDatabase(self.table),
             Char('s') if databases => ExtractDacpac(self.table),

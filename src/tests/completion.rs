@@ -565,3 +565,229 @@ fn isolated_reserved_completions() {
     settle_with_timeout(&mut app, Duration::from_secs(20));
     assert!(app.tab().has_plan(), "{}", app.tab().query.messages);
 }
+
+const TOTALS: &str = "DECLARE @Minimum decimal(12, 2) = 100.00;
+CREATE TABLE #Orders (CustomerId int, Amount decimal(12, 2));
+WITH Totals AS (
+    SELECT CustomerId, SUM(Amount) AS Total
+    FROM #Orders
+    GROUP BY CustomerId
+)
+SELECT t.|
+FROM Totals AS t
+WHERE t.Total >= @Minimum;";
+
+fn labels(app: &App) -> Vec<&str> {
+    app.tab()
+        .editor
+        .choices
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect()
+}
+
+#[test]
+fn local_names_work_before_analysis_and_only_edit_the_target() {
+    let mut a = fixture(TOTALS);
+    assert_eq!(labels(&a), ["CustomerId", "Total"]);
+    key(&mut a, Down);
+    key(&mut a, Tab);
+    assert_eq!(a.tab().editor.text(), TOTALS.replace('|', "Total"));
+    ctrl(&mut a, 'z');
+    assert_eq!(a.tab().editor.text(), TOTALS.replace('|', ""));
+    let sql = TOTALS.replace("t.|", "t.Total");
+    let a = fixture(&sql.replace("FROM #Orders", "FROM #|"));
+    assert_eq!(labels(&a), ["#Orders"]);
+    let a = fixture(&sql.replace("SELECT CustomerId", "SELECT |"));
+    assert_eq!(&labels(&a)[..2], ["CustomerId", "Amount"]);
+    let mut a = fixture(&sql.replace(">= @Minimum", ">= @Mi|"));
+    assert_eq!(labels(&a), ["@Minimum"]);
+    assert!(a.tab().editor.choices[0].detail.contains("decimal(12, 2)"));
+    key(&mut a, Enter);
+    assert_eq!(a.tab().editor.text(), sql);
+    assert!(a.history.is_empty() && a.tab().query.session.is_none());
+}
+
+#[test]
+fn local_declarations_obey_batch_and_statement_lifetimes() {
+    for sql in [
+        "DECLARE @old int;\nGO -- next\nSELECT @o|",
+        "SELECT @f|; DECLARE @future int;",
+        "SELECT 'DECLARE @fake int'; SELECT @f|",
+        "DECLARE @x int; SELECT 'hello @x|'",
+        "DECLARE @x int; SELECT /* @x| */ 1",
+        "DECLARE @x int; SELECT 1 -- @x|",
+        "CREATE TABLE #t(id int); DROP TABLE IF EXISTS #t; SELECT * FROM #|",
+        "WITH q AS (SELECT 1 AS one) SELECT * FROM q; SELECT q.| FROM q",
+        "WITH q AS (SELECT 1 AS one) SELECT * FROM q\nSELECT q.| FROM q",
+        "WITH q AS (SELECT 1 AS one) SELECT * FROM q\nDELETE FROM q WHERE q.|",
+        "SELECT i.tenant FROM dbo.Items i UNION ALL SELECT i.| FROM archive.Items a",
+        "WITH q AS (SELECT * FROM f|), future AS (SELECT 1 AS id) SELECT * FROM q",
+        "SELECT d.| FROM (SELECT a+b, 1, COUNT(*) FROM dbo.Items) d",
+        "SELECT d.| FROM (SELECT a AS x, b AS x FROM dbo.Items) d",
+        "SELECT x.| FROM dbo.Items x JOIN (SELECT 1 AS n) x ON 1=1",
+        "SELECT * FROM dbo.Items i JOIN (SELECT i.|) d ON 1=1",
+    ] {
+        let a = fixture(sql);
+        assert!(labels(&a).is_empty(), "{sql}: {:?}", labels(&a));
+    }
+    let a = fixture("DECLARE @one AS int = COALESCE(1,2), @two nvarchar(10); SELECT @|");
+    assert_eq!(labels(&a), ["@one", "@two"]);
+    let a = fixture("CREATE TABLE #t(a int);\nGO\nSELECT z.| FROM #t z");
+    assert_eq!(labels(&a), ["a"]);
+    let a = fixture("WITH q AS (SELECT 1 AS one) SELECT * FROM q UNION ALL SELECT i.| FROM q i");
+    assert_eq!(labels(&a), ["one"]);
+    let a = fixture(
+        "CREATE TABLE #t(a int); DROP TABLE #t; CREATE TABLE #t(b int, CONSTRAINT pk PRIMARY KEY(b)); SELECT z.| FROM #t z",
+    );
+    assert_eq!(labels(&a), ["b"]);
+}
+
+const RECURSIVE_CTE_CASES: &[(&str, &[&str])] = &[
+    (
+        "WITH q(id) AS (SELECT 1 UNION ALL SELECT q.| FROM q WHERE id < 10) SELECT * FROM q",
+        &["id"],
+    ),
+    (
+        "WITH q(id) AS (SELECT 1 UNION ALL (SELECT r.| FROM q r)) SELECT * FROM q",
+        &["id"],
+    ),
+    (
+        "WITH q(id) AS (SELECT 1 UNION ALL SELECT r.| FROM q r UNION ALL SELECT id FROM q) SELECT * FROM q",
+        &["id"],
+    ),
+    (
+        "WITH p(n) AS (SELECT 1), q(id) AS (SELECT n FROM p UNION ALL SELECT p.| FROM q JOIN p ON p.n=q.id) SELECT * FROM q",
+        &["n"],
+    ),
+    (
+        "WITH q(id) AS (SELECT 1 UNION ALL SELECT later.| FROM later), later(n) AS (SELECT 2) SELECT * FROM q",
+        &[],
+    ),
+    (
+        "WITH q(id) AS (SELECT 1 UNION SELECT q.| FROM q) SELECT * FROM q",
+        &[],
+    ),
+    (
+        "WITH q(id) AS (SELECT q.| FROM q UNION ALL SELECT id FROM q) SELECT * FROM q",
+        &[],
+    ),
+    (
+        "WITH q(id) AS (SELECT d.n FROM (SELECT 1 AS n UNION ALL SELECT 2) d JOIN q ON d.n=q.|) SELECT * FROM q",
+        &[],
+    ),
+];
+
+#[test]
+fn recursive_cte_columns_are_visible_in_recursive_members() {
+    for &(sql, expected) in RECURSIVE_CTE_CASES {
+        assert_eq!(labels(&fixture(sql)), expected, "{sql}");
+    }
+}
+
+#[test]
+fn derived_lists_correlated_aliases_and_shadowing() {
+    for sql in [
+        "WITH q([Order], [odd]]name]) AS (SELECT a, b FROM dbo.Items) SELECT d.| FROM q AS d",
+        "SELECT d.| FROM (SELECT a,b FROM dbo.Items) AS d([Order], [odd]]name])",
+        "SELECT d.| FROM (SELECT [Order] = 1, b AS [odd]]name] FROM dbo.Items) AS d",
+    ] {
+        let mut a = fixture(sql);
+        assert_eq!(labels(&a), ["Order", "odd]name"], "{sql}");
+        paint(&mut a, 120, 34);
+        click(&mut a, Complete(1));
+        assert_eq!(a.tab().editor.text(), sql.replace('|', "[odd]]name]"));
+    }
+    let a = fixture("SELECT * FROM dbo.Items i WHERE EXISTS (SELECT i.| FROM archive.Items a)");
+    assert!(labels(&a).contains(&"tenant"));
+    let a =
+        fixture("SELECT * FROM dbo.Items i WHERE EXISTS (SELECT i.| FROM (SELECT 1 AS innerId) i)");
+    assert_eq!(labels(&a), ["innerId"]);
+    let a = fixture(
+        "SELECT * FROM (SELECT 1 AS outerId) i WHERE EXISTS (SELECT i.| FROM archive.Items a)",
+    );
+    assert_eq!(labels(&a), ["outerId"]);
+    let a = fixture(
+        "WITH q AS (SELECT 1 AS x) SELECT * FROM q i WHERE EXISTS (SELECT i.| FROM dbo.Items i)",
+    );
+    assert!(labels(&a).contains(&"tenant") && !labels(&a).contains(&"x"));
+}
+
+#[test]
+fn typing_a_dot_offers_projection_even_without_the_helper() {
+    let mut a = fixture("SELECT d| FROM (SELECT 42 AS Answer) d");
+    a.syntax.disabled = true;
+    a.active().editor.cancel_choices();
+    key(&mut a, Char('.'));
+    assert_eq!(labels(&a), ["Answer"]);
+    key(&mut a, Tab);
+    assert_eq!(
+        a.tab().editor.text(),
+        "SELECT d.Answer FROM (SELECT 42 AS Answer) d"
+    );
+}
+
+#[test]
+#[ignore = "requires the current ScriptDom helper"]
+fn scriptdom_completion_refines_incomplete_queries_and_preserves_input() {
+    for &(sql, expected) in RECURSIVE_CTE_CASES {
+        let mut a = fixture(sql);
+        settle_with_timeout(&mut a, Duration::from_secs(15));
+        assert_eq!(labels(&a), expected, "{sql}");
+    }
+    for (sql, expected) in [
+        (TOTALS, vec!["CustomerId", "Total"]),
+        (
+            "CREATE TABLE #t(id int); UPDATE z SET id=z.| FROM #t AS z",
+            vec!["id"],
+        ),
+        (
+            "SELECT N'🌳', v.| FROM (VALUES (1,2)) AS v([Order], cost)",
+            vec!["Order", "cost"],
+        ),
+        (
+            "SELECT d.| FROM (SELECT 1 AS 'Display name') d",
+            vec!["Display name"],
+        ),
+        (
+            "SELECT * FROM dbo.Items i WHERE EXISTS (SELECT i.te| FROM archive.Items a)",
+            vec!["tenant"],
+        ),
+        (
+            "DECLARE @one decimal(12,2);\nGO\nDECLARE @two int; SELECT @|",
+            vec!["@two"],
+        ),
+        (
+            "CREATE TABLE #t(id int); DROP TABLE #t; SELECT * FROM #|",
+            vec![],
+        ),
+    ] {
+        let mut a = fixture(sql);
+        settle_with_timeout(&mut a, Duration::from_secs(15));
+        assert_eq!(labels(&a), expected, "{sql}");
+        assert_eq!(a.tab().editor.text(), sql.replace('|', ""));
+        assert!(a.history.is_empty() && a.tab().query.session.is_none());
+    }
+}
+
+#[test]
+#[ignore = "requires the current ScriptDom helper"]
+fn scriptdom_completion_and_highlights_share_the_same_worker() {
+    let sql = "WITH totals AS (SELECT 1 AS Amount) SELECT t.A|mount FROM totals t";
+    let mut app = fixture(sql);
+    let now = Instant::now();
+    app.poll_syntax(now);
+    let ready = now + Duration::from_secs(1);
+    app.poll_syntax(ready);
+    while app.syntax.timeout(ready) != Duration::MAX || app.busy() {
+        assert!(now.elapsed() < Duration::from_secs(15));
+        app.poll_syntax(ready);
+        app.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(labels(&app), ["Amount"]);
+    assert!(!app.syntax.highlights(app.tab()).is_empty());
+    assert!(app.syntax.errors.is_empty());
+    assert_eq!(app.tab().editor.text(), sql.replace('|', ""));
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
+}

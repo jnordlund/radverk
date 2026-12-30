@@ -3,8 +3,12 @@ use super::{
     context::{Context, word_char},
     index,
 };
+use crate::sql_tools::{self, Operation, Output};
 use radverk::db::{Kind, Object, quote, schema::Catalog};
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 const FUNCTIONS: &[&str] = &[
     "ABS",
@@ -90,7 +94,7 @@ impl Suggestion {
 }
 
 fn identifier(name: &str) -> String {
-    if name.starts_with(|c: char| c.is_alphabetic() || c == '_')
+    if name.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '#'))
         && name.chars().all(word_char)
         && !super::reserved::requires_quotes(name)
     {
@@ -104,7 +108,7 @@ fn qualified(o: &Object) -> String {
     o.quoted_name()
 }
 
-fn eq(a: &str, b: &str) -> bool {
+pub(super) fn eq(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || (!a.is_ascii() && a.to_lowercase() == b.to_lowercase())
 }
 
@@ -115,15 +119,19 @@ fn matches_object(o: &Object, schema: Option<&str>, name: &str) -> bool {
 }
 
 struct Binding<'a> {
+    outer: bool,
     index: usize,
     name: &'a str,
 }
 
 fn bindings<'a>(ctx: &'a Context, catalog: &'a Catalog) -> Vec<Binding<'a>> {
-    ctx.sources
+    ctx.names
+        .sources
         .iter()
         .filter_map(|s| {
-            if s.schema.is_none() && ctx.locals.iter().any(|(n, _)| eq(n, &s.table)) {
+            if s.columns.is_some()
+                || s.schema.is_none() && ctx.names.locals.iter().any(|(n, _)| eq(n, &s.table))
+            {
                 return None;
             }
             let mut candidates = catalog
@@ -136,6 +144,7 @@ fn bindings<'a>(ctx: &'a Context, catalog: &'a Catalog) -> Vec<Binding<'a>> {
                 return None;
             }
             Some(Binding {
+                outer: s.outer,
                 index,
                 name: s.alias.as_deref().unwrap_or(&object.name),
             })
@@ -155,27 +164,56 @@ fn suggestions(ctx: &Context, catalog: &Catalog, has_paren: bool) -> Vec<Suggest
     if scope.len() > 2 || (ctx.table && scope.len() > 1) {
         return list;
     }
-    if scope.is_empty() {
-        for (name, _) in &ctx.locals {
-            if matches(name) {
-                list.push(Suggestion::new(name, "Local source", identifier(name)));
-            }
-        }
-    }
     if !ctx.table {
-        for s in &ctx.sources {
-            let alias = s.alias.as_ref().unwrap_or(&s.table);
-            if s.schema.is_some() || scope.len() > 1 || schema.is_some_and(|q| !eq(q, alias)) {
+        // A duplicate qualifier cannot safely bind to either a local or catalog source.
+        let mut seen = HashSet::new();
+        let duplicates: HashSet<_> = ctx
+            .names
+            .sources
+            .iter()
+            .map(|s| s.name().to_lowercase())
+            .filter(|name| !seen.insert(name.clone()))
+            .collect();
+        if scope.len() == 1 && duplicates.contains(&scope[0].to_lowercase()) {
+            return list;
+        }
+        for s in &ctx.names.sources {
+            let alias = s.name();
+            if duplicates.contains(&alias.to_lowercase())
+                || s.schema.is_some()
+                || scope.len() > 1
+                || schema.is_some_and(|q| !eq(q, alias))
+            {
                 continue;
             }
-            if let Some((_, cols)) = ctx.locals.iter().rev().find(|(n, _)| eq(n, &s.table)) {
-                for col in cols.iter().filter(|n| matches(n)) {
-                    let text = if scope.is_empty() && ctx.sources.len() > 1 {
-                        format!("{}.{}", identifier(alias), identifier(col))
-                    } else {
-                        identifier(col)
-                    };
-                    list.push(Suggestion::new(col, format!("Local · {}", s.table), text));
+            if let Some(cols) = s.columns.as_ref().or_else(|| {
+                ctx.names
+                    .locals
+                    .iter()
+                    .rev()
+                    .find(|(n, _)| eq(n, &s.table))
+                    .map(|(_, c)| c)
+            }) {
+                let mut unique = HashSet::new();
+                let ambiguous: HashSet<_> = cols
+                    .iter()
+                    .map(|c| c.to_lowercase())
+                    .filter(|c| !unique.insert(c.clone()))
+                    .collect();
+                for col in cols
+                    .iter()
+                    .filter(|n| matches(n) && !ambiguous.contains(&n.to_lowercase()))
+                {
+                    let (label, text) =
+                        if scope.is_empty() && (ctx.names.sources.len() > 1 || s.outer) {
+                            (
+                                format!("{alias}.{col}"),
+                                format!("{}.{}", identifier(alias), identifier(col)),
+                            )
+                        } else {
+                            (col.clone(), identifier(col))
+                        };
+                    list.push(Suggestion::new(label, format!("Local · {}", s.table), text));
                 }
                 if !scope.is_empty() {
                     return list;
@@ -233,6 +271,9 @@ fn suggestions(ctx: &Context, catalog: &Catalog, has_paren: bool) -> Vec<Suggest
                     return list;
                 }
             }
+            if scope.len() == 1 && seen.contains(&name.to_lowercase()) {
+                return list;
+            }
             let mut found = objects
                 .iter()
                 .enumerate()
@@ -248,7 +289,18 @@ fn suggestions(ctx: &Context, catalog: &Catalog, has_paren: bool) -> Vec<Suggest
             }
         } else {
             for b in &sources {
-                columns(b.index, (ctx.sources.len() > 1).then_some(b.name), b.name);
+                if !duplicates.contains(&b.name.to_lowercase()) {
+                    columns(
+                        b.index,
+                        (ctx.names.sources.len() > 1 || b.outer).then_some(b.name),
+                        b.name,
+                    );
+                }
+            }
+            for (name, ty) in &ctx.names.variables {
+                if matches(name) {
+                    list.push(Suggestion::new(name, format!("Variable · {ty}"), name));
+                }
             }
         }
     }
@@ -302,11 +354,6 @@ fn suggestions(ctx: &Context, catalog: &Catalog, has_paren: bool) -> Vec<Suggest
                 list.push(item);
             }
         }
-        for &name in KEYWORDS {
-            if matches(name) {
-                list.push(Suggestion::new(name, "Keyword", name));
-            }
-        }
         for &name in FUNCTIONS {
             if matches(name) {
                 list.push(Suggestion::function(
@@ -317,11 +364,24 @@ fn suggestions(ctx: &Context, catalog: &Catalog, has_paren: bool) -> Vec<Suggest
                 ));
             }
         }
+        for &name in KEYWORDS {
+            if matches(name) {
+                list.push(Suggestion::new(name, "Keyword", name));
+            }
+        }
+    }
+    if ctx.table && scope.is_empty() {
+        for (name, _) in &ctx.names.locals {
+            if matches(name) {
+                list.push(Suggestion::new(name, "Local source", identifier(name)));
+            }
+        }
     }
     let mut schemas = HashSet::new();
     let mut fuzzy = vec![];
     let mut aliases = vec![];
     let used = ctx
+        .names
         .sources
         .iter()
         .map(|s| s.alias.as_deref().unwrap_or(&s.table))
@@ -426,6 +486,7 @@ impl Editor {
     }
 
     pub(super) fn complete(&mut self, automatic: bool) {
+        self.pending_completion = None;
         self.details_scroll = 0;
         self.choice = 0;
         self.choices.clear();
@@ -460,11 +521,12 @@ impl Editor {
             .as_deref()
             .unwrap_or_else(|| crate::demo::completion_catalog());
         self.choices = suggestions(&ctx, catalog, text[ctx.replace.end..].starts_with('('));
-        self.replacement = ctx.replace;
+        self.replacement = ctx.replace.clone();
         self.completion_rev = self.revision;
         if ctx.join && ctx.prefix.is_empty() {
             self.details = true
         }
+        self.pending_completion = Some(Box::new(Plan { text, ctx }));
     }
 
     pub fn accept(&mut self, i: usize) {
@@ -697,6 +759,44 @@ impl Editor {
     }
 }
 
+pub(super) struct Plan {
+    text: String,
+    ctx: Context,
+}
+
+enum AnalysisJob {
+    Waiting {
+        due: Instant,
+        text: String,
+        start: usize,
+    },
+    Running(sql_tools::Job),
+}
+
+struct Analysis {
+    ctx: Context,
+    paren: bool,
+    job: AnalysisJob,
+}
+
+impl Analysis {
+    fn poll(&mut self, worker: &mut sql_tools::Worker) -> Option<radverk::storage::Result<Output>> {
+        match &mut self.job {
+            AnalysisJob::Waiting { due, text, start } => {
+                if Instant::now() >= *due {
+                    self.job = AnalysisJob::Running(worker.submit(
+                        Operation::Completion,
+                        std::mem::take(text),
+                        *start..*start,
+                    ));
+                }
+                None
+            }
+            AnalysisJob::Running(job) => sql_tools::poll(job),
+        }
+    }
+}
+
 pub struct Request {
     tab: uuid::Uuid,
     document: uuid::Uuid,
@@ -704,42 +804,92 @@ pub struct Request {
     generation: u64,
     target: usize,
     database: Option<String>,
-    job: crate::workspace::Job<Vec<(String, String)>>,
+    snippets: Option<crate::workspace::Job<Vec<(String, String)>>>,
+    analysis: Option<Analysis>,
 }
+
+impl Request {
+    pub fn current(&self, t: &crate::app::Tab) -> bool {
+        t.id == self.tab
+            && t.editor.document_id == self.document
+            && t.editor.revision == self.revision
+            && t.editor.generation == self.generation
+            && t.target == self.target
+            && t.query.database == self.database
+    }
+}
+
 impl crate::app::App {
     pub fn request_completions(&mut self) {
         self.completion = None;
         let e = &mut self.active().editor;
         e.cancel_choices();
         e.suggest();
-        if e.has_selection() {
-            return;
-        }
-        let text = e.text();
-        let cursor = at_char(&text, e.offset(e.state.cursor)).unwrap();
-        let Some(ctx) = Context::parse(&text, cursor) else {
+        self.start_completions(true);
+    }
+
+    pub(crate) fn start_completions(&mut self, manual: bool) {
+        let Some(plan) = self.active().editor.pending_completion.take() else {
             return;
         };
-        if ctx.table || !ctx.qualifiers.is_empty() {
-            return;
-        }
-        let Ok(root) = self.library_root.clone() else {
-            return;
+        self.completion = None;
+        let Plan { mut text, ctx } = *plan;
+        let snippets = if manual
+            && !ctx.table
+            && ctx.qualifiers.is_empty()
+            && let Ok(root) = self.library_root.clone()
+        {
+            let prefix = ctx.prefix.to_lowercase();
+            Some(crate::workspace::start(move || {
+                crate::library::snippets(&root, &prefix)
+            }))
+        } else {
+            None
+        };
+
+        // Plain catalog and keyword completion needs no helper. Never send
+        // a draft to SQL Server or interpret this stand-in as editor text.
+        let analysis = if !self.syntax.disabled
+            && self.syntax.status.is_none()
+            && !self.tab().sqlcmd
+            && text.len() <= 1024 * 1024
+            && text.contains(['(', '@', '#'])
+        {
+            let paren = text[ctx.replace.end..].starts_with('(');
+            let start = text[..ctx.replace.start].chars().count();
+            text.replace_range(ctx.replace.clone(), "__radverk_cursor__");
+            // Coalesce typing before sharing the worker with F7/F8 and diagnostics.
+            let job = if manual {
+                AnalysisJob::Running(self.sql_worker.submit(
+                    Operation::Completion,
+                    text,
+                    start..start,
+                ))
+            } else {
+                AnalysisJob::Waiting {
+                    due: Instant::now() + Duration::from_millis(120),
+                    text,
+                    start,
+                }
+            };
+            Some(Analysis { ctx, paren, job })
+        } else {
+            None
         };
         let t = self.tab();
         let e = &t.editor;
-        self.completion = Some(Request {
+        self.completion = (snippets.is_some() || analysis.is_some()).then(|| Request {
             tab: t.id,
             document: e.document_id,
             revision: e.revision,
             generation: e.generation,
             target: t.target,
             database: t.query.database.clone(),
-            job: crate::workspace::start(move || {
-                crate::library::snippets(&root, &ctx.prefix.to_lowercase())
-            }),
+            snippets,
+            analysis,
         });
     }
+
     pub fn poll_completions(&mut self) {
         if self.tabs.is_empty() {
             return;
@@ -754,35 +904,116 @@ impl crate::app::App {
             let e = &mut self.active().editor;
             e.due = None;
             if can {
-                e.suggest()
+                e.suggest();
+                self.start_completions(false);
             }
         }
-        let Some(r) = self.completion.take() else {
+        let Some(mut r) = self.completion.take() else {
             return;
         };
-        let t = self.tab();
-        let e = &t.editor;
-        if !self.editing
-            || self.dialog.is_some()
-            || t.id != r.tab
-            || e.document_id != r.document
-            || e.revision != r.revision
-            || e.generation != r.generation
-            || t.target != r.target
-            || t.query.database != r.database
-        {
+        let t = &self.tabs[self.current];
+        if !self.editing || self.dialog.is_some() || !r.current(t) {
             return;
         }
-        match r.job.try_recv() {
-            Ok(Ok(snippets)) => {
-                for (name, sql) in snippets {
-                    let mut item = Suggestion::new(name, "Library snippet", sql);
-                    item.template = true;
-                    self.active().editor.choices.push(item);
-                }
+        if self.syntax.disabled || t.sqlcmd {
+            r.analysis = None;
+        }
+        if let Some(a) = &mut r.analysis
+            && let Some(result) = a.poll(&mut self.sql_worker)
+        {
+            if let Ok(Output::Completion { completion }) = result
+                && a.ctx.names != completion
+            {
+                let e = &t.editor;
+                a.ctx.names = completion;
+                let catalog = e
+                    .catalog
+                    .as_deref()
+                    .unwrap_or_else(|| crate::demo::completion_catalog());
+                let mut refined = suggestions(&a.ctx, catalog, a.paren);
+                let e = &mut self.active().editor;
+                let selected = e.choices.get(e.choice).map(|s| s.text.clone());
+                refined.extend(e.choices.drain(..).filter(|s| s.template));
+                e.choice = selected
+                    .and_then(|s| refined.iter().position(|v| v.text == s))
+                    .unwrap_or(0);
+                e.choices = refined;
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => self.completion = Some(r),
-            _ => {}
+            r.analysis = None;
+        }
+        if let Some(Ok(snippets)) = crate::workspace::poll(&mut r.snippets) {
+            for (name, sql) in snippets {
+                let mut item = Suggestion::new(name, "Library snippet", sql);
+                item.template = true;
+                self.active().editor.choices.push(item);
+            }
+        }
+        if r.snippets.is_some() || r.analysis.is_some() {
+            self.completion = Some(r);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        app::{Action, App},
+        editor::{Names, context::Source},
+    };
+
+    #[test]
+    fn delayed_analysis_requires_the_same_document_caret_and_database() {
+        for change in 0..6 {
+            let mut app = App::new();
+            app.act(Action::New);
+            let e = &mut app.active().editor;
+            e.insert("SELECT v. FROM (VALUES (1)) v(Answer)");
+            e.click(9, 0, false);
+            app.request_completions();
+            let (send, receive) = tokio::sync::oneshot::channel();
+            let request = app.completion.as_mut().unwrap();
+            request.analysis.as_mut().unwrap().job = AnalysisJob::Running(receive);
+            match change {
+                0 => {}
+                1 => {
+                    app.active().editor.insert("x");
+                    app.active().editor.insert("y");
+                }
+                2 => {
+                    app.active().query.database = Some("different".into());
+                }
+                3 => {
+                    app.active().editor.click(0, 0, false);
+                }
+                4 => {
+                    let id = app.current;
+                    app.act(Action::New);
+                    app.act(Action::Switch(id));
+                    app.act(Action::Editor);
+                }
+                _ => app.active().editor.cancel_choices(),
+            }
+            let before = app.tab().editor.text();
+            send.send(Ok(Output::Completion {
+                completion: Names {
+                    sources: vec![Source {
+                        table: "v".into(),
+                        schema: None,
+                        alias: None,
+                        outer: false,
+                        columns: Some(vec!["Answer".into()]),
+                    }],
+                    ..Default::default()
+                },
+            }))
+            .unwrap();
+            app.poll_completions();
+            assert_eq!(
+                app.tab().editor.choices.iter().any(|s| s.label == "Answer"),
+                change == 0
+            );
+            assert_eq!(app.tab().editor.text(), before);
         }
     }
 }

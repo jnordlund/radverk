@@ -258,6 +258,7 @@ fn run_workspace(app: &mut app::App) -> io::Result<()> {
                 }
             }
             if dirty && !app.quit {
+                app.offer_recovery();
                 terminal.draw(|f| ui::draw(f, app))?;
             }
         }
