@@ -325,7 +325,27 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         f,
         hits: HitTargets(std::mem::take(&mut app.hits)),
     };
-    let main = h - 3;
+    let mut main = h - 3;
+    if let Some(source) = app.sources.get(app.tab().target)
+        && app.recovery.store.needs_choice(&source.profile.id)
+    {
+        main -= 2;
+        let name = clip(&display_text(&source.profile.name), w - 70);
+        canvas.button(
+            0,
+            main,
+            &format!(" Auto-copy SQL for {name}?  Ctrl+P → Restore previous workspace "),
+            ink(CYAN),
+            RestoreWorkspace,
+        );
+        canvas.put(
+            1,
+            main + 1,
+            w - 2,
+            "Off until enabled. Local plain text every 30s. Recent edits can be lost.",
+            ink(GOLD),
+        );
+    }
     app.arrange(Rect::new(0, 0, w, main));
     use crate::settings::Item;
     let accent = if app.appearance(Item::Accent) {
@@ -369,7 +389,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     if !results.is_empty() {
         canvas.results(app);
     }
-    canvas.footer(app, Rect::new(0, main, w, 3));
+    canvas.footer(app, Rect::new(0, h - 3, w, 3));
     canvas.popup(app, area);
     app.hits = canvas.hits.0;
     let paper = app.light_theme();
