@@ -769,3 +769,25 @@ fn scriptdom_completion_refines_incomplete_queries_and_preserves_input() {
         assert!(a.history.is_empty() && a.tab().query.session.is_none());
     }
 }
+
+#[test]
+#[ignore = "requires the current ScriptDom helper"]
+fn scriptdom_completion_and_highlights_share_the_same_worker() {
+    let sql = "WITH totals AS (SELECT 1 AS Amount) SELECT t.A|mount FROM totals t";
+    let mut app = fixture(sql);
+    let now = Instant::now();
+    app.poll_syntax(now);
+    let ready = now + Duration::from_secs(1);
+    app.poll_syntax(ready);
+    while app.syntax.timeout(ready) != Duration::MAX || app.busy() {
+        assert!(now.elapsed() < Duration::from_secs(15));
+        app.poll_syntax(ready);
+        app.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(labels(&app), ["Amount"]);
+    assert!(!app.syntax.highlights(app.tab()).is_empty());
+    assert!(app.syntax.errors.is_empty());
+    assert_eq!(app.tab().editor.text(), sql.replace('|', ""));
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
+}
