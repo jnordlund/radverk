@@ -7,6 +7,8 @@ use crate::{
     workspace::{Catalog, Job, poll, start},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+pub(crate) use presets::Session;
+use presets::{Entry, Restored};
 use radverk::{
     db::{
         self, Kind, Object,
@@ -26,6 +28,8 @@ pub enum Command {
     Toggle(usize),
     Preset(bool),
     Apply,
+    Replace,
+    DeleteSet,
     Review,
     Script,
     Clear,
@@ -39,7 +43,16 @@ impl From<Command> for Action {
 enum Reply {
     Loaded(Signature),
     Saved,
-    Recalled(Vec<Input>),
+    Listed(Vec<Entry>),
+    Deleted,
+    Recalled(Signature, Restored),
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Preset {
+    New,
+    List,
+    Replace,
+    Delete,
 }
 pub struct Panel {
     target: usize,
@@ -53,7 +66,11 @@ pub struct Panel {
     pub include: Vec<bool>,
     drafts: Vec<Input>,
     pub selected: usize,
-    pub preset: Option<(bool, String)>,
+    pub preset: Option<Preset>,
+    pub set_name: String,
+    pub sets: Vec<Entry>,
+    pub set_index: usize,
+    pub needs_review: Vec<bool>,
     pub review: Option<(ReviewBody, Call)>,
     pub message: &'static str,
     job: Option<Job<Reply>>,
@@ -66,6 +83,19 @@ impl Drop for Panel {
 }
 fn valid_text(s: &str) -> bool {
     s.len() <= MAX_INPUT && !s.chars().any(char::is_control)
+}
+
+fn load_signature(
+    p: &Profile,
+    login: db::Login,
+    stop: CancellationToken,
+    obj: &Object,
+) -> radverk::storage::Result<Signature> {
+    #[cfg(test)]
+    if p.id == "inspection-fixture" {
+        return Ok(crate::inspection::fixtures::procedure_signature());
+    }
+    db::read_cancellable(p, login, stop, async |db| procedure::load(db, obj).await)
 }
 
 impl App {
@@ -98,6 +128,10 @@ impl App {
             drafts: vec![],
             selected: 0,
             preset: None,
+            set_name: String::new(),
+            sets: vec![],
+            set_index: 0,
+            needs_review: vec![],
             review: None,
             message: "Reading parameters…",
             job: None,
@@ -120,19 +154,38 @@ impl App {
         };
         match reply {
             Err(e) => p.message = e.message(),
-            Ok(Reply::Loaded(s)) => p.install(s),
+            Ok(Reply::Loaded(s)) => {
+                let restored = self.procedure_inputs.restore(p, &s);
+                p.install(s, restored);
+            }
+            Ok(Reply::Listed(sets)) => {
+                p.sets = sets;
+                p.set_index = 0;
+                p.preset = Some(Preset::List);
+                p.message = if p.sets.is_empty() {
+                    "No saved sets for this procedure."
+                } else {
+                    ""
+                };
+            }
+            Ok(Reply::Deleted) => {
+                p.sets.remove(p.set_index);
+                p.set_index = p.set_index.min(p.sets.len().saturating_sub(1));
+                p.preset = Some(Preset::List);
+                p.message = "Set deleted. The name is available again.";
+            }
             Ok(Reply::Saved) => {
                 p.preset = None;
                 p.include.fill(false);
                 p.message = "Set saved locally. Nothing executed."
             }
-            Ok(Reply::Recalled(values)) => {
-                p.inputs = values;
-                p.drafts.fill(Input::Missing);
-                p.include.fill(false);
-                p.selected = 0;
+            Ok(Reply::Recalled(s, values)) => {
+                let changed = values.changed;
+                p.install(s, Some(values));
                 p.preset = None;
-                p.message = "Set recalled. Check missing values before review."
+                if !changed {
+                    p.message = "Set recalled. Omitted fields are unset. Nothing executed.";
+                }
             }
         }
     }
@@ -153,6 +206,7 @@ impl App {
                 }
                 Action::Confirm => {
                     let (_, call) = p.review.take().unwrap();
+                    self.procedure_inputs.remember(p);
                     let target = p.target;
                     let name = format!("EXEC {}", p.object.label());
                     self.dialog = None;
@@ -166,7 +220,12 @@ impl App {
             return;
         };
         if c == Command::Back {
-            if p.job.is_none() && p.preset.take().is_some() {
+            if p.job.is_none()
+                && let Some(mode) = p.preset.take()
+            {
+                if matches!(mode, Preset::Replace | Preset::Delete) {
+                    p.preset = Some(Preset::List);
+                }
                 p.message = "";
                 return;
             }
@@ -201,11 +260,6 @@ impl Panel {
                 .is_some_and(|(r, _)| r.pending.is_some())
     }
     fn load(&mut self) {
-        #[cfg(test)]
-        if self.profile.id == "inspection-fixture" {
-            self.install(crate::inspection::fixtures::procedure_signature());
-            return;
-        }
         let (p, login, stop, obj) = (
             self.profile.clone(),
             self.login,
@@ -213,64 +267,97 @@ impl Panel {
             self.object.clone(),
         );
         self.job = Some(start(move || {
-            db::read_cancellable(&p, login, stop, async |db| {
-                procedure::load(db, &obj).await.map(Reply::Loaded)
-            })
+            load_signature(&p, login, stop, &obj).map(Reply::Loaded)
         }))
     }
-    fn install(&mut self, s: Signature) {
-        self.message = if s.args.iter().any(|a| !a.supported()) {
-            "Unsupported type. F8 opens an editable EXEC script."
+    fn install(&mut self, s: Signature, restored: Option<Restored>) {
+        let n = s.args.len();
+        self.selected = 0;
+        if let Some(values) = restored {
+            self.inputs = values.inputs;
+            self.needs_review = values.review;
+            self.selected = self.needs_review.iter().position(|v| *v).unwrap_or(0);
+            self.message = if values.changed {
+                "Parameters changed. Check flagged fields and review before running."
+            } else {
+                "Last submitted inputs · This session only. Review before running."
+            };
         } else {
-            ""
-        };
-        self.inputs = vec![Input::Missing; s.args.len()];
-        self.drafts = vec![Input::Missing; s.args.len()];
-        self.include = vec![false; s.args.len()];
+            self.inputs = vec![Input::Missing; n];
+            self.needs_review = vec![false; n];
+            self.message = "";
+        }
+        self.drafts = vec![Input::Missing; n];
+        self.include = vec![false; n];
         self.signature = Some(s)
     }
-    fn apply(&mut self) {
-        let Some((save, name)) = &self.preset else {
+    fn set_command(&mut self, cmd: Command, mode: Preset) {
+        use Command as C;
+        self.message = "";
+        if mode == Preset::List {
+            if self.sets.is_empty() {
+                self.message = "No saved sets for this procedure.";
+                return;
+            }
+            match cmd {
+                C::Step(d) => {
+                    self.set_index = self
+                        .set_index
+                        .saturating_add_signed(d)
+                        .min(self.sets.len() - 1)
+                }
+                C::Select(i) if i < self.sets.len() => self.set_index = i,
+                C::Replace if !self.include.iter().any(|v| *v) => {
+                    self.message = "Esc, then F4 to select fields for replacement."
+                }
+                C::Replace => self.preset = Some(Preset::Replace),
+                C::DeleteSet => self.preset = Some(Preset::Delete),
+                C::Apply => (),
+                _ => return,
+            }
+        }
+        if cmd != C::Apply {
             return;
-        };
-        let Some(s) = self.signature.clone() else {
-            return;
-        };
-        let path = match presets::path(&self.profile, &self.object, name) {
-            Ok(p) => p,
+        }
+        let dir = match presets::directory(self) {
+            Ok(dir) => dir,
             Err(e) => {
                 self.message = e.message();
                 return;
             }
         };
-        if *save {
-            let inputs = self
-                .inputs
-                .iter()
-                .zip(&self.include)
-                .map(|(v, keep)| if *keep { v.clone() } else { Input::Missing })
-                .collect();
-            self.message = "Saving set…";
-            self.job = Some(start(move || {
-                presets::save(&path, &s, inputs).map(|_| Reply::Saved)
-            }));
-        } else {
-            self.message = "Checking signature…";
-            let (p, login, stop, obj) = (
-                self.profile.clone(),
-                self.login,
-                self.stop.clone(),
-                self.object.clone(),
-            );
-            self.job = Some(start(move || {
-                let fresh = db::read_cancellable(&p, login, stop, async |db| {
-                    procedure::load(db, &obj).await
-                })?;
-                if s.stamp != fresh.stamp {
-                    return Err("Procedure changed. Reopen before recalling a set.".into());
-                }
-                presets::recall(&path, &fresh).map(Reply::Recalled)
-            }))
+        match mode {
+            Preset::New | Preset::Replace => {
+                let entry = (mode == Preset::Replace).then(|| self.sets[self.set_index].clone());
+                let name = entry
+                    .as_ref()
+                    .map_or_else(|| self.set_name.clone(), |e| e.name.clone());
+                let saved = self.snapshot(true);
+                self.message = "Saving set…";
+                self.job = Some(start(move || {
+                    presets::save(&dir, &name, saved, entry.as_ref()).map(|_| Reply::Saved)
+                }));
+            }
+            Preset::Delete => {
+                let entry = self.sets[self.set_index].clone();
+                self.message = "Deleting set…";
+                self.job = Some(start(move || entry.delete(&dir).map(|_| Reply::Deleted)));
+            }
+            Preset::List => {
+                let entry = self.sets[self.set_index].clone();
+                self.message = "Checking parameters…";
+                let (p, login, stop, obj) = (
+                    self.profile.clone(),
+                    self.login,
+                    self.stop.clone(),
+                    self.object.clone(),
+                );
+                self.job = Some(start(move || {
+                    let fresh = load_signature(&p, login, stop, &obj)?;
+                    let values = entry.recall(&dir, &fresh)?;
+                    Ok(Reply::Recalled(fresh, values))
+                }));
+            }
         }
     }
     pub fn destination(&self) -> String {
@@ -285,11 +372,8 @@ impl Panel {
     }
     fn command(&mut self, c: Command) {
         use Command::*;
-        if self.preset.is_some() {
-            if c == Apply {
-                self.apply()
-            }
-            return;
+        if let Some(mode) = self.preset {
+            return self.set_command(c, mode);
         }
         let Some(s) = &self.signature else { return };
         self.message = "";
@@ -313,6 +397,7 @@ impl Panel {
             Select(row) if row < n => self.selected = row,
             Step(d) if n > 0 => self.selected = i.saturating_add_signed(d).min(n - 1),
             Mode(d) if n > 0 => {
+                self.needs_review[i] = false;
                 let mode: isize = match self.inputs[i] {
                     Input::Value(_) | Input::Missing => 0,
                     Input::Null => 1,
@@ -328,6 +413,7 @@ impl Panel {
                 };
             }
             Clear | Empty if n > 0 => {
+                self.needs_review[i] = false;
                 self.inputs[i] = if c == Empty {
                     Input::Value(String::new())
                 } else {
@@ -337,12 +423,26 @@ impl Panel {
                 self.include[i] = false;
             }
             Toggle(j) if j < n => self.include[j] = !self.include[j],
-            Preset(save) if n > 0 => {
+            Preset(save) if !save || n > 0 => {
                 if save && !self.include.iter().any(|keep| *keep) {
                     self.message = "Use F4 to include at least one parameter in the set.";
                     return;
                 }
-                self.preset = Some((save, String::new()))
+                if save {
+                    self.set_name.clear();
+                    self.preset = Some(crate::procedure::Preset::New);
+                } else {
+                    let dir = match presets::directory(self) {
+                        Ok(dir) => dir,
+                        Err(e) => {
+                            self.message = e.message();
+                            return;
+                        }
+                    };
+                    let s = s.clone();
+                    self.message = "Listing saved sets…";
+                    self.job = Some(start(move || presets::list(&dir, &s).map(Reply::Listed)));
+                }
             }
             _ => {}
         }
@@ -355,9 +455,13 @@ impl Panel {
             self.message = "Use a single line of up to 4096 bytes.";
             return;
         }
-        let value = if let Some((_, name)) = &mut self.preset {
-            name
+        let value = if let Some(mode) = self.preset {
+            if mode != Preset::New {
+                return;
+            }
+            &mut self.set_name
         } else if let Some(input) = self.inputs.get_mut(self.selected) {
+            self.needs_review[self.selected] = false;
             if !matches!(input, Input::Value(_)) {
                 if backspace || text.is_empty() {
                     return;
@@ -390,6 +494,11 @@ impl Panel {
         let cmd = match k.code {
             Esc | F(6) => C::Back,
             _ if self.job.is_some() => return None,
+            Enter if self.preset.is_some() => C::Apply,
+            Up if self.preset == Some(Preset::List) => C::Step(-1),
+            Down if self.preset == Some(Preset::List) => C::Step(1),
+            Delete if self.preset == Some(Preset::List) => C::DeleteSet,
+            F(2) if self.preset == Some(Preset::List) => C::Replace,
             Backspace => {
                 self.edit("", true);
                 return None;
@@ -398,7 +507,6 @@ impl Panel {
                 self.edit(&c.to_string(), false);
                 return None;
             }
-            Enter if self.preset.is_some() => C::Apply,
             _ if self.preset.is_some() => return None,
             Up | BackTab => C::Step(-1),
             Down | Tab | Enter => C::Step(1),

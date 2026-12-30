@@ -1210,6 +1210,37 @@ def main():
             subprocess.run([helper, "release"], env=env, check=True, timeout=10)
 
 
+def check_procedure_sets(t):
+    # This fixture has a private configuration directory and synthetic inputs.
+    t.click("F4 Include")
+    t.expect("[x]")
+    t.click("F2 Save")
+    t.expect("Save parameter set", "Plain text")
+    t.paste("Totals")
+    t.expect("Totals")
+    t.click("Enter Save set")
+    t.expect("Set saved locally")
+    t.click("F3 Sets")
+    t.expect("Saved sets", "Totals")
+    t.click("Totals")
+    t.click("Enter Recall")
+    t.expect("Set recalled", "‹unset›", "NULL", absent=('"Paid"',))
+    t.click("F4 Include")
+    t.expect("[x]")
+    t.click("F3 Sets")
+    t.expect("Totals", "F2 Replace")
+    t.click("F2 Replace")
+    t.expect("Replace saved parameter set?", "Totals")
+    t.click("Esc Back")
+    t.expect("Del Delete", "Totals")
+    t.click("Del Delete")
+    t.expect("Delete saved parameter set?", "Totals")
+    t.click("Enter Delete set")
+    t.expect("Set deleted", absent=("Totals",))
+    t.click("Esc Back")
+    t.expect("F5 Review", "F3 Sets")
+
+
 def check_inspection(t, read_board):
     t.expect("o Definition", "LIVE SQL", timeout=480, interval=0.5)
     for width, height in ((80, 24), (132, 40)):
@@ -1283,6 +1314,7 @@ def check_inspection(t, read_board):
         t.expect("EXEC @rv_return", "y  Execute")
         t.click("Esc  Cancel")
         t.expect("Nothing executed", '"Paid"')
+        check_procedure_sets(t)
         t.send_key("escape")
         t.expect("Draft", "o Definition")
         print(f"PASS  Procedure form, dependencies, Query Store and trigger search at {width}x{height}", flush=True)
