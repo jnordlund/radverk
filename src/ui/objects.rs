@@ -90,7 +90,7 @@ impl Canvas<'_, '_> {
             self.button(
                 b.right() - 11,
                 b.bottom() - 2,
-                "o Restore",
+                "[Restore]",
                 ink(CYAN),
                 RestoreDatabase,
             );

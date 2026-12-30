@@ -308,7 +308,7 @@ impl Canvas<'_, '_> {
                 ("2", "Objects", Focus(Pane::Objects)),
             ],
             Pane::Objects if app.databases.is_some() => &[
-                ("c", "Create", CreateDatabase),
+                ("", "[Create]", CreateDatabase),
                 ("i", "Import BACPAC", ImportBacpac),
                 (
                     "x",
@@ -327,7 +327,7 @@ impl Canvas<'_, '_> {
             Pane::Objects if app.live() && object_kind.is_none() => &[
                 ("Enter", "Expand", Table(app.table)),
                 ("g", "Design", Designer),
-                ("c", "CSV", NewCsv),
+                ("", "[CSV]", NewCsv),
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
             ],
@@ -347,7 +347,7 @@ impl Canvas<'_, '_> {
                 ("F4", "Details", Sidebar(crate::sidebar::Command::Details)),
                 ("Enter", "Expand", Table(app.table)),
                 ("g", "Design", Designer),
-                ("c", "CSV", NewCsv),
+                ("", "[CSV]", NewCsv),
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
             ],
@@ -355,7 +355,7 @@ impl Canvas<'_, '_> {
                 ("v", "Preview", Preview(app.table)),
                 ("s", "Script as", Scripts),
                 ("g", "Design", Designer),
-                ("c", "CSV", NewCsv),
+                ("", "[CSV]", NewCsv),
                 ("/", "Find", FindObject),
                 ("k", "Keys", Inspect(Section::Keys, app.table)),
                 ("r", "Refresh", Refresh),
@@ -364,7 +364,7 @@ impl Canvas<'_, '_> {
                 ("v", "Preview", Preview(app.table)),
                 ("s", "Script as", Scripts),
                 ("g", "Design", Designer),
-                ("c", "CSV", NewCsv),
+                ("", "[CSV]", NewCsv),
                 ("/", "Find", FindObject),
                 ("r", "Refresh", Refresh),
                 ("Enter", "Expand", Table(app.table)),
@@ -474,6 +474,15 @@ impl Canvas<'_, '_> {
             } else {
                 app.shortcut(action).unwrap_or(key)
             };
+            if key.is_empty() {
+                let width = name.width() as u16;
+                if x + width > end {
+                    break;
+                }
+                self.button(x, y, name, ink(CYAN), action);
+                x += width + 2;
+                continue;
+            }
             let len = (key.width() + name.width() + 1) as u16;
             if x + len > end {
                 break;

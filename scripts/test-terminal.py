@@ -718,6 +718,8 @@ def check_preview_choices(binary):
         t.send("\x1b")
         t.expect("Table preview", absent=("Filters · AND",))
         t.send("2c")
+        t.expect("[CSV]", absent=("Delimiter",))
+        t.click("[CSV]")
         t.expect("Delimiter", "◀  Comma (,)  ▶")
         t.click("◀")
         t.expect("◀  Pipe (|)  ▶")

@@ -17,12 +17,12 @@ GRANT ALTER, SELECT, INSERT ON SCHEMA::reports TO radverk_probe;""")
         t.resize(80, 24)
         t.expect("DEV / radverk_test", "dbo.", "LIVE SQL", timeout=30)
         t.send("2")
-        t.expect("c CSV")
+        t.expect("[CSV]")
         csv = settings / "orders.csv"
         csv.write_text('code;ci]ty;amount;active;day\n001;"Å;ö\n東京";12.30;true;2024-02-29\n002;;0.14;false;2026-01-01\n')
 
         def preview(name):
-            t.click("c CSV")
+            t.click("[CSV]")
             t.expect("File and destination", "Comma (,)")
             t.send("orders.csv\t\x15reports\t" + name)
             t.click("Comma (,)")
@@ -54,7 +54,7 @@ AND [ci]]ty]=N'Å;ö'+NCHAR(10)+N'東京' AND amount=12.30 AND active=1 AND [day
 OR NOT EXISTS (SELECT 1 FROM reports.[Csv]]Orders] WHERE code=N'002' AND [ci]]ty] IS NULL AND active=0)
 THROW 51000, 'Incorrect CSV data', 1;""")
         t.send("\x1b")
-        t.expect("c CSV")
+        t.expect("[CSV]")
         for name, matching, race in (("CsvMatch", True, False), ("CsvMatchLate", True, True),
                                      ("CsvOccupied", False, False), ("CsvConcurrent", False, True)):
             if matching:
@@ -72,14 +72,14 @@ THROW 51000, 'Incorrect CSV data', 1;""")
             t.send("y")
             t.expect("Name already in use", timeout=20)
             t.send("\x1b")
-            t.expect("c CSV")
+            t.expect("[CSV]")
             sql(f"""IF (SELECT COUNT(*) FROM reports.{name}) <> 1
 OR NOT EXISTS (SELECT 1 FROM reports.{name} WHERE {sentinel})
 THROW 51000, 'Existing CSV destination changed', 1;""")
         print("PASS  CSV name conflicts with matching or different columns before and after review", flush=True)
         # Distinct Unicode sequences can be equal under the catalog collation.
         (settings / "headers.csv").write_text("é,e\u0301\n100,200\n")
-        t.send("c")
+        t.send("\x10create a new table from csv\r")
         t.expect("File and destination")
         t.send("headers.csv\t\x15reports\tHeaderTest\r")
         t.expect("Validate & review")
@@ -99,7 +99,7 @@ THROW 51000, 'Existing CSV destination changed', 1;""")
         sql("""IF NOT EXISTS (SELECT 1 FROM reports.HeaderTest WHERE [é]=100 AND SecondValue=200)
     THROW 51000, 'Renamed columns lost values', 1;""")
         t.send("\x1b")
-        t.expect("c CSV")
+        t.expect("[CSV]")
         print("PASS  Catalog-equivalent CSV names can be corrected and reviewed again", flush=True)
         # A conflicting value outside the inference window must stop review.
         (settings / "late.csv").write_text(
@@ -107,7 +107,7 @@ THROW 51000, 'Existing CSV destination changed', 1;""")
             + "00124,Malmö,129.50,true\n00125,Uppsala,58.00,false\n"
               "00126,,92.25,false\n00127,Örebro,415.00,true\n"
             + "00128,Lund,34.90,true\n" * 96 + "00224,Lund,unknown,false\n")
-        t.send("c")
+        t.send("\x10create a new table from csv\r")
         t.expect("File and destination")
         t.send("late.csv\t\x15reports\tOrders\r")
         t.expect("101 rows", "OrderCode", "decimal(5,2)", "Validate & review")
@@ -119,7 +119,7 @@ THROW 51000, 'Existing CSV destination changed', 1;""")
         t.expect("nvarchar(12)", "Validate & review")
         t.send("r")
         t.expect("All rows validated", "101 rows", "[Amount] nvarchar(12)")
-        for label in ("Validate & review", "File and destination", "c CSV"):
+        for label in ("Validate & review", "File and destination", "[CSV]"):
             t.send("\x1b")
             t.expect(label)
         sql("IF OBJECT_ID('reports.Orders') IS NOT NULL THROW 51000, 'Cancelled import', 1;")
@@ -132,5 +132,5 @@ THROW 51000, 'Existing CSV destination changed', 1;""")
         sql("""IF OBJECT_ID('reports.CsvRollback') IS NOT NULL OR (SELECT COUNT(*) FROM reports.[Csv]]Orders]) <> 2
 THROW 51000, 'Rollback or overwrite protection failed', 1;""")
         t.send("\x1b")
-        t.expect("c CSV")
+        t.expect("[CSV]")
     print("PASS  CSV create, Unicode, quoted records, override, existing target and rollback", flush=True)

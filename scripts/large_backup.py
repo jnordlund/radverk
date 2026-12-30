@@ -103,7 +103,7 @@ CHECKPOINT;"""), flush=True)
         t.resize(120, 34)
         t.expect("DEV / radverk_test", "dbo.", "LIVE SQL", timeout=30)
         t.click("d DBs")
-        t.expect("b Backup", "o Restore", "rv_source")
+        t.expect("b Backup", "[Restore]", "rv_source")
         t.send("/rv_source\r")
         t.expect("b Backup", absent=("Find database",))
 
@@ -112,8 +112,10 @@ CHECKPOINT;"""), flush=True)
             t.expect("BACKUP DATABASE [rv_source]", "y  Backup")
 
         def review_restore(name):
-            t.expect("o Restore", absent=("Enter  Close",))
-            t.send("o" + BACKUP + "\t" + name + "\r")
+            t.expect("[Restore]", absent=("Enter  Close",))
+            t.click("[Restore]")
+            t.expect("Restore database", "Enter  Inspect")
+            t.send(BACKUP + "\t" + name + "\r")
             t.expect("Confirm database restore", "rv_source", "Checksums", name, "y  Restore", timeout=15)
 
         review_backup(PARTIAL)
