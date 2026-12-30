@@ -15,7 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        # Keep the walkthroughs on macOS and reserve arm64 capacity
+        # for the native application and installer checks.
+        os: [macos-15-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -31,6 +33,9 @@ jobs:
         run: python3 scripts/manual/check.py --cli-only
       - name: Check examples and replay the macOS walkthroughs
         if: runner.os == 'macOS'
+        env:
+          # Network.framework in mssql-tds requires 10.15 on Intel.
+          MACOSX_DEPLOYMENT_TARGET: '10.15'
         run: |
           python3 scripts/manual/check.py
           cargo test --locked --bin radverk manual_saved_plans_compare_offline
