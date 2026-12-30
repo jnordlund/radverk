@@ -59,6 +59,8 @@ class FixtureTerminal(Terminal):
 
 
 def check_selection(t):
+    # The initial object checks need full table names, even in a small Rex window.
+    t.resize(120, 34)
     t.expect("DEV / radverk_test", "SELECT 1 AS First;", "LIVE SQL", timeout=480, interval=0.5)
     t.send(F5)
     t.expect("Done", "1/2", "First")
@@ -94,7 +96,14 @@ def check_selection(t):
 
 def check_comparison(t, directory):
     run_file(t, directory / "compare.sql", "SELECT 2 AS [First];\nSELECT 2 AS [First];")
-    t.expect("Done", "1/2", "First")
+    # Resolve the two-row prompt on PROD before checking database rows and SQL paging.
+    t.expect("Done", "1/2", "First", "PROD / radverk_test", "Auto-copy SQL for fixture?")
+    t.click("Auto-copy SQL")
+    t.expect("K Keep off", "T Enable")
+    t.click("K Keep off")
+    t.expect("Recovery updated.", "Auto-copy OFF")
+    t.send("\x1b")
+    t.expect("1/2", "First", absent=("Workspace recovery", "Auto-copy SQL"))
     t.send("5z")
     t.expect("z Restore", "PROD / radverk_test", "Run F5", absent=("[4] Query",))
     t.click("Run F5")
@@ -119,7 +128,7 @@ def check_comparison(t, directory):
     t.send("q")
     t.expect("1/2", "Done", absent=("Compare data",))
     t.send("\x17")
-    t.expect("DEV / radverk_test", "Run selection F5")
+    t.expect("DEV / radverk_test", "Run selection F5", "Auto-copy SQL for fixture?")
     print("PASS  Comparing DEV and PROD results and two sets of a single script", flush=True)
 
 
