@@ -440,7 +440,9 @@ IF EXISTS (SELECT 1 FROM rv_claimed.sys.tables) THROW 51001, 'Existing database 
         t.click("Enter  Review")
         t.expect("Source   radverk_source", "y  Export")
         t.click("y  Export")
-        t.expect("BACPAC exported", exported.name, "Finished", "Checking BACPAC", "Process table · dbo.Sample", timeout=120)
+        # The PTY can deliver the final activity rows before the dialog buttons.
+        t.expect("BACPAC exported", exported.name, "Finished", "Checking BACPAC",
+                 "Process table · dbo.Sample", "Enter  Close", timeout=120)
         if not exported.stat().st_size or exported.stat().st_mode & 0o077:
             raise RuntimeError("Expected a nonempty, private package")
         t.click("Enter  Close")
