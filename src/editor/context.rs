@@ -33,11 +33,17 @@ fn tokens(sql: &str, cursor: usize, excluded: impl FnMut(Range<usize>)) -> Optio
     scan(sql, cursor, excluded, None)
 }
 
+#[derive(Default)]
+struct Batch {
+    names: Names,
+    database: Option<String>,
+}
+
 fn scan(
     sql: &str,
     cursor: usize,
     mut excluded: impl FnMut(Range<usize>),
-    mut names: Option<&mut Names>,
+    mut batch: Option<&mut Batch>,
 ) -> Option<Vec<Token>> {
     let mut result = Vec::new();
     let mut chars = sql.char_indices().peekable();
@@ -120,10 +126,11 @@ fn scan(
             if start >= cursor {
                 break;
             }
-            if let Some(names) = names.as_deref_mut() {
-                declarations(sql, &result, names);
+            if let Some(batch) = batch.as_deref_mut() {
+                declarations(sql, &result, batch);
                 if go {
-                    names.variables.clear();
+                    // GO clears variables, but USE persists on the connection.
+                    batch.names.variables.clear();
                 }
             }
             result.clear();
@@ -136,9 +143,9 @@ fn scan(
             quoted,
         });
     }
-    if let Some(names) = names {
+    if let Some(batch) = batch {
         let before = result.partition_point(|t| t.end <= cursor);
-        declarations(sql, &result[..before], names);
+        declarations(sql, &result[..before], batch);
     }
     Some(result)
 }
@@ -366,6 +373,7 @@ pub struct Names {
 
 pub(super) struct Context {
     pub names: Names,
+    pub database: Option<String>,
     pub replace: Range<usize>,
     pub prefix: String,
     pub qualifiers: Vec<String>,
@@ -375,8 +383,12 @@ pub(super) struct Context {
 
 impl Context {
     pub fn parse(sql: &str, cursor: usize) -> Option<Self> {
-        let mut names = Names::default();
-        let statement = scan(sql, cursor, |_| {}, Some(&mut names))?;
+        let mut batch = Batch::default();
+        let statement = scan(sql, cursor, |_| {}, Some(&mut batch))?;
+        let Batch {
+            mut names,
+            database,
+        } = batch;
         let statement = statement_at(&statement, cursor);
         ctes(cursor, statement, &mut names);
         let mut scopes = query_scopes(statement, cursor).into_iter();
@@ -442,6 +454,7 @@ impl Context {
         }
         Some(Self {
             names,
+            database,
             replace,
             prefix,
             qualifiers,
@@ -605,12 +618,26 @@ fn closing(tokens: &[Token], i: usize) -> Option<usize> {
     None
 }
 
-fn declarations(sql: &str, all: &[Token], names: &mut Names) {
+fn declarations(sql: &str, all: &[Token], batch: &mut Batch) {
+    let names = &mut batch.names;
     let mut i = 0;
+    let mut depth = 0usize;
     while i < all.len() {
         let token = &all[i];
         i += 1;
-        if token.is("DECLARE") {
+        if token.is("(") {
+            depth += 1;
+        } else if token.is(")") {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0
+            && token.is("USE")
+            && let Some(db) = all.get(i).filter(|t| t.can_be_alias())
+        {
+            // Top-level only, excluding OPTION (USE HINT (...)). Keep one
+            // character past the 128-character limit to avoid matching a prefix.
+            batch.database = Some(db.name.chars().take(129).collect());
+            i += 1;
+        } else if token.is("DECLARE") {
             while let Some(var) = all.get(i).filter(|t| !t.quoted && t.name.starts_with('@')) {
                 i += 1;
                 if all.get(i).is_some_and(|t| t.is("AS")) {
@@ -638,6 +665,7 @@ fn declarations(sql: &str, all: &[Token], names: &mut Names) {
                             || t.is(";")
                             || t.is("DECLARE")
                             || t.is("SELECT")
+                            || t.is("USE")
                             || t.is("CREATE")
                             || t.is("DROP")
                         {
