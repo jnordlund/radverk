@@ -163,15 +163,20 @@ impl Grid {
         self.layout_changed();
         self.refresh();
     }
+    pub fn sort_by(&mut self, col: usize) {
+        let mut order = self.requested_order();
+        let desc = order.keys.first() == Some(&(col, false));
+        order.keys = vec![(col, desc)];
+        self.request_filter(order);
+    }
     pub fn extend_sort(&mut self, col: usize) {
-        if self.sort.is_none() || self.sort.is_some_and(|(i, _)| i == col) {
-            self.sort = Some((col, self.sort == Some((col, false))));
-        } else if let Some((_, desc)) = self.secondary.iter_mut().find(|(i, _)| *i == col) {
+        let mut order = self.requested_order();
+        if let Some((_, desc)) = order.keys.iter_mut().find(|(i, _)| *i == col) {
             *desc = !*desc;
         } else {
-            self.secondary.push((col, false))
+            order.keys.push((col, false));
         }
-        self.refresh()
+        self.request_filter(order);
     }
     /// Drop empty OR groups and preserve the original spelling of retained values.
     pub fn filter_without_column(&self, column: usize) -> Option<String> {
@@ -216,6 +221,12 @@ pub struct LocalOrder {
     pub keys: Vec<(usize, bool)>,
 }
 impl Grid {
+    /// Compose edits against the latest request while the previous view is still visible.
+    pub fn requested_order(&self) -> LocalOrder {
+        self.pending_filter()
+            .cloned()
+            .unwrap_or_else(|| self.local_order())
+    }
     pub fn local_order(&self) -> LocalOrder {
         LocalOrder {
             text: self.filter.clone(),

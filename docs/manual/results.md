@@ -25,7 +25,7 @@
 
 ## Filter loaded rows
 
-`/` filters only rows already in memory. While **Filtering…** is visible, you can navigate the previous view. Press `/` to revise the pending search and `Enter` to replace it, or press `Esc` in Results to cancel it. Wait for the new view or cancel before exporting.
+`/` filters only rows already in memory. While **Filtering…** is visible, you can navigate the previous view. Sorting during the search applies the filter and sort keys together. Press `/` to revise the pending search and `Enter` to replace it, or press `Esc` in Results to cancel all pending changes to the view. Wait for the new view or cancel before exporting.
 
 **Offline demo** · **Try it yourself** — Start with active.sql. Filter for Stockholm and check for 17 of 100 rows.
 

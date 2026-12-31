@@ -410,10 +410,7 @@ pub struct FilterPanel {
 impl FilterPanel {
     pub fn new(g: &crate::grid::Grid) -> Self {
         Self {
-            order: g
-                .pending_filter()
-                .cloned()
-                .unwrap_or_else(|| g.local_order()),
+            order: g.requested_order(),
             name: None,
             status: String::new(),
             next: 0,
