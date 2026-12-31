@@ -288,13 +288,72 @@ impl Modal for kind::Conflict {
     };
 }
 
+// Wrap lazily. A file can contain a single very long line, and only the
+// visible rows need to be allocated or styled.
+fn diff_chunks(mut text: &str, width: usize) -> impl Iterator<Item = &str> {
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let mut used = 0;
+        let mut boundary = None;
+        for (i, g) in text.grapheme_indices(true) {
+            used += g.width().max(1);
+            if used > width {
+                let (row, rest) = text.split_at(boundary.unwrap_or(i));
+                text = rest;
+                return Some(row);
+            }
+            if used >= width / 2 && g == " " {
+                boundary = Some(i + 1);
+            }
+        }
+        done = true;
+        Some(text)
+    })
+}
+
+fn diff_text(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\r' => '␍',
+            '\t' => '⇥',
+            c if c.is_control() => '�',
+            c => c,
+        })
+        .collect()
+}
+
+// Bound the work to find a highlight even when the shared prefix is huge.
+// The full line is still available through wrapping and scrolling.
+fn changed_bytes(line: &str, other: &str) -> std::ops::Range<usize> {
+    let start = line
+        .graphemes(true)
+        .zip(other.graphemes(true))
+        .take(4096)
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len())
+        .sum::<usize>();
+    let suffix = line[start..]
+        .graphemes(true)
+        .rev()
+        .zip(other[start..].graphemes(true).rev())
+        .take(4096)
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len())
+        .sum::<usize>();
+    start..line.len() - suffix
+}
+
 impl Canvas<'_, '_> {
     pub(super) fn file_diff(&mut self, b: Rect, old: &str, new: &str, scroll: u16) {
         let mut y = b.y + 3;
         let mut left = old.split('\n');
         let mut right = new.split('\n');
         let mut skip = usize::from(scroll);
-        for n in 1.. {
+        let mut more = false;
+        'lines: for n in 1usize.. {
             let (a, c) = (left.next(), right.next());
             if a.is_none() && c.is_none() {
                 break;
@@ -302,29 +361,42 @@ impl Canvas<'_, '_> {
             if a == c {
                 continue;
             }
-            for (s, prefix, color) in [(a, "−", RED), (c, "+", MINT)] {
-                if let Some(s) = s {
+            for (s, other, sign, color) in [(a, c, "−", RED), (c, a, "+", MINT)] {
+                let Some(s) = s else { continue };
+                let gutter = format!("{sign} {n:>4} │ ");
+                let width = b.width - gutter.width() as u16;
+                let changed = other.map_or(0..0, |other| changed_bytes(s, other));
+                let mut offset = 0;
+                for (i, chunk) in diff_chunks(s, usize::from(width)).enumerate() {
+                    let start = changed.start.saturating_sub(offset).min(chunk.len());
+                    let end = changed.end.saturating_sub(offset).min(chunk.len());
+                    offset += chunk.len();
                     if skip > 0 {
                         skip -= 1;
                         continue;
                     }
-                    if y >= b.bottom() - 3 {
-                        return;
+                    if y >= b.bottom() - 4 {
+                        more = true;
+                        break 'lines;
                     }
-                    let line = display_text(
-                        &s.chars()
-                            .take(b.width.into())
-                            .collect::<String>()
-                            .replace('\r', "␍")
-                            .replace('\t', "⇥"),
-                    );
-                    self.put(
-                        b.x,
-                        y,
-                        b.width,
-                        &format!("{prefix} {n:>4}  {line}"),
-                        ink(color),
-                    );
+                    let label = if i == 0 {
+                        gutter.clone()
+                    } else {
+                        format!("{sign}    ↳ │ ")
+                    };
+                    self.put(b.x, y, b.width, &label, ink(color).bold());
+                    let x = b.right() - width;
+                    self.put(x, y, width, &diff_text(chunk), ink(color));
+                    if start < end {
+                        let dx = diff_text(&chunk[..start]).width() as u16;
+                        self.put(
+                            x + dx,
+                            y,
+                            width - dx,
+                            &diff_text(&chunk[start..end]),
+                            ink(color).bg(ROW).bold().underlined(),
+                        );
+                    }
                     y += 1;
                 }
             }
@@ -337,9 +409,21 @@ impl Canvas<'_, '_> {
                 if old == new {
                     "Identical SQL"
                 } else {
-                    "End of changes · ↑ Scroll back"
+                    "End of changes · PgUp Scroll back"
                 },
                 ink(DIM),
+            );
+        } else if more || scroll > 0 {
+            self.put(
+                b.x,
+                b.bottom() - 4,
+                b.width,
+                match (scroll > 0, more) {
+                    (true, true) => "↑ PgUp   ↓ PgDn   More changes",
+                    (_, true) => "↓ PgDn   More changes",
+                    _ => "↑ PgUp   End of changes",
+                },
+                ink(CYAN),
             );
         }
     }
