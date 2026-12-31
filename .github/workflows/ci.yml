@@ -78,10 +78,11 @@ jobs:
       - name: Check local Rex sharing with synthetic agent processes
         run: |
           cargo build --locked
-          python3 -m venv target/pty-env
-          target/pty-env/bin/python -m pip install pexpect==4.9.0 pyte==0.8.2 lupa==2.9
-          target/pty-env/bin/python -B scripts/test-exit.py target/debug/radverk
-          target/pty-env/bin/python -B scripts/test-rex-link.py target/debug/radverk
+          # Keep the Python environment outside the cached Cargo target directory.
+          python3 -m venv "$RUNNER_TEMP/pty-env"
+          "$RUNNER_TEMP/pty-env/bin/python" -m pip install pexpect==4.9.0 pyte==0.8.2 lupa==2.9
+          "$RUNNER_TEMP/pty-env/bin/python" -B scripts/test-exit.py target/debug/radverk
+          "$RUNNER_TEMP/pty-env/bin/python" -B scripts/test-rex-link.py target/debug/radverk
       - run: python3 scripts/test-linux-installer.py
       - run: python3 scripts/test-linux-pages.py
       - run: python3 scripts/test-linux-draft.py
@@ -107,12 +108,13 @@ jobs:
       - name: Check paste and editing keys across macOS terminal reads
         run: |
           cargo build --locked
-          python3 -m venv target/pty-env
-          target/pty-env/bin/python -m pip install pexpect==4.9.0 pyte==0.8.2 lupa==2.9
-          target/pty-env/bin/python scripts/test-input.py target/debug/radverk
-          target/pty-env/bin/python -B scripts/test-agent-selection.py target/debug/radverk
-          target/pty-env/bin/python -B scripts/test-exit.py target/debug/radverk
-          target/pty-env/bin/python -B scripts/test-rex-link.py target/debug/radverk
+          # Keep the Python environment outside the cached Cargo target directory.
+          python3 -m venv "$RUNNER_TEMP/pty-env"
+          "$RUNNER_TEMP/pty-env/bin/python" -m pip install pexpect==4.9.0 pyte==0.8.2 lupa==2.9
+          "$RUNNER_TEMP/pty-env/bin/python" scripts/test-input.py target/debug/radverk
+          "$RUNNER_TEMP/pty-env/bin/python" -B scripts/test-agent-selection.py target/debug/radverk
+          "$RUNNER_TEMP/pty-env/bin/python" -B scripts/test-exit.py target/debug/radverk
+          "$RUNNER_TEMP/pty-env/bin/python" -B scripts/test-rex-link.py target/debug/radverk
 
   # The packaged CLI uses a separate release build with remapped source paths.
   # Keep both jobs on Apple Silicon and test the installer from a clean checkout.
