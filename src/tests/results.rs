@@ -1003,6 +1003,90 @@ fn dragging_a_column_in_its_pin_group_supports_undo() {
 }
 
 #[test]
+fn local_filter_shows_source_numbers_hidden_fields_and_sort_in_the_dialog() {
+    for (w, h) in [(80, 24), (120, 40)] {
+        let mut a = App::new();
+        let g = &mut a.active().grid;
+        g.toggle_column(1).unwrap();
+        g.extend_sort(3);
+        g.partial = true;
+        a.act(Filter);
+        let screen = paint(&mut a, w, h);
+        for label in [
+            "100 loaded rows · Partial",
+            "No SQL runs",
+            "2  FirstName (hidden)",
+            "4  City",
+            "1 ↓ Id  ·  4 ↑ City",
+            "Contains",
+        ] {
+            assert!(screen.contains(label), "{label}: {screen}");
+        }
+        let clear = find(&a, Action::Clear);
+        let apply = find(&a, Confirm);
+        for n in 2..=6 {
+            let button = find(&a, LocalFilter(n));
+            assert!(button.y > clear.y && button.y < apply.y);
+        }
+        a.input(Event::Paste(":2 = Anna".into()));
+        assert!(paint(&mut a, w, h).contains("Rules"));
+        click(&mut a, Action::Clear);
+        assert!(paint(&mut a, w, h).contains("Contains  ▏"));
+        a.input(Event::Paste(":4 = Stockholm".into()));
+        click(&mut a, Confirm);
+        assert_eq!(a.tab().grid.visible.len(), 17);
+        assert!(a.dialog.is_none() && a.history.is_empty());
+    }
+}
+
+#[test]
+fn local_filter_pages_wide_sources_without_replacing_the_draft_or_grid_selection() {
+    let mut a = App::new();
+    a.act(Preview(3));
+    a.active().grid.select(0, 49, false);
+    a.act(Filter);
+    a.input(Event::Paste(":50 > 20".into()));
+    let screen = paint(&mut a, 80, 24);
+    assert!(screen.contains("49–50 of 50") && screen.contains("50  Field50"));
+    click(&mut a, Page(false));
+    assert!(paint(&mut a, 80, 24).contains("41–48 of 50"));
+    key(&mut a, PageUp);
+    assert!(paint(&mut a, 120, 40).contains("33–40 of 50"));
+    key(&mut a, PageDown);
+    paint(&mut a, 80, 24);
+    click(&mut a, Page(true));
+    let screen = paint(&mut a, 80, 24);
+    assert!(screen.contains("49–50 of 50") && screen.contains(":50 > 20▏"));
+    key(&mut a, Esc);
+    assert_eq!(a.tab().grid.col, 49);
+    assert!(a.tab().grid.filter.is_empty());
+}
+
+#[test]
+fn long_local_filter_tracks_the_caret_and_scrolls_independently_of_the_actions() {
+    let mut a = App::new();
+    a.act(Filter);
+    let draft = format!("FIRST{}LAST", "a".repeat(132));
+    a.input(Event::Paste(draft.clone()));
+    let page = paint(&mut a, 80, 24);
+    assert!(page.contains("LAST▏") && !page.contains("FIRST"));
+    let apply = find(&a, Confirm);
+    key(&mut a, Up);
+    assert!(paint(&mut a, 80, 24).contains("FIRST"));
+    mouse(&mut a, Mouse::ScrollDown, 25, 6);
+    assert!(paint(&mut a, 80, 24).contains("LAST▏"));
+    assert_eq!(find(&a, Confirm), apply);
+    click(&mut a, LocalFilter(2));
+    assert!(paint(&mut a, 80, 24).contains("Enter Save"));
+    key(&mut a, Enter);
+    assert!(paint(&mut a, 80, 24).contains("Use a new name"));
+    key(&mut a, Esc);
+    assert!(!paint(&mut a, 80, 24).contains("Use a new name"));
+    click(&mut a, Confirm);
+    assert_eq!(a.tab().grid.filter, draft);
+}
+
+#[test]
 fn named_filter_replays_sort_and_undo_without_running_sql() {
     use radverk::grid::Value::*;
     let mut a = App::new();
@@ -1364,4 +1448,19 @@ fn large_row_ordinals_keep_headers_dividers_and_cell_hits_aligned() {
             assert_eq!(app.tab().grid.row, n - 2);
         }
     }
+}
+
+#[test]
+fn filter_keeps_secondary_sort_keys_and_rejects_replaced_columns() {
+    let mut app = App::new();
+    let g = &mut app.active().grid;
+    g.cols[0].name = "Long alias ".repeat(10);
+    g.extend_sort(3);
+    app.act(Filter);
+    assert!(paint(&mut app, 80, 24).contains("1↓  4↑"));
+    app.active().grid = super::compare::grid(&["InvoiceId"], vec![]);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Columns changed") && !screen.contains("Enter Apply"));
+    key(&mut app, Enter);
+    assert!(app.dialog.is_none() && app.tab().grid.sort.is_none());
 }

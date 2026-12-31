@@ -25,7 +25,9 @@
 
 ## Filter loaded rows
 
-`/` filters only rows already in memory. While **Filtering…** is visible, you can navigate the previous view. Press `/` to revise the pending search and `Enter` to replace it, or press `Esc` in Results to cancel it. Wait for the new view or cancel before exporting.
+Press `/` in Results. **Filter loaded rows** shows how many rows you can search and the current sort order. A table preview searches only the loaded page. Type text to search all columns or start with `:` to match a specific column. Press `Ctrl+U` to clear the draft and `Enter` to apply it.
+
+While **Filtering…** is visible, you can navigate the previous view. Press `/` to revise the pending search and `Enter` to replace it, or press `Esc` in Results to cancel it. Wait for the new view or cancel before exporting.
 
 **Offline demo** · **Try it yourself** — Start with active.sql. Filter for Stockholm and check for 17 of 100 rows.
 
@@ -48,7 +50,9 @@
 
 ### Combine local conditions and sort keys
 
-Find original column numbers in **v Columns**. They survive moves and hiding. In `/`, try `:2 starts Sa && 1 between 1,10 || 3 null`. This matches the first two conditions together (inclusive range) or a NULL in column 3.
+In `/`, look up the original numbers in **Source columns**. They stay the same when you move or hide a column. For wide results, the list opens on the selected column’s page. Use `PgUp` and `PgDn` or click **Prev** and **Next** to browse the other columns. Scroll a long filter with `↑ ↓` or the mouse wheel.
+
+In the demo, **City** is source column 4. Try `:4 = Stockholm` to search just that column. To combine conditions, try `:2 starts Sa && 1 between 1,10 || 3 null`. This matches the first two conditions together (inclusive range) or a NULL in column 3.
 
 - Use `contains`, `starts`, `=`, `!=`, `>`, `<`, `between`, `in` and `null`. Separate lists and ranges with commas. Empty text differs from SQL NULL.
 - Numeric comparisons match `61.00` to 61. Invalid operands never match numbers, even with `!=`. Text preserves the distinction. Use `contains` or `starts` for a number’s text representation.
