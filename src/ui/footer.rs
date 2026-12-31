@@ -296,9 +296,9 @@ impl Canvas<'_, '_> {
             Pane::Connections if app.live() => &[
                 ("Enter", "Connect", Target(app.target)),
                 ("n", "New", New),
-                ("F3", "Favorite", Sidebar(crate::sidebar::Command::Star)),
                 #[cfg(target_os = "linux")]
-                ("u", "Password", SessionPassword),
+                ("u", "Session password", SessionPassword),
+                ("F3", "Favorite", Sidebar(crate::sidebar::Command::Star)),
                 ("p", "Profiles", Profiles),
                 ("r", "Refresh", Refresh),
             ],

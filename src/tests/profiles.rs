@@ -54,6 +54,38 @@ fn masked_import_and_review_cannot_change_the_editor_or_approve_pasted_input() {
 }
 
 #[test]
+fn paste_accepts_equals_in_names_but_keeps_connection_options_hidden() {
+    use crate::profiles::{DATABASE, USER};
+    let mut app = first_launch();
+    key(&mut app, Enter);
+    for (field, name) in [
+        (USER, "fixture=reader"),
+        (DATABASE, "radverk=eq"),
+        (DATABASE, "lab;report=eq"),
+    ] {
+        app.act(ProfileCommand(C::Field(field)));
+        ctrl(&mut app, 'u');
+        app.input(Event::Paste(name.into()));
+        assert_eq!(panel(&app).form.as_ref().unwrap().fields[field], name);
+        assert!(!panel(&app).error);
+        for rejected in [
+            "Server=host;UID=fixture;Pwd=not-visible-262",
+            "Unknown=one;Other=not-visible-262",
+            " pWd =not-visible-262",
+            "PASSWORD=not-visible-262",
+            "prefix;Password=not-visible-262",
+            "Data Source=not-visible-262",
+            "User Id=not-visible-262",
+        ] {
+            app.input(Event::Paste(rejected.into()));
+            let screen = paint(&mut app, 80, 24);
+            assert!(screen.contains("Use Import") && !screen.contains("not-visible-262"));
+            assert_eq!(panel(&app).form.as_ref().unwrap().fields[field], name);
+        }
+    }
+}
+
+#[test]
 fn changed_destination_never_uses_the_saved_password_and_tls_stays_guarded() {
     let mut app = query_fixture("PROD");
     manager(&mut app);
@@ -478,6 +510,42 @@ fn interactive_groups() {
     assert!(archive.color == Some(radverk::storage::ProfileColor(0xa7, 0x8b, 0xfa)));
     assert_eq!(id, updated.id);
     assert_eq!(account, updated.account());
+}
+
+#[test]
+fn switching_authentication_keeps_separate_login_drafts_and_sql_storage() {
+    use crate::profiles::{AUTH, STORAGE, USER};
+    let mut app = first_launch();
+    key(&mut app, Enter);
+    app.act(ProfileCommand(C::Field(USER)));
+    app.input(Event::Paste("fixture=reader".into()));
+    app.act(ProfileCommand(C::Field(STORAGE)));
+    let storage = panel(&app).form.as_ref().unwrap().fields[STORAGE].clone();
+    app.act(ProfileCommand(C::Field(PASSWORD)));
+    app.input(Event::Paste("synthetic-secret".into()));
+    click_choice(&mut app, 80, 24, "Authentication", '▶');
+    let f = panel(&app).form.as_ref().unwrap();
+    assert!(f.entra() && f.secret.is_empty() && f.fields[USER].is_empty());
+    app.act(ProfileCommand(C::Field(USER)));
+    app.input(Event::Paste("dev@example.test".into()));
+    app.act(ProfileCommand(C::Cycle(AUTH, -1)));
+    for backwards in [false, true] {
+        let f = panel(&app).form.as_ref().unwrap();
+        assert_eq!(f.fields[USER], "fixture=reader");
+        assert_eq!(f.fields[STORAGE], storage);
+        assert!(f.secret.is_empty());
+        let arrow = if backwards { Left } else { Right };
+        for _ in 0..3 {
+            key(&mut app, arrow);
+            let f = panel(&app).form.as_ref().unwrap();
+            if f.entra() {
+                assert_eq!(f.fields[USER], "dev@example.test");
+            } else {
+                assert!(f.kerberos() && !f.order().contains(&USER));
+            }
+        }
+        key(&mut app, arrow);
+    }
 }
 
 #[test]
