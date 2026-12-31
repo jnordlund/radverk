@@ -196,6 +196,15 @@ impl App {
             app.focus(Pane::Connections);
         }
         use crate::cli::OpenMode;
+        // Recovery needs only local files, even if the workspace is missing or
+        // unreadable. Keep every Source disconnected until an explicit action.
+        if launch.mode == OpenMode::Recover {
+            app.recovery.pending_review = true;
+            if restored.is_ok() {
+                app.notice = "Local recovery · Disconnected".into();
+            }
+            return app;
+        }
         if launch.mode != OpenMode::Restore && restored.is_ok() {
             // The restored tree and active tab can both point at another database.
             app.select_target(launch.target);
@@ -203,7 +212,7 @@ impl App {
                 OpenMode::NewQuery if restored == Ok(true) => app.act(Action::New),
                 OpenMode::NewQuery => app.act(Action::Editor),
                 OpenMode::Browse => app.act(Action::ListDatabases),
-                OpenMode::Restore => unreachable!(),
+                OpenMode::Restore | OpenMode::Recover => unreachable!(),
             }
             return app;
         }

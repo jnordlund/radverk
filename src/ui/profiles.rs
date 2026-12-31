@@ -185,11 +185,20 @@ impl Canvas<'_, '_> {
             ink(CYAN),
             ProfileCommand(C::Menu(p.selected)),
         );
-        if profile.environment == Environment::Prod {
-            self.put(
+        if p.search.is_none() {
+            self.button(
                 x + 27,
                 bottom - 1,
-                width - 27,
+                " r Recover ",
+                ink(CYAN),
+                ProfileCommand(C::Recover),
+            );
+        }
+        if profile.environment == Environment::Prod {
+            self.put(
+                x + 40,
+                bottom - 1,
+                width - 40,
                 "PRODUCTION · Verify the target",
                 ink(RED).bold(),
             );

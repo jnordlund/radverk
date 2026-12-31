@@ -940,10 +940,7 @@ fn convert(row: &mssql_rs::Row, remaining: &mut usize) -> Result<Row> {
     let mut left = *remaining;
     for i in 0..row.len() {
         let v = value(row, i, left)?;
-        let size = match &v {
-            Value::Text(s) => s.len(),
-            _ => 8,
-        };
+        let size = v.stored_text().map_or(8, str::len);
         left = left
             .checked_sub(size + std::mem::size_of::<Value>())
             .ok_or(super::LIMIT)?;

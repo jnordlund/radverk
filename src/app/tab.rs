@@ -45,6 +45,7 @@ pub struct Tab {
     pub saving: Option<Job<Document>>,
     pub(super) saved_at: Option<Instant>,
     queued_save: Option<String>,
+    retiring_copy: bool,
 }
 
 impl super::App {
@@ -151,6 +152,7 @@ impl Tab {
             saving: None,
             saved_at: None,
             queued_save: None,
+            retiring_copy: false,
         }
     }
     pub fn can_arrange(&self) -> bool {
@@ -272,8 +274,24 @@ impl Tab {
             || self.saving.is_some()
     }
 
-    pub(super) fn poll_save(&mut self) -> Option<String> {
-        let result = poll(&mut self.saving)?;
+    pub(super) fn poll_save(&mut self, recovery: &mut crate::recovery::Recovery) -> Option<String> {
+        // A copy in flight may still publish an older snapshot for this tab.
+        if recovery.job.is_some() {
+            return None;
+        }
+        let result = match poll(&mut self.saving)? {
+            Ok(doc)
+                if !self.retiring_copy
+                    && recovery.has_live(self.id)
+                    && self.editor.matches_file(doc.sql()) =>
+            {
+                self.retiring_copy = true;
+                self.saving = Some(recovery.retire_saved(self.id, doc));
+                return None;
+            }
+            other => other,
+        };
+        let cleanup_failed = std::mem::take(&mut self.retiring_copy) && recovery.has_live(self.id);
         let queued = self.queued_save.take();
         Some(match result {
             Ok(doc) => {
@@ -286,6 +304,11 @@ impl Tab {
                 }
                 if self.editor.dirty() {
                     format!("Newer edits unsaved · Saved {}", self.name)
+                } else if cleanup_failed {
+                    format!(
+                        "Saved {} · Could not remove older automatic copy",
+                        self.name
+                    )
                 } else {
                     format!("Saved {}", self.name)
                 }

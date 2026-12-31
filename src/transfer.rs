@@ -89,10 +89,10 @@ impl App {
         let mut bytes = 0;
         for &r in g.visible.iter().skip(first).take(count.min(16)) {
             for &i in cols.iter().take(128) {
-                bytes += match &g.rows[r][i] {
-                    radverk::grid::Value::Text(s) => s.len() + 3,
-                    v => v.raw().len() + 1,
-                };
+                let value = &g.rows[r][i];
+                bytes += value
+                    .stored_text()
+                    .map_or_else(|| value.raw().len() + 1, |s| s.len() + 3);
             }
         }
         let estimate = bytes as u64 * count as u64 * cols.len() as u64

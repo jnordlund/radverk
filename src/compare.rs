@@ -9,7 +9,7 @@ use crate::{
     grid::Grid,
     workspace::{Job, poll, start},
 };
-use crossterm::event::{KeyCode::*, KeyEvent};
+use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
 use data::{Pair, Report};
 use radverk::db::execution::Mode;
 use std::{collections::HashSet, sync::Arc};
@@ -25,6 +25,7 @@ pub enum Command {
     Back,
     Option(u8),
     Search,
+    ClearSearch,
 }
 
 impl ResultTab {
@@ -261,6 +262,14 @@ impl Panel {
 
     pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
         use Command::*;
+        if k.code == Char('u') && k.modifiers == KeyModifiers::CONTROL {
+            if let Some(input) = &mut self.editing {
+                input.clear();
+                return None;
+            }
+            return (self.report.is_some() && self.detail.is_none() && !self.search.is_empty())
+                .then_some(CompareCommand(ClearSearch));
+        }
         if let Some(s) = &mut self.editing {
             match k.code {
                 Esc => {
@@ -495,6 +504,10 @@ impl Panel {
                     self.exporting = false;
                     self.editing = Some(self.search.clone())
                 }
+            }
+            CompareCommand(ClearSearch) if self.report.is_some() && self.detail.is_none() => {
+                self.search.clear();
+                self.refilter();
             }
             Confirm if self.editing.is_some() => {
                 self.search = self.editing.take().unwrap();

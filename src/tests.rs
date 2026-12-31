@@ -31,6 +31,7 @@ mod plan;
 mod procedure;
 mod profiles;
 mod project;
+mod recovery_names;
 mod relations;
 mod results;
 pub(crate) use results::message_fixture;

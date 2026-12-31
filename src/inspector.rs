@@ -1,7 +1,7 @@
 //! One wrapped row for the visible inspector. Never rebuild it for a scroll event.
 use crate::{
     document::Document,
-    grid::{Grid, Row, Value},
+    grid::{Grid, Row},
     workspace::{Job, poll, start},
 };
 use std::sync::{
@@ -62,10 +62,7 @@ impl Inspector {
                 .collect();
             let bytes = row
                 .iter()
-                .map(|v| match v {
-                    Value::Text(s) => s.len(),
-                    _ => 40,
-                })
+                .map(|v| v.stored_text().map_or(40, str::len))
                 .sum::<usize>()
                 + headings.iter().map(|(_, s)| s.len()).sum::<usize>();
             if bytes > 8192 || row.len() > 128 {

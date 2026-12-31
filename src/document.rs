@@ -62,6 +62,7 @@ impl Document {
             doc.wrap(&heading, width, Format::Heading);
             let owned;
             let text = match &row[i] {
+                Value::Binary(bytes) => bytes.literal(),
                 Value::Text(s) if plain_value(s, raw) => s.as_str(),
                 v if raw && matches!(v, Value::Text(s) if !s.is_empty()) => {
                     owned = v.label();
@@ -80,9 +81,7 @@ impl Document {
     // Only preview a field whose representation is known from a bounded
     // prefix. JSON and whitespace may need the complete value to format.
     pub fn preview(heading: &str, value: &Value, width: u16, raw: bool) -> Option<Self> {
-        let Value::Text(text) = value else {
-            return None;
-        };
+        let text = value.stored_text()?;
         let end = text.floor_char_boundary(16 * 1024);
         let mut prefix = &text[..end];
         if end < text.len() {

@@ -34,9 +34,10 @@ impl View {
                 .rows
                 .iter()
                 .take(32)
-                .map(|row| match &row[self.cols[i]] {
-                    Value::Text(s) => s.chars().take(48).count(),
-                    _ => 16,
+                .map(|row| {
+                    row[self.cols[i]]
+                        .stored_text()
+                        .map_or(16, |s| s.chars().take(48).count())
                 })
                 .max()
                 .unwrap_or_default();
@@ -60,6 +61,7 @@ impl View {
                     }
                     // Explicit strings keep formulas and URLs inert.
                     Value::Text(text) => sheet.write_string(r, c, text)?,
+                    Value::Binary(bytes) => sheet.write_string(r, c, bytes.literal())?,
                     v => sheet.write_string(r, c, v.raw())?,
                 };
             }

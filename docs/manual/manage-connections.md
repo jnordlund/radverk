@@ -13,6 +13,7 @@ Run `radverk` for the alphabetical picker or `radverk lab` to open a profile dir
 `F3` toggles a profile-wide favorite without reordering. Right-click or press `F4` for the menu, even during search. `M` also works outside search.
 
 - `n` opens the workspace with a new blank query on the selected profile’s default database. Existing tabs keep their targets.
+- `r` opens [local recovery](files.md#recover-a-workspace) without signing in. Outside search, you can also press `r` directly in the list or click **Recover**.
 - `d` **inside the menu** opens the workspace and browses databases on the selected profile. In the main list, `d` still starts the demo.
 - `t` tests the saved connection and can prompt for credentials. `e` opens the profile for editing. Use `Ctrl+S` to review changes, then `y` to save and return to the list. Testing alone never saves changes or opens the workspace.
 

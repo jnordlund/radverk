@@ -4,6 +4,27 @@ pub use local::{Layout, LocalOrder};
 use std::{cmp::Ordering, sync::Arc};
 use unicode_width::UnicodeWidthStr;
 
+/// Keep the display form of a byte value, even in a mixed sql_variant column.
+/// Only a value encoded from bytes can be emitted as an unquoted SQL literal.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Binary(String);
+
+impl Binary {
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        use std::fmt::Write;
+        let mut hex = String::with_capacity(2 + 2 * bytes.len());
+        hex.push_str("0x");
+        for b in bytes {
+            write!(hex, "{b:02X}").unwrap();
+        }
+        Self(hex)
+    }
+
+    pub fn literal(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(PartialEq, Debug)]
 pub enum Value {
     Null,
@@ -13,11 +34,21 @@ pub enum Value {
     Real(f32),
     Float(f64),
     Instant(chrono::DateTime<chrono::FixedOffset>),
+    Binary(Binary),
     Text(String),
 }
 pub type Row = Vec<Value>;
 
 impl Value {
+    /// Borrow variable-length cell data for display and size accounting.
+    pub fn stored_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Binary(bytes) => Some(bytes.literal()),
+            _ => None,
+        }
+    }
+
     pub fn is_numeric(&self) -> bool {
         matches!(
             self,
@@ -59,6 +90,7 @@ impl Value {
             (Real(a), Real(b)) => a.total_cmp(b),
             (Float(a), Float(b)) => a.total_cmp(b),
             (Instant(a), Instant(b)) => a.cmp(b),
+            (Binary(a), Binary(b)) => a.cmp(b),
             (Text(a), Text(b)) => a.cmp(b),
             // Keep a consistent order even for mixed-type synthetic rows.
             (Number(_), _) => Ordering::Less,
@@ -71,6 +103,8 @@ impl Value {
             (_, Float(_)) => Ordering::Greater,
             (Instant(_), _) => Ordering::Less,
             (_, Instant(_)) => Ordering::Greater,
+            (Binary(_), Text(_)) => Ordering::Less,
+            (Text(_), Binary(_)) => Ordering::Greater,
         }
     }
 
@@ -132,6 +166,7 @@ impl Value {
             Self::Real(v) => v.to_string(),
             Self::Float(v) => v.to_string(),
             Self::Instant(v) => v.to_rfc3339(),
+            Self::Binary(bytes) => bytes.literal().to_owned(),
             Self::Text(t) => t.clone(),
         }
     }
@@ -152,6 +187,10 @@ impl Value {
             Self::Bit(false) => return "false".contains(needle),
             Self::Text(s) if s.is_empty() => return "\"\"".contains(needle),
             Self::Text(s) if s == "NULL" => return "\"null\"".contains(needle),
+            Self::Binary(bytes) => {
+                scratch.push_str(bytes.literal());
+                scratch.make_ascii_lowercase();
+            }
             Self::Text(s) if s.is_ascii() => {
                 scratch.push_str(s);
                 scratch.make_ascii_lowercase();
@@ -264,6 +303,7 @@ impl Column {
             return;
         }
         let cells = match value {
+            Value::Binary(bytes) => bytes.literal().len(),
             Value::Text(s) if s.len() > 512 => 60,
             Value::Text(s) if !s.is_empty() && s != "NULL" => s.width(),
             Value::Number(n) => {

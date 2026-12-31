@@ -22,6 +22,7 @@ use uuid::Uuid;
 pub enum OpenMode {
     #[default]
     Restore,
+    Recover,
     NewQuery,
     Browse,
 }
@@ -71,7 +72,9 @@ impl NextLaunch {
                     );
                 }
                 launch.mode = mode;
-                authenticate(&selected, &Diagnostics::default(), false)?;
+                if mode != OpenMode::Recover {
+                    authenticate(&selected, &Diagnostics::default(), false)?;
+                }
                 Ok(launch)
             }
         }
@@ -230,6 +233,12 @@ fn launch(args: LaunchArgs) -> io::Result<Launch> {
             ));
         }
     }
+    if args.recover && (name.is_none() || file.is_some()) {
+        return Err(usage(
+            "radverk",
+            "Use --recover with one saved profile and no file.",
+        ));
+    }
     let mut launch = if let Some(name) = name {
         let settings = Profiles::load()?;
         if !explicit
@@ -241,7 +250,7 @@ fn launch(args: LaunchArgs) -> io::Result<Launch> {
                 &format!("Unknown profile or command. Did you mean '{cmd}'?"),
             ));
         }
-        let launch = Launch::saved(settings, &name)?;
+        let mut launch = Launch::saved(settings, &name)?;
         if let Some(db) = &args.database {
             let mut profile = launch.profiles[launch.target].clone();
             profile.database = db.clone();
@@ -251,11 +260,15 @@ fn launch(args: LaunchArgs) -> io::Result<Launch> {
         let session_only = args.session_only;
         #[cfg(not(target_os = "linux"))]
         let session_only = false;
-        authenticate(
-            &launch.profiles[launch.target],
-            &Diagnostics::default(),
-            session_only,
-        )?;
+        if args.recover {
+            launch.mode = OpenMode::Recover;
+        } else {
+            authenticate(
+                &launch.profiles[launch.target],
+                &Diagnostics::default(),
+                session_only,
+            )?;
+        }
         launch
     } else if args.database.is_some() {
         return Err(usage("radverk", "A database override requires a profile."));

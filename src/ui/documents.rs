@@ -346,12 +346,50 @@ impl Canvas<'_, '_> {
 }
 
 use crate::recovery::Cmd as R;
+
+fn draft_target(app: &App, draft: &crate::recovery::Draft) -> String {
+    let profile = app
+        .sources
+        .iter()
+        .find(|s| s.profile.id == draft.profile)
+        .map_or("?", |s| s.profile.name.as_str());
+    display_text(&format!("{profile} / {}", draft.database))
+}
+
+fn draft_label(app: &App, draft: &crate::recovery::Draft, width: u16) -> String {
+    let target = draft_target(app, draft);
+    let Some(file) = &draft.file else {
+        return format!("Untitled · {} · {target}", draft.time);
+    };
+    let time = chrono::DateTime::parse_from_rfc3339(&draft.time)
+        .map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string())
+        .unwrap_or_else(|_| clip(&display_text(&draft.time), 19));
+    // Reserve room for the name and nearest folders even on an 80-column terminal.
+    let context = format!("{} · {time}", clip(&target, width / 3));
+    let available = usize::from(width).saturating_sub(context.width() + 3);
+    let mut name = display_text(&file.file_name().unwrap_or_default().to_string_lossy());
+    if name.width() > available {
+        let head = clip(&name, (available / 2) as u16);
+        let prefix = head.trim_end_matches('…');
+        name = format!("{prefix}{}", input_tail(&name, available - prefix.width()));
+    }
+    let room = available.saturating_sub(name.width() + 3);
+    if room > 3
+        && let Some(parent) = file.parent().filter(|p| !p.as_os_str().is_empty())
+    {
+        name.push_str(" · ");
+        name.push_str(&input_tail(&display_text(&parent.to_string_lossy()), room));
+    }
+    format!("{name} · {context}")
+}
+
 impl Modal for kind::Recovery {
     type State = Box<crate::recovery::Panel>;
-    type Screen = (usize, bool, bool, bool);
+    type Screen = (usize, bool, bool, bool, bool);
     const SCREEN: ScreenKey<Self> = |p, app| {
         (
             p.index,
+            p.show_path,
             p.deleting,
             app.recovery.job.is_some(),
             p.interrupted.is_empty(),
@@ -395,10 +433,20 @@ impl Modal for kind::Recovery {
     const ACTION: Actions<Self::State> = Actions::Workspace(|app, a| match a {
         Recover(c) => app.recover(c),
         Confirm => {
-            if let Some(Dialog::Recovery(p)) = &mut app.dialog
-                && !p.interrupted.is_empty()
-            {
-                p.interrupted.clear();
+            if let Some(Dialog::Recovery(p)) = &mut app.dialog {
+                if !p.interrupted.is_empty() {
+                    p.interrupted.clear();
+                } else if app
+                    .recovery
+                    .store
+                    .copies
+                    .get(p.index)
+                    .is_some_and(|(_, d)| d.file.is_some())
+                {
+                    p.show_path = !p.show_path;
+                    p.deleting = false;
+                    p.delete_shown = false;
+                }
                 app.dialog_scroll = 0;
             }
         }
@@ -489,7 +537,11 @@ impl Modal for kind::Recovery {
             x,
             y + 2,
             w,
-            "Auto-copy every 30 seconds. Recent edits can be lost.",
+            if ask || enabled {
+                "Auto-copy every 30 seconds. Recent edits can be lost."
+            } else {
+                "Off clears active copies within 30s. Kept and interrupted drafts stay."
+            },
             ink(GOLD),
         );
         let n = s.copies.len();
@@ -500,18 +552,7 @@ impl Modal for kind::Recovery {
         let first = (p.index + 1).saturating_sub(4);
         for i in first..(first + 4).min(indices) {
             let label = if let Some((_, d)) = s.copies.get(i) {
-                format!(
-                    "{} · {} / {} · {}",
-                    d.time,
-                    app.sources
-                        .iter()
-                        .find(|s| s.profile.id == d.profile)
-                        .map_or("?", |s| s.profile.name.as_str()),
-                    d.database,
-                    d.file
-                        .as_ref()
-                        .map_or_else(|| "Untitled".into(), |f| f.display().to_string())
-                )
+                draft_label(app, d, w)
             } else {
                 app.tabs
                     .iter()
@@ -528,20 +569,61 @@ impl Modal for kind::Recovery {
             );
         }
         if let Some((_, d)) = s.copies.get(p.index) {
-            let label = if p.read.is_some() {
-                "Reading disk…"
-            } else if p.disk.is_some() {
-                "− Disk   + Recovery copy"
+            if d.file.is_some() {
+                ui.button(
+                    x + 53,
+                    end - 3,
+                    if p.show_path {
+                        " Enter SQL "
+                    } else {
+                        " Enter Full path "
+                    },
+                    ink(CYAN),
+                    Confirm,
+                );
+            }
+            if p.show_path
+                && let Some(path) = &d.file
+            {
+                let area = Rect::new(x, y + 8, w, b.height - 11);
+                let body = Paragraph::new(format!(
+                    "{}\n{} · {}",
+                    display_text(&path.to_string_lossy()),
+                    draft_target(app, d),
+                    display_text(&d.time),
+                ))
+                .wrap(Wrap { trim: false })
+                .style(ink(FG));
+                let max = body.line_count(w).saturating_sub(area.height as usize) as u16;
+                app.dialog_scroll = app.dialog_scroll.min(max);
+                ui.put(
+                    x,
+                    y + 7,
+                    w,
+                    if max > 0 {
+                        "Source path · PgUp/PgDn Scroll"
+                    } else {
+                        "Source path"
+                    },
+                    ink(GOLD),
+                );
+                ui.f.render_widget(body.scroll((app.dialog_scroll, 0)), area);
             } else {
-                "Recovery copy · No disk version available"
-            };
-            ui.put(x, y + 7, w, label, ink(GOLD));
-            ui.file_diff(
-                Rect::new(x, y + 5, w, b.height - 5),
-                p.disk.as_ref().map_or("", |f| f.sql()),
-                &d.sql,
-                app.dialog_scroll,
-            );
+                let label = if p.read.is_some() {
+                    "Reading disk…"
+                } else if p.disk.is_some() {
+                    "− Disk   + Recovery copy"
+                } else {
+                    "Recovery copy · No disk version available"
+                };
+                ui.put(x, y + 7, w, label, ink(GOLD));
+                ui.file_diff(
+                    Rect::new(x, y + 5, w, b.height - 5),
+                    p.disk.as_ref().map_or("", |f| f.sql()),
+                    &d.sql,
+                    app.dialog_scroll,
+                );
+            }
             ui.button(x, end - 3, " O Open draft ", ink(CYAN), R::Open);
             if p.disk.is_some() {
                 ui.button(x + 16, end - 3, " B Open both ", ink(CYAN), R::Both)

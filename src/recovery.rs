@@ -40,6 +40,13 @@ fn folder(root: &Path, id: &str) -> Result<PathBuf> {
     let dir = root.join(Uuid::parse_str(id).map_err(|_| ERROR)?.to_string());
     Ok(dir)
 }
+fn enabled(dir: &Path) -> Result<bool> {
+    match dir.join("enabled").symlink_metadata() {
+        Ok(m) if m.is_file() => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        _ => Err(ERROR.into()),
+    }
+}
 fn private(dir: &Path) -> Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     fs::DirBuilder::new()
@@ -54,7 +61,9 @@ fn private(dir: &Path) -> Result<()> {
     Ok(())
 }
 impl Store {
-    pub fn load(root: PathBuf, ids: BTreeSet<String>) -> Result<Self> {
+    // Read only the profile choices during a refresh. Recovery copies can be
+    // large and a refresh must not replace the live file locks or the selection.
+    fn preferences(root: PathBuf, ids: BTreeSet<String>) -> Result<Self> {
         let mut s = Self {
             root,
             ..Default::default()
@@ -71,13 +80,16 @@ impl Store {
             private(&path)?;
             // Earlier versions left the private directory behind when switched off.
             s.decided.insert(id.clone());
-            if path
-                .join("enabled")
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_file())
-            {
-                s.enabled.insert(id.clone());
+            if enabled(&path)? {
+                s.enabled.insert(id);
             }
+        }
+        Ok(s)
+    }
+    pub fn load(root: PathBuf, ids: BTreeSet<String>) -> Result<Self> {
+        let mut s = Self::preferences(root, ids)?;
+        for id in &s.decided {
+            let path = folder(&s.root, id)?;
             for entry in fs::read_dir(&path).io_context(ERROR)?.flatten() {
                 let file = entry.path();
                 if file.extension().is_none_or(|e| e != "json")
@@ -100,7 +112,7 @@ impl Store {
                 let Ok(d) = serde_json::from_reader::<_, Draft>(&lock) else {
                     continue;
                 };
-                if d.profile != id {
+                if d.profile != *id {
                     continue;
                 }
                 if m.modified()
@@ -126,10 +138,19 @@ impl Store {
         private(&dir)?;
         let flag = dir.join("enabled");
         if enable {
-            File::create_new(flag).io_context(ERROR)?;
+            // Two windows may both have offered Enable before either wrote the flag.
+            if let Err(e) = File::create_new(flag)
+                && (e.kind() != std::io::ErrorKind::AlreadyExists || !enabled(&dir)?)
+            {
+                return Err(ERROR.into());
+            }
             self.enabled.insert(id.clone());
         } else if self.enabled.contains(&id) {
-            fs::remove_file(flag).io_context(ERROR)?;
+            if let Err(e) = fs::remove_file(flag)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(ERROR.into());
+            }
             self.enabled.remove(&id);
             let retain = self
                 .live
@@ -138,9 +159,11 @@ impl Store {
                 .map(|(key, _)| *key)
                 .collect();
             self.cleanup(&retain)?;
-        } else if flag.try_exists().io_context(ERROR)? {
-            // Another session enabled copies after this profile was opened.
-            return Err(ERROR.into());
+        } else if enabled(&dir)? {
+            // A stale first-use prompt must not undo another window's choice.
+            self.enabled.insert(id.clone());
+            self.decided.insert(id);
+            return Err("Auto-copy was enabled in another window. Press T to disable.".into());
         }
         self.decided.insert(id);
         Ok(())
@@ -152,30 +175,39 @@ impl Store {
         let dir = folder(&self.root, &d.profile)?;
         private(&self.root)?;
         private(&dir)?;
-        if !keep
-            && !dir
-                .join("enabled")
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_file())
-        {
+        if !keep && !enabled(&dir)? {
             self.enabled.remove(&d.profile);
-            return Ok(());
+            return self.remove_live(id);
         }
         let mut next = tempfile::NamedTempFile::new_in(&dir).io_context(ERROR)?;
         serde_json::to_writer(&mut next, &d).map_err(|_| ERROR)?;
         next.flush().io_context(ERROR)?;
         next.as_file().try_lock().map_err(|_| ERROR)?;
+        // Another window may have disabled copies while we prepared this one.
+        if !keep && !enabled(&dir)? {
+            self.enabled.remove(&d.profile);
+            return self.remove_live(id);
+        }
         let key = if keep { Uuid::new_v4() } else { id };
         let path = dir.join(format!("{key}.json"));
         let f = next.persist(&path).io_context(ERROR)?;
         if keep {
-            if let Some((old, _)) = self.live.remove(&id) {
-                fs::remove_file(old).io_context(ERROR)?;
-            }
+            self.remove_live(id)?;
             self.copies.retain(|(p, _)| p != &path);
             self.copies.insert(0, (path, d))
         } else {
             self.live.insert(id, (path, f));
+        }
+        Ok(())
+    }
+    fn remove_live(&mut self, id: Uuid) -> Result<()> {
+        if let Some((path, _)) = self.live.get(&id) {
+            if let Err(e) = fs::remove_file(path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(ERROR.into());
+            }
+            self.live.remove(&id);
         }
         Ok(())
     }
@@ -187,8 +219,7 @@ impl Store {
             .copied()
             .collect::<Vec<_>>();
         for id in stale {
-            fs::remove_file(&self.live[&id].0).io_context(ERROR)?;
-            self.live.remove(&id);
+            self.remove_live(id)?;
         }
         Ok(())
     }
@@ -208,27 +239,49 @@ impl Store {
 pub struct Recovery {
     pub store: Store,
     pub job: Option<Job<(Store, Result<()>)>>,
+    pub(crate) preferences: Option<Job<Store>>,
     due: Option<Instant>,
+    copy_due: bool,
     pub kept: BTreeMap<Uuid, (Uuid, u64)>,
     pub message: String,
     failed: bool,
     pub interrupted: Vec<String>,
-    pending_review: bool,
+    pub(crate) pending_review: bool,
 }
 impl Recovery {
     pub fn timeout(&self, now: Instant) -> Duration {
+        // While a writer owns the store, the normal busy tick polls its result.
+        if self.job.is_some() {
+            return Duration::MAX;
+        }
         self.due
             .map_or(Duration::MAX, |due| due.saturating_duration_since(now))
     }
     pub fn finish(&mut self) -> Result<()> {
         self.store.cleanup(&BTreeSet::new())
     }
+    // Keep the save pending until its automatic copy has been removed. This
+    // closes the gap between a successful save notice and a terminal hangup.
+    pub(crate) fn retire_saved(&mut self, id: Uuid, doc: files::Document) -> Job<files::Document> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update(move |store| {
+            let result = store.remove_live(id);
+            // A cleanup error must not turn a successful disk write into a failed save.
+            let _ = tx.send(Ok(doc));
+            result
+        });
+        rx
+    }
+    pub(crate) fn has_live(&self, id: Uuid) -> bool {
+        self.store.live.contains_key(&id)
+    }
     fn update(&mut self, run: impl FnOnce(&mut Store) -> Result<()> + Send + 'static) {
         if self.job.is_some() {
             return;
         }
         let mut store = std::mem::take(&mut self.store);
-        self.due = None;
+        // Never apply an older read after an explicit preference change.
+        self.preferences = None;
         self.job = Some(start(move || {
             let r = run(&mut store);
             Ok((store, r))
@@ -257,6 +310,7 @@ impl From<Cmd> for Action {
 pub struct Panel {
     pub interrupted: Vec<String>,
     pub index: usize,
+    pub show_path: bool,
     pub missing: Vec<Uuid>,
     pub disk: Option<files::Document>,
     pub read: Option<Job<files::Document>>,
@@ -272,13 +326,11 @@ impl App {
         match Profiles::path().and_then(|p| Store::load(p.with_file_name("recovery"), ids)) {
             Ok(s) => {
                 self.recovery.store = s;
-                if !self.recovery.store.enabled.is_empty() {
-                    self.recovery.due = Some(Instant::now() + INTERVAL)
-                }
+                self.recovery.due = Some(Instant::now() + INTERVAL);
             }
             Err(e) => self.notice = e.into(),
         }
-        self.recovery.pending_review =
+        self.recovery.pending_review |=
             !self.recovery.interrupted.is_empty() || !self.recovery.store.copies.is_empty();
         self.offer_recovery();
     }
@@ -316,6 +368,13 @@ impl App {
             .insert(id, (t.editor.document_id, t.editor.revision));
         self.recovery.update(move |s| s.write(id, d, true))
     }
+    fn refresh_recovery_choices(&mut self) {
+        let root = self.recovery.store.root.clone();
+        if !root.as_os_str().is_empty() && self.recovery.preferences.is_none() {
+            let ids = self.sources.iter().map(|s| s.profile.id.clone()).collect();
+            self.recovery.preferences = Some(start(move || Store::preferences(root, ids)));
+        }
+    }
     pub fn recovery_tick(&mut self, now: Instant) {
         if let Some(res) = poll(&mut self.recovery.job) {
             let status = res.and_then(|(store, r)| {
@@ -335,18 +394,47 @@ impl App {
                 self.closing.waiting = false;
                 self.closing.message = self.recovery.message.clone();
             }
-            if !self.recovery.store.enabled.is_empty() {
-                self.recovery.due = Some(now + INTERVAL)
+            if !self.recovery.store.root.as_os_str().is_empty() {
+                self.recovery.due.get_or_insert(now + INTERVAL);
             }
         }
-        if !self.recovery.failed
-            && !self.recovery.store.live.is_empty()
-            && !self.recovery.timeout(now).is_zero()
-        {
+        if self.recovery.job.is_some() {
+            return;
+        }
+        if self.recovery.timeout(now).is_zero() {
+            self.recovery.copy_due = true;
+            self.recovery.due = Some(now + INTERVAL);
+        }
+        if let Some(preferences) = poll(&mut self.recovery.preferences) {
+            match preferences {
+                Ok(settings) => {
+                    self.recovery.store.enabled = settings.enabled;
+                    self.recovery.store.decided = settings.decided;
+                }
+                Err(e) => {
+                    self.notice = e.into();
+                    self.recovery.copy_due = false;
+                    return;
+                }
+            }
+        } else if self.recovery.copy_due {
+            self.refresh_recovery_choices();
+            return;
+        }
+        let due = std::mem::take(&mut self.recovery.copy_due);
+        if !self.recovery.failed && !self.recovery.store.live.is_empty() && !due {
             let retain: BTreeSet<_> = self
                 .tabs
                 .iter()
-                .filter(|t| self.recovery.store.live.contains_key(&t.id) && t.editor.dirty())
+                .filter(|t| {
+                    self.recovery.store.live.contains_key(&t.id)
+                        && self
+                            .recovery
+                            .store
+                            .enabled
+                            .contains(&self.place_key(t.target))
+                        && t.editor.dirty()
+                })
                 .map(|t| t.id)
                 .collect();
             if retain.len() < self.recovery.store.live.len() {
@@ -354,7 +442,7 @@ impl App {
                 return;
             }
         }
-        if !self.recovery.timeout(now).is_zero() {
+        if !due {
             return;
         }
         let mut items = vec![];
@@ -370,6 +458,9 @@ impl App {
                 items.push((t.id, self.recovery_draft(i)))
             }
         }
+        if items.is_empty() && self.recovery.store.live.is_empty() {
+            return;
+        }
         self.recovery.update(move |s| {
             s.cleanup(&items.iter().map(|x| x.0).collect())?;
             for (id, d) in items {
@@ -379,6 +470,7 @@ impl App {
         })
     }
     pub fn review_recovery(&mut self) {
+        self.refresh_recovery_choices();
         let missing = self
             .tabs
             .iter()
@@ -389,6 +481,7 @@ impl App {
         self.dialog = Some(Dialog::Recovery(Box::new(Panel {
             interrupted: std::mem::take(&mut self.recovery.interrupted),
             index: 0,
+            show_path: false,
             missing,
             disk: None,
             read: None,
@@ -415,6 +508,7 @@ impl App {
         let i = p.index;
         match c {
             Move(_) | Select(_) => {
+                p.show_path = false;
                 p.index = match c {
                     Move(d) => i.saturating_add_signed(d),
                     Select(j) => j,
@@ -497,3 +591,6 @@ impl App {
         self.dialog = Some(Dialog::Recovery(p))
     }
 }
+
+#[cfg(test)]
+mod tests;

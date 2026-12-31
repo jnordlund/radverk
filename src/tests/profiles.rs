@@ -1639,12 +1639,90 @@ fn saved_picker_menu_and_keyboard_act_on_the_chosen_profile() {
                         assert!(matches!(
                             (cmd, mode),
                             (C::Open, OpenMode::Restore)
+                                | (C::Recover, OpenMode::Recover)
                                 | (C::NewQuery, OpenMode::NewQuery)
                                 | (C::Browse, OpenMode::Browse)
                         ));
                     }
                 }
             }
+        }
+    });
+}
+
+#[test]
+fn local_recovery_opens_saved_files_and_drafts_before_sign_in() {
+    use crate::{cli, restore::Workspace};
+    use std::fs;
+    with_temporary_config(|dir| {
+        let mut original = query_fixture("DEV");
+        #[cfg(target_os = "macos")]
+        {
+            original.sources[0].profile.session_only = true;
+        }
+        let profile = original.sources[0].profile.clone();
+        assert!(profile.session_password());
+        let settings = radverk::storage::Profiles {
+            profiles: vec![profile.clone()],
+            ..Default::default()
+        };
+        settings.save().unwrap();
+        let file = dir.join("report.sql");
+        fs::write(&file, "SELECT 1;").unwrap();
+        let workspace = Workspace::for_profile(&profile.id).unwrap();
+        Workspace::load(workspace, &mut original).unwrap();
+        original.open(file.clone());
+        settle(&mut original);
+        original
+            .workspace
+            .as_ref()
+            .unwrap()
+            .save(&original)
+            .unwrap();
+        original.init_recovery();
+        original.active().editor.insert("-- unsaved\n");
+        original.keep_draft(original.current);
+        settle(&mut original);
+
+        for entry in ["cli", "key", "click"] {
+            let launch = if entry == "cli" {
+                let cli::Mode::Launch(launch) =
+                    cli::parse(&["--recover".into(), "--profile".into(), profile.name.clone()])
+                        .unwrap()
+                else {
+                    panic!()
+                };
+                launch
+            } else {
+                let mut picker = App::new();
+                picker.dialog = Some(Dialog::Profiles(Box::new(Panel::welcome(
+                    radverk::storage::Profiles::load().unwrap(),
+                ))));
+                assert!(paint(&mut picker, 80, 24).contains("r Recover"));
+                if entry == "key" {
+                    key(&mut picker, Char('r'));
+                } else {
+                    click(&mut picker, ProfileCommand(C::Recover));
+                }
+                picker.next_launch.take().unwrap().prepare().unwrap()
+            };
+            let mut app = App::launch(launch);
+            assert!(app.sources.iter().all(|s| s.job.is_none()));
+            app.init_recovery();
+            settle(&mut app);
+            assert!(paint(&mut app, 80, 24).contains("Workspace recovery"));
+            assert_eq!(app.tab().editor.text(), "SELECT 1;");
+            key(&mut app, Char('o'));
+            assert!(app.tab().editor.dirty());
+            assert_eq!(app.tab().editor.text(), "-- unsaved\nSELECT 1;");
+            assert!(app.sources.iter().all(|s| s.job.is_none()));
+            key(&mut app, F(5));
+            assert!(matches!(app.dialog, Some(Dialog::Password(_))));
+            key(&mut app, Esc);
+            app.act(Refresh);
+            assert!(matches!(app.dialog, Some(Dialog::Password(_))));
+            assert!(app.tab().query.session.is_none() && app.history.is_empty());
+            assert_eq!(fs::read_to_string(&file).unwrap(), "SELECT 1;");
         }
     });
 }
@@ -1673,6 +1751,11 @@ fn saved_picker_launch_actions_use_the_opened_profile_even_after_restore() {
                 ..Default::default()
             })
         };
+        let mut recovery = launch(OpenMode::Recover);
+        recovery.init_recovery();
+        settle(&mut recovery);
+        assert!(paint(&mut recovery, 80, 24).contains("No pending drafts"));
+        assert!(recovery.sources.iter().all(|s| s.job.is_none()));
         let blank = launch(OpenMode::NewQuery);
         assert!(blank.editing && blank.tabs.len() == 1 && blank.tab().target == 0);
         std::fs::write(

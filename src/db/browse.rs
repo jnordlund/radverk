@@ -323,8 +323,8 @@ impl Page {
                     .zip(row.iter())
                     .take(6)
                     .map(|(c, v)| {
-                        let value = match v {
-                            Value::Text(s) if s.len() > 100 => {
+                        let value = match v.stored_text() {
+                            Some(s) if s.len() > 100 => {
                                 format!("{}…", &s[..s.floor_char_boundary(100)])
                             }
                             _ => v.label(),
