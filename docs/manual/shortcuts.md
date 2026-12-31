@@ -332,6 +332,7 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>r</kbd> | Columns · Reset widths, order, visibility | All |
 | <kbd>=</kbd> | Sum selected numeric values | All |
 | <kbd>d</kbd> | Compare data across results | All |
+| <kbd>Ctrl+U</kbd> | Compare Data · Clear search or export path | All |
 | <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> | Validate and move between editable columns | Edit cell |
 | <kbd>Ctrl+Z</kbd> / <kbd>F4</kbd> | Restore field / take related key from a selected preview row | Edit cell |
 | <kbd>a</kbd> / <kbd>b</kbd> | Go to the original row on either side | Compare Data |

@@ -271,7 +271,7 @@ pub(super) fn cells(app: &App) -> Option<String> {
         let mut values = Vec::new();
         for &col in &cols {
             let value = row.get(col)?;
-            if let Value::Text(s) = value {
+            if let Some(s) = value.stored_text() {
                 budget = budget.checked_sub(s.len())?;
             }
             values.push((value != &Value::Null).then(|| value.raw()));

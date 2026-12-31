@@ -295,6 +295,88 @@ fn ambiguous_composite_key_links_to_its_original_result() {
 }
 
 #[test]
+fn binary_and_hex_text_are_distinct_but_both_searchable() {
+    use radverk::grid::{Binary, Value};
+    let columns = ["Id", "Payload"];
+    let bytes = |data: &[u8]| Value::Binary(Binary::from_bytes(data));
+    let mut a = grid(
+        &columns,
+        vec![
+            vec![Number(1), bytes(&[0, 255, 16])],
+            vec![Number(2), bytes(&[0])],
+            vec![Number(3), Text("0x00FF10".into())],
+        ],
+    );
+    a.sort_by(1);
+    assert_eq!(a.visible, [1, 0, 2]);
+    a.filter = "ff10".into();
+    a.refresh();
+    assert_eq!(a.visible, [0, 2]);
+    let b = grid(&columns, vec![vec![Number(1), Text("0x00FF10".into())]]);
+    let mut app = pair(a, b);
+    let screen = compare(&mut app);
+    assert!(screen.contains("Changed 1") && screen.contains(r#"0x00FF10 → "0x00FF10""#));
+}
+
+#[test]
+fn empty_search_and_status_filters_do_not_claim_identical_inputs() {
+    let mut app = pair(
+        grid(&["Id"], vec![vec![Number(1)]]),
+        grid(&["Id"], vec![vec![Number(1)], vec![Number(2)]]),
+    );
+    assert!(compare(&mut app).contains("Id=2"));
+    for (w, h) in [(80, 24), (120, 34)] {
+        key(&mut app, Char('/'));
+        app.input(Event::Paste("absent".into()));
+        key(&mut app, Enter);
+        settle(&mut app);
+        let screen = paint(&mut app, w, h);
+        assert!(screen.contains("Only B 1") && screen.contains("Same 1"));
+        assert!(screen.contains("No matching differences") && !screen.contains("No differences"));
+        assert!(screen.contains("Ctrl+U Clear search"));
+        if w == 80 {
+            ctrl(&mut app, 'u');
+        } else {
+            click(&mut app, CompareCommand(C::ClearSearch));
+        }
+        settle(&mut app);
+        assert!(paint(&mut app, w, h).contains("Id=2"));
+    }
+    key(&mut app, F(2));
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("F2 Changed") && screen.contains("No rows with this status"));
+    assert!(!screen.contains("No differences"));
+}
+
+#[test]
+fn clear_comparison_input_preserves_applied_search_and_export_scope() {
+    let mut app = pair(
+        grid(&["Id"], vec![vec![Number(1)]]),
+        grid(&["Id"], vec![vec![Number(2)]]),
+    );
+    compare(&mut app);
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("absent".into()));
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("2".into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("matches.json");
+    key(&mut app, Char('x'));
+    app.input(Event::Paste("report.json".into()));
+    ctrl(&mut app, 'u');
+    assert!(paint(&mut app, 80, 24).contains("New .csv/.json/.xlsx · ▏"));
+    app.input(Event::Paste(path.display().to_string()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(data.as_array().unwrap().len(), 1);
+    assert_eq!(data[0]["Status"], "Only B");
+}
+
+#[test]
 fn explicit_mapping_filters_and_report_export_preserve_originals() {
     let mut app = pair(
         grid(
@@ -328,12 +410,8 @@ fn explicit_mapping_filters_and_report_export_preserve_originals() {
     app.input(Event::Paste("no matches".into()));
     key(&mut app, Enter);
     settle(&mut app);
-    assert!(paint(&mut app, 80, 24).contains("No differences"));
-    key(&mut app, Char('/'));
-    for _ in 0..10 {
-        key(&mut app, Backspace)
-    }
-    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("No matching rows"));
+    ctrl(&mut app, 'u');
     settle(&mut app);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("compared.json");

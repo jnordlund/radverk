@@ -1327,17 +1327,8 @@ FROM (VALUES
         assert_eq!(sets[1], ["78"]);
     }
 
-    #[tokio::test]
-    #[ignore = "requires scripts/test-mssql.py"]
-    async fn transfer_loaded_values() {
-        use radverk::{
-            export::{Destination, View},
-            grid::Grid,
-        };
-        let db = session();
-        let sql = r#"SELECT N'Malmö,"x"' + NCHAR(9) + NCHAR(13) + NCHAR(10) + N'end' AS [a],
-                  NULL AS [a], N'NULL' AS [a_2], N'' AS [empty],
-                  CAST(1234567890123456789012345678901234.5600 AS decimal(38,4)) AS [amount]"#;
+    async fn load_grid(db: &Session, sql: &str) -> radverk::grid::Grid {
+        use radverk::grid::Grid;
         let mut run = db.submit(sql.into(), 1, SECONDS).unwrap();
         let mut grid = Grid::default();
         loop {
@@ -1347,10 +1338,52 @@ FROM (VALUES
                 Event::Partial => panic!("unexpected partial result"),
                 Event::Finished(report) => {
                     assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
-                    break;
+                    return grid;
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn copy_insert_round_trips_binary_and_text_including_sql_variant() {
+        use radverk::export::{RowFormat, View};
+        let db = session();
+        let grid = load_grid(
+            &db,
+            "SELECT CAST(0x00FF10 AS varbinary(8)) AS Payload,
+                    CAST(0x00FF10 AS sql_variant) AS BytesValue,
+                    CAST(N'0x00FF10' AS sql_variant) AS TextValue,
+                    CAST(NULL AS binary(8)) AS Missing;",
+        )
+        .await;
+        let template = View::current_row(&grid)
+            .unwrap()
+            .row_text(RowFormat::Insert)
+            .unwrap();
+        let insert = template.replace("[target_table]", "@copy");
+        let sql = format!(
+            "DECLARE @copy TABLE (Payload varbinary(8), BytesValue sql_variant, TextValue sql_variant, Missing binary(8));
+             {insert}
+             SELECT COUNT(*) FROM @copy WHERE Payload = 0x00FF10 AND DATALENGTH(Payload) = 3
+                 AND SQL_VARIANT_PROPERTY(BytesValue, 'BaseType') = 'varbinary' AND BytesValue = 0x00FF10
+                 AND SQL_VARIANT_PROPERTY(TextValue, 'BaseType') = 'nvarchar' AND TextValue = N'0x00FF10'
+                 AND Missing IS NULL;"
+        );
+        let (sets, report) = collect(db.submit(sql, 1, SECONDS).unwrap()).await;
+        assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+        assert_eq!(sets[0], ["1"], "{template}");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn transfer_loaded_values() {
+        use radverk::export::{Destination, View};
+        let db = session();
+        let sql = r#"SELECT N'Malmö,"x"' + NCHAR(9) + NCHAR(13) + NCHAR(10) + N'end' AS [a],
+                  NULL AS [a], N'NULL' AS [a_2], N'' AS [empty],
+                  CAST(1234567890123456789012345678901234.5600 AS decimal(38,4)) AS [amount]"#;
+        let mut grid = load_grid(&db, sql).await;
         let dir = tempfile::tempdir().unwrap();
         let csv = dir.path().join("sample.csv");
         let json = dir.path().join("sample.json");

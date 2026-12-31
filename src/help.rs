@@ -308,6 +308,11 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Results, "r", "Columns · Reset widths, order, visibility"),
     entry(Results, "=", "Sum selected numeric values"),
     entry(Results, "d", "Compare data across results"),
+    entry(
+        Results,
+        "Ctrl+U",
+        "Compare Data · Clear search or export path",
+    ),
     entry(Results, "s", "Sort loaded rows"),
     entry(Results, "p", "Pin or unpin column"),
     entry(Results, "/", "Filter loaded rows"),

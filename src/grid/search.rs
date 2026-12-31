@@ -1,5 +1,5 @@
 //! Keep the committed view usable until a complete replacement is ready.
-use super::{Grid, LocalOrder, Value};
+use super::{Grid, LocalOrder};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 pub(super) struct Search {
@@ -24,7 +24,7 @@ impl Grid {
         }
         let mut bytes = 0;
         for value in self.rows.iter().flat_map(|row| row.iter()) {
-            if let Value::Text(text) = value {
+            if let Some(text) = value.stored_text() {
                 bytes += text.len();
                 if bytes >= 256 * 1024 {
                     return true;

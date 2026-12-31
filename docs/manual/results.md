@@ -98,6 +98,8 @@ Press `Enter` to open or close **Row detail**. Click a field or use arrows. Scro
 | Copy a field | Right-click or use `M`. `N` copies the name, `Y` the original value and `B` both. |
 | Copy a row | `J` for a JSON array, `C` for CSV with headers or `I` for an INSERT template. All visible columns count, including empty ones. Check the placeholder table, column names and types before running a template. |
 
+In an INSERT template, binary values appear as hexadecimal literals such as `0x00FF10`. Text that looks like the same value stays quoted as `N'0x00FF10'`. Empty binary data is `0x` and SQL NULL is `NULL`.
+
 Radverk joins SQL Server’s `FOR JSON` or `FOR XML` chunks into one cell per result. Incoming chunks count toward row and byte limits. **Partial** means the copied document may be incomplete.
 
 ## Sum a range
@@ -182,8 +184,8 @@ Press `d` for **Compare Data**. Both sides need result sets (zero rows is valid)
 1. Choose B or swap sides with `F2` first. Mark keys with `Space`. Names match automatically. Use `F2` to map each visible B column exactly once. Hide extras before starting.
 2. `F3` ignores case, `F4` trims whitespace and `F5` tolerates absolute differences up to 0.001 for like numeric types. Keys stay exact. `F8` saves one local preset. `F9` requires matching names, types and positions.
 3. Press `Enter`. Duplicate keys stop comparison. Jump to A or B with `a` or `b` to inspect the row or add another key.
-4. `F2` cycles differences, changed, only A, only B and identical rows. Search with `/` then `Enter`. Clear the term to reset. Counts cover the full comparison. Numeric change is B minus A. Percentages use the absolute baseline, with **n/a** for zero.
-5. Press `x` for a **new** CSV, JSON or XLSX file of matching rows (16 MiB detail limit). **Status** and **Keys and differences** come first. Scope fields record row and column counts and limits. **Report view** records status, search activity and matches without search or filter values. Exclude the lone **Scope** record when no rows match.
+4. `F2` cycles differences, changed, only A, only B and identical rows. Search with `/` then `Enter`. Counts cover the full comparison even when no rows match your search. Press `Ctrl+U` in the report to clear the search and keep the selected status. Numeric change is B minus A. Percentages use the absolute baseline, with **n/a** for zero.
+5. Press `x` for a **new** CSV, JSON or XLSX file of matching rows (16 MiB detail limit). While editing a path or search, `Ctrl+U` clears the field. **Status** and **Keys and differences** come first. Scope fields record row and column counts and limits. **Report view** records status, search activity and matches without search or filter values. Exclude the lone **Scope** record when no rows match.
 
 ### Review several fields on one row
 
