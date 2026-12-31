@@ -401,15 +401,26 @@ pub fn recall(tab: &mut crate::app::Tab, sources: &[crate::workspace::Source], d
 }
 
 pub struct FilterPanel {
+    // A background reload may replace the columns while this draft is open.
+    schema: Vec<(String, String)>,
     pub order: crate::grid::LocalOrder,
     pub name: Option<String>,
     pub status: String,
     pub next: usize,
     pub history: usize,
+    pub first_column: usize,
+    pub above_end: usize,
 }
 impl FilterPanel {
+    pub const PAGE: usize = 8;
+
     pub fn new(g: &crate::grid::Grid) -> Self {
         Self {
+            schema: g
+                .cols
+                .iter()
+                .map(|c| (c.name.clone(), c.kind.clone()))
+                .collect(),
             order: g
                 .pending_filter()
                 .cloned()
@@ -418,9 +429,19 @@ impl FilterPanel {
             status: String::new(),
             next: 0,
             history: 0,
+            first_column: g.col / Self::PAGE * Self::PAGE,
+            above_end: 0,
         }
     }
+    pub fn matches_grid(&self, grid: &crate::grid::Grid) -> bool {
+        self.schema
+            .iter()
+            .map(|(name, kind)| (name, kind))
+            .eq(grid.cols.iter().map(|c| (&c.name, &c.kind)))
+    }
     pub fn input(&mut self) -> &mut String {
+        self.status.clear();
+        self.above_end = 0;
         self.name.as_mut().unwrap_or(&mut self.order.text)
     }
 }
@@ -455,9 +476,21 @@ impl App {
             return;
         };
         let g = &mut self.tabs[self.current].grid;
+        if !p.matches_grid(g) {
+            self.dialog = None;
+            self.notice = "Columns changed. Reopen the filter with /.".into();
+            return;
+        }
+        if action == Action::Clear {
+            p.input().clear();
+            return;
+        }
         if let Some(name) = &p.name {
             match action {
-                Dismiss => p.name = None,
+                Dismiss => {
+                    p.name = None;
+                    p.status.clear();
+                }
                 Confirm => {
                     let name = name.trim().to_owned();
                     if name.is_empty()
@@ -478,6 +511,13 @@ impl App {
             return;
         }
         match action {
+            Page(next) => {
+                if !next {
+                    p.first_column = p.first_column.saturating_sub(FilterPanel::PAGE);
+                } else if p.first_column + FilterPanel::PAGE < g.cols.len() {
+                    p.first_column += FilterPanel::PAGE;
+                }
+            }
             LocalFilter(2) | Confirm if !g.valid_filter(&p.order.text) => {
                 p.status =
                     "Invalid local filter. Use :1 contains text or :: for a literal colon.".into()
@@ -489,6 +529,7 @@ impl App {
             LocalFilter(3) => {
                 if let Some((name, v)) = g.filters.iter().nth(p.next) {
                     p.order = v.clone();
+                    p.above_end = 0;
                     p.status = format!("Loaded {name} · Enter applies");
                     p.next = (p.next + 1) % g.filters.len();
                 } else {
@@ -498,6 +539,7 @@ impl App {
             LocalFilter(4) => {
                 if let Some(v) = g.recent_filters.get(p.history) {
                     p.order = v.clone();
+                    p.above_end = 0;
                     p.status = format!("Recent {} · Enter applies", p.history + 1);
                     p.history = (p.history + 1) % g.recent_filters.len();
                 } else {
