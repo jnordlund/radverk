@@ -59,7 +59,7 @@ Choose **Restore previous workspace** in `Ctrl+P` on a live profile. Press `w` t
 
 **Automatic SQL copies are off by default.** The first time you use a profile, click **Auto-copy SQL** above the footer or open **Restore previous workspace** with `Ctrl+P`. Press `t` to enable copies or `k` to keep them off. Radverk remembers this choice for the active tab’s profile. Press `t` in the same panel to change it later.
 
-While enabled, Radverk copies unsaved SQL every 30 seconds. Copies contain plain text, including any secrets in the script. They are stored under `recovery` in the configuration directory with access restricted to your user. Other windows using the profile check the setting every 30 seconds and when you open **Workspace recovery**.
+While enabled, Radverk checks for unsaved SQL every 30 seconds. You can keep working while it copies large scripts. If you edit a script during copying, Radverk retries once. If that copy is interrupted too, the previous completed copy stays available until a later copy succeeds. Copies contain plain text, including any secrets in the script. They are stored under `recovery` in the configuration directory with access restricted to your user. Other windows using the profile check the setting every 30 seconds and when you open **Workspace recovery**.
 
 Saving a tab removes its automatic copy when the tab has no further edits. Disabling copies removes each open window’s automatic copies for that profile when it sees the change. Normal exit removes this session’s automatic copies. Copies from interrupted sessions and drafts you explicitly kept remain available for review. Use **Keep local draft** during close to keep a copy even with automatic copies off.
 

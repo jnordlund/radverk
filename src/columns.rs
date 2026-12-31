@@ -150,17 +150,8 @@ impl App {
         } else {
             panel.marked.clone()
         };
-        let snapshot = || g.layout_snapshot();
         if panel.field.is_some() && action != ColumnCommand(Apply) && action != Dismiss {
             return;
-        }
-        if matches!(
-            action,
-            ColumnCommand(
-                Move(_) | DropAt(..) | Pin | Reset | Toggle(_) | Only | Fit | FitAll | Header
-            )
-        ) {
-            panel.undo = Some(snapshot());
         }
         if panel.visible(g).is_empty()
             && !matches!(
@@ -170,6 +161,15 @@ impl App {
         {
             return;
         }
+        let before = match action {
+            ColumnCommand(
+                Move(_) | DropAt(..) | Pin | Reset | Toggle(_) | Only | Fit | FitAll | Header,
+            ) => Some(g.layout_snapshot()),
+            ColumnCommand(Apply) if matches!(panel.field, Some(Input::Width | Input::Load)) => {
+                Some(g.layout_snapshot())
+            }
+            _ => None,
+        };
         match action {
             Dismiss if panel.field.is_some() => panel.field = None,
             Dismiss => self.dialog = None,
@@ -192,7 +192,6 @@ impl App {
                 Apply => match panel.field.take() {
                     Some(Input::Width) => match panel.value.parse::<u16>() {
                         Ok(n @ 5..=60) => {
-                            panel.undo = Some(snapshot());
                             for i in chosen {
                                 g.cols[i].set_width(n)
                             }
@@ -213,13 +212,12 @@ impl App {
                         {
                             panel.message = "Choose a new layout name (32 per result)."
                         } else {
-                            g.layouts.insert(panel.value.clone(), snapshot());
+                            g.layouts.insert(panel.value.clone(), g.layout_snapshot());
                             panel.message = "Layout saved in this result.";
                         }
                     }
                     Some(Input::Load) => {
                         if let Some(layout) = g.layouts.get(&panel.value).cloned() {
-                            panel.undo = Some(snapshot());
                             g.restore_layout(layout);
                             panel.column = g.col;
                         } else {
@@ -327,6 +325,11 @@ impl App {
             _ => {}
         }
         if let Some(Dialog::Columns(p)) = &mut self.dialog {
+            if let Some(layout) = before
+                && layout != g.layout_snapshot()
+            {
+                p.undo = Some(layout);
+            }
             let order = p.visible(g);
             if !order.contains(&p.column)
                 && let Some(i) = order.first()

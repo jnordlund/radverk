@@ -88,7 +88,7 @@ fn save_confirmation_waits_for_an_in_flight_copy_and_retires_it_before_hangup() 
     a.open(file.clone());
     settle(&mut a);
     a.active().editor.insert("-- draft\n");
-    let draft = a.recovery_draft(a.current);
+    let draft = a.recovery_draft(a.current, a.tab().editor.file_text());
     let tab = a.tab().id;
     let (release, gate) = std::sync::mpsc::channel();
     a.recovery.update(move |store| {
@@ -193,4 +193,48 @@ fn failed_copy_cleanup_warns_without_retrying_or_failing_the_sql_save() {
     assert!(!a.tab().editor.dirty());
     assert!(a.tab().save_error.is_none());
     assert!(a.notice.contains("Could not remove older automatic copy"));
+}
+
+#[test]
+fn copies_yield_and_retry_edited_tabs_without_splicing_revisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("recovery");
+    let id = Uuid::new_v4().to_string();
+    let mut a = window(&root, &id);
+    toggle(&mut a);
+    let mut second = a.blank(0, "other", "");
+    let lines = "\r\n\n".repeat(36_000);
+    second.editor.insert(&lines);
+    a.tabs.push(second);
+    let wide = format!("{}\r\n{}\n", "Ω".repeat(32 * 1024), "🌲".repeat(40_000));
+    a.active().editor.insert(&wide);
+    a.recovery_tick(a.recovery.due.unwrap());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while a.recovery.preparing.is_none() {
+        assert!(Instant::now() < deadline);
+        a.tick();
+        std::thread::yield_now();
+    }
+    let mut copies = a.recovery.preparing.take().unwrap();
+    copies.step(&a);
+    assert!(copies.tabs[0].partial.is_some());
+    a.active().editor.select_all();
+    let replacement = format!("-- new\n{wide}");
+    a.active().editor.insert(&replacement);
+    copies.step(&a);
+    assert_eq!(copies.tabs[0].tab, a.tabs[1].id);
+    a.tabs.swap(0, 1);
+    a.recovery.preparing = Some(copies);
+    assert!(a.recovery.timeout(Instant::now()).is_zero());
+    settle(&mut a);
+    drop(a);
+    let mut sql: Vec<_> = window(&root, &id)
+        .recovery
+        .store
+        .copies
+        .into_iter()
+        .map(|(_, draft)| draft.sql)
+        .collect();
+    sql.sort();
+    assert_eq!(sql, [lines, replacement]);
 }

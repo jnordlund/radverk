@@ -79,7 +79,7 @@ Open **Columns** with `v`.
 | Find columns | `/` for name or type, `F2` for all, hidden or pinned. |
 | Group changes | Mark with `m`. Use `p` to pin, `Space` on a mark to toggle visibility or `o` to show only marked columns. |
 | Fit widths | `w` for 5–60 cells, `t` for header, `a` for content, `F3` for all. |
-| Undo or reset | `u` undoes the last change. `r` restores widths, order and visibility. Pins stay. |
+| Undo or reset | `u` undoes the last successful change, even after a rejected attempt to hide the last visible column. `r` restores widths, order and visibility. Pins stay. |
 | Save or load | `s` and `l` manage named layouts in memory for this result and matching preview pages. |
 
 **Reselect ranges after hiding or showing columns.** The active cell stays if visible, otherwise focus moves right or, if necessary, left.
@@ -183,7 +183,7 @@ Press `d` for **Compare Data**. Both sides need result sets (zero rows is valid)
 
 1. Choose B or swap sides with `F2` first. Mark keys with `Space`. Names match automatically. Use `F2` to map each visible B column exactly once. Hide extras before starting.
 2. `F3` ignores case, `F4` trims whitespace and `F5` tolerates absolute differences up to 0.001 for like numeric types. Keys stay exact. `F8` saves one local preset. `F9` requires matching names, types and positions.
-3. Press `Enter`. Duplicate keys stop comparison. Jump to A or B with `a` or `b` to inspect the row or add another key.
+3. Press `Enter`. Duplicate keys stop comparison. Add another key or press `a` or `b` to select the source row in the Results grid, even if that tab was showing Messages.
 4. `F2` cycles differences, changed, only A, only B and identical rows. Search with `/` then `Enter`. Counts cover the full comparison even when no rows match your search. Press `Ctrl+U` in the report to clear the search and keep the selected status. Numeric change is B minus A. Percentages use the absolute baseline, with **n/a** for zero.
 5. Press `x` for a **new** CSV, JSON or XLSX file of matching rows (16 MiB detail limit). While editing a path or search, `Ctrl+U` clears the field. **Status** and **Keys and differences** come first. Scope fields record row and column counts and limits. **Report view** records status, search activity and matches without search or filter values. Exclude the lone **Scope** record when no rows match.
 
