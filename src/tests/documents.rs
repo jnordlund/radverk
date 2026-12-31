@@ -2,6 +2,79 @@ use super::*;
 use crate::{closing::Cmd as X, files::picker::Cmd as C, recovery::Cmd as R};
 use std::fs;
 
+fn reopen(app: &mut App, path: &std::path::Path) {
+    ctrl(app, 'o');
+    app.input(Event::Paste(path.display().to_string()));
+    key(app, Enter);
+    settle(app);
+}
+
+#[test]
+fn reopening_a_changed_file_refreshes_the_editor_in_the_existing_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.sql");
+    fs::write(&path, "SELECT 1;").unwrap();
+    let mut app = query_fixture("DEV");
+    reopen(&mut app, &path);
+    let id = app.tab().id;
+    let doc = app.tab().editor.document_id;
+    app.active().editor.jump_to_location(1, 4);
+    app.active().query.transaction = true;
+    app.active().alias = Some("Report".into());
+    app.active().pinned = true;
+    reopen(&mut app, &path);
+    assert_eq!(app.tab().editor.document_id, doc);
+    fs::write(&path, "\u{feff}SELECT 2;\r\n").unwrap();
+    app.act(Switch(0));
+    reopen(&mut app, &path);
+    assert_eq!(app.tabs.len(), 2);
+    assert_eq!(app.tab().id, id);
+    assert_ne!(app.tab().editor.document_id, doc);
+    assert!(app.tab().pinned && app.tab().query.transaction);
+    assert_eq!(app.tab().alias.as_deref(), Some("Report"));
+    assert_eq!(app.tab().editor.caret().col, 3);
+    assert_eq!(app.tab().editor.file_text(), "SELECT 2;\r\n");
+    assert!(app.tab().editor.catalog.is_some());
+    assert!(!app.tab().editor.dirty() && app.history.is_empty());
+    app.active().editor.insert("X");
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(path).unwrap(), "\u{feff}SELXECT 2;\r\n");
+}
+
+#[test]
+fn reopening_a_dirty_file_preserves_the_original_for_conflict_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.sql");
+    let mut app = editing_file(&path);
+    app.select_target(app.tab().target);
+    let doc = app.tab().editor.document_id;
+    fs::write(&path, "SELECT 2;").unwrap();
+    reopen(&mut app, &path);
+    assert_eq!(app.tab().editor.document_id, doc);
+    assert_eq!(app.tab().editor.file_text(), "SELECT 1;");
+    assert!(app.tab().editor.dirty() && app.notice.contains("Ctrl+S"));
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert!(matches!(app.dialog, Some(Dialog::Conflict(_))));
+    assert_eq!(fs::read_to_string(path).unwrap(), "SELECT 2;");
+}
+
+#[test]
+fn a_late_open_cannot_revert_an_intervening_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.sql");
+    let mut app = editing_file(&path);
+    let started = Instant::now();
+    let old = crate::files::load(path.clone()).unwrap();
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    app.activate_file(app.tab().target, old, started);
+    assert_eq!(app.tab().editor.file_text(), "SELECT 1;");
+    assert!(!app.tab().editor.dirty());
+    assert!(app.notice.contains("Reopen"));
+}
+
 #[test]
 fn picker_batch_pin_preview_and_stale_directory_response() {
     let dir = tempfile::tempdir().unwrap();
@@ -34,6 +107,32 @@ fn picker_batch_pin_preview_and_stale_directory_response() {
     assert!(paint(&mut a, 80, 24).contains("★"));
     key(&mut a, Esc);
     assert!(a.history.is_empty());
+}
+
+#[test]
+fn batch_open_fills_a_missing_tab_and_refreshes_an_existing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let mut app = query_fixture("DEV");
+    let first = folder.join("one.sql");
+    let second = folder.join("two.sql");
+    app.active().missing_file = Some(first.clone());
+    fs::write(&second, "old").unwrap();
+    reopen(&mut app, &second);
+    fs::write(&first, "SELECT 1;").unwrap();
+    fs::write(&second, "SELECT 2;").unwrap();
+    app.act(Open);
+    settle(&mut app);
+    for _ in 0..2 {
+        key(&mut app, Down);
+        key(&mut app, F(8));
+    }
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(app.tabs.len(), 2);
+    assert!(app.tabs[0].missing_file.is_none());
+    assert_eq!(app.tabs[0].editor.text(), "SELECT 1;");
+    assert_eq!(app.tab().editor.text(), "SELECT 2;");
 }
 
 fn save_conflict(dir: &std::path::Path) -> App {
@@ -462,6 +561,81 @@ fn save_all_prompts_in_order_and_escape_cancels_the_remaining_paths() {
         );
     }
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn save_all_keeps_earlier_conflicts_available_after_a_successful_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let path = folder.join("draft.sql");
+    fs::write(&path, "external").unwrap();
+    let mut app = query_fixture("DEV");
+    app.active().editor.insert("SELECT 1;");
+    app.act(New);
+    app.active().editor.insert("SELECT 2;");
+    app.act(SaveAll);
+    for (i, name) in ["draft", "new"].into_iter().enumerate() {
+        assert_eq!(app.current, i);
+        app.input(Event::Paste(folder.join(name).display().to_string()));
+        key(&mut app, Enter);
+        settle(&mut app);
+    }
+    assert!(app.dialog.is_none() && app.tabs[0].editor.dirty());
+    assert_eq!(
+        fs::read_to_string(folder.join("new.sql")).unwrap(),
+        "SELECT 2;"
+    );
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Ctrl+S on tab 1"), "{screen}");
+    app.act(Switch(0));
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert!(matches!(&app.dialog, Some(Dialog::Conflict(c)) if c.path == path));
+    assert!(paint(&mut app, 80, 24).contains("draft-2.sql"));
+    key(&mut app, Char('n'));
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(path).unwrap(), "external");
+    assert_eq!(
+        fs::read_to_string(folder.join("draft-2.sql")).unwrap(),
+        "SELECT 1;"
+    );
+    assert!(app.tabs.iter().all(|t| !t.editor.dirty()));
+}
+
+#[test]
+fn save_all_keeps_a_named_tabs_conflict_until_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let path = folder.join("report.sql");
+    let other = folder.join("other.sql");
+    let mut app = editing_file(&path);
+    fs::write(&path, "external").unwrap();
+    app.act(New);
+    app.active().editor.insert("SELECT 2;");
+    app.act(SaveAll);
+    settle(&mut app);
+    app.input(Event::Paste(other.display().to_string()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(app.notice.contains("Ctrl+S on tab 1"));
+    app.active().editor.insert("-- newer");
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert!(app.notice.contains("Ctrl+S on tab 1"));
+    fs::write(&path, "external again").unwrap();
+    app.act(Switch(0));
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert!(matches!(&app.dialog, Some(Dialog::Conflict(c)) if c.path == path));
+    let review = paint(&mut app, 80, 24);
+    assert!(
+        review.contains("external again") && review.contains("SELECT 1;"),
+        "{review}"
+    );
+    key(&mut app, Esc);
+    assert!(app.tab().editor.dirty());
+    assert_eq!(app.tab().editor.file_text(), "SELECT 1;");
+    assert_eq!(fs::read_to_string(path).unwrap(), "external again");
 }
 
 #[test]

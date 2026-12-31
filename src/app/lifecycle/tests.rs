@@ -35,6 +35,7 @@ fn pending_launch_never_runs_the_restored_query_or_overwrites_a_new_draft() {
     assert_eq!(app.tab().target, target);
     app.active().editor.insert("SELECT 3;");
     tx.send(Ok(OpenedFile {
+        started: std::time::Instant::now(),
         jump: None,
         target,
         doc: document("new.sql"),
@@ -71,6 +72,7 @@ fn launch_of_an_already_restored_file_drops_only_the_temporary_tab() {
     let prior = app.tab().id;
     let placeholder = app.select_launch_tab(0, true);
     app.opening = Some(ready(OpenedFile {
+        started: std::time::Instant::now(),
         jump: None,
         target: 0,
         doc: document("prior.sql"),
@@ -88,6 +90,7 @@ fn ready_file_cannot_replace_the_tab_under_sql_review() {
     app.active().editor.insert("SELECT 1;");
     let original = app.tab().id;
     app.opening = Some(ready(OpenedFile {
+        started: std::time::Instant::now(),
         jump: None,
         target: 0,
         doc: document("next.sql"),

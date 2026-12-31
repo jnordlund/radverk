@@ -22,6 +22,7 @@ use std::{collections::VecDeque, path::PathBuf, time::Instant};
 
 pub(crate) struct OpenedFile {
     target: usize,
+    started: Instant,
     doc: Document,
     placeholder: Option<uuid::Uuid>,
     jump: Option<crate::project::navigation::Jump>,
@@ -326,6 +327,7 @@ impl App {
         let target = self.target;
         self.opening = Some(start(move || {
             let path = radverk::expand_home(path)?;
+            let started = Instant::now();
             let doc = files::load(path.clone())?;
             if let Some(expected) = jump.and_then(|j| j.version)
                 && (doc.path != path
@@ -336,6 +338,7 @@ impl App {
             Ok(OpenedFile {
                 jump,
                 target,
+                started,
                 doc,
                 placeholder,
             })
