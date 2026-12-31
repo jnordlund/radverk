@@ -359,6 +359,7 @@ static SHORTCUTS: &[Shortcut] = &[
     entry(Files, "t / k", "Recovery · Toggle copies / keep off").sql(),
     entry(Files, "Enter / Esc", "Recovery warning · Review / dismiss").sql(),
     entry(Files, "o / b", "Recovery · Open draft / both versions").sql(),
+    entry(Files, "Enter", "Recovery · Toggle source path / SQL").sql(),
     entry(Files, "Ctrl+G", "Save SQL as a new file").button("Save as", Action::SaveAs),
     entry(Files, "Ctrl+U", "Clear file path"),
     entry(Files, "F3", "Open SQL library").button("Library", Action::Library),

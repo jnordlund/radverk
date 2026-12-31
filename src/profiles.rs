@@ -41,6 +41,7 @@ pub enum Command {
     Select(usize),
     Menu(usize),
     Tabs,
+    Recover,
     NewQuery,
     Browse,
     Open,
@@ -1211,6 +1212,7 @@ impl Panel {
             }
             return match k.code {
                 Char('n') if !self.profiles.is_empty() => Some(ProfileCommand(C::NewQuery)),
+                Char('r') if !self.profiles.is_empty() => Some(ProfileCommand(C::Recover)),
                 Char('e') if !self.profiles.is_empty() => Some(ProfileCommand(C::Edit)),
                 Char('t') if !self.profiles.is_empty() => Some(ProfileCommand(C::Test)),
                 Enter if self.profiles.is_empty() => Some(WELCOME[self.selected].2),
@@ -1965,6 +1967,7 @@ impl App {
             ProfileCommand(
                 Command::Star
                 | Command::Open
+                | Command::Recover
                 | Command::NewQuery
                 | Command::Browse
                 | Command::Tabs
@@ -2009,15 +2012,17 @@ impl App {
                     self.star_profile(id);
                 }
             }
-            ProfileCommand(cmd @ (Command::Open | Command::NewQuery | Command::Browse))
-                if panel.setup
-                    && panel.loaded
-                    && panel.form.is_none()
-                    && self.connections.saving_stars.is_none() =>
+            ProfileCommand(
+                cmd @ (Command::Open | Command::Recover | Command::NewQuery | Command::Browse),
+            ) if panel.setup
+                && panel.loaded
+                && panel.form.is_none()
+                && self.connections.saving_stars.is_none() =>
             {
                 if let Some(profile) = panel.profiles.get(panel.selected) {
                     use crate::cli::OpenMode;
                     let mode = match cmd {
+                        Command::Recover => OpenMode::Recover,
                         Command::NewQuery => OpenMode::NewQuery,
                         Command::Browse => OpenMode::Browse,
                         _ => OpenMode::Restore,

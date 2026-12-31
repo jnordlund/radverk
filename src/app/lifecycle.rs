@@ -11,6 +11,7 @@ impl App {
         self.bacpac.as_ref().is_some_and(|f| f.running())
             || self.dialog.as_ref().is_some_and(Dialog::busy)
             || self.recovery.job.is_some()
+            || self.recovery.preferences.is_some()
             || self.completion.is_some()
             || self
                 .tabs
@@ -182,7 +183,7 @@ impl App {
                     panel.refresh_outcomes(&self.history);
                 }
             }
-            if let Some(message) = tab.poll_save() {
+            if let Some(message) = tab.poll_save(&mut self.recovery) {
                 if let Some(path) = tab.saving_path.take() {
                     if tab.save_error.is_none() {
                         if let Some(d) = &tab.file {

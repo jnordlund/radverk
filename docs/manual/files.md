@@ -49,15 +49,21 @@ Radverk preserves LF and CRLF line endings when you save, run or copy SQL, even 
 
 When you reopen a profile, Radverk restores its layout, tabs, active tab, targets and file references. It restores the cursor and scroll position where possible. Restoring opens no transactions or agent connections, restores no results and never runs the SQL.
 
+To recover local work without signing in, select a saved profile and press `r` or click **Recover**. From the terminal, run `radverk --recover --profile lab`. Radverk opens **Workspace recovery** without connecting. You can review drafts, press `Esc` to return to the restored tabs, and edit and save files locally. Running SQL or refreshing objects still requires the profile’s usual authentication.
+
 Choose **Restore previous workspace** in `Ctrl+P` on a live profile. Press `w` to reopen previous files alongside your current tabs. For a missing file, select its row and use `l` to locate it, `r` to retry or `s` to skip the file and keep a blank tab.
 
 **Automatic SQL copies are off by default.** The first time you use a profile, click **Auto-copy SQL** above the footer or open **Restore previous workspace** with `Ctrl+P`. Press `t` to enable copies or `k` to keep them off. Radverk remembers this choice for the active tab’s profile. Press `t` in the same panel to change it later.
 
-While enabled, Radverk copies unsaved SQL every 30 seconds. Copies contain plain text, including any secrets in the script. They are stored under `recovery` in the configuration directory with access restricted to your user. Normal exit removes this session's automatic copies. Use **Keep local draft** during close to keep a copy explicitly, even with automatic copies off.
+While enabled, Radverk copies unsaved SQL every 30 seconds. Copies contain plain text, including any secrets in the script. They are stored under `recovery` in the configuration directory with access restricted to your user. Other windows using the profile check the setting every 30 seconds and when you open **Workspace recovery**.
+
+Saving a tab removes its automatic copy when the tab has no further edits. Disabling copies removes each open window’s automatic copies for that profile when it sees the change. Normal exit removes this session’s automatic copies. Copies from interrupted sessions and drafts you explicitly kept remain available for review. Use **Keep local draft** during close to keep a copy even with automatic copies off.
 
 If Radverk can save the workspace when your terminal closes, it marks tabs with unsaved edits without recording their SQL in the workspace. On reopening, the warning identifies empty untitled tabs, files reopened from disk and unavailable files. Edits before the first copy or after the last copy can be lost. With copies off, unsaved edits have no automatic backup.
 
 Press `Enter` to review available copies or settings, or `Esc` to dismiss the warning. Check the time, target and file of each copy. Press `o` for an unsaved draft or `b` to open both the draft and the current disk file. Saving the draft requires a path. To remove a stored copy, press `d`, check the selection and press `d` again. On startup, Radverk removes inactive copies older than seven days for loaded profiles.
+
+For drafts from files, check the filename and nearby folders in the list. Press `Enter` or click **Full path** to see the entire source path. Scroll with `PgUp`, `PgDn` or the mouse wheel. Press `Enter` again to return to the SQL preview.
 
 ## Review a close or exit
 

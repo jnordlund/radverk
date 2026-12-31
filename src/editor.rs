@@ -283,9 +283,13 @@ impl Editor {
         if let Some(value) = self.dirty.get() {
             return value;
         }
-        let value = !self.endings.matches(&self.state.lines, &self.original);
+        let value = !self.matches_file(&self.original);
         self.dirty.set(Some(value));
         value
+    }
+
+    pub(crate) fn matches_file(&self, sql: &str) -> bool {
+        self.endings.matches(&self.state.lines, sql)
     }
 
     pub fn original(&self) -> &str {
