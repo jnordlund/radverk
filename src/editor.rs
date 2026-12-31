@@ -194,6 +194,66 @@ fn at_char(text: &str, pos: usize) -> Option<usize> {
         .nth(pos)
 }
 
+/// Copy an editor revision in bounded slices. Joining the chunks and restoring
+/// the original line endings happen on the recovery worker.
+pub(crate) struct FileCopy {
+    document: uuid::Uuid,
+    revision: u64,
+    endings: Endings,
+    row: usize,
+    col: usize,
+    chunks: Vec<String>,
+}
+
+impl FileCopy {
+    pub fn new(editor: &Editor) -> Self {
+        Self {
+            document: editor.document_id,
+            revision: editor.revision,
+            endings: editor.endings.clone(),
+            row: 0,
+            col: 0,
+            chunks: Vec::new(),
+        }
+    }
+
+    pub fn matches(&self, editor: &Editor) -> bool {
+        self.document == editor.document_id && self.revision == editor.revision
+    }
+
+    pub fn read_chunk(&mut self, editor: &Editor) -> bool {
+        debug_assert!(self.matches(editor));
+        // Count breaks too, so both a long line and a file of empty lines yield.
+        let mut budget = 32 * 1024;
+        let mut text = String::new();
+        let lines = &editor.state.lines;
+        for line in lines.iter_row().skip(self.row) {
+            let count = budget.min(line.len() - self.col);
+            text.extend(&line[self.col..self.col + count]);
+            self.col += count;
+            budget -= count;
+            if budget == 0 && (self.col < line.len() || self.row + 1 < lines.len()) {
+                break;
+            }
+            self.row += 1;
+            self.col = 0;
+            if self.row < lines.len() {
+                text.push('\n');
+                budget -= 1;
+                if budget == 0 {
+                    break;
+                }
+            }
+        }
+        self.chunks.push(text);
+        self.row == lines.len()
+    }
+
+    pub fn finish(self) -> String {
+        self.endings.render(self.chunks.concat(), 0)
+    }
+}
+
 impl Editor {
     pub fn new(sql: &str) -> Self {
         let mut state = EditorState::new(Lines::from(sql.replace("\r\n", "\n")));

@@ -191,6 +191,38 @@ fn preview_and_filtered_partial_results_use_only_visible_loaded_rows() {
 }
 
 #[test]
+fn original_row_reveals_a_preview_left_on_messages() {
+    for (w, h) in [(80, 24), (120, 34)] {
+        let mut app = query_fixture("DEV");
+        let a = app.active();
+        a.preview = true;
+        a.status = "Table preview";
+        a.grid = grid(&["Id"], vec![vec![Number(1)]]);
+        let mut b = app.blank(0, "Other", "");
+        b.preview = true;
+        b.status = "Table preview";
+        b.grid = grid(&["Id"], vec![vec![Number(1)], vec![Number(2)]]);
+        b.grid.messages = true;
+        app.tabs.push(b);
+        app.focus(Pane::Results);
+        assert!(compare(&mut app).contains("Only B 1"));
+        assert!(app.tabs[1].grid.messages);
+        if w == 80 {
+            key(&mut app, Char('b'));
+        } else {
+            paint(&mut app, w, h);
+            click(&mut app, CompareCommand(C::Original(true)));
+        }
+        assert!(app.dialog.is_none());
+        assert_eq!(app.current, 1);
+        assert!(!app.tab().grid.messages);
+        assert_eq!(app.tab().grid.row, 1);
+        paint(&mut app, w, h);
+        find(&app, Cell(1, 0));
+    }
+}
+
+#[test]
 fn invalid_schemas_null_duplicate_and_mixed_key_types_are_explicit() {
     for (b, message) in [
         (grid(&["Id", "Id"], vec![]), "unique, non-empty"),

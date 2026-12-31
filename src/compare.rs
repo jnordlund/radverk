@@ -656,7 +656,7 @@ impl App {
             self.current = index;
             self.tab_cursor = index;
             self.dialog = None;
-            self.focus(Pane::Results);
+            self.act(Results);
             return;
         }
         if let Some(Dialog::Compare(p)) = &mut self.dialog

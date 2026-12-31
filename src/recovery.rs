@@ -2,15 +2,16 @@
 //! An exclusive lock follows each atomic rename for the life of a live draft.
 use crate::{
     app::{Action, App, Dialog},
+    editor::FileCopy,
     files,
     workspace::{Job, poll, start},
 };
 use radverk::storage::{IoContext, Profiles, Result};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs::{self, File},
-    io::Write,
+    io::{BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -109,7 +110,7 @@ impl Store {
                 if m.mode() & 0o077 != 0 || m.uid() != unsafe { libc::geteuid() } {
                     continue;
                 }
-                let Ok(d) = serde_json::from_reader::<_, Draft>(&lock) else {
+                let Ok(d) = serde_json::from_reader::<_, Draft>(BufReader::new(&lock)) else {
                     continue;
                 };
                 if d.profile != *id {
@@ -180,8 +181,11 @@ impl Store {
             return self.remove_live(id);
         }
         let mut next = tempfile::NamedTempFile::new_in(&dir).io_context(ERROR)?;
-        serde_json::to_writer(&mut next, &d).map_err(|_| ERROR)?;
-        next.flush().io_context(ERROR)?;
+        {
+            let mut writer = BufWriter::new(&mut next);
+            serde_json::to_writer(&mut writer, &d).map_err(|_| ERROR)?;
+            writer.flush().io_context(ERROR)?;
+        }
         next.as_file().try_lock().map_err(|_| ERROR)?;
         // Another window may have disabled copies while we prepared this one.
         if !keep && !enabled(&dir)? {
@@ -226,7 +230,7 @@ impl Store {
     fn delete(&mut self, i: usize) -> Result<()> {
         let (p, d) = self.copies.get(i).ok_or(ERROR)?;
         let f = radverk::storage::lock_replacement(p, ERROR)?;
-        let current: Draft = serde_json::from_reader(&f).map_err(|_| ERROR)?;
+        let current: Draft = serde_json::from_reader(BufReader::new(&f)).map_err(|_| ERROR)?;
         if current.time != d.time || current.sql != d.sql {
             return Err(ERROR.into());
         }
@@ -235,6 +239,59 @@ impl Store {
         Ok(())
     }
 }
+
+// Keep the normal recovery job in charge of file locks, saves and shutdown
+// while the terminal feeds it complete drafts in small, interruptible steps.
+struct Copies {
+    tabs: VecDeque<PendingCopy>,
+    writer: std::sync::mpsc::Sender<(Uuid, Draft, FileCopy)>,
+}
+
+struct PendingCopy {
+    tab: Uuid,
+    profile: String,
+    retried: bool,
+    partial: Option<FileCopy>,
+}
+
+impl Copies {
+    fn step(&mut self, app: &App) {
+        let Some(mut pending) = self.tabs.pop_front() else {
+            return;
+        };
+        let Some(i) = app.tabs.iter().position(|t| t.id == pending.tab) else {
+            return;
+        };
+        let t = &app.tabs[i];
+        if app.sources[t.target].profile.id != pending.profile
+            || !t.editor.dirty()
+            || app.keeping(t)
+        {
+            return;
+        }
+        let mut copy = pending
+            .partial
+            .take()
+            .unwrap_or_else(|| FileCopy::new(&t.editor));
+        if !copy.matches(&t.editor) {
+            // Never mix revisions. Give other tabs a turn, then retry once
+            // so continuous typing cannot hold up an explicit save.
+            if !pending.retried {
+                pending.retried = true;
+                self.tabs.push_back(pending);
+            }
+        } else if copy.read_chunk(&t.editor) {
+            let draft = app.recovery_draft(i, String::new());
+            if self.writer.send((t.id, draft, copy)).is_err() {
+                self.tabs.clear();
+            }
+        } else {
+            pending.partial = Some(copy);
+            self.tabs.push_front(pending);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Recovery {
     pub store: Store,
@@ -242,6 +299,7 @@ pub struct Recovery {
     pub(crate) preferences: Option<Job<Store>>,
     due: Option<Instant>,
     copy_due: bool,
+    preparing: Option<Copies>,
     pub kept: BTreeMap<Uuid, (Uuid, u64)>,
     pub message: String,
     failed: bool,
@@ -250,6 +308,10 @@ pub struct Recovery {
 }
 impl Recovery {
     pub fn timeout(&self, now: Instant) -> Duration {
+        // Poll for input between slices, even when no redraw is due.
+        if self.preparing.is_some() {
+            return Duration::ZERO;
+        }
         // While a writer owns the store, the normal busy tick polls its result.
         if self.job.is_some() {
             return Duration::MAX;
@@ -344,7 +406,7 @@ impl App {
             self.review_recovery();
         }
     }
-    fn recovery_draft(&self, i: usize) -> Draft {
+    fn recovery_draft(&self, i: usize, sql: String) -> Draft {
         let t = &self.tabs[i];
         let p = &self.sources[t.target].profile;
         Draft {
@@ -352,7 +414,7 @@ impl App {
             database: t.query.database.as_ref().unwrap_or(&p.database).clone(),
             file: t.document_path().map(Path::to_owned),
             time: chrono::Local::now().to_rfc3339(),
-            sql: t.editor.file_text(),
+            sql,
             position: t.editor.position(),
         }
     }
@@ -360,7 +422,7 @@ impl App {
         if self.recovery.job.is_some() || !self.live() || !self.tabs[i].editor.dirty() {
             return;
         }
-        let d = self.recovery_draft(i);
+        let d = self.recovery_draft(i, self.tabs[i].editor.file_text());
         let t = &self.tabs[i];
         let id = t.id;
         self.recovery
@@ -377,6 +439,7 @@ impl App {
     }
     pub fn recovery_tick(&mut self, now: Instant) {
         if let Some(res) = poll(&mut self.recovery.job) {
+            self.recovery.preparing = None;
             let status = res.and_then(|(store, r)| {
                 self.recovery.store = store;
                 r
@@ -399,6 +462,18 @@ impl App {
             }
         }
         if self.recovery.job.is_some() {
+            if let Some(mut copies) = self.recovery.preparing.take() {
+                let start = Instant::now();
+                while !copies.tabs.is_empty() {
+                    copies.step(self);
+                    if start.elapsed() >= Duration::from_millis(2) {
+                        break;
+                    }
+                }
+                if !copies.tabs.is_empty() {
+                    self.recovery.preparing = Some(copies);
+                }
+            }
             return;
         }
         if self.recovery.timeout(now).is_zero() {
@@ -445,30 +520,37 @@ impl App {
         if !due {
             return;
         }
-        let mut items = vec![];
-        for (i, t) in self.tabs.iter().enumerate() {
-            if self
-                .recovery
-                .store
-                .enabled
-                .contains(&self.place_key(t.target))
+        let mut tabs = VecDeque::new();
+        for t in &self.tabs {
+            let profile = self.place_key(t.target);
+            if self.recovery.store.enabled.contains(&profile)
                 && t.editor.dirty()
-                && self.recovery.kept.get(&t.id) != Some(&(t.editor.document_id, t.editor.revision))
+                && !self.keeping(t)
             {
-                items.push((t.id, self.recovery_draft(i)))
+                tabs.push_back(PendingCopy {
+                    tab: t.id,
+                    profile,
+                    retried: false,
+                    partial: None,
+                });
             }
         }
-        if items.is_empty() && self.recovery.store.live.is_empty() {
+        if tabs.is_empty() && self.recovery.store.live.is_empty() {
             return;
         }
+        let retain = tabs.iter().map(|t| t.tab).collect();
+        let (writer, drafts) = std::sync::mpsc::channel();
+        self.recovery.preparing = Some(Copies { tabs, writer });
         self.recovery.update(move |s| {
-            s.cleanup(&items.iter().map(|x| x.0).collect())?;
-            for (id, d) in items {
-                s.write(id, d, false)?
+            s.cleanup(&retain)?;
+            for (id, mut draft, copy) in drafts {
+                draft.sql = copy.finish();
+                s.write(id, draft, false)?
             }
             Ok(())
         })
     }
+
     pub fn review_recovery(&mut self) {
         self.refresh_recovery_choices();
         let missing = self

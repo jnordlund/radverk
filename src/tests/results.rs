@@ -162,6 +162,19 @@ fn batch_visibility_moves_the_cursor_only_when_its_column_disappears() {
 }
 
 #[test]
+fn rejected_column_changes_preserve_undo() {
+    let mut app = App::new();
+    app.focus(Pane::Results);
+    for code in [Char('v'), Home, Char('o'), Char(' ')] {
+        key(&mut app, code);
+    }
+    assert_eq!(app.tab().grid.order(), [0]);
+    assert!(paint(&mut app, 80, 24).contains("Keep at least one column visible"));
+    key(&mut app, Char('u'));
+    assert_eq!(app.tab().grid.order(), [0, 1, 2, 3]);
+}
+
+#[test]
 fn showing_a_hidden_filter_hit_updates_the_warning_and_undo_restores_it() {
     let mut app = App::new();
     app.focus(Pane::Results);
