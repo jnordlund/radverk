@@ -70,14 +70,7 @@ impl App {
             _ => {}
         }
     }
-    pub fn export_options(&self) -> String {
-        let f = &self.formats;
-        let o = f.options;
-        let sep = match o.separator {
-            Separator::Comma => "comma",
-            Separator::Semicolon => "semicolon",
-            Separator::Tab => "tab",
-        };
+    pub fn export_estimate_kib(&self) -> u64 {
         let g = &self.tab().grid;
         let (cols, count, first) = if self.export_selection && !g.visible.is_empty() {
             let (rows, cols) = g.selection();
@@ -97,24 +90,7 @@ impl App {
         }
         let estimate = bytes as u64 * count as u64 * cols.len() as u64
             / (count.clamp(1, 16) * cols.len().clamp(1, 128)) as u64;
-        format!(
-            "Estimated data ~{} KiB (sample, before format overhead)\nCSV · {sep} · {} · UTF-8{}    JSON · {}\nProfile {} · {}  {}",
-            estimate.div_ceil(1024),
-            if o.omit_headers {
-                "no header"
-            } else {
-                "header"
-            },
-            if o.bom { " BOM" } else { "" },
-            if o.compact { "compact" } else { "indented" },
-            f.slot + 1,
-            if f.presets.data[f.slot].is_some() {
-                "used"
-            } else {
-                "empty"
-            },
-            f.presets.status
-        )
+        estimate.div_ceil(1024)
     }
 }
 

@@ -342,10 +342,23 @@ fn stamp(path: &Path) -> Result<Option<Stamp>> {
     }))
 }
 
-enum Format {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Format {
     Csv,
     Json,
     Excel,
+}
+
+impl Format {
+    /// Resolve the file type for the dialog and writer without accessing the filesystem.
+    pub fn from_path(path: &Path) -> Option<Self> {
+        match path.extension().and_then(|s| s.to_str()) {
+            Some(ext) if ext.eq_ignore_ascii_case("csv") => Some(Self::Csv),
+            Some(ext) if ext.eq_ignore_ascii_case("json") => Some(Self::Json),
+            Some(ext) if ext.eq_ignore_ascii_case("xlsx") => Some(Self::Excel),
+            _ => None,
+        }
+    }
 }
 
 pub struct Destination {
@@ -357,12 +370,7 @@ pub struct Destination {
 impl Destination {
     pub fn check(path: PathBuf) -> Result<Self> {
         let path = crate::expand_home(path)?;
-        let format = match path.extension().and_then(|s| s.to_str()) {
-            Some(ext) if ext.eq_ignore_ascii_case("csv") => Format::Csv,
-            Some(ext) if ext.eq_ignore_ascii_case("json") => Format::Json,
-            Some(ext) if ext.eq_ignore_ascii_case("xlsx") => Format::Excel,
-            _ => return Err("Use a .csv, .json or .xlsx file name.".into()),
-        };
+        let format = Format::from_path(&path).ok_or("Use a .csv, .json or .xlsx file name.")?;
         let before = stamp(&path)?;
         Ok(Self {
             path,
