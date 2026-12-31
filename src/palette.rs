@@ -110,6 +110,11 @@ impl Entry {
                 ("May change data · Opens controls for review first.", true)
             }
             Sidebar(Side::CloseOthers) => ("Review unpinned tabs before closing.", true),
+            #[cfg(target_os = "linux")]
+            SessionPassword => (
+                "Refreshes objects using a password held in memory until exit.",
+                false,
+            ),
             Sidebar(Side::AskAgent) => (
                 "Creates a local question draft. No access is granted.",
                 false,
@@ -616,6 +621,15 @@ impl Commands {
                     Sidebar(Side::BrowseDatabases),
                 );
                 self.add(Connections, "t", "Test connection", Sidebar(Side::Test));
+                #[cfg(target_os = "linux")]
+                if profile.uses_password() {
+                    self.add(
+                        Connections,
+                        "u",
+                        "Re-enter session password",
+                        SessionPassword,
+                    );
+                }
                 self.add(Connections, "e", "Edit profile", Sidebar(Side::EditProfile));
                 self.add(
                     Connections,

@@ -150,6 +150,40 @@ class PagesTests(unittest.TestCase):
                     build_site(releases, self.site, verify=True)
                 self.assertEqual((self.site / "preview").read_bytes(), previous)
 
+    def test_documented_commands_wait_for_the_first_download(self):
+        manual = Path(__file__).resolve().parents[1] / "docs/manual"
+        stable = (manual / "getting-started.md").read_text().split("## Linux\n", 1)[1]
+        options = (manual / "installation.md").read_text()
+        # Instructions for adding options must match the new invocation too.
+        self.assertNotIn("| sh -s --", options)
+        (self.root / "sh").symlink_to("/bin/sh")
+        curl = self.root / "curl"
+        curl.write_text("""#!/bin/sh
+[ "$2" = "$URL" ] || exit 99
+if [ "$STATUS" != 6 ]; then
+    echo 'echo "$@" > "$DOWNLOADS/ran"'
+    echo 'exit "$INSTALL_STATUS"'
+fi
+exit "$STATUS"
+""")
+        curl.chmod(0o755)
+        marker = self.root / "ran"
+        for text, channel, flags in ((stable, "install", ""), (options, "install", "--minimal"),
+                                     (options, "preview", "")):
+            url = f"https://radverk.dev/{channel}"
+            command, = (line for line in text.splitlines() if url in line)
+            for download, install in ((6, 0), (18, 0), (0, 0), (0, 17)):
+                with self.subTest(command=command, download=download, install=install):
+                    env = dict(self.env, PATH=str(self.root), URL=url, STATUS=str(download),
+                               INSTALL_STATUS=str(install))
+                    result = subprocess.run(["sh", "-c", command], env=env, capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode, download or install, result.stderr)
+                    if download:
+                        self.assertFalse(marker.exists())
+                    else:
+                        self.assertEqual(marker.read_text(), flags + "\n")
+                        marker.unlink()
+
     def test_install_update_and_failed_download(self):
         for arch, name in (("x86_64", "radverk-linux.sh"), ("aarch64", "radverk-linux-aarch64.sh")):
             with self.subTest(arch=arch):

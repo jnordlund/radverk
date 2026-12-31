@@ -148,6 +148,39 @@ pub const CLIENT: usize = 14;
 const KERBEROS: &str = "Kerberos";
 const SQL: &str = "SQL password";
 
+// A single '=' can be part of a SQL login or database name. Keep option
+// assignments and multi-part connection strings out of visible fields.
+fn looks_like_connection_string(text: &str) -> bool {
+    let mut options = text.split(';').filter_map(|part| part.split_once('='));
+    let Some((key, _)) = options.next() else {
+        return false;
+    };
+    options.next().is_some()
+        || matches!(
+            key.trim().to_ascii_lowercase().as_str(),
+            "data source"
+                | "server"
+                | "address"
+                | "addr"
+                | "network address"
+                | "initial catalog"
+                | "database"
+                | "user id"
+                | "uid"
+                | "user"
+                | "password"
+                | "pwd"
+                | "access token"
+                | "encrypt"
+                | "servercertificate"
+                | "server certificate"
+                | "trustservercertificate"
+                | "trust server certificate"
+                | "integrated security"
+                | "persist security info"
+        )
+}
+
 pub fn authentication(profile: &Profile) -> &'static str {
     if profile.kerberos {
         KERBEROS
@@ -164,6 +197,9 @@ pub struct Form {
     pub fields: [String; LABELS.len()],
     pub environment: Environment,
     draft: String,
+    // USER is shared by the SQL login and the two Entra methods. Keep the
+    // inactive value only in this form, never in the saved profile.
+    other_user: String,
     pin: Option<ServerCertificate>,
     verified_target: Option<(Environment, String, String)>,
     pub secret: Secret,
@@ -191,10 +227,12 @@ impl Form {
                 p.group.clone(),
                 p.color.map(String::from).unwrap_or_default(),
                 p.trust_server_certificate.to_string(),
-                if !p.session_password() {
-                    KEYRING
-                } else {
+                if !p.uses_password() {
+                    DEFAULT_STORAGE
+                } else if p.session_password() {
                     SESSION
+                } else {
+                    KEYRING
                 }
                 .into(),
                 authentication(p).into(),
@@ -246,6 +284,7 @@ impl Form {
             hide_tls: false,
             original,
             draft: Uuid::new_v4().to_string(),
+            other_user: String::new(),
             fields,
             secret: Secret::default(),
             field: NAME,
@@ -382,11 +421,6 @@ impl Form {
 
     fn cycle(&mut self, delta: isize) {
         let next = |i: usize, len: usize| (i as isize + delta).rem_euclid(len as isize) as usize;
-        if self.field == AUTH {
-            self.secret.zeroize();
-            self.fields[TRUST] = "false".into();
-            self.fields[STORAGE] = DEFAULT_STORAGE.into();
-        }
         let field = &mut self.fields[self.field];
         let choices: &[&str] = match self.field {
             ENV => {
@@ -409,13 +443,26 @@ impl Form {
             _ => return,
         };
         let i = choices.iter().position(|v| v == field).unwrap();
-        *field = choices[next(i, choices.len())].into();
+        let value = choices[next(i, choices.len())];
+        let swap_user = self.field == AUTH && (*field == SQL) != (value == SQL);
+        *field = value.into();
+        if self.field == AUTH {
+            self.secret.zeroize();
+            self.fields[TRUST] = "false".into();
+            if swap_user {
+                std::mem::swap(&mut self.fields[USER], &mut self.other_user);
+            }
+        }
+    }
+
+    fn is_choice(field: usize) -> bool {
+        matches!(field, AUTH | ENV | TRUST | STORAGE | READ_ONLY)
     }
 
     fn input(&mut self) -> Option<&mut String> {
         match self.field {
             PASSWORD => Some(&mut self.secret),
-            AUTH | ENV | TRUST | STORAGE | READ_ONLY => None,
+            i if Self::is_choice(i) => None,
             i => Some(&mut self.fields[i]),
         }
     }
@@ -1074,7 +1121,8 @@ impl Panel {
     }
 
     pub fn paste(&mut self, text: Secret) {
-        if self.overlay.is_some()
+        if text.is_empty()
+            || self.overlay.is_some()
             || self.busy()
             || self.review.is_some()
             || self.save_problem.is_some()
@@ -1109,7 +1157,13 @@ impl Panel {
             }
             return;
         }
-        if form.field != PASSWORD && text.contains('=') {
+        let use_import = match form.field {
+            PASSWORD => false,
+            DATABASE => looks_like_connection_string(&text),
+            USER if !form.entra() => looks_like_connection_string(&text),
+            _ => text.contains('='),
+        };
+        if use_import {
             self.fail("Use Import for a connection string.");
             return;
         }
@@ -1250,21 +1304,23 @@ impl Panel {
                 {
                     C::Cycle(form.field, if k.code == Left { -1 } else { 1 })
                 }
-                Char(' ') if matches!(form.field, AUTH | ENV | TRUST | STORAGE | READ_ONLY) => {
-                    C::Field(form.field)
-                }
+                Char(' ') if Form::is_choice(form.field) => C::Field(form.field),
                 Char('k') if k.modifiers == Mods::CONTROL && form.connection() => C::InspectPin,
                 Char('s') if k.modifiers == Mods::CONTROL => C::Save,
                 Char('t') if k.modifiers == Mods::CONTROL => C::Test,
                 _ => {
+                    let pin = form.field == PIN;
                     let input = form.input()?;
                     match k.code {
                         Backspace => {
-                            input.pop();
+                            input.pop()?;
                         }
                         Char('u') if k.modifiers == Mods::CONTROL => {
+                            if input.is_empty() && !pin {
+                                return None;
+                            }
                             input.zeroize();
-                            if form.field == PIN {
+                            if pin {
                                 form.pin = None;
                             }
                         }
@@ -1472,7 +1528,11 @@ impl Panel {
         if self.creating() && cmd == Save && self.form.as_ref().is_some_and(|f| !f.import) {
             return Err("Press Ctrl+T to test before saving.".into());
         }
-        self.clear_feedback();
+        let moving_focus = self.form.is_some()
+            && (matches!(cmd, Step(_)) || matches!(cmd, Field(i) if !Form::is_choice(i)));
+        if self.failure.is_none() || !moving_focus {
+            self.clear_feedback();
+        }
         if (self.setup && matches!(cmd, Test | Save) || cmd == Databases)
             && let Some(f) = &mut self.form
             && let Some(&field) = f.order().iter().find(|&&i| {
@@ -2604,6 +2664,52 @@ mod setup_tests {
         assert!(!p.busy() && p.review.is_none() && app.tab().query.session.is_none());
     }
     #[test]
+    fn failed_login_keeps_details_while_navigating_until_the_input_changes() {
+        use crate::tests::{click, ctrl};
+        for (width, height) in [(80, 24), (120, 34)] {
+            let mut app = App::new();
+            let mut panel = Panel::welcome(Profiles::default());
+            panel.command(Command::Add).unwrap();
+            let f = panel.form.as_mut().unwrap();
+            f.fields[USER] = "reader".into();
+            f.secret = Secret::new("hidden263".into());
+            panel.job = Some(start(|| {
+                Ok(Update::TestFailed(Failure {
+                    reason: "Login rejected.".into(),
+                    field: Some(TestField::Password),
+                    stage: "Login",
+                    code: "18456".into(),
+                }))
+            }));
+            app.dialog = Some(Dialog::Profiles(Box::new(panel)));
+            settle(&mut app);
+            let screen = paint(&mut app, width, height);
+            assert!(screen.contains("Test failed · Stage  Login  "));
+            assert!(screen.contains("› Password") && !screen.contains("hidden263"));
+            key(&mut app, F(2));
+            assert!(paint(&mut app, width, height).contains("Code  18456"));
+            key(&mut app, Esc);
+            key(&mut app, BackTab);
+            let screen = paint(&mut app, width, height);
+            assert!(screen.contains("› SQL user") && screen.contains("F2 Details"));
+            click(&mut app, ProfileCommand(Command::Field(PASSWORD)));
+            let screen = paint(&mut app, width, height);
+            assert!(
+                screen.contains("› Password") && screen.contains("Test failed · Stage  Login  ")
+            );
+            click(&mut app, ProfileCommand(Command::Details));
+            key(&mut app, Tab);
+            let screen = paint(&mut app, width, height);
+            assert!(screen.contains("Code  18456") && screen.contains("F2 Hide"));
+            key(&mut app, BackTab);
+            ctrl(&mut app, 'u');
+            let screen = paint(&mut app, width, height);
+            assert!(screen.contains("Test connection") && !screen.contains("18456"));
+            assert!(!screen.contains("F2 Details") && !screen.contains("Login rejected"));
+        }
+    }
+
+    #[test]
     fn failed_test_keeps_draft_and_only_a_painted_success_can_be_approved() {
         let mut app = App::new();
         let mut panel = Panel::welcome(Profiles::default());
@@ -2627,7 +2733,7 @@ mod setup_tests {
         settle(&mut app);
         let screen = paint(&mut app, 80, 24);
         assert!(screen.contains("Cannot open database") && screen.contains("Retry connection"));
-        assert!(screen.contains("Test failed · Stage  Database"));
+        assert!(screen.contains("Test failed · Stage  Database  "));
         assert!(screen.contains("› Database") && screen.contains("F2 Details"));
         assert!(!screen.contains("hidden96") && !screen.contains("4060"));
         key(&mut app, F(2));

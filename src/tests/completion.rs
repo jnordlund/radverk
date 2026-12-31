@@ -152,6 +152,55 @@ fn completion_filters_typed_table_prefix_and_uses_matching_catalog_only() {
 }
 
 #[test]
+fn use_resolves_only_loaded_catalogs_from_the_tabs_profile() {
+    let mut a = fixture("USE [other]]db]\nGO\nSELECT i| FROM dbo.Items i");
+    let target = a.tab().target;
+    let id = a.sources[target].profile.id.clone();
+    let mut unrelated = query_fixture("DEV").sources.remove(0);
+    unrelated.profile.database = "other]db".into();
+    unrelated.install((*a.sources[target].catalog).clone());
+    a.sources.push(unrelated);
+    let other = a.database_target(&id, "other]db").unwrap();
+    key(&mut a, Char('.'));
+    assert!(labels(&a).is_empty());
+    assert!(paint(&mut a, 80, 24).contains("Schema unavailable · USE other]db"));
+    assert!(a.sources.iter().all(|s| s.job.is_none()));
+    a.sources[other].install(Catalog::from(vec![Object {
+        kind: Kind::Table,
+        schema: "dbo".into(),
+        name: "Items".into(),
+        columns: vec![("other".into(), "int".into())],
+    }]));
+    ctrl(&mut a, ' ');
+    assert_eq!(labels(&a), ["other"]);
+    assert!(a.tab().editor.hint.is_none());
+    key(&mut a, Backspace);
+    key(&mut a, Char('.'));
+    assert_eq!(labels(&a), ["other"]);
+    a.sources[other].retired = true;
+    a.act(Suggest);
+    assert!(labels(&a).is_empty());
+    assert_eq!(a.tab().target, target);
+    assert!(a.tab().query.database.is_none() && a.tab().query.session.is_none());
+}
+
+#[test]
+fn use_obeys_the_cursor_and_ignores_literals_comments_and_query_hints() {
+    for sql in [
+        "USE missing; use /* db */ radverk_test\nSELECT i.te| FROM dbo.Items i",
+        "USE \"radverk_test\"; SELECT i.te| FROM dbo.Items i; USE missing;",
+        "SELECT 'USE missing;', [USE] FROM t; -- USE missing\nSELECT i.te| FROM dbo.Items i",
+        "SELECT 1 OPTION (USE HINT ('x')); SELECT i.te| FROM dbo.Items i",
+    ] {
+        assert_eq!(labels(&fixture(sql)), ["tenant"], "{sql}");
+    }
+    let a = fixture("DECLARE @i int = 0\nUSE missing\nSELECT i.| FROM dbo.Items i");
+    assert!(labels(&a).is_empty());
+    let a = fixture("USE missing; WITH c AS (SELECT 1 AS Answer) SELECT c.| FROM c");
+    assert_eq!(labels(&a), ["Answer"]);
+}
+
+#[test]
 fn nested_select_has_its_own_aliases_even_with_parenthesized_arguments() {
     let app =
         fixture("SELECT * FROM archive.Items a WHERE EXISTS (SELECT MAX(a.|) FROM dbo.Items AS a)");
@@ -369,6 +418,22 @@ fn isolated_completion_metadata() {
         a.tab().editor.text(),
         "SELECT p.id, p.value FROM dbo.Probe AS p"
     );
+    assert!(a.history.is_empty() && a.tab().query.session.is_none());
+
+    a.act(New);
+    a.active()
+        .editor
+        .insert("USE radverk_alt;\nSELECT p. FROM dbo.Probe p");
+    a.active().editor.click(9, 1, false);
+    a.act(Suggest);
+    assert!(labels(&a).is_empty());
+    let id = a.sources[a.tab().target].profile.id.clone();
+    let other = a.database_target(&id, "radverk_alt").unwrap();
+    a.sources[other].refresh();
+    settle_with_timeout(&mut a, Duration::from_secs(30));
+    a.act(Suggest);
+    assert!(labels(&a).contains(&"other"), "{}", a.sources[other].status);
+    assert!(!labels(&a).contains(&"value"));
     assert!(a.history.is_empty() && a.tab().query.session.is_none());
 }
 
