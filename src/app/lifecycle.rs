@@ -112,6 +112,7 @@ impl App {
 
     fn tick_tabs(&mut self) {
         let mut conflict = None;
+        let mut save_finished = false;
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let running = tab.query_running();
             let first_page =
@@ -183,6 +184,7 @@ impl App {
                 }
             }
             if let Some(message) = tab.poll_save() {
+                save_finished = true;
                 if let Some(path) = tab.saving_path.take() {
                     if tab.save_error.is_none() {
                         if let Some(d) = &tab.file {
@@ -193,25 +195,44 @@ impl App {
                                 &d.path,
                             )
                         }
-                    } else if i == self.current
-                        && self.dialog.is_none()
-                        && tab.save_error.is_some_and(crate::files::conflict)
-                    {
-                        conflict = Some(path)
-                    } else if matches!(self.dialog, Some(Dialog::Discard(_))) {
-                        self.closing.waiting = false;
-                        self.closing.message =
-                            format!("Save failed · {} · Esc to review with Ctrl+S", tab.name);
+                    } else {
+                        if tab.save_error.is_some_and(crate::files::conflict) {
+                            if i == self.current && self.dialog.is_none() {
+                                conflict = Some(path);
+                            } else {
+                                tab.saving_path = Some(path);
+                            }
+                        }
+                        if matches!(self.dialog, Some(Dialog::Discard(_))) {
+                            self.closing.waiting = false;
+                            self.closing.message =
+                                format!("Save failed · {} · Esc to review with Ctrl+S", tab.name);
+                        }
                     }
                 }
                 self.notice = message;
             }
         }
+        if save_finished {
+            // A later successful write must not hide another tab's pending review.
+            let pending = self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.save_error.is_some() && t.saving_path.is_some())
+                .map(|(i, _)| (i + 1).to_string())
+                .collect::<Vec<_>>();
+            if !pending.is_empty() {
+                let tabs = if pending.len() == 1 { "tab" } else { "tabs" };
+                self.notice = format!(
+                    "Save conflict · Ctrl+S on {tabs} {} · {}",
+                    pending.join(", "),
+                    self.notice
+                );
+            }
+        }
         if let Some(path) = conflict {
-            self.dialog_scroll = 0;
-            self.dialog = Some(Dialog::Conflict(Box::new(crate::files::Conflict::new(
-                self, path,
-            ))));
+            self.review_conflict(path);
         }
     }
 
@@ -226,6 +247,7 @@ impl App {
         let OpenedFile {
             jump,
             target,
+            started,
             doc,
             placeholder,
         } = match result {
@@ -269,17 +291,7 @@ impl App {
         }
         self.drag = None;
         self.last_click = None;
-        self.current = self
-            .tabs
-            .iter()
-            .position(|tab| {
-                tab.target == target && tab.file.as_ref().is_some_and(|f| f.path == doc.path)
-            })
-            .unwrap_or_else(|| {
-                self.tabs.push(self.file_tab(target, doc));
-                self.tabs.len() - 1
-            });
-        self.tab_cursor = self.current;
+        self.activate_file(target, doc, started);
         self.focus(Pane::Editor);
         if let Some(jump) = jump {
             self.active()
@@ -287,6 +299,44 @@ impl App {
                 .jump_to_location(jump.line, jump.column);
             self.act(Action::Editor);
         }
+    }
+
+    pub(crate) fn activate_file(
+        &mut self,
+        target: usize,
+        doc: crate::files::Document,
+        started: std::time::Instant,
+    ) {
+        self.current = if let Some(i) = self.tabs.iter().position(|tab| {
+            tab.target == target
+                && tab.document_path() == Some(&doc.path)
+                && (tab.file.is_some()
+                    || (tab.editor.revision == 0 && !tab.editor.dirty() && tab.saving.is_none()))
+        }) {
+            let tab = &mut self.tabs[i];
+            if tab.missing_file.is_some() {
+                tab.finish_restore(Ok(doc));
+            } else if tab
+                .file
+                .as_ref()
+                .is_some_and(|f| f.original != doc.original)
+            {
+                // A write may have finished while the read was waiting for a dialog.
+                if tab.saving.is_some() || tab.saved_at.is_some_and(|saved| saved >= started) {
+                    self.notice = "Save overlapped open. Reopen to refresh.".into();
+                } else if tab.editor.dirty() {
+                    self.notice = "Disk changed · Edits kept · Ctrl+S to review".into();
+                } else {
+                    tab.reload(doc, tab.editor.position());
+                    self.notice = "Reloaded from disk".into();
+                }
+            }
+            i
+        } else {
+            self.tabs.push(self.file_tab(target, doc));
+            self.tabs.len() - 1
+        };
+        self.tab_cursor = self.current;
     }
 
     // Restores run on a slower timer so a stalled filesystem does not force redraws.

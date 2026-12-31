@@ -13,6 +13,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -239,7 +240,7 @@ pub struct Picker {
     listing: Option<Job<Vec<Entry>>>,
     reading: Option<Job<Sample>>,
     mkdir: Option<Job<PathBuf>>,
-    batch: Option<Job<Vec<Document>>>,
+    batch: Option<Job<(Instant, Vec<Document>)>>,
     complete: bool,
     pub generation: u64,
     pub locate: Option<uuid::Uuid>,
@@ -416,7 +417,7 @@ impl Picker {
         }
         if let Some(res) = poll(&mut self.batch) {
             match res {
-                Ok(docs) => {
+                Ok((started, docs)) => {
                     for doc in docs {
                         app.places.remember(app.place_key(self.target), &doc.path);
                         if let Some(id) = self.locate
@@ -430,18 +431,7 @@ impl Picker {
                             t.finish_restore(Ok(doc));
                             continue;
                         }
-                        let i = app
-                            .tabs
-                            .iter()
-                            .position(|t| {
-                                t.target == self.target && t.document_path() == Some(&doc.path)
-                            })
-                            .unwrap_or_else(|| {
-                                app.tabs.push(app.file_tab(self.target, doc));
-                                app.tabs.len() - 1
-                            });
-                        app.current = i;
-                        app.tab_cursor = i;
+                        app.activate_file(self.target, doc, started);
                     }
                     app.focus(crate::app::Pane::Editor);
                     return false;
@@ -538,7 +528,11 @@ impl Picker {
                     self.marked.clone()
                 };
                 self.status = "Opening…".into();
-                self.batch = Some(start(move || paths.into_iter().map(load).collect()))
+                self.batch = Some(start(move || {
+                    let started = Instant::now();
+                    let docs = paths.into_iter().map(load).collect::<Result<_>>()?;
+                    Ok((started, docs))
+                }))
             }
             Parent(n) => {
                 if let Some(p) = self.folder.ancestors().nth(n) {

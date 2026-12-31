@@ -1270,6 +1270,39 @@ FROM (VALUES
 
     #[tokio::test]
     #[ignore = "requires scripts/test-mssql.py"]
+    async fn document_chunks_preserve_split_surrogate_pairs() {
+        let sql = "SELECT REPLICATE(CAST(N'🦀' AS nvarchar(max)), 2050) AS Payload FOR JSON PATH;
+                   SELECT REPLICATE(CAST(N'🦀' AS nvarchar(max)), 2050) AS Payload FOR XML PATH('Record');
+                   SELECT N'after';";
+        let (sets, r) = collect(session().submit(sql.into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+        assert!(!r.partial, "{r:?}");
+        let payload = "🦀".repeat(2050);
+        assert_eq!(sets[0], [format!(r#"[{{"Payload":"{payload}"}}]"#)]);
+        assert_eq!(
+            sets[1],
+            [format!("<Record><Payload>{payload}</Payload></Record>")]
+        );
+        assert_eq!(sets[2], ["after"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn document_chunks_flag_an_unfinished_pair_only_in_its_own_result() {
+        let sql = "SELECT N'ok' + CAST(0x3ED8 AS nvarchar(1)) AS [JSON_F52E2B61-18A1-11d1-B105-00805F49916B];
+                   SELECT N'intact' AS [XML_F52E2B61-18A1-11d1-B105-00805F49916B];";
+        let (sets, r) = collect(session().submit(sql.into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(r.outcome, Outcome::Complete, "{r:?}");
+        assert!(
+            r.partial && r.messages.contains("Result 1 · Invalid UTF-16"),
+            "{r:?}"
+        );
+        assert_eq!(sets[0], ["ok"]);
+        assert_eq!(sets[1], ["intact"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
     async fn document_chunks_obey_limits_without_joining_ordinary_rows() {
         // Simulate short wire chunks to reach the row limit without a 20 MB fixture.
         let sql = "SELECT N'x' AS [JSON_F52E2B61-18A1-11d1-B105-00805F49916B]

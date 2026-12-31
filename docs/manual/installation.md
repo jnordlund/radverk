@@ -62,7 +62,9 @@ Check `radverk --version` and `radverk profile list` before reconnecting. Verify
 curl -fsSL https://radverk.dev/preview | sh
 ```
 
-Check `radverk --version` or `radverk -V`. A preview may lag behind stable.
+The preview installer stops if the preview is older than your managed installation. Older versions may be unable to open newer profiles. To downgrade deliberately, [back up your settings](#before-upgrading-or-rolling-back) and use `| sh -s -- --allow-downgrade` at the end of the preview command. Check `radverk --version` and `radverk profile list` before connecting.
+
+The web installer waits for other updates to finish. It reports success after installing the executable, requested tools and checksum receipt. If you see a permission error, check that you can write to `~/.local/bin`, `~/.local/share/radverk` and, for tools, `~/.local/libexec`.
 
 If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change the end of the command to `| sh -s -- --replace`. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
 
@@ -87,7 +89,7 @@ Both uninstall methods keep your profiles and saved passwords. To delete a profi
 
 ## Compatibility and requirements
 
-Linux builds target **x86-64** and **ARM64** on Ubuntu, Debian, Fedora, Rocky Linux and Arch Linux (including Arch Linux ARM). Both builds require glibc 2.34 or newer, the GCC runtime and system CA certificates. The CLI links OpenSSL statically. The installer uses curl, gzip and GNU coreutils. Alpine and other musl systems are unsupported.
+Linux builds target **x86-64** and **ARM64** on Ubuntu, Debian, Fedora, Rocky Linux and Arch Linux (including Arch Linux ARM). Both builds require glibc 2.34 or newer, the GCC runtime and system CA certificates. The CLI links OpenSSL statically. The installer uses curl, gzip, GNU coreutils and `flock` from util-linux. Alpine and other musl systems are unsupported.
 
 For [clipboard access](troubleshooting.md#copy-and-paste-on-linux), install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Saving passwords requires an unlocked [Secret Service keyring](passwords.md#save-a-linux-password-or-connect-over-ssh). [Local SQL Server containers](docker.md#run-sql-server-locally-with-docker) require Docker with Linux amd64 emulation on ARM64. Connecting to a remote SQL Server needs no emulation.
 

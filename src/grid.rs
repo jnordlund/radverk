@@ -485,11 +485,6 @@ impl Grid {
         view.clipboard(&mut bytes).ok()?;
         String::from_utf8(bytes).ok()
     }
-    pub fn sort_by(&mut self, col: usize) {
-        self.secondary.clear();
-        self.sort = Some((col, self.sort == Some((col, false))));
-        self.refresh();
-    }
     pub fn refresh(&mut self) {
         self.cancel_filter();
         let id = self.visible.get(self.row).copied();

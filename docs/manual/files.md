@@ -22,6 +22,8 @@ Radverk recognizes a leading UTF-8 byte order mark (BOM) when opening a SQL file
 
 Press `Ctrl+O`, type a path such as `~/queries/report.sql` and press `Enter`. Leave spaces unquoted. The host at the top is the computer running Radverk, including over SSH or in Rex. Relative paths start in the displayed folder. Radverk remembers the last folder per profile, along with recent file paths and pins for this host. Sessions can save identical lists on exit. If another session saved different locations, Radverk keeps its changes and reports the conflict.
 
+Opening the same file again on the same target refreshes the existing tab if the file changed on disk. The tab keeps its connection and results. Radverk never runs the refreshed SQL. If you have unsaved edits, Radverk keeps them and `Ctrl+S` lets you review the disk changes. If a save overlaps the file read, reopen the file after the save finishes.
+
 To browse, type part of a name, then click a row or use `↑` and `↓`. Press `Enter` to open the selection. Use `Tab` to complete a path, click a folder in the path above the list or press `Shift+Tab` to go up. End a typed folder path with `/`. Press `F4` to show hidden files or `F7` to create a folder.
 
 - Press `F6` to pin or unpin the selected file or folder. With no selection, it toggles the current folder. **★** marks pins and **●** marks open files.
@@ -30,6 +32,8 @@ To browse, type part of a name, then click a row or use `↑` and `↓`. Press `
 - To try multi-select, highlight a SQL file and press `F8`. Mark a second file and press `Enter`. Each marked file opens in a tab. Mark up to 32 files and press `F8` again to remove a mark.
 
 Use `Ctrl+S` to save and `Ctrl+G` for **Save as**. Press `F9` to start with the suggested filename. Radverk adds `.sql` when you omit the extension. `Ctrl+Shift+S` saves edited files and asks for a path for each unnamed tab in turn. Press `Esc` to skip the remaining prompts. If your terminal sends the same key for both save shortcuts, use **Save all edited files** in `Ctrl+P`.
+
+If a filename is already in use when **Save all** moves to the next tab, the footer lists the tabs with conflicts. Switch to each listed tab and press `Ctrl+S` to review the file without retyping the path.
 
 If you save again while a write is in progress, Radverk keeps the latest version you asked to save. Later edits stay unsaved. A failed write stops the queued save. Resolve the error or conflict before saving again. You can open **Save as** during a write. If the write is still in progress when you submit the path, press `Enter` again after it finishes.
 

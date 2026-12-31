@@ -891,6 +891,50 @@ async fn batch(
     }
 }
 
+const INVALID_DOCUMENT: &str = "Invalid UTF-16 in a JSON or XML result.";
+
+// SQL Server can split a surrogate pair between two NVARCHAR/NTEXT rows.
+// Keep only the unfinished code unit. Decoding the rows separately via Row::get
+// would already have replaced both halves with U+FFFD.
+#[derive(Default)]
+struct DocumentDecoder {
+    high: Option<u16>,
+}
+
+impl DocumentDecoder {
+    fn chunk(&mut self, bytes: &[u8], remaining: &mut usize) -> Result<Row> {
+        let (pairs, rest) = bytes.as_chunks::<2>();
+        if !rest.is_empty() {
+            return Err(INVALID_DOCUMENT.into());
+        }
+        let available = remaining
+            .checked_sub(std::mem::size_of::<Value>())
+            .ok_or(super::LIMIT)?;
+        let mut text = String::with_capacity(pairs.len().min(available));
+        let mut units = self
+            .high
+            .take()
+            .into_iter()
+            .chain(pairs.iter().copied().map(u16::from_le_bytes));
+        let tail = match units.next_back() {
+            Some(unit @ 0xd800..=0xdbff) => {
+                self.high = Some(unit);
+                None
+            }
+            other => other,
+        };
+        for decoded in char::decode_utf16(units.chain(tail)) {
+            let ch = decoded.map_err(|_| INVALID_DOCUMENT)?;
+            if text.len() + ch.len_utf8() > available {
+                return Err(super::LIMIT);
+            }
+            text.push(ch);
+        }
+        *remaining = available - text.len();
+        Ok(vec![Value::Text(text)])
+    }
+}
+
 fn convert(row: &mssql_rs::Row, remaining: &mut usize) -> Result<Row> {
     let mut values = Vec::with_capacity(row.len());
     let mut left = *remaining;
@@ -990,6 +1034,7 @@ async fn rows(
     let mut group = Vec::new();
     let mut group_start = budget.remaining;
     let mut count = 0usize;
+    let mut decoder = DocumentDecoder::default();
     loop {
         if req.stop.is_cancelled() {
             return Ok(false);
@@ -1002,6 +1047,16 @@ async fn rows(
                     return Ok(false);
                 }
                 other?;
+                if keep && decoder.high.is_some() {
+                    report.diagnostic(
+                        true,
+                        format!("Result {} · {INVALID_DOCUMENT} · Partial", budget.results),
+                    );
+                    report.partial = true;
+                    if !req.send(Event::Partial).await {
+                        return Ok(false);
+                    }
+                }
                 break;
             }
         };
@@ -1016,6 +1071,10 @@ async fn rows(
                 RowLimit::Large => "100,000 row limit reached",
             }
             .into())
+        } else if document && let [mssql_rs::ColumnValues::String(chunk)] = values.as_slice() {
+            decoder.chunk(&chunk.bytes, &mut budget.remaining)
+        } else if decoder.high.is_some() {
+            Err(INVALID_DOCUMENT.into())
         } else {
             convert(
                 &mssql_rs::Row::from_schema(schema.clone(), values),
@@ -1076,6 +1135,44 @@ async fn rows(
         }
     }
     Ok(true)
+}
+
+#[test]
+fn document_chunks_preserve_every_utf16_boundary_and_charge_utf8_bytes() {
+    let source = "Å東京🦀🚀a�";
+    let mut decoder = DocumentDecoder::default();
+    let chunks = 2 * source.encode_utf16().count();
+    let mut remaining = source.len() + chunks * std::mem::size_of::<Value>();
+    let mut result = String::new();
+    for pair in source.encode_utf16().map(u16::to_le_bytes) {
+        result.push_str(&decoder.chunk(&pair, &mut remaining).unwrap()[0].raw());
+        // An empty wire row must preserve a pending high surrogate.
+        assert_eq!(decoder.chunk(&[], &mut remaining).unwrap()[0].raw(), "");
+    }
+    assert_eq!(result, source);
+    assert_eq!(decoder.high, None);
+    assert_eq!(remaining, 0);
+}
+
+#[test]
+fn document_chunk_cannot_commit_a_partial_character_or_exceed_the_budget() {
+    let mut decoder = DocumentDecoder::default();
+    let crab: Vec<_> = "🦀".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut remaining = 2 * std::mem::size_of::<Value>() + 3;
+    assert_eq!(
+        decoder.chunk(&crab[..2], &mut remaining).unwrap()[0].raw(),
+        ""
+    );
+    let before = remaining;
+    assert_eq!(decoder.chunk(&crab[2..], &mut remaining), Err(super::LIMIT));
+    assert_eq!(remaining, before);
+    for invalid in [&crab[2..], &[0][..]] {
+        assert_eq!(
+            DocumentDecoder::default().chunk(invalid, &mut remaining),
+            Err(INVALID_DOCUMENT.into())
+        );
+        assert_eq!(remaining, before);
+    }
 }
 
 #[cfg(test)]

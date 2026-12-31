@@ -25,6 +25,13 @@ impl App {
         }
     }
     pub(super) fn save_document(&mut self, save_as: bool) {
+        if !save_as
+            && self.tab().save_error.is_some_and(crate::files::conflict)
+            && let Some(path) = self.active().saving_path.take()
+        {
+            self.review_conflict(path);
+            return;
+        }
         if save_as || !self.active().save_current() {
             self.picker(true, false, None)
         }

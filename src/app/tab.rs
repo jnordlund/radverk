@@ -39,9 +39,11 @@ pub struct Tab {
     pub restoring: Option<Job<Document>>,
     pub tx_log: std::collections::VecDeque<crate::query::Submission>,
     pub restore_position: [usize; 4],
+    // Keep an unreviewed destination after a background Save As collision.
     pub saving_path: Option<PathBuf>,
     pub save_error: Option<radverk::storage::Error>,
     pub saving: Option<Job<Document>>,
+    pub(super) saved_at: Option<Instant>,
     queued_save: Option<String>,
 }
 
@@ -147,6 +149,7 @@ impl Tab {
             saving_path: None,
             save_error: None,
             saving: None,
+            saved_at: None,
             queued_save: None,
         }
     }
@@ -168,14 +171,21 @@ impl Tab {
         if self.editor.revision != 0 || self.editor.dirty() || self.saving.is_some() {
             self.name = format!("Draft · {name}");
         } else if let Ok(doc) = result {
-            let mut editor = Editor::new(doc.sql());
-            editor.catalog = self.editor.catalog.take();
-            editor.restore_position(self.restore_position);
-            self.editor = editor;
-            self.document(doc);
+            self.reload(doc, self.restore_position);
         } else {
             self.name = format!("Missing · {name}");
         }
+    }
+    pub(super) fn reload(&mut self, doc: Document, position: [usize; 4]) {
+        let mut editor = Editor::new(doc.sql());
+        editor.catalog = self.editor.catalog.take();
+        editor.automatic = self.editor.automatic;
+        editor.restore_position(position);
+        self.editor = editor;
+        self.agent_revision = None;
+        self.save_error = None;
+        self.saving_path = None;
+        self.document(doc);
     }
     pub(super) fn document(&mut self, doc: Document) {
         self.restoring = None;
@@ -267,6 +277,7 @@ impl Tab {
         let queued = self.queued_save.take();
         Some(match result {
             Ok(doc) => {
+                self.saved_at = Some(Instant::now());
                 self.document(doc);
                 if let (Some(text), Some(doc)) = (queued, &self.file) {
                     // Recheck the exact bytes just written, including the BOM.
