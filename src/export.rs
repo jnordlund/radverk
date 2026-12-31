@@ -279,9 +279,9 @@ fn quoted(out: &mut impl Write, s: &str) -> io::Result<()> {
     out.write_all(b"\"")
 }
 
-// Generated keys must not steal an alias that appears later in the result.
+// Reserve explicit aliases up front and each generated key as we assign it.
 fn unique_names(names: &[String]) -> Vec<String> {
-    let reserved: HashSet<_> = names.iter().map(String::as_str).collect();
+    let mut reserved: HashSet<_> = names.iter().cloned().collect();
     let mut seen = HashSet::new();
     let mut suffixes = HashMap::new();
     names
@@ -296,14 +296,14 @@ fn unique_names(names: &[String]) -> Vec<String> {
             } else {
                 name.clone()
             };
-            if !reserved.contains(base.as_str()) {
+            if reserved.insert(base.clone()) {
                 return base;
             }
             let suffix = suffixes.entry(base.clone()).or_insert(1usize);
             loop {
                 *suffix += 1;
                 let key = format!("{base}_{suffix}");
-                if !reserved.contains(key.as_str()) {
+                if reserved.insert(key.clone()) {
                     return key;
                 }
             }
@@ -484,7 +484,46 @@ mod tests {
     }
 
     #[test]
+    fn json_keeps_all_values_for_duplicate_and_unnamed_columns() {
+        let grid = Grid::new(
+            vec![
+                Column::new("column", "int", 8),
+                Column::new("", "int", 8),
+                Column::new("column", "int", 8),
+            ],
+            vec![vec![
+                Value::Number(11),
+                Value::Number(22),
+                Value::Number(33),
+            ]],
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("result.json");
+        Destination::check(path.clone())
+            .unwrap()
+            .save(View::all(&grid))
+            .unwrap();
+        let copied = View::current_row(&grid)
+            .unwrap()
+            .row_text(RowFormat::Json)
+            .unwrap();
+        let expected = serde_json::json!([{"column": 11, "column_2": 22, "column_3": 33}]);
+        for json in [fs::read_to_string(path).unwrap(), copied] {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn json_preserves_later_aliases_and_unnamed_columns() {
+        let names = ["column", "column", "", "column_2"].map(String::from);
+        assert_eq!(
+            unique_names(&names),
+            ["column", "column_3", "column_3_2", "column_2"]
+        );
+
         let names = ["", "column_1", "x", "x", "x_2", "x", ""].map(String::from);
         assert_eq!(
             unique_names(&names),

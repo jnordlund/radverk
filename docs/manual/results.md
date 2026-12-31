@@ -164,6 +164,8 @@ Press `x`, then `Enter` for a dated CSV in your home folder or enter a path. Est
 | `.json` | `F6` switches between indented and compact. SQL NULL becomes `null`. SQL Server 2025 `vector` values remain strings. Use `CONVERT(nvarchar(max), [embedding])` for SQL text. |
 | `.xlsx` | Frozen header, sampled widths and an autofilter for nonempty results. |
 
+JSON exports and rows copied with `J` use a unique key for each column. The first occurrence of each alias keeps its name. Unnamed columns use `column_N` based on their position in the export. Radverk adds a numeric suffix when a key would conflict with an alias or another generated key.
+
 CSV prefixes text and headers starting with `=`, `+`, `-`, `@`, a tab or carriage return with `'` for spreadsheet safety. Numbers stay unchanged. Choose JSON or Excel for exact text.
 
 - `F7` selects one of three local profiles. `F8` saves CSV and JSON options only. `F9` loads them.

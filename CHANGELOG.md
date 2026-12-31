@@ -1,3 +1,7 @@
+# Unreleased
+
+- **JSON results** · Exporting results or copying a row with `J` now gives every column a unique key, even when unnamed columns and duplicate aliases appear together. Thanks to @forsakenhug for independently reproducing [#246](https://github.com/jnordlund/radverk/issues/246) on Windows and sharing a regression check.
+
 # Radverk 0.9.5
 
 - **Workspace recovery** · Choose whether to keep local plain-text SQL copies every 30 seconds for each profile. Automatic copies are off by default. After a terminal hangup, review affected tabs and any available drafts. Your latest edits may be missing.
