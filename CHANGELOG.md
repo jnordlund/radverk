@@ -1,4 +1,4 @@
-# Radverk 0.9.5-rc2
+# Radverk 0.9.5
 
 - **Workspace recovery** · Choose whether to keep local plain-text SQL copies every 30 seconds for each profile. Automatic copies are off by default. After a terminal hangup, review affected tabs and any available drafts. Your latest edits may be missing.
 - **Changed shortcuts** · In live Objects, use **[CSV]** instead of `c` to create a table. In Databases, use **[Create]** and **[Restore]** instead of `c` and `o`. All three commands are in `M` and `Ctrl+P`. Demo `c` still opens connection setup and Objects `o` still reads definitions.
