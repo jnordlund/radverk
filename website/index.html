@@ -217,7 +217,7 @@
     <h2>Linux</h2>
     <div class="command">
       <span aria-hidden="true">$</span>
-      <code>curl -fsSL https://<wbr>radverk.dev/install | sh</code>
+      <code>sh -c 'script=$(curl -fsSL https://<wbr>radverk.dev/install) &amp;&amp; sh -c "$script"'</code>
     </div>
 
     <nav>

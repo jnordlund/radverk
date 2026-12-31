@@ -84,9 +84,10 @@ def package_hashes(folder, version):
 
 
 def release_notes(channel, repo, tag, commit, hashes):
+    command = f"""sh -c 'script=$(curl -fsSL https://radverk.dev/{channel}) && sh -c "$script"'"""
     notes = ("Install or update on x86-64 or ARM64 Linux with glibc 2.34 or newer. "
              "GitHub Actions verified Sigstore build provenance for all Linux files.\n\n"
-             f"```sh\ncurl -fsSL https://radverk.dev/{channel} | sh\n```\n\n"
+             f"```sh\n{command}\n```\n\n"
              "To verify this version locally, choose your architecture and use a recent GitHub CLI.")
     for target in TARGETS:
         installer = target.installer

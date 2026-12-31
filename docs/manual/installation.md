@@ -19,7 +19,7 @@ Allow about 116 MiB of downloads and 260 MiB on disk for formatting, [SqlPackage
 To skip the extra downloads and leave existing tools in place, run
 
 ```sh
-curl -fsSL https://radverk.dev/install | sh -s -- --minimal
+sh -c 'script=$(curl -fsSL https://radverk.dev/install) && sh -c "$script" -- --minimal'
 ```
 
 ## Install offline
@@ -59,12 +59,12 @@ Check `radverk --version` and `radverk profile list` before reconnecting. Verify
 **Linux** — Run the [Linux installation command](getting-started.md#linux) to update or switch to stable. To opt into previews, run the following command. Both channels use the same installation and profiles.
 
 ```sh
-curl -fsSL https://radverk.dev/preview | sh
+sh -c 'script=$(curl -fsSL https://radverk.dev/preview) && sh -c "$script"'
 ```
 
 Check `radverk --version` or `radverk -V`. A preview may lag behind stable.
 
-If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change the end of the command to `| sh -s -- --replace`. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
+If the installer finds an unfamiliar or modified binary, inspect `~/.local/bin/radverk` first. To replace it deliberately, change `sh -c "$script"` to `sh -c "$script" -- --replace` inside the single quotes. To uninstall, run `rm -f ~/.local/bin/radverk ~/.local/share/radverk/installed.sha256`.
 
 To also remove the private runtime and tools installed by Radverk, run
 
