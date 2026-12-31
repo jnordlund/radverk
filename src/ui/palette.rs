@@ -3,7 +3,7 @@ use crate::palette::{PAGE, Panel};
 
 impl Modal for kind::Palette {
     type State = Box<Panel>;
-    type Screen = (u64, usize);
+    type Screen = (bool, u64, usize);
     const SCREEN: ScreenKey<Self> = |p, _| p.screen();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
     const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.searching(), |p| p.tick());
@@ -20,8 +20,17 @@ impl Modal for kind::Palette {
 impl Canvas<'_, '_> {
     pub(super) fn palette(&mut self, app: &App, panel: &Panel, r: Rect) {
         let w = (r.width - 4).min(92);
-        let h = PAGE as u16 + 10;
-        let b = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
+        // Keep the frame still while filtering, even when no actions match.
+        let rows = if panel.context {
+            panel.entries.len().clamp(1, PAGE)
+        } else {
+            PAGE
+        };
+        let h = rows as u16 + 10;
+        // Anchor the search controls to the full palette. A second click on
+        // All commands must not land on a command in the expanded list.
+        let top = (r.height - PAGE as u16 - 10) / 2;
+        let b = Rect::new((r.width - w) / 2, top, w, h);
         self.dialog_frame(
             b,
             if panel.context && app.focus == Pane::Objects && app.databases.is_some() {
@@ -94,8 +103,20 @@ impl Canvas<'_, '_> {
                 &clip(&display_text(&line), width),
                 ink(env_color(p.environment)),
             );
-        }
-        if app.focus == Pane::Queries && app.tab_cursor != app.current {
+        } else if panel.context
+            && !app.live()
+            && matches!(app.focus, Pane::Connections | Pane::Objects)
+        {
+            let (env, name) = demo::TARGETS[app.target];
+            let mut line = format!("Selected   {env} · {name} / Demo");
+            if app.focus == Pane::Objects
+                && let Some(table) = demo::TABLES.get(app.table)
+            {
+                line.push_str(" / dbo.");
+                line.push_str(table);
+            }
+            self.put(x, y + 1, width, &line, ink(env_color(env)));
+        } else if app.focus == Pane::Queries && app.tab_cursor != app.current {
             self.put(
                 x,
                 y + 1,
@@ -124,10 +145,17 @@ impl Canvas<'_, '_> {
             Action::Clear,
         );
 
-        let hint = if panel.truncated() {
+        let hint = if panel.context {
+            self.button(
+                b.right() - 24,
+                y + 3,
+                " Ctrl+P All commands ",
+                ink(CYAN).bold(),
+                Palette,
+            );
+            "Type to filter panel actions"
+        } else if panel.truncated() {
             "More matches available · Refine the search"
-        } else if panel.context {
-            "Actions for this panel · Type to filter"
         } else {
             "> Commands  @ Objects  # Columns  : Tabs  ! Sources  ~ Saved"
         };
@@ -137,12 +165,12 @@ impl Canvas<'_, '_> {
             let entry = &panel.entries[id];
             let active = i == panel.selected;
             let row = y + 4 + (i - first) as u16;
-            let label = format!(
-                "{} {:<13} {}",
-                if active { "›" } else { " " },
-                entry.category.label(),
-                entry.label
-            );
+            let marker = if active { "›" } else { " " };
+            let label = if panel.context {
+                format!("{marker} {}", entry.label)
+            } else {
+                format!("{marker} {:<13} {}", entry.category.label(), entry.label)
+            };
             self.item(
                 b,
                 row,
@@ -165,6 +193,8 @@ impl Canvas<'_, '_> {
                 width,
                 if panel.searching() {
                     "Searching workspace…"
+                } else if panel.context && app.focus != Pane::Editor {
+                    "No matching panel actions"
                 } else if matches!(panel.query.trim_start_matches('>'), "F5" | "f5" | "run") {
                     if app.tab().query.lost {
                         "Session closed · Open a new tab."
@@ -185,10 +215,15 @@ impl Canvas<'_, '_> {
         if let Some(&id) = panel.matches.get(panel.selected) {
             let entry = &panel.entries[id];
             let (effect, risk) = entry.consequence(app.live());
-            let description = if effect.is_empty() {
-                format!("{} · {}", entry.category.label(), entry.label)
-            } else {
-                effect.to_owned()
+            let description = match entry.action {
+                Table(_) if panel.context && app.databases.is_none() => {
+                    "Show or hide items in Objects without opening a new tab.".to_owned()
+                }
+                Preview(_) if panel.context && !app.live() => {
+                    "Open sample rows and the generated SQL in a new tab.".to_owned()
+                }
+                _ if effect.is_empty() => format!("{} · {}", entry.category.label(), entry.label),
+                _ => effect.to_owned(),
             };
             self.put(
                 x,
