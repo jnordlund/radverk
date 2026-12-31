@@ -1,5 +1,12 @@
 """Native Linux release targets and the asset names shared by packaging, drafts and Pages."""
 from dataclasses import dataclass
+from pathlib import Path
+
+
+def installer_template(name):
+    template = Path(__file__).with_name(name).read_text()
+    transaction = Path(__file__).with_name("install-transaction.sh.in").read_text()
+    return template.replace("@TRANSACTION@", transaction.rstrip())
 
 
 @dataclass(frozen=True)

@@ -13,7 +13,7 @@ import tempfile
 from homebrew import build_helpers
 from install_archive import (REX_PLUGIN, check_cli, check_skills, output, package_binary,
                              package_environment, remap_paths, sha256)
-from linux_targets import TARGETS
+from linux_targets import TARGETS, installer_template
 from notices import ROOT, write_notices
 
 
@@ -29,7 +29,7 @@ def release_version(base, tag):
 
 def write_installer(folder, package, version, host):
     installer = folder / host.installer
-    template = (ROOT / "scripts/install-linux.sh.in").read_text()
+    template = installer_template("install-linux.sh.in")
     script = (template.replace("@VERSION@", version).replace("@SHA256@", package.digest)
               .replace("@ARCH@", host.arch).replace("@INSTALLER@", installer.name)
               .replace("@RUNTIME@", host.runtime).replace("@RUNTIME_SHA256@", host.runtime_sha256))

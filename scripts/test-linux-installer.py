@@ -7,6 +7,7 @@ import runpy
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -71,6 +72,7 @@ class InstallerTests(unittest.TestCase):
         self.home = self.root / "test home"
         self.dest = self.home / ".local/bin/radverk"
         self.tools = self.home / ".local/libexec/radverk"
+        self.receipt = self.home / ".local/share/radverk/installed.sha256"
         (self.root / "bin").mkdir()
         self.fake_uname("Linux " + self.arch)
         self.binary = self.root / "radverk"
@@ -102,6 +104,11 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stderr)
         self.assertEqual(list(self.dest.parent.glob(".radverk.*")), [])
         self.assertEqual(list(self.tools.parent.glob(".radverk.*")), [])
+        self.assertEqual(list(self.receipt.parent.glob(".radverk.*")), [])
+        if success:
+            self.assertEqual(self.receipt.read_text().strip(), sha256(self.dest.read_bytes()).hexdigest())
+        else:
+            self.assertNotIn("Installed ", result.stdout)
         return result.stdout
 
     def fake_downloads(self):
@@ -209,6 +216,97 @@ exec /bin/mv "$@"
         move.chmod(0o755)
         self.install("--with-tools", "--replace", success=False)
         self.assertTrue(previous.exists())
+
+    def test_receipt_failure_restores_binary_and_tools(self):
+        self.fake_downloads()
+        move = self.root / "bin/mv"
+        move.write_text("""#!/bin/sh
+if [ "${3-}" = "$HOME/.local/share/radverk/installed.sha256" ]; then exit 1; fi
+exec /bin/mv "$@"
+""")
+        move.chmod(0o755)
+        self.install("--with-tools", success=False)
+        self.assertFalse(self.dest.exists())
+        self.assertFalse(self.tools.exists())
+        self.assertFalse(self.receipt.exists())
+
+        self.dest.write_text("old")
+        self.receipt.write_text("previous receipt")
+        self.tools.mkdir()
+        (self.tools / ".radverk-managed").touch()
+        (self.tools / "previous").touch()
+        for args in [("--replace",), ("--with-tools", "--replace")]:
+            self.install(*args, success=False)
+            self.assertEqual(self.dest.read_text(), "old")
+            self.assertEqual(self.receipt.read_text(), "previous receipt")
+            self.assertTrue((self.tools / "previous").exists())
+
+    def test_concurrent_updates_serialize_through_receipt(self):
+        self.fake_downloads()
+        self.install("--with-tools")
+        # Pause the first process immediately before the final receipt rename.
+        # Have the second prove it cannot acquire the lock before it waits.
+        for command, script in {
+            "mv": """
+if [ "$ROLE" = first ] && [ "${3-}" = "$HOME/.local/share/radverk/installed.sha256" ]; then
+    touch paused
+    while [ ! -e resume ]; do sleep 0.02; done
+fi
+""",
+            "flock": """
+if [ "$ROLE" = second ]; then
+    if /usr/bin/flock -n "$@"; then exit 1; fi
+    touch blocked
+fi
+""",
+        }.items():
+            path = self.root / "bin" / command
+            path.write_text(f'#!/bin/sh\nset -eu\n{script}exec /usr/bin/{command} "$@"\n')
+            path.chmod(0o755)
+
+        def start(role):
+            env = dict(HOME=str(self.home), PATH=f"{self.root}/bin:/usr/bin:/bin", ROLE=role)
+            return subprocess.Popen(["sh", self.installer, "--with-tools", "--replace"], cwd=self.root,
+                                    env=env, stdout=subprocess.DEVNULL)
+
+        def wait_for(process, marker):
+            deadline = time.monotonic() + 5
+            while not (self.root / marker).exists():
+                self.assertIsNone(process.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+
+        with start("first") as first:
+            try:
+                wait_for(first, "paused")
+                second = start("second")
+                wait_for(second, "blocked")
+            finally:
+                (self.root / "resume").touch()
+            self.assertEqual(first.wait(timeout=5), 0)
+            self.assertEqual(second.wait(timeout=5), 0)
+        self.assertEqual(self.receipt.read_text().strip(), sha256(self.dest.read_bytes()).hexdigest())
+        self.assertTrue((self.tools / ".radverk-managed").is_file())
+
+    def test_interruption_after_binary_rename_restores_previous_installation(self):
+        self.fake_downloads()
+        self.install("--with-tools")
+        self.dest.write_text("original")
+        self.receipt.write_text("original receipt")
+        (self.tools / "previous").touch()
+        move = self.root / "bin/mv"
+        move.write_text("""#!/bin/sh
+set -eu
+/bin/mv "$@"
+if [ "${3-}" = "$HOME/.local/bin/radverk" ] && [ "${2##*/}" = radverk ]; then
+    kill -TERM "$PPID"
+fi
+""")
+        move.chmod(0o755)
+        self.install("--with-tools", "--replace", success=False)
+        self.assertEqual(self.dest.read_text(), "original")
+        self.assertEqual(self.receipt.read_text(), "original receipt")
+        self.assertTrue((self.tools / "previous").exists())
 
     def test_preserve_unmanaged_tools(self):
         self.tools.mkdir(parents=True)

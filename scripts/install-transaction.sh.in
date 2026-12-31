@@ -1,0 +1,100 @@
+# Shared by standalone releases and the web installer wrapping older releases.
+fail() {
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+cleanup() {
+    trap '' HUP INT TERM
+    # The final rename publishes the receipt. Check the staged paths so a
+    # signal immediately after any rename cannot leave the wrong pair behind.
+    if [ "$swapping" = 1 ] && [ -f "$metadata/new" ]; then
+        if [ ! -e "$tmp/radverk" ]; then
+            mv -fT "$tmp/previous" "$dest"
+        elif [ "$tmp/radverk" -ef "$dest" ]; then
+            rm -- "$dest"
+        fi
+        if [ -n "$stage" ]; then
+            if [ ! -e "$new" ]; then mv -T "$tools" "$new"; fi
+            if [ -d "$stage/previous" ]; then mv -T "$stage/previous" "$tools"; fi
+        fi
+    fi
+    rm -rf -- "$tmp"
+    if [ -n "$metadata" ]; then rm -rf -- "$metadata"; fi
+    if [ -n "$stage" ]; then rm -rf -- "$stage"; fi
+}
+
+begin_install() {
+    case "${HOME-}" in
+        /*) ;;
+        *) fail 'Set HOME to your home directory.' ;;
+    esac
+    bin="$HOME/.local/bin"
+    dest="$bin/radverk"
+    receipt="$HOME/.local/share/radverk/installed.sha256"
+    tools="$HOME/.local/libexec/radverk"
+    mkdir -p "$bin"
+    # Serialize reads of the old installation through commit or rollback.
+    # Lock the directory itself so a killed process leaves no stale lock.
+    exec 9< "$bin"
+    flock 9 || fail 'Cannot lock the installation directory. Check that flock is installed.'
+    if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest" ]; }; then
+        fail "Cannot replace $dest. Check the existing path."
+    fi
+    if [ -L "$receipt" ] || { [ -e "$receipt" ] && [ ! -f "$receipt" ]; }; then
+        fail "Cannot replace $receipt. Check the existing path."
+    fi
+
+    # Stage each rename on the filesystem of its destination.
+    tmp=$(mktemp -d "$bin/.radverk.XXXXXXXX")
+    metadata=
+    stage=
+    swapping=0
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    mkdir -p "${receipt%/*}"
+    metadata=$(mktemp -d "${receipt%/*}/.radverk.XXXXXXXX")
+    if [ "$with_tools" = 1 ]; then
+        if [ -L "$tools" ] || { [ -e "$tools" ] && [ ! -f "$tools/.radverk-managed" ]; }; then
+            fail "Cannot replace unmanaged tools in $tools."
+        fi
+        mkdir -p "${tools%/*}"
+        stage=$(mktemp -d "${tools%/*}/.radverk.XXXXXXXX")
+        new="$stage/radverk"
+    fi
+}
+
+commit_install() {
+    if [ -n "$stage" ] && [ ! -f "$new/.radverk-managed" ]; then
+        fail 'The installer did not prepare the requested SQL tools. Try the minimal installation.'
+    fi
+    installed=$(sha256sum < "$tmp/radverk")
+    printf '%s\n' "${installed%% *}" > "$metadata/new"
+    if [ -f "$dest" ]; then
+        if [ "$replace" = 1 ]; then
+            ln -T "$dest" "$tmp/previous"
+        else
+            [ -x "$dest" ] && [ "$(sha256sum < "$dest")" = "$installed" ] ||
+                fail "Found an existing $dest. Run with --replace to update it."
+        fi
+    fi
+    swapping=1
+    if [ -n "$stage" ]; then
+        if [ -d "$tools" ]; then mv -T "$tools" "$stage/previous"; fi
+        mv -T "$new" "$tools"
+    fi
+    if [ -f "$tmp/previous" ]; then
+        mv -fT "$tmp/radverk" "$dest"
+    elif [ ! -f "$dest" ]; then
+        ln -T "$tmp/radverk" "$dest"
+    fi
+    mv -fT "$metadata/new" "$receipt"
+    swapping=0
+
+    printf 'Installed %s in %s\n' "$version" "$bin"
+    if [ "$(command -v radverk || true)" = "$dest" ]; then
+        echo 'Run radverk to start the demo.'
+    else
+        echo 'Run ~/.local/bin/radverk to start the demo.'
+    fi
+}

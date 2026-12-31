@@ -12,6 +12,7 @@ on:
       - requirements-docs.txt
       - .github/workflows/linux-pages.yml
       - scripts/install-latest.sh.in
+      - scripts/install-transaction.sh.in
       - scripts/linux_pages.py
       - scripts/linux_attestation.py
       - scripts/linux_targets.py
