@@ -356,3 +356,98 @@ fn cancel_export_from_footer_or_keyboard_preserves_existing_file() {
         }
     }
 }
+
+#[test]
+fn export_controls_stay_with_their_values_and_match_the_keyboard() {
+    with_temporary_config(|_| {
+        let mut app = App::new();
+        app.active().grid.partial = true;
+        app.act(Export);
+        let page = paint(&mut app, 80, 24);
+        assert!(page.contains("Suggested path · Type to replace"));
+        assert!(page.contains(&app.formats.suggestion) && page.contains("› CSV"));
+        assert!(!page.contains(&format!("{}▏", app.formats.suggestion)));
+        // The modal owns all pointer targets, including the scope and presets.
+        let frame = page.chars().collect::<Vec<_>>();
+        let row = frame
+            .chunks(80)
+            .position(|line| line.iter().collect::<String>().contains("Export result"))
+            .unwrap();
+        for action in (3..=9)
+            .map(ExportOption)
+            .chain([ToggleExportScope, Confirm, Dismiss])
+        {
+            let rect = find(&app, action);
+            assert!(rect.y as usize >= row && rect.y < 22 && rect.x > 2 && rect.right() < 78);
+        }
+        click_choice(&mut app, 80, 24, "F2 Use selection", 'U');
+        let page = paint(&mut app, 80, 24);
+        assert!(page.contains("Selection only · 1 row × 1 column"));
+        assert!(page.contains("Partial · Only loaded rows are available"));
+        key(&mut app, F(2));
+        click_choice(&mut app, 80, 24, "F3 Separator Comma", '3');
+        click_choice(&mut app, 80, 24, "F4 Header On", 'H');
+        click_choice(&mut app, 80, 24, "F5 UTF-8 BOM Off", 'B');
+        click_choice(&mut app, 80, 24, "F6 Indented", 'I');
+        click_choice(&mut app, 80, 24, "F7 Slot 1", '7');
+        let page = paint(&mut app, 80, 24);
+        for value in [
+            "F3 Separator Semicolon",
+            "F4 Header Off",
+            "F5 UTF-8 BOM On",
+            "F6 Compact",
+            "F7 Slot 2 · empty",
+        ] {
+            assert!(page.contains(value), "{value}: {page}");
+        }
+        click_choice(&mut app, 80, 24, "F8 Save", '8');
+        settle(&mut app);
+        key(&mut app, F(5));
+        click_choice(&mut app, 80, 24, "F9 Load", '9');
+        assert!(app.formats.options.bom);
+        assert!(paint(&mut app, 80, 24).contains("F7 Slot 2 · saved"));
+    });
+}
+
+#[test]
+fn export_path_and_extension_feedback_stay_visible_while_editing() {
+    for (w, h) in [(80, 24), (120, 34)] {
+        let mut app = App::new();
+        app.act(Export);
+        app.input(Event::Paste("reports/clients".into()));
+        let page = paint(&mut app, w, h);
+        assert!(page.contains("reports/clients▏") && page.contains("End the path with"));
+        assert!(!app.hits.iter().any(|(_, a)| *a == Confirm));
+        key(&mut app, Enter);
+        app.act(Confirm);
+        assert!(matches!(app.dialog, Some(Dialog::Export(_))));
+        app.input(Event::Paste(".JSON".into()));
+        let page = paint(&mut app, w, h);
+        assert!(page.contains("reports/clients.JSON▏") && page.contains("› JSON"));
+        assert!(page.contains("Enter  Export"));
+        ctrl(&mut app, 'u');
+        assert!(paint(&mut app, w, h).contains("Suggested path"));
+        let path = format!("~/archive/{}clients.xlsx", "年度/".repeat(44));
+        app.input(Event::Paste(path));
+        let page = paint(&mut app, w, h);
+        assert!(page.contains("clients.xlsx▏") && page.contains("› Excel"));
+        assert!(page.contains("↑ ↓ Scroll") && !page.contains("~/archive/"));
+        key(&mut app, Home);
+        assert!(paint(&mut app, w, h).contains("~/archive/"));
+        key(&mut app, End);
+        assert!(paint(&mut app, w, h).contains("clients.xlsx▏"));
+        key(&mut app, Esc);
+        assert!(app.dialog.is_none());
+    }
+}
+
+#[test]
+fn export_path_keeps_the_extension_visible_when_the_terminal_narrows() {
+    let mut app = App::new();
+    app.act(Export);
+    app.input(Event::Paste(format!("{}orders.csv", "a".repeat(145))));
+    for (width, height) in [(120, 34), (80, 24), (120, 34)] {
+        app.input(Event::Resize(width, height));
+        assert!(paint(&mut app, width, height).contains("orders.csv▏"));
+    }
+}

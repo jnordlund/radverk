@@ -156,7 +156,7 @@ In **Objects**, press `v` on a table or view. In eligible live table previews, `
 
 **Before export**, check **Partial**, filters and visible columns. Only loaded rows in current order and the current preview page are included. The usual limit is 10,000 rows per result. **F11 runs the SQL again** after review for up to 100,000 rows. Both runs have a 64 MiB limit each.
 
-Press `x`, then `Enter` for a dated CSV in your home folder or enter a path. Estimates sample up to 16 rows and 128 columns.
+Press `x` in Results. Check the row and column counts and any **Partial** warning. Press `F2` or click **Use selection** to export just the selected cells. Press `Enter` to accept the **Suggested path** for a dated CSV in your home folder, or type or paste a different path. `Ctrl+U` restores the suggestion. For long paths, use `↑` and `↓` or the mouse wheel to inspect the full name. The extension sets the format, marked with **›**. An unsupported extension keeps the path open for correction. The size estimate samples up to 16 rows and 128 columns before formatting.
 
 | Extension | Options |
 | --- | --- |
@@ -166,8 +166,8 @@ Press `x`, then `Enter` for a dated CSV in your home folder or enter a path. Est
 
 CSV prefixes text and headers starting with `=`, `+`, `-`, `@`, a tab or carriage return with `'` for spreadsheet safety. Numbers stay unchanged. Choose JSON or Excel for exact text.
 
-- `F7` selects one of three local profiles. `F8` saves CSV and JSON options only. `F9` loads them.
-- Use an existing writable folder. Pasting control characters leaves the path unchanged. `Ctrl+U` clears it.
+- **Preset** saves CSV and JSON options. `F7` cycles through three local slots, `F8` saves to the displayed slot and `F9` loads it.
+- Use an existing writable folder. A rejected paste leaves the path unchanged. Edit it or press `Ctrl+U` before exporting.
 - **Existing file** — `y` replaces it, `Enter` keeps it. If the destination changes or another session is writing, review the conflict or choose another path.
 - **Cancel** or `Esc` requests cancellation between rows or before publication. Completed exports remain on disk.
 

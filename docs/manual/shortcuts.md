@@ -511,7 +511,7 @@ These keys apply inside the named view. See [Work with results](results.md) for 
 
 | View | Keys |
 | --- | --- |
-| Export | `F3`–`F6` change format options. `F7` selects a profile, `F8` saves and `F9` loads. |
+| Export | `F2` changes the scope. `Ctrl+U` restores the suggested path. `↑ ↓` scroll a long path and `Home` / `End` jump to either end. `F3`–`F6` change format options. `F7` selects a preset slot, `F8` saves and `F9` loads. |
 | Compare Data | `F2` swaps sides, maps columns or filters the report depending on the step. `F3`–`F5` change comparison rules, `F8` saves and `F9` loads. In the report, `/` searches and `x` exports. |
 | Row detail | `G` finds a field, `P` pins and `Z` expands. `N`, `Y` and `B` copy name, value or both. `J`, `C` and `I` copy a row as JSON, CSV or an INSERT template. |
 | Columns | `F4` remembers the layout and `F5` forgets it. |
