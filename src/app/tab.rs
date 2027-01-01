@@ -39,7 +39,7 @@ pub struct Tab {
     pub restoring: Option<Job<Document>>,
     pub tx_log: std::collections::VecDeque<crate::query::Submission>,
     pub restore_position: [usize; 4],
-    // Keep an unreviewed destination after a background Save As collision.
+    // Keep a failed destination for conflict review or correction on retry.
     pub saving_path: Option<PathBuf>,
     pub save_error: Option<radverk::storage::Error>,
     pub saving: Option<Job<Document>>,

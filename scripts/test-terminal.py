@@ -233,6 +233,48 @@ def check_sql_files(binary):
     print("PASS  Home-relative SQL paths and mixed line endings on Save and Save As", flush=True)
 
 
+def check_save_all_retry(binary):
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="save-all-") as home:
+        root = Path(home)
+        label = "radverk-save-all-" + secrets.token_hex(4)
+        with rex_session(label, "--cwd", home, "--shell=none", "--", "/usr/bin/env",
+                         f"HOME={home}", f"RADVERK_CONFIG_DIR={home}/config", binary) as pair:
+            t = Terminal(*pair)
+            t.resize(80, 28)
+            t.expect("Try the demo")
+            t.send("d")
+            t.expect("SIMULATED")
+            for sql in ("SELECT 111;", "SELECT 222;"):
+                t.send("n")
+                t.expect("Esc Done")
+                t.paste(sql)
+                t.expect(sql)
+                t.send("\x1b")
+                t.expect(absent=("Esc Done",))
+            t.send("\x10")
+            t.expect("Command palette")
+            t.paste("Save all edited files")
+            t.send("\r")
+            for tab, path in (("Tab 4", "~/missing/first.sql"), ("Tab 5", "~/second.sql")):
+                t.expect("Save SQL as", tab)
+                t.paste(path)
+                t.send("\r")
+            t.expect("Save failed", "Ctrl+S on tab 4", "second.sql", absent=("Save SQL as",))
+            assert (root / "second.sql").read_text() == "SELECT 222;"
+            t.send("3\x1b[A\r")
+            t.expect("SELECT 111;")
+            t.send("\x13")
+            t.expect("Save SQL as", "missing/first.sql")
+            t.send("\x15")
+            t.paste("~/first.sql")
+            t.send("\r")
+            t.expect("Saved first.sql", absent=("Save failed",))
+            assert (root / "first.sql").read_text() == "SELECT 111;"
+            t.send("q")
+            assert t.child.wait(timeout=10) == 0
+    print("PASS  Save all reports the failed tab and preserves its path for retry", flush=True)
+
+
 def check_sql_literal(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="literal-") as home:
         root = Path(home)
@@ -1271,6 +1313,7 @@ def main():
             lambda: run_in_rex(binary, check_reviewed_edits),
             lambda: run_in_rex(binary, check_choice_arrows),
             lambda: check_sql_files(binary),
+            lambda: check_save_all_retry(binary),
             lambda: check_sql_literal(binary),
             lambda: check_local_history(binary),
             lambda: check_profile_picker(binary),

@@ -157,11 +157,15 @@ impl Grid {
         }
         self.order = layout.order;
         self.col = layout.col;
+        let mut visibility_changed = false;
         for (c, state) in self.cols.iter_mut().zip(layout.widths) {
+            visibility_changed |= c.hidden != state.3;
             (c.width, c.manual, c.pinned, c.hidden) = state
         }
+        if visibility_changed {
+            self.refresh_visibility();
+        }
         self.layout_changed();
-        self.refresh();
     }
     pub fn sort_by(&mut self, col: usize) {
         let mut order = self.requested_order();
