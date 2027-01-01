@@ -41,6 +41,8 @@ When you paste a path, Radverk keeps spaces and Unicode characters. A tab, line 
 
 If the destination exists or an external edit conflicts with your save, compare **− Disk** with **+ Editor**. Press `n` alone to save under the suggested free name, `Ctrl+G` to choose another path or `Esc` to keep editing. Neither `Ctrl+N` nor `Alt+N` saves a copy. Press `y` only if you intend to replace the disk version. Radverk checks it again before writing. If a background save fails, return to that tab and use `Ctrl+S` to review it.
 
+Long lines wrap in the save conflict, recovery, close and query history comparisons. **↳** continues the preceding line. The **−** and **+** signs stay visible on every row. Underlining marks the changed part of a paired line. Use `PgUp` and `PgDn` or the mouse wheel to inspect further changes before deciding. For example, check the final `WHERE` clause when two updates begin alike.
+
 If two open files have the same name, **Queries** and the editor show enough of each path to tell them apart, such as `finance/report.sql` and `support/report.sql`. Press `3` in navigation mode and use `↑` or `↓`, then `Enter`, or click a tab. Press `z` in **Queries** to see more of a long path.
 
 In a narrow **Queries** panel, long filenames keep their endings, like `monthly_re…north.sql` and `monthly_re…south.sql`. A prefix such as `#2` identifies the tab by position when shortened names still match, a path is shortened or the same file is open on multiple connections. Closing a tab or using **Save As** updates the labels automatically.

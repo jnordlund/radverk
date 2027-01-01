@@ -136,10 +136,14 @@ fn batch_open_fills_a_missing_tab_and_refreshes_an_existing_file() {
 }
 
 fn save_conflict(dir: &std::path::Path) -> App {
+    conflict_with_sql(dir, "SELECT 3;")
+}
+
+fn conflict_with_sql(dir: &std::path::Path, sql: &str) -> App {
     fs::write(dir.join("draft.sql"), "external").unwrap();
     let mut a = App::new();
     a.act(New);
-    a.active().editor.insert("SELECT 3;");
+    a.active().editor.insert(sql);
     a.act(SaveAs);
     a.input(Event::Paste(dir.join("draft").display().to_string()));
     key(&mut a, Enter);
@@ -967,4 +971,58 @@ fn interrupted_workspace_warns_only_for_dirty_tabs_without_storing_their_sql() {
     assert!(b.tabs[1].editor.text().is_empty());
     assert_eq!(b.tabs[2].editor.text(), "SELECT 12;");
     assert!(b.tabs.iter().all(|t| !t.editor.dirty()));
+}
+
+#[test]
+fn conflict_wraps_changed_sql_without_losing_wide_text_or_line_endings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = save_conflict(dir.path());
+    let prefix = format!(
+        "UPDATE [Orders] SET [Note] = N'{}e\u{301}' WHERE Region = ",
+        "北".repeat(60)
+    );
+    let Some(Dialog::Conflict(p)) = app.dialog.as_mut() else {
+        panic!()
+    };
+    p.disk.as_mut().unwrap().original = format!("{prefix}'North';\r\n\tGO");
+    app.active().editor = crate::editor::Editor::new(&format!("{prefix}'South';\nGO"));
+    for (w, h) in [(80, 24), (120, 34)] {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| ui::draw(f, &mut app)).unwrap();
+        let cells = &t.backend().buffer().content;
+        let text: String = cells.iter().map(|c| c.symbol()).collect();
+        for token in [
+            "−    1", "+    1", "↳", "North", "South", "␍", "⇥GO", "e\u{301}",
+        ] {
+            assert!(text.contains(token), "{token} at {w}: {text}");
+        }
+        assert_eq!(text.matches('北').count(), 120);
+        assert!(cells.iter().any(
+            |c| c.symbol() == "S" && c.modifier.contains(ratatui::style::Modifier::UNDERLINED)
+        ));
+    }
+}
+
+#[test]
+fn scrolling_a_wrapped_conflict_reveals_the_tail_and_requires_a_new_paint() {
+    let dir = tempfile::tempdir().unwrap();
+    let sql = format!("{} WHERE InvoiceId = 501;", "x".repeat(1200));
+    let mut app = conflict_with_sql(dir.path(), &sql);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("More changes") && !screen.contains("InvoiceId"));
+    key(&mut app, PageDown);
+    key(&mut app, Char('y'));
+    assert!(matches!(app.dialog, Some(Dialog::Conflict(_))));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("draft.sql")).unwrap(),
+        "external"
+    );
+    for _ in 0..10 {
+        key(&mut app, PageDown);
+    }
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("InvoiceId = 501;") && screen.contains("End of changes"),
+        "{screen}"
+    );
 }
