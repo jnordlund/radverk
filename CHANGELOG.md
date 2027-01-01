@@ -1,15 +1,64 @@
-# Radverk 0.9.6-rc3
+# Radverk 0.9.6
 
-- **Workspace recovery** · Press `r` on a saved profile or run `radverk --recover --profile lab` to review local drafts without signing in. Auto-copy settings sync across windows. You can keep working while Radverk copies large scripts.
-- **Closing SQL tabs** · If another window deletes a draft marked **Kept**, finishing your choices keeps the tab open so you can save it again. Discarding changes removes the automatic copy before the tab closes.
-- **SQL files** · Reopening a file loads disk changes unless you have unsaved edits. **Save all** lists tabs with write errors or filename conflicts. Press `Ctrl+S` in each affected tab to retry or review the destination.
-- **Export** · If the file cannot be written, you can correct the path and retry with the same selection and format settings. Sorting and changing visible columns preserve a pending filter. Export and **Compare Data** require the filter to finish before using the results.
-- **JSON results** · Exporting results or copying a row with `J` now gives every column a unique key, even when unnamed columns and duplicate aliases appear together. Thanks to @forsakenhug for independently reproducing [#246](https://github.com/jnordlund/radverk/issues/246) on Windows and sharing a regression check.
-- **Data integrity** · `FOR JSON` and untyped `FOR XML` preserve Unicode characters split across rows. Copied INSERT templates use hexadecimal literals for binary values and keep similar-looking text quoted.
-- **Results** · **Compare Data** opens the source row even from Messages. In **Columns**, rejected changes preserve undo history.
-- **IntelliSense** · Column suggestions follow `USE` across `GO` batches when the profile has the database schema cached.
-- **Connections** · Switching between SQL and Entra keeps separate account names and clears the password. Press `F2` to revisit connection test details after moving between fields.
-- **Linux** · The installer uses `flock` from util-linux to prevent concurrent updates. Older previews require `--allow-downgrade`. The installation command stops on download failure. Copying falls back to X11 when the Wayland socket is missing or refuses connections.
+This release focuses on protecting your SQL, preserving data integrity
+and making everyday database work more reliable.
+
+## Workspace recovery and SQL files
+
+- **Offline recovery** · Press `r` on a saved profile or run
+  `radverk --recover --profile lab` to recover local drafts without
+  signing in.
+- **Automatic copies** · Settings sync across windows. Keep working
+  while Radverk copies large scripts in the background.
+- **Safer closing** · Radverk verifies drafts marked **Kept** before
+  closing tabs. If another window deleted a draft, the tab stays open.
+  Discarding changes removes the automatic copy before the tab closes.
+- **Save all** · Failed saves and filename conflicts remain visible.
+  Press `Ctrl+S` in each affected tab to retry.
+- **External changes** · Reopening a SQL file loads changes from disk
+  unless you have unsaved edits.
+
+## Results and export
+
+- **Reliable filtering** · Sorting and changing visible columns
+  preserve pending filters. Export and **Compare Data** wait for
+  filtering to finish.
+- **Export retries** · Correct the destination path and retry without
+  losing your selection or format settings.
+- **JSON results** · Every column receives a unique key when you
+  export results or copy a row with `J`, even with duplicate aliases
+  and unnamed columns. Thanks to @forsakenhug for independently
+  reproducing [#246](https://github.com/jnordlund/radverk/issues/246)
+  on Windows and sharing a regression check.
+- **Unicode** · `FOR JSON` and untyped `FOR XML` preserve Unicode
+  characters split across rows.
+- **Copy INSERT** · Binary values use hexadecimal literals while
+  similar-looking text remains quoted.
+- **Compare Data** · Jump directly to the source row, even from
+  Messages.
+- **Columns** · Rejected changes preserve undo history.
+
+## Editor and connections
+
+- **IntelliSense** · Column suggestions follow `USE` across `GO`
+  batches when the profile has the database schema cached.
+- **Authentication** · Switching between SQL and Entra preserves
+  separate account names and clears the password.
+- **Connection diagnostics** · Press `F2` to revisit connection test
+  details after moving between fields.
+
+## Linux
+
+- The installer uses `flock` from util-linux to prevent concurrent
+  installations and rolls back failed updates.
+- Installing an older preview requires `--allow-downgrade`.
+- The installation command stops if the download fails.
+- Copying falls back to X11 when the Wayland socket is missing or
+  refuses connections.
+
+[Installation guide](https://radverk.dev/docs/getting-started/)
+
+[Keyboard shortcuts](https://radverk.dev/docs/shortcuts/)
 
 # Radverk 0.9.5
 
