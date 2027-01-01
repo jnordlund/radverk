@@ -166,12 +166,104 @@ fn overwrite_needs_explicit_consent_and_unchanged_destination() {
     settle(&mut app);
     assert!(app.notice.contains("changed"));
     assert_eq!(fs::read_to_string(&path).unwrap(), "changed elsewhere");
-    export(&mut app);
+    // Retry must re-check the destination and request fresh consent.
+    assert!(matches!(app.dialog, Some(Dialog::Export(_))));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("Replace existing file?"));
     click(&mut app, Confirm);
     settle(&mut app);
     let data: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(data.as_array().unwrap().len(), app.tab().grid.visible.len());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn retry_export_keeps_selection_path_and_format_after_check_and_write_errors() {
+    use radverk::grid::Value::Number;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("folder.json");
+    std::fs::create_dir(&folder).unwrap();
+    for (path, error) in [
+        (folder, "Choose a regular file"),
+        (
+            dir.path().join("missing/rows.json"),
+            "File or directory not found",
+        ),
+    ] {
+        let mut app = App::new();
+        let mut grid = super::compare::grid(
+            &["ID", "Other"],
+            vec![vec![Number(1), Number(2)], vec![Number(3), Number(4)]],
+        );
+        grid.select(1, 0, false);
+        app.active().grid = grid;
+        app.act(Export);
+        key(&mut app, F(2));
+        key(&mut app, F(6));
+        app.input(Event::Paste(path.display().to_string()));
+        key(&mut app, Enter);
+        settle(&mut app);
+        let page = paint(&mut app, 80, 24);
+        for expected in [error, "Selection only · 1 row × 1 column", "F6 Compact"] {
+            assert!(page.contains(expected), "{expected}: {page}");
+        }
+        // Correct just the suffix, leaving the typed parent directory in place.
+        for _ in path
+            .strip_prefix(dir.path())
+            .unwrap()
+            .to_string_lossy()
+            .chars()
+        {
+            key(&mut app, Backspace);
+        }
+        let corrected = dir.path().join("corrected.json");
+        app.input(Event::Paste("corrected.json".into()));
+        assert!(!paint(&mut app, 80, 24).contains(error));
+        key(&mut app, Enter);
+        settle(&mut app);
+        assert!(app.dialog.is_none());
+        assert_eq!(
+            std::fs::read_to_string(&corrected).unwrap(),
+            r#"[{"ID":3}]"#
+        );
+        std::fs::remove_file(corrected).unwrap();
+    }
+}
+
+#[test]
+fn late_export_errors_do_not_take_over_a_different_interaction() {
+    let dir = tempfile::tempdir().unwrap();
+    for case in ["input", "dialog", "result", "resize"] {
+        let mut app = App::new();
+        app.focus(Pane::Results);
+        app.act(Export);
+        app.input(Event::Paste(
+            dir.path().join("missing/rows.json").display().to_string(),
+        ));
+        key(&mut app, Enter);
+        // Poll only the destination check so the error arrives after the change.
+        let start = Instant::now();
+        while app.exporting.is_none() {
+            app.poll_destination();
+            std::thread::yield_now();
+            assert!(start.elapsed() < Duration::from_secs(3));
+        }
+        match case {
+            "input" => key(&mut app, Down),
+            "dialog" => app.act(Help),
+            "result" => app.active().query.current += 1,
+            "resize" => app.input(Event::Resize(120, 34)),
+            _ => unreachable!(),
+        }
+        settle(&mut app);
+        assert!(app.notice.contains("File or directory not found"));
+        match case {
+            "dialog" => assert!(matches!(app.dialog, Some(Dialog::Help(_)))),
+            "resize" => assert!(matches!(app.dialog, Some(Dialog::Export(_)))),
+            _ => assert!(app.dialog.is_none()),
+        }
+    }
 }
 
 #[test]

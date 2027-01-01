@@ -1,6 +1,7 @@
 //! Closing is a plan over tab IDs and document revisions, never a list of positions.
 use crate::app::{Action, App, Dialog, Pane, Tab};
 use std::collections::BTreeSet;
+use std::{fs::File, sync::mpsc::Receiver};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -9,6 +10,7 @@ pub struct Plan {
     pub cursor: usize,
     discard: BTreeSet<Uuid>,
     pub waiting: bool,
+    pending: Option<(Action, Receiver<Vec<File>>)>,
     pub message: String,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +28,9 @@ impl From<Cmd> for Action {
     }
 }
 impl Plan {
+    pub(crate) fn preparing(&self) -> bool {
+        self.pending.is_some()
+    }
     pub fn indices(&self, app: &App) -> Vec<usize> {
         self.tabs
             .iter()
@@ -37,9 +42,6 @@ impl Plan {
     }
 }
 impl App {
-    pub fn keeping(&self, t: &Tab) -> bool {
-        self.recovery.kept.get(&t.id) == Some(&(t.editor.document_id, t.editor.revision))
-    }
     pub fn closing_busy(&self, quit: bool) -> bool {
         self.recovery.job.is_some()
             || self
@@ -88,7 +90,8 @@ impl App {
                 .iter()
                 .all(|&i| !self.tabs[i].editor.dirty() && !self.tabs[i].query.transaction)
         {
-            self.finish_close(quit);
+            self.dialog = Some(Dialog::Discard(quit));
+            self.close_action(Cmd::Finish.into());
         } else if !self.too_small {
             self.agents.pause_for_close();
             self.dialog_scroll = 0;
@@ -133,18 +136,42 @@ impl App {
         }
     }
     pub(crate) fn finish_waiting_close(&mut self) {
+        if !self.closing.waiting {
+            self.closing.pending = None;
+            return;
+        }
         if let Some(Dialog::Discard(quit)) = self.dialog
-            && self.closing.waiting
             && !self.closing_busy(quit)
         {
-            self.close_action(Cmd::Finish.into());
+            if let Some((action, result)) = self.closing.pending.take() {
+                self.closing.waiting = false;
+                if let Ok(_guards) = result.try_recv() {
+                    self.apply_close_action(action, true);
+                }
+            } else {
+                self.close_action(Cmd::Finish.into());
+            }
         }
     }
     pub fn close_action(&mut self, a: Action) {
+        self.apply_close_action(a, false)
+    }
+    fn apply_close_action(&mut self, a: Action, prepared: bool) {
         use Action::*;
         let Some(Dialog::Discard(quit)) = self.dialog else {
             return;
         };
+        if self.closing.preparing() {
+            if !matches!(a, Dismiss | Closing(Cmd::Wait)) {
+                return;
+            }
+            self.recovery.resume_copies_after_cancel();
+            self.closing.pending = None;
+            self.closing.waiting = false;
+            if a != Dismiss {
+                return;
+            }
+        }
         if a == Dismiss {
             self.dialog = None;
             self.closing = Default::default();
@@ -184,6 +211,7 @@ impl App {
                 }
             }
             Closing(Cmd::Keep) if self.live() && t.editor.dirty() => {
+                self.closing.message.clear();
                 self.closing.discard.remove(&t.id);
                 self.keep_draft(i)
             }
@@ -238,6 +266,11 @@ impl App {
                     })
                 {
                     self.closing.message = "Choose Save, Keep or Discard for each tab.".into();
+                    return;
+                }
+                if !prepared && let Some(result) = self.prepare_close(&ids) {
+                    self.closing.pending = Some((a, result));
+                    self.closing.waiting = true;
                     return;
                 }
                 self.finish_close(quit)

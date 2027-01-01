@@ -172,6 +172,7 @@ CSV prefixes text and headers starting with `=`, `+`, `-`, `@`, a tab or carriag
 
 - **Preset** saves CSV and JSON options. `F7` cycles through three local slots, `F8` saves to the displayed slot and `F9` loads it.
 - Use an existing writable folder. A rejected paste leaves the path unchanged. Edit it or press `Ctrl+U` before exporting.
+- If Radverk cannot write the file, **Export result** reopens with the path, format settings and scope. Correct the path, check the dimensions and press `Enter` to retry. If you started another action during export, Radverk shows the error without interrupting you. Press `x` to reopen export and `F2` for **Selection only**.
 - **Existing file** — `y` replaces it, `Enter` keeps it. If the destination changes or another session is writing, review the conflict or choose another path.
 - **Cancel** or `Esc` requests cancellation between rows or before publication. Completed exports remain on disk.
 

@@ -275,6 +275,42 @@ def check_save_all_retry(binary):
     print("PASS  Save all reports the failed tab and preserves its path for retry", flush=True)
 
 
+def check_selection_export_retry(binary):
+    with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="export-retry-") as home:
+        root = Path(home)
+        label = "radverk-export-" + secrets.token_hex(4)
+        with rex_session(label, "--cwd", home, "--shell=none", "--", "/usr/bin/env",
+                         f"HOME={home}", f"RADVERK_CONFIG_DIR={home}/config", binary) as pair:
+            t = Terminal(*pair)
+            t.resize(80, 24)
+            t.expect("Try the demo")
+            t.send("d")
+            t.expect("SIMULATED")
+            t.send("\x1b5/")
+            t.expect("Filter loaded rows")
+            t.paste("Stockholm")
+            t.send("\r")
+            t.expect("17/100 rows")
+            t.send("\x1b[1;2B\x1b[1;2C")  # Shift+Down, Shift+Right
+            t.expect("2 × 2 selected")
+            t.send("x\x1bOQ")  # F2 limits the export to the selection.
+            scope = "Selection only · 2 rows × 2 columns"
+            t.expect(scope)
+            t.paste("missing/report.json")
+            t.send("\r")
+            t.expect("File or directory not found", scope, "missing/report.json")
+            t.send("\x15")
+            t.paste("corrected.json")
+            t.send("\r")
+            t.expect("Exported 2 rows", absent=("Export result",))
+            rows = json.loads((root / "corrected.json").read_text())
+            assert rows == [{"FirstName": "Johan", "LastName": "Holm"},
+                            {"FirstName": "Ebba", "LastName": "Sjö"}], rows
+            t.send("q")
+            assert t.child.wait(timeout=10) == 0
+    print("PASS  Retrying a failed export preserves the selected rows and columns", flush=True)
+
+
 def check_sql_literal(binary):
     with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="literal-") as home:
         root = Path(home)
@@ -1314,6 +1350,7 @@ def main():
             lambda: run_in_rex(binary, check_choice_arrows),
             lambda: check_sql_files(binary),
             lambda: check_save_all_retry(binary),
+            lambda: check_selection_export_retry(binary),
             lambda: check_sql_literal(binary),
             lambda: check_local_history(binary),
             lambda: check_profile_picker(binary),

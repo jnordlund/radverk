@@ -21,10 +21,9 @@ impl App {
             || self.project.busy()
             || self.databases.as_ref().is_some_and(|dbs| dbs.job.is_some())
             || self.sources.iter().any(|source| source.job.is_some())
-            || self
-                .tabs
-                .iter()
-                .any(|t| t.busy() || t.grid.pending_filter().is_some())
+            || self.tabs.iter().any(|t| {
+                t.busy() || t.grid.pending_filter().is_some() || self.recovery.needs_cleanup(t)
+            })
             || self.opening.is_some()
             || self.connections.saving_stars.is_some()
             || self.clipboard.is_some()

@@ -18,8 +18,9 @@ use std::{
 use uuid::Uuid;
 const ERROR: &str = "Recovery storage unavailable. Original files kept.";
 const INTERVAL: Duration = Duration::from_secs(30);
+mod kept;
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Draft {
     pub profile: String,
@@ -169,14 +170,14 @@ impl Store {
         self.decided.insert(id);
         Ok(())
     }
-    fn write(&mut self, id: Uuid, d: Draft, keep: bool) -> Result<()> {
+    fn write(&mut self, id: Uuid, d: Draft, keep: Option<Uuid>) -> Result<()> {
         if self.root.as_os_str().is_empty() {
             return Err(ERROR.into());
         }
         let dir = folder(&self.root, &d.profile)?;
         private(&self.root)?;
         private(&dir)?;
-        if !keep && !enabled(&dir)? {
+        if keep.is_none() && !enabled(&dir)? {
             self.enabled.remove(&d.profile);
             return self.remove_live(id);
         }
@@ -188,14 +189,14 @@ impl Store {
         }
         next.as_file().try_lock().map_err(|_| ERROR)?;
         // Another window may have disabled copies while we prepared this one.
-        if !keep && !enabled(&dir)? {
+        if keep.is_none() && !enabled(&dir)? {
             self.enabled.remove(&d.profile);
             return self.remove_live(id);
         }
-        let key = if keep { Uuid::new_v4() } else { id };
+        let key = keep.unwrap_or(id);
         let path = dir.join(format!("{key}.json"));
         let f = next.persist(&path).io_context(ERROR)?;
-        if keep {
+        if keep.is_some() {
             self.remove_live(id)?;
             self.copies.retain(|(p, _)| p != &path);
             self.copies.insert(0, (path, d))
@@ -222,7 +223,10 @@ impl Store {
             .filter(|id| !retain.contains(id))
             .copied()
             .collect::<Vec<_>>();
-        for id in stale {
+        self.retire_closed(&stale)
+    }
+    fn retire_closed(&mut self, ids: &[Uuid]) -> Result<()> {
+        for &id in ids {
             self.remove_live(id)?;
         }
         Ok(())
@@ -300,7 +304,7 @@ pub struct Recovery {
     due: Option<Instant>,
     copy_due: bool,
     preparing: Option<Copies>,
-    pub kept: BTreeMap<Uuid, (Uuid, u64)>,
+    kept: BTreeMap<Uuid, kept::Kept>,
     pub message: String,
     failed: bool,
     pub interrupted: Vec<String>,
@@ -336,6 +340,16 @@ impl Recovery {
     }
     pub(crate) fn has_live(&self, id: Uuid) -> bool {
         self.store.live.contains_key(&id)
+    }
+    // Undo can restore the saved text without leaving any jobs to wake the
+    // terminal. Give recovery_tick a chance to retire the obsolete snapshot.
+    pub(crate) fn needs_cleanup(&self, tab: &crate::app::Tab) -> bool {
+        !self.failed && self.has_live(tab.id) && !tab.editor.dirty()
+    }
+    pub(crate) fn resume_copies_after_cancel(&mut self) {
+        // The close worker can already have removed the tab's live copy.
+        // Re-evaluate the open tabs as soon as it returns the store.
+        self.due = Some(Instant::now());
     }
     fn update(&mut self, run: impl FnOnce(&mut Store) -> Result<()> + Send + 'static) {
         if self.job.is_some() {
@@ -425,10 +439,16 @@ impl App {
         let d = self.recovery_draft(i, self.tabs[i].editor.file_text());
         let t = &self.tabs[i];
         let id = t.id;
-        self.recovery
-            .kept
-            .insert(id, (t.editor.document_id, t.editor.revision));
-        self.recovery.update(move |s| s.write(id, d, true))
+        let copy = Uuid::new_v4();
+        self.recovery.kept.insert(
+            id,
+            kept::Kept {
+                document: t.editor.document_id,
+                revision: t.editor.revision,
+                copy,
+            },
+        );
+        self.recovery.update(move |s| s.write(id, d, Some(copy)))
     }
     fn refresh_recovery_choices(&mut self) {
         let root = self.recovery.store.root.clone();
@@ -473,6 +493,14 @@ impl App {
                 if !copies.tabs.is_empty() {
                     self.recovery.preparing = Some(copies);
                 }
+            }
+            return;
+        }
+        // The close plan commits after polling tab jobs. A copy due in this
+        // same tick must not recreate a draft the close just retired.
+        if self.closing.preparing() && matches!(self.dialog, Some(Dialog::Discard(_))) {
+            if self.recovery.copy_due {
+                self.recovery.due = Some(now);
             }
             return;
         }
@@ -545,7 +573,7 @@ impl App {
             s.cleanup(&retain)?;
             for (id, mut draft, copy) in drafts {
                 draft.sql = copy.finish();
-                s.write(id, draft, false)?
+                s.write(id, draft, None)?
             }
             Ok(())
         })

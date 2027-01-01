@@ -23,6 +23,129 @@ fn interval(app: &mut App) {
 }
 
 #[test]
+fn discard_retires_only_the_closed_tabs_before_hangup() {
+    use crate::closing::Cmd as Close;
+
+    for confirm in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("recovery");
+        let id = Uuid::new_v4().to_string();
+        let mut a = window(&root, &id);
+        toggle(&mut a);
+        a.active().editor.insert("SELECT 1;");
+        a.keep_draft(0);
+        settle(&mut a);
+        a.active().editor.insert(" -- discarded");
+        a.act(Action::New);
+        a.active().editor.insert("SELECT 2;");
+        interval(&mut a);
+        assert_eq!(a.recovery.store.live.len(), 2);
+        let discarded = a.recovery.store.live[&a.tabs[0].id].0.clone();
+        if !confirm {
+            // A due copy can be interrupted while refreshing preferences.
+            a.recovery_tick(a.recovery.due.unwrap());
+            assert!(a.recovery.preferences.is_some());
+        }
+        a.begin_close(false, vec![0]);
+        if confirm {
+            a.act(Action::Confirm);
+        } else {
+            a.act(Close::Discard);
+            assert!(discarded.exists());
+            a.act(Close::Finish);
+        }
+        assert!(a.recovery.job.is_some());
+        assert_eq!(a.tabs.len(), 2);
+        settle(&mut a);
+        assert_eq!(a.tabs.len(), 1);
+        if !confirm {
+            assert!(a.recovery.timeout(Instant::now()).is_zero());
+            interval(&mut a);
+        }
+        assert!(!discarded.exists());
+        drop(a);
+        let mut sql: Vec<_> = window(&root, &id)
+            .recovery
+            .store
+            .copies
+            .into_iter()
+            .map(|(_, draft)| draft.sql)
+            .collect();
+        sql.sort();
+        assert_eq!(sql, ["SELECT 1;", "SELECT 2;"]);
+    }
+}
+
+#[test]
+fn cancelling_discard_restores_auto_copy_before_the_next_interval() {
+    let wait = crate::closing::Cmd::Wait.into();
+    for cancel in [Action::Dismiss, wait] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("recovery");
+        let id = Uuid::new_v4().to_string();
+        let mut a = window(&root, &id);
+        toggle(&mut a);
+        a.active().editor.insert("SELECT 1;");
+        interval(&mut a);
+        a.active().editor.insert(" -- latest");
+        let sql = a.tab().editor.file_text();
+        a.begin_close(false, vec![0]);
+        a.act(Action::Confirm);
+        assert!(a.closing.preparing());
+        a.act(cancel);
+        settle(&mut a);
+        assert!(!a.closing.waiting && a.tab().editor.dirty());
+        drop(a);
+        let copies = window(&root, &id).recovery.store.copies;
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].1.sql, sql);
+    }
+}
+
+#[test]
+fn failed_discard_cleanup_leaves_the_tab_open_for_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("recovery");
+    let id = Uuid::new_v4().to_string();
+    let mut a = window(&root, &id);
+    toggle(&mut a);
+    a.active().editor.insert("SELECT 17;");
+    interval(&mut a);
+    let file = a.recovery.store.live[&a.tab().id].0.clone();
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    a.begin_close(false, vec![0]);
+    a.act(Action::Confirm);
+    settle(&mut a);
+    assert!(matches!(a.dialog, Some(Dialog::Discard(false))));
+    assert_eq!(a.tab().editor.file_text(), "SELECT 17;");
+    assert_eq!(a.closing.message, ERROR);
+    assert!(!a.closing.waiting);
+    fs::remove_dir(&file).unwrap();
+    a.act(Action::Confirm);
+    settle(&mut a);
+    assert!(a.dialog.is_none() && !a.tab().editor.dirty());
+}
+
+#[test]
+fn undo_to_saved_text_wakes_cleanup_without_waiting_for_another_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("recovery");
+    let id = Uuid::new_v4().to_string();
+    let mut a = window(&root, &id);
+    toggle(&mut a);
+    a.active().editor.insert("SELECT 42;");
+    interval(&mut a);
+    let file = a.recovery.store.live[&a.tab().id].0.clone();
+    let due = a.recovery.due;
+    a.act(Action::Undo);
+    assert!(!a.tab().editor.dirty());
+    settle(&mut a);
+    assert_eq!(a.recovery.due, due);
+    assert!(!file.exists());
+}
+
+#[test]
 fn profile_changes_propagate_in_both_directions_and_leave_kept_drafts_alone() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("recovery");
@@ -93,7 +216,7 @@ fn save_confirmation_waits_for_an_in_flight_copy_and_retires_it_before_hangup() 
     let (release, gate) = std::sync::mpsc::channel();
     a.recovery.update(move |store| {
         gate.recv().unwrap();
-        store.write(tab, draft, false)
+        store.write(tab, draft, None)
     });
     a.active().editor.insert("-- saved\n");
     a.act(Action::Save);

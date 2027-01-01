@@ -24,6 +24,16 @@ pub struct Formats {
     pub progress: Progress,
     pub running: bool,
     pub suggestion: String,
+    retry: Option<ExportRetry>,
+}
+
+// Keep the typed path (including a leading ~) through the destination check
+// and the asynchronous write. A later result must not inherit the retry.
+struct ExportRetry {
+    path: String,
+    tab: uuid::Uuid,
+    start: std::time::Instant,
+    result: usize,
 }
 impl Default for Formats {
     fn default() -> Self {
@@ -34,6 +44,7 @@ impl Default for Formats {
             progress: Progress::default(),
             running: false,
             suggestion: String::new(),
+            retry: None,
         }
     }
 }
@@ -187,10 +198,11 @@ impl App {
     }
 
     pub fn begin_export(&mut self) {
-        self.export_selection = false;
         if let Some(error) = self.export_error() {
             self.notice = error.into();
         } else {
+            self.export_selection = false;
+            self.formats.retry = None;
             let name: String = self
                 .tab_label(self.current)
                 .chars()
@@ -209,9 +221,36 @@ impl App {
         } else {
             path
         };
+        let tab = self.tab();
+        self.formats.retry = Some(ExportRetry {
+            path: path.clone(),
+            tab: tab.id,
+            start: tab.start,
+            result: tab.query.current,
+        });
         self.dialog = Some(Dialog::Checking(Some(start(move || {
             Destination::check(path.into())
         }))));
+    }
+
+    pub(crate) fn leave_export(&mut self) {
+        if self.formats.running {
+            self.formats.retry = None;
+        }
+    }
+
+    fn export_failed(&mut self, error: radverk::storage::Error) {
+        self.notice = error.into();
+        if let Some(retry) = self.formats.retry.take()
+            && self.dialog.is_none()
+            && !self.editing
+            && self.tab().id == retry.tab
+            && self.tab().start == retry.start
+            && self.tab().query.current == retry.result
+            && self.export_error().is_none()
+        {
+            self.dialog = Some(Dialog::retry_export(retry.path, self.notice.clone()));
+        }
     }
 
     pub fn save_export(&mut self, dest: Destination) {
@@ -246,7 +285,7 @@ impl App {
             match result {
                 Ok(dest) if dest.exists() => self.dialog = Some(Dialog::Overwrite(dest)),
                 Ok(dest) => self.save_export(dest),
-                Err(e) => self.notice = e.into(),
+                Err(e) => self.export_failed(e),
             }
         }
     }
@@ -267,7 +306,13 @@ impl App {
         }
         if let Some(result) = poll(&mut self.exporting) {
             self.formats.running = false;
-            self.notice = result.unwrap_or_else(String::from);
+            match result {
+                Err(e) if self.formats.progress.rows() != usize::MAX => self.export_failed(e),
+                other => {
+                    self.formats.retry = None;
+                    self.notice = other.unwrap_or_else(String::from);
+                }
+            }
         }
         if let Some(result) = poll(&mut self.clipboard) {
             self.notice = result.map_or_else(String::from, |_| "Copied".into())

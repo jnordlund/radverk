@@ -310,6 +310,83 @@ fn cancel_exit_keeps_edits_jobs_and_transactions_then_wait_rechecks() {
 }
 
 #[test]
+fn closing_rechecks_a_kept_draft_deleted_in_another_window() {
+    for action in [Action::from(X::Finish), Confirm] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("recovery");
+        let mut a = query_fixture("DEV");
+        let id = a.sources[0].profile.id.clone();
+        let load = || crate::recovery::Store::load(root.clone(), [id.clone()].into()).unwrap();
+        a.recovery.store = load();
+        a.active().editor.insert("SELECT 7807;");
+        let tab = a.tab().id;
+        a.begin_close(false, vec![0]);
+        a.act(X::Keep);
+        settle(&mut a);
+        assert!(a.keeping(a.tab()));
+
+        let mut b = query_fixture("DEV");
+        b.sources[0].profile.id.clone_from(&id);
+        b.recovery.store = load();
+        b.review_recovery();
+        b.act(R::Delete);
+        assert!(paint(&mut b, 80, 24).contains("Confirm deletion"));
+        b.act(R::Delete);
+        settle(&mut b);
+        assert!(load().copies.is_empty());
+
+        a.act(action);
+        assert!(a.closing.waiting && a.recovery.job.is_some());
+        settle(&mut a);
+        assert!(!a.keeping(a.tab()) && !a.closing.waiting);
+        assert_eq!(a.tab().id, tab);
+        assert_eq!(a.tab().editor.file_text(), "SELECT 7807;");
+        assert!(paint(&mut a, 80, 24).contains("Draft unavailable"));
+        a.act(Dismiss);
+        a.review_recovery();
+        settle(&mut a);
+        assert!(paint(&mut a, 80, 24).contains("No pending drafts or missing files."));
+        a.act(Dismiss);
+
+        a.begin_close(false, vec![0]);
+        a.act(X::Keep);
+        settle(&mut a);
+        a.act(action);
+        settle(&mut a);
+        assert_ne!(a.tab().id, tab);
+        assert_eq!(load().copies[0].1.sql, "SELECT 7807;");
+    }
+}
+
+#[test]
+fn cancelling_a_kept_draft_check_does_not_authorize_later_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = query_fixture("DEV");
+    let id = a.sources[0].profile.id.clone();
+    a.recovery.store =
+        crate::recovery::Store::load(dir.path().join("recovery"), [id].into()).unwrap();
+    a.active().editor.insert("SELECT 43;");
+    a.begin_close(true, vec![0]);
+    a.act(X::Keep);
+    settle(&mut a);
+    let path = a.recovery.store.copies[0].0.clone();
+    a.act(X::Finish);
+    a.act(Dismiss);
+    settle(&mut a);
+    assert!(!a.quit && a.dialog.is_none());
+    let data = fs::read_to_string(&path).unwrap().replace("43;", "44;");
+    fs::write(&path, data).unwrap();
+    a.begin_close(true, vec![0]);
+    a.act(X::Finish);
+    settle(&mut a);
+    assert!(!a.quit && !a.keeping(a.tab()) && a.tab().editor.dirty());
+    assert!(a.closing.message.contains("Draft unavailable"));
+    a.act(X::Discard);
+    a.act(X::Finish);
+    assert!(a.quit);
+}
+
+#[test]
 fn recovery_keeps_disk_and_draft_separate_and_skips_another_live_session() {
     use crate::recovery::Store;
     use std::os::unix::fs::PermissionsExt;

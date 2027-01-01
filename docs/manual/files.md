@@ -61,7 +61,9 @@ Choose **Restore previous workspace** in `Ctrl+P` on a live profile. Press `w` t
 
 While enabled, Radverk checks for unsaved SQL every 30 seconds. You can keep working while it copies large scripts. If you edit a script during copying, Radverk retries once. If that copy is interrupted too, the previous completed copy stays available until a later copy succeeds. Copies contain plain text, including any secrets in the script. They are stored under `recovery` in the configuration directory with access restricted to your user. Other windows using the profile check the setting every 30 seconds and when you open **Workspace recovery**.
 
-Saving a tab removes its automatic copy when the tab has no further edits. Disabling copies removes each open window’s automatic copies for that profile when it sees the change. Normal exit removes this session’s automatic copies. Copies from interrupted sessions and drafts you explicitly kept remain available for review. Use **Keep local draft** during close to keep a copy even with automatic copies off.
+Saving a tab with no further edits or undoing all changes removes its automatic copy. When you discard changes, Radverk removes the tab’s automatic copy before closing it. Drafts you explicitly kept remain available for review. Use **Keep local draft** during close to keep a copy even with automatic copies off.
+
+Disabling copies removes each open window’s automatic copies for that profile when it sees the change. Normal exit removes this session’s automatic copies. After a terminal interruption, you can review any remaining copies.
 
 If Radverk can save the workspace when your terminal closes, it marks tabs with unsaved edits without recording their SQL in the workspace. On reopening, the warning identifies empty untitled tabs, files reopened from disk and unavailable files. Edits before the first copy or after the last copy can be lost. With copies off, unsaved edits have no automatic backup.
 
@@ -74,7 +76,8 @@ For drafts from files, check the filename and nearby folders in the list. Press 
 Press `Ctrl+W` to close the active tab or `Esc` then `q` to quit. When there is work to review, select each tab with the arrows or mouse. Use `PgUp` and `PgDn` to inspect changes. **Esc** returns to the workspace and cancels any pending exit. Saves and cancellation requests you already sent still take effect.
 
 - Press `s` to save, `a` to save all affected files, `d` to mark or unmark a discard, or `k` to keep a local draft on a live profile. If asked for a path, finish saving and start the close again.
-- Press `c` to finish your choices. **y** discards all remaining unsaved changes in the review. Check the list first.
+- Press `c` to finish your choices. Radverk checks drafts marked **Kept** before closing. If another window deleted a draft, the tab stays open. Press `k` to keep a fresh copy or `s` to save the file. Review the choices for all tabs before finishing again.
+- **y** discards all remaining unsaved changes in the review. Check the list first.
 - Press `w` to wait for active jobs. Press `F6` or click **Cancel query** to request cancellation of the selected query. Once the last job finishes or confirms cancellation, Radverk closes the tab or exits automatically if all choices are resolved. Press `w` again before cancellation to stop waiting and keep the review open.
 - For each **TX**, review the recent SQL submissions and available row counts. This summary can be truncated and cannot confirm which statements completed inside a batch. Press `F12` to choose **Commit** or **Rollback** for that tab, confirm separately, then start the close again.
 - Agent requests pause during review. Press `e` to leave the review and [inspect pending drafts](agent-tui.md). Open a draft and save it from its tab. Quitting disconnects the agents and leaves their terminals running.

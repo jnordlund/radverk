@@ -7,8 +7,22 @@ use std::path::Path;
 #[derive(Default)]
 pub struct ExportForm {
     path: input::PathInput,
+    error: Option<String>,
     // Keep the caret in view across resizes until the user scrolls up.
     above_end: usize,
+}
+
+impl Dialog {
+    pub(crate) fn retry_export(path: String, error: String) -> Self {
+        Self::Export(ExportForm {
+            path: input::PathInput {
+                value: path,
+                rejected: false,
+            },
+            error: Some(error),
+            above_end: 0,
+        })
+    }
 }
 
 impl ExportForm {
@@ -46,11 +60,13 @@ impl Modal for kind::Export {
             }
             _ => {
                 p.above_end = 0;
+                p.error = None;
                 p.path.key(k, s)
             }
         }
     };
     const PASTE: Paste<Self> = |p, text| {
+        p.error = None;
         p.path.paste(text);
         p.above_end = 0;
     };
@@ -170,6 +186,8 @@ impl Canvas<'_, '_> {
                 "Paste rejected · Remove tabs, line breaks or other control characters",
                 ink(RED),
             );
+        } else if let Some(error) = &p.error {
+            self.put(x, y + 3, width, error, ink(RED));
         } else if format.is_none() {
             self.put(
                 x,
