@@ -2,6 +2,8 @@
 
 With a live connection, press `2` then `d` for **DBs**. Check the highlighted database and environment before starting an operation. Use `F6` to request cancellation when available and check the final status in **Activity**.
 
+Press `/`, type part of a database name and press `Enter` to highlight the first match. If the list is still loading, Radverk waits for it. Editing the text cancels the pending search. If there is no match, the search stays open so you can correct the name. Use `Ctrl+U` to clear it or `Esc` to cancel. Check the highlighted row, then press `Enter` to open it in **Objects**. Existing query tabs keep their targets.
+
 Press `Shift+M` or click **M Tools** (**M** in a narrow sidebar) in the focused database list. Search for a tool and check **Selected** against the active tab. A blocked item shows the reason and cannot start a job. The menu distinguishes server backup paths from local package files. Restore and BACPAC import require a new name. Radverk rejects names already in the list before contacting the server.
 
 | Goal | Action in DBs | File |

@@ -1,5 +1,9 @@
 use super::*;
-use crate::{library, sql_tools};
+use crate::{
+    library,
+    object_search::{DatabaseSearch, DatabaseSearchState},
+    sql_tools,
+};
 use radverk::storage::Profile;
 
 impl Modal for kind::Password {
@@ -329,16 +333,19 @@ impl Modal for kind::Prod {
 }
 
 impl Modal for kind::FindDatabase {
-    type State = String;
+    type State = DatabaseSearch;
     type Screen = ();
     const SCREEN: ScreenKey<Self> = |_, _| ();
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
-    const JOBS: Jobs<Self::State> = Jobs::Idle;
-    const KEY: Key<Self> = |p, k, scroll| input::text_key(k, scroll, || Some(p));
-    const PASTE: Paste<Self> = |p, text| input::paste_text(p, &text);
-    const SUBMIT: fn(&mut App, Self::State) = |app, name| app.find_database(&name);
+    const JOBS: Jobs<Self::State> = Jobs::AfterSources(
+        |p| p.state == DatabaseSearchState::Waiting,
+        App::poll_database_search,
+    );
+    const KEY: Key<Self> = |p, k, scroll| input::text_key(k, scroll, || Some(p.edit()));
+    const PASTE: Paste<Self> = |p, text| input::paste_text(p.edit(), &text);
+    const SUBMIT: fn(&mut App, Self::State) = App::find_database;
     const DRAW: Draw<Self> = |p, ui, app, r| {
-        let message = Message::find_database(p);
+        let message = Message::find_database(p, app);
         ui.message(r, &mut app.dialog_scroll, message);
     };
 }
@@ -527,10 +534,18 @@ impl Message {
         )
     }
 
-    pub(super) fn find_database(s: &str) -> Self {
+    pub(super) fn find_database(search: &DatabaseSearch, app: &App) -> Self {
+        let hint = match &app.databases {
+            Some(dbs) if dbs.job.is_some() && search.state == DatabaseSearchState::Waiting => {
+                "Loading databases… Search will run when the list is ready."
+            }
+            Some(dbs) if dbs.entries.is_empty() => dbs.status,
+            _ if search.state == DatabaseSearchState::NoMatch => "No matching database",
+            _ => "Search visible databases.",
+        };
         Self::new(
             " Find database ",
-            format!("Name    {s}▏\n\nSearch visible databases."),
+            format!("Name    {}▏\n\n{hint}", search.name),
             " Enter  Find ",
             CYAN,
         )

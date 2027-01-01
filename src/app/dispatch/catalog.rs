@@ -1,9 +1,10 @@
 use crate::{
     app::{
-        Action::{Refresh, Target},
+        Action::{Confirm, Refresh, Target},
         App, Dialog, Pane, Tab,
     },
     demo,
+    object_search::{DatabaseSearch, DatabaseSearchState},
     workspace::{Databases, Node},
 };
 
@@ -65,26 +66,43 @@ impl App {
         }
         self.focus(Pane::Objects);
         self.dialog = Some(if self.databases.is_some() {
-            Dialog::FindDatabase(String::new())
+            Dialog::FindDatabase(DatabaseSearch::default())
         } else {
             Dialog::Objects(Box::new(crate::object_search::Panel::new(self)))
         })
     }
 
-    pub(crate) fn find_database(&mut self, name: &str) {
-        let needle = name.to_lowercase();
-        if let Some(dbs) = &self.databases {
+    pub(crate) fn find_database(&mut self, mut search: DatabaseSearch) {
+        self.last_click = None;
+        let Some(dbs) = &self.databases else {
+            return;
+        };
+        if search.name.is_empty() {
+            search.state = DatabaseSearchState::Editing;
+        } else if dbs.job.is_some() {
+            search.state = DatabaseSearchState::Waiting;
+        } else {
+            let needle = search.name.to_lowercase();
             if let Some(row) = dbs
                 .entries
                 .iter()
                 .position(|d| d.name.to_lowercase().contains(&needle))
             {
                 self.table = row;
-            } else {
-                self.notice = "No matching database".into();
+                return;
             }
+            search.state = DatabaseSearchState::NoMatch;
         }
-        self.last_click = None;
+        self.dialog = Some(Dialog::FindDatabase(search));
+    }
+
+    pub(crate) fn poll_database_search(&mut self) {
+        if let Some(Dialog::FindDatabase(search)) = &self.dialog
+            && search.state == DatabaseSearchState::Waiting
+            && self.databases.as_ref().is_none_or(|dbs| dbs.job.is_none())
+        {
+            self.prompt_action(Confirm);
+        }
     }
 
     pub(super) fn scroll_objects(&mut self, d: isize) {

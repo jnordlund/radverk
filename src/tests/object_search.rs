@@ -221,30 +221,118 @@ fn large_catalog_coalesces_edits_and_drops_cancelled_results() {
     assert!(paint(&mut a, 80, 24).contains("› Key1999_19"));
 }
 
-#[test]
-fn database_picker_keeps_its_own_name_search() {
+fn database_picker(loading: bool) -> App {
     let mut a = fixture();
+    let entries = ["radverk_test", "radverk_alt"]
+        .into_iter()
+        .map(|name| radverk::db::Database {
+            name: name.into(),
+            accessible: true,
+            change_key: None,
+            owner: String::new(),
+            status: "ONLINE".into(),
+        })
+        .collect();
+    let (entries, job) = if loading {
+        (
+            vec![],
+            Some(crate::workspace::start_schema(move |_, _| Ok(entries))),
+        )
+    } else {
+        (entries, None)
+    };
     a.databases = Some(crate::workspace::Databases {
-        entries: ["radverk_test", "radverk_alt"]
-            .into_iter()
-            .map(|name| radverk::db::Database {
-                name: name.into(),
-                accessible: true,
-                change_key: None,
-                owner: String::new(),
-                status: "ONLINE".into(),
-            })
-            .collect(),
-        status: "",
-        job: None,
+        entries,
+        status: "Loading databases…",
+        job,
     });
     a.table = 0;
     key(&mut a, Char('/'));
+    a
+}
+
+#[test]
+fn database_picker_keeps_its_own_name_search() {
+    let mut a = database_picker(false);
     assert!(paint(&mut a, 80, 24).contains("Find database"));
     a.input(Event::Paste("ALT".into()));
     key(&mut a, Enter);
     assert_eq!(a.table, 1);
     assert!(a.databases.is_some());
+    assert!(a.dialog.is_none());
+}
+
+#[test]
+fn database_search_waits_for_the_list_and_selects_without_opening() {
+    let mut a = database_picker(true);
+    a.input(Event::Paste("ALT".into()));
+    key(&mut a, Enter);
+    assert!(paint(&mut a, 80, 24).contains("Loading databases"));
+    key(&mut a, Enter);
+    assert!(matches!(a.dialog, Some(Dialog::FindDatabase(_))));
+    assert_eq!(a.table, 0);
+    settle(&mut a);
+    assert!(a.databases.is_some());
+    assert!(a.dialog.is_none());
+    assert_eq!(a.table, 1);
+}
+
+#[test]
+fn database_search_keeps_misses_editable_and_never_opens_the_first_row() {
+    let mut a = database_picker(true);
+    a.input(Event::Paste("missing".into()));
+    key(&mut a, Enter);
+    settle(&mut a);
+    for _ in 0..2 {
+        key(&mut a, Enter);
+        let screen = paint(&mut a, 80, 24);
+        assert!(screen.contains("No matching database") && screen.contains("missing"));
+        assert!(a.databases.is_some());
+    }
+    ctrl(&mut a, 'u');
+    key(&mut a, Enter);
+    assert!(matches!(a.dialog, Some(Dialog::FindDatabase(_))));
+    a.input(Event::Paste("alt".into()));
+    assert!(!paint(&mut a, 80, 24).contains("No matching database"));
+    click(&mut a, Confirm);
+    assert!(a.dialog.is_none());
+    assert_eq!(a.table, 1);
+}
+
+#[test]
+fn editing_or_dismissing_cancels_the_pending_database_search() {
+    for event in [
+        Event::Paste("t".into()),
+        Event::Key(KeyEvent::new(Backspace, Mods::empty())),
+        Event::Key(KeyEvent::new(Esc, Mods::empty())),
+    ] {
+        let mut a = database_picker(true);
+        a.input(Event::Paste("al".into()));
+        key(&mut a, Enter);
+        let dismissed = matches!(event, Event::Key(k) if k.code == Esc);
+        a.input(event);
+        settle(&mut a);
+        assert_eq!(a.table, 0);
+        assert_eq!(a.dialog.is_none(), dismissed);
+    }
+}
+
+#[test]
+fn database_search_reports_a_failed_load_without_selecting_anything() {
+    let mut a = database_picker(false);
+    let dbs = a.databases.as_mut().unwrap();
+    dbs.entries.clear();
+    dbs.job = Some(crate::workspace::start_schema(|_, _| {
+        Err("Test denied".into())
+    }));
+    a.input(Event::Paste("alt".into()));
+    key(&mut a, Enter);
+    settle(&mut a);
+    let screen = paint(&mut a, 80, 24);
+    assert!(screen.contains("Test denied") && screen.contains("Find database"));
+    assert!(!screen.contains("No matching database"));
+    key(&mut a, Esc);
+    assert!(a.dialog.is_none());
 }
 
 #[test]

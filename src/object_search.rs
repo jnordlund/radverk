@@ -9,6 +9,27 @@ use crossterm::event::{KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods}
 use radverk::db::Kind;
 use std::sync::Arc;
 
+#[derive(Default)]
+pub struct DatabaseSearch {
+    pub name: String,
+    pub state: DatabaseSearchState,
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub enum DatabaseSearchState {
+    #[default]
+    Editing,
+    Waiting,
+    NoMatch,
+}
+
+impl DatabaseSearch {
+    pub fn edit(&mut self) -> &mut String {
+        self.state = DatabaseSearchState::Editing;
+        &mut self.name
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     SearchSchema(bool),

@@ -40,6 +40,9 @@ and making everyday database work more reliable.
 
 ## Editor and connections
 
+- **Database search** · Search while the database list loads.
+  Radverk highlights the first match when the list is ready. If
+  nothing matches, the search stays open so you can edit the name.
 - **IntelliSense** · Column suggestions follow `USE` across `GO`
   batches when the profile has the database schema cached.
 - **Authentication** · Switching between SQL and Entra preserves
