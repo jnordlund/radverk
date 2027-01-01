@@ -22,6 +22,7 @@ use std::{collections::VecDeque, path::PathBuf, time::Instant};
 
 pub(crate) struct OpenedFile {
     target: usize,
+    started: Instant,
     doc: Document,
     placeholder: Option<uuid::Uuid>,
     jump: Option<crate::project::navigation::Jump>,
@@ -195,6 +196,15 @@ impl App {
             app.focus(Pane::Connections);
         }
         use crate::cli::OpenMode;
+        // Recovery needs only local files, even if the workspace is missing or
+        // unreadable. Keep every Source disconnected until an explicit action.
+        if launch.mode == OpenMode::Recover {
+            app.recovery.pending_review = true;
+            if restored.is_ok() {
+                app.notice = "Local recovery · Disconnected".into();
+            }
+            return app;
+        }
         if launch.mode != OpenMode::Restore && restored.is_ok() {
             // The restored tree and active tab can both point at another database.
             app.select_target(launch.target);
@@ -202,7 +212,7 @@ impl App {
                 OpenMode::NewQuery if restored == Ok(true) => app.act(Action::New),
                 OpenMode::NewQuery => app.act(Action::Editor),
                 OpenMode::Browse => app.act(Action::ListDatabases),
-                OpenMode::Restore => unreachable!(),
+                OpenMode::Restore | OpenMode::Recover => unreachable!(),
             }
             return app;
         }
@@ -326,6 +336,7 @@ impl App {
         let target = self.target;
         self.opening = Some(start(move || {
             let path = radverk::expand_home(path)?;
+            let started = Instant::now();
             let doc = files::load(path.clone())?;
             if let Some(expected) = jump.and_then(|j| j.version)
                 && (doc.path != path
@@ -336,6 +347,7 @@ impl App {
             Ok(OpenedFile {
                 jump,
                 target,
+                started,
                 doc,
                 placeholder,
             })

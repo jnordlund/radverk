@@ -54,6 +54,38 @@ fn masked_import_and_review_cannot_change_the_editor_or_approve_pasted_input() {
 }
 
 #[test]
+fn paste_accepts_equals_in_names_but_keeps_connection_options_hidden() {
+    use crate::profiles::{DATABASE, USER};
+    let mut app = first_launch();
+    key(&mut app, Enter);
+    for (field, name) in [
+        (USER, "fixture=reader"),
+        (DATABASE, "radverk=eq"),
+        (DATABASE, "lab;report=eq"),
+    ] {
+        app.act(ProfileCommand(C::Field(field)));
+        ctrl(&mut app, 'u');
+        app.input(Event::Paste(name.into()));
+        assert_eq!(panel(&app).form.as_ref().unwrap().fields[field], name);
+        assert!(!panel(&app).error);
+        for rejected in [
+            "Server=host;UID=fixture;Pwd=not-visible-262",
+            "Unknown=one;Other=not-visible-262",
+            " pWd =not-visible-262",
+            "PASSWORD=not-visible-262",
+            "prefix;Password=not-visible-262",
+            "Data Source=not-visible-262",
+            "User Id=not-visible-262",
+        ] {
+            app.input(Event::Paste(rejected.into()));
+            let screen = paint(&mut app, 80, 24);
+            assert!(screen.contains("Use Import") && !screen.contains("not-visible-262"));
+            assert_eq!(panel(&app).form.as_ref().unwrap().fields[field], name);
+        }
+    }
+}
+
+#[test]
 fn changed_destination_never_uses_the_saved_password_and_tls_stays_guarded() {
     let mut app = query_fixture("PROD");
     manager(&mut app);
@@ -478,6 +510,42 @@ fn interactive_groups() {
     assert!(archive.color == Some(radverk::storage::ProfileColor(0xa7, 0x8b, 0xfa)));
     assert_eq!(id, updated.id);
     assert_eq!(account, updated.account());
+}
+
+#[test]
+fn switching_authentication_keeps_separate_login_drafts_and_sql_storage() {
+    use crate::profiles::{AUTH, STORAGE, USER};
+    let mut app = first_launch();
+    key(&mut app, Enter);
+    app.act(ProfileCommand(C::Field(USER)));
+    app.input(Event::Paste("fixture=reader".into()));
+    app.act(ProfileCommand(C::Field(STORAGE)));
+    let storage = panel(&app).form.as_ref().unwrap().fields[STORAGE].clone();
+    app.act(ProfileCommand(C::Field(PASSWORD)));
+    app.input(Event::Paste("synthetic-secret".into()));
+    click_choice(&mut app, 80, 24, "Authentication", '▶');
+    let f = panel(&app).form.as_ref().unwrap();
+    assert!(f.entra() && f.secret.is_empty() && f.fields[USER].is_empty());
+    app.act(ProfileCommand(C::Field(USER)));
+    app.input(Event::Paste("dev@example.test".into()));
+    app.act(ProfileCommand(C::Cycle(AUTH, -1)));
+    for backwards in [false, true] {
+        let f = panel(&app).form.as_ref().unwrap();
+        assert_eq!(f.fields[USER], "fixture=reader");
+        assert_eq!(f.fields[STORAGE], storage);
+        assert!(f.secret.is_empty());
+        let arrow = if backwards { Left } else { Right };
+        for _ in 0..3 {
+            key(&mut app, arrow);
+            let f = panel(&app).form.as_ref().unwrap();
+            if f.entra() {
+                assert_eq!(f.fields[USER], "dev@example.test");
+            } else {
+                assert!(f.kerberos() && !f.order().contains(&USER));
+            }
+        }
+        key(&mut app, arrow);
+    }
 }
 
 #[test]
@@ -1639,12 +1707,90 @@ fn saved_picker_menu_and_keyboard_act_on_the_chosen_profile() {
                         assert!(matches!(
                             (cmd, mode),
                             (C::Open, OpenMode::Restore)
+                                | (C::Recover, OpenMode::Recover)
                                 | (C::NewQuery, OpenMode::NewQuery)
                                 | (C::Browse, OpenMode::Browse)
                         ));
                     }
                 }
             }
+        }
+    });
+}
+
+#[test]
+fn local_recovery_opens_saved_files_and_drafts_before_sign_in() {
+    use crate::{cli, restore::Workspace};
+    use std::fs;
+    with_temporary_config(|dir| {
+        let mut original = query_fixture("DEV");
+        #[cfg(target_os = "macos")]
+        {
+            original.sources[0].profile.session_only = true;
+        }
+        let profile = original.sources[0].profile.clone();
+        assert!(profile.session_password());
+        let settings = radverk::storage::Profiles {
+            profiles: vec![profile.clone()],
+            ..Default::default()
+        };
+        settings.save().unwrap();
+        let file = dir.join("report.sql");
+        fs::write(&file, "SELECT 1;").unwrap();
+        let workspace = Workspace::for_profile(&profile.id).unwrap();
+        Workspace::load(workspace, &mut original).unwrap();
+        original.open(file.clone());
+        settle(&mut original);
+        original
+            .workspace
+            .as_ref()
+            .unwrap()
+            .save(&original)
+            .unwrap();
+        original.init_recovery();
+        original.active().editor.insert("-- unsaved\n");
+        original.keep_draft(original.current);
+        settle(&mut original);
+
+        for entry in ["cli", "key", "click"] {
+            let launch = if entry == "cli" {
+                let cli::Mode::Launch(launch) =
+                    cli::parse(&["--recover".into(), "--profile".into(), profile.name.clone()])
+                        .unwrap()
+                else {
+                    panic!()
+                };
+                launch
+            } else {
+                let mut picker = App::new();
+                picker.dialog = Some(Dialog::Profiles(Box::new(Panel::welcome(
+                    radverk::storage::Profiles::load().unwrap(),
+                ))));
+                assert!(paint(&mut picker, 80, 24).contains("r Recover"));
+                if entry == "key" {
+                    key(&mut picker, Char('r'));
+                } else {
+                    click(&mut picker, ProfileCommand(C::Recover));
+                }
+                picker.next_launch.take().unwrap().prepare().unwrap()
+            };
+            let mut app = App::launch(launch);
+            assert!(app.sources.iter().all(|s| s.job.is_none()));
+            app.init_recovery();
+            settle(&mut app);
+            assert!(paint(&mut app, 80, 24).contains("Workspace recovery"));
+            assert_eq!(app.tab().editor.text(), "SELECT 1;");
+            key(&mut app, Char('o'));
+            assert!(app.tab().editor.dirty());
+            assert_eq!(app.tab().editor.text(), "-- unsaved\nSELECT 1;");
+            assert!(app.sources.iter().all(|s| s.job.is_none()));
+            key(&mut app, F(5));
+            assert!(matches!(app.dialog, Some(Dialog::Password(_))));
+            key(&mut app, Esc);
+            app.act(Refresh);
+            assert!(matches!(app.dialog, Some(Dialog::Password(_))));
+            assert!(app.tab().query.session.is_none() && app.history.is_empty());
+            assert_eq!(fs::read_to_string(&file).unwrap(), "SELECT 1;");
         }
     });
 }
@@ -1673,6 +1819,11 @@ fn saved_picker_launch_actions_use_the_opened_profile_even_after_restore() {
                 ..Default::default()
             })
         };
+        let mut recovery = launch(OpenMode::Recover);
+        recovery.init_recovery();
+        settle(&mut recovery);
+        assert!(paint(&mut recovery, 80, 24).contains("No pending drafts"));
+        assert!(recovery.sources.iter().all(|s| s.job.is_none()));
         let blank = launch(OpenMode::NewQuery);
         assert!(blank.editing && blank.tabs.len() == 1 && blank.tab().target == 0);
         std::fs::write(

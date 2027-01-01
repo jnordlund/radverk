@@ -57,6 +57,15 @@ fn invalid_arguments_show_a_short_hint_without_printing_values() {
         ),
         (&["profile", "test"], "radverk profile test --help"),
         (&["--unknown"], "radverk --help"),
+        (&["--recover"], "radverk --help"),
+        (&["--recover", "private.sql"], "radverk --help"),
+        (&["private", "--recover", "query.sql"], "radverk --help"),
+        (&["private", "--recover", "-d", "other"], "radverk --help"),
+        #[cfg(target_os = "linux")]
+        (
+            &["private", "--recover", "--session-only"],
+            "radverk --help",
+        ),
         (&["mcp", "private"], "radverk mcp --help"),
     ] {
         let out = invoke(&dir, args);

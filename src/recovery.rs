@@ -2,23 +2,25 @@
 //! An exclusive lock follows each atomic rename for the life of a live draft.
 use crate::{
     app::{Action, App, Dialog},
+    editor::FileCopy,
     files,
     workspace::{Job, poll, start},
 };
 use radverk::storage::{IoContext, Profiles, Result};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs::{self, File},
-    io::Write,
+    io::{BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
 const ERROR: &str = "Recovery storage unavailable. Original files kept.";
 const INTERVAL: Duration = Duration::from_secs(30);
+mod kept;
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Draft {
     pub profile: String,
@@ -40,6 +42,13 @@ fn folder(root: &Path, id: &str) -> Result<PathBuf> {
     let dir = root.join(Uuid::parse_str(id).map_err(|_| ERROR)?.to_string());
     Ok(dir)
 }
+fn enabled(dir: &Path) -> Result<bool> {
+    match dir.join("enabled").symlink_metadata() {
+        Ok(m) if m.is_file() => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        _ => Err(ERROR.into()),
+    }
+}
 fn private(dir: &Path) -> Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     fs::DirBuilder::new()
@@ -54,7 +63,9 @@ fn private(dir: &Path) -> Result<()> {
     Ok(())
 }
 impl Store {
-    pub fn load(root: PathBuf, ids: BTreeSet<String>) -> Result<Self> {
+    // Read only the profile choices during a refresh. Recovery copies can be
+    // large and a refresh must not replace the live file locks or the selection.
+    fn preferences(root: PathBuf, ids: BTreeSet<String>) -> Result<Self> {
         let mut s = Self {
             root,
             ..Default::default()
@@ -71,13 +82,16 @@ impl Store {
             private(&path)?;
             // Earlier versions left the private directory behind when switched off.
             s.decided.insert(id.clone());
-            if path
-                .join("enabled")
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_file())
-            {
-                s.enabled.insert(id.clone());
+            if enabled(&path)? {
+                s.enabled.insert(id);
             }
+        }
+        Ok(s)
+    }
+    pub fn load(root: PathBuf, ids: BTreeSet<String>) -> Result<Self> {
+        let mut s = Self::preferences(root, ids)?;
+        for id in &s.decided {
+            let path = folder(&s.root, id)?;
             for entry in fs::read_dir(&path).io_context(ERROR)?.flatten() {
                 let file = entry.path();
                 if file.extension().is_none_or(|e| e != "json")
@@ -97,10 +111,10 @@ impl Store {
                 if m.mode() & 0o077 != 0 || m.uid() != unsafe { libc::geteuid() } {
                     continue;
                 }
-                let Ok(d) = serde_json::from_reader::<_, Draft>(&lock) else {
+                let Ok(d) = serde_json::from_reader::<_, Draft>(BufReader::new(&lock)) else {
                     continue;
                 };
-                if d.profile != id {
+                if d.profile != *id {
                     continue;
                 }
                 if m.modified()
@@ -126,10 +140,19 @@ impl Store {
         private(&dir)?;
         let flag = dir.join("enabled");
         if enable {
-            File::create_new(flag).io_context(ERROR)?;
+            // Two windows may both have offered Enable before either wrote the flag.
+            if let Err(e) = File::create_new(flag)
+                && (e.kind() != std::io::ErrorKind::AlreadyExists || !enabled(&dir)?)
+            {
+                return Err(ERROR.into());
+            }
             self.enabled.insert(id.clone());
         } else if self.enabled.contains(&id) {
-            fs::remove_file(flag).io_context(ERROR)?;
+            if let Err(e) = fs::remove_file(flag)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(ERROR.into());
+            }
             self.enabled.remove(&id);
             let retain = self
                 .live
@@ -138,44 +161,58 @@ impl Store {
                 .map(|(key, _)| *key)
                 .collect();
             self.cleanup(&retain)?;
-        } else if flag.try_exists().io_context(ERROR)? {
-            // Another session enabled copies after this profile was opened.
-            return Err(ERROR.into());
+        } else if enabled(&dir)? {
+            // A stale first-use prompt must not undo another window's choice.
+            self.enabled.insert(id.clone());
+            self.decided.insert(id);
+            return Err("Auto-copy was enabled in another window. Press T to disable.".into());
         }
         self.decided.insert(id);
         Ok(())
     }
-    fn write(&mut self, id: Uuid, d: Draft, keep: bool) -> Result<()> {
+    fn write(&mut self, id: Uuid, d: Draft, keep: Option<Uuid>) -> Result<()> {
         if self.root.as_os_str().is_empty() {
             return Err(ERROR.into());
         }
         let dir = folder(&self.root, &d.profile)?;
         private(&self.root)?;
         private(&dir)?;
-        if !keep
-            && !dir
-                .join("enabled")
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_file())
-        {
+        if keep.is_none() && !enabled(&dir)? {
             self.enabled.remove(&d.profile);
-            return Ok(());
+            return self.remove_live(id);
         }
         let mut next = tempfile::NamedTempFile::new_in(&dir).io_context(ERROR)?;
-        serde_json::to_writer(&mut next, &d).map_err(|_| ERROR)?;
-        next.flush().io_context(ERROR)?;
+        {
+            let mut writer = BufWriter::new(&mut next);
+            serde_json::to_writer(&mut writer, &d).map_err(|_| ERROR)?;
+            writer.flush().io_context(ERROR)?;
+        }
         next.as_file().try_lock().map_err(|_| ERROR)?;
-        let key = if keep { Uuid::new_v4() } else { id };
+        // Another window may have disabled copies while we prepared this one.
+        if keep.is_none() && !enabled(&dir)? {
+            self.enabled.remove(&d.profile);
+            return self.remove_live(id);
+        }
+        let key = keep.unwrap_or(id);
         let path = dir.join(format!("{key}.json"));
         let f = next.persist(&path).io_context(ERROR)?;
-        if keep {
-            if let Some((old, _)) = self.live.remove(&id) {
-                fs::remove_file(old).io_context(ERROR)?;
-            }
+        if keep.is_some() {
+            self.remove_live(id)?;
             self.copies.retain(|(p, _)| p != &path);
             self.copies.insert(0, (path, d))
         } else {
             self.live.insert(id, (path, f));
+        }
+        Ok(())
+    }
+    fn remove_live(&mut self, id: Uuid) -> Result<()> {
+        if let Some((path, _)) = self.live.get(&id) {
+            if let Err(e) = fs::remove_file(path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(ERROR.into());
+            }
+            self.live.remove(&id);
         }
         Ok(())
     }
@@ -186,16 +223,18 @@ impl Store {
             .filter(|id| !retain.contains(id))
             .copied()
             .collect::<Vec<_>>();
-        for id in stale {
-            fs::remove_file(&self.live[&id].0).io_context(ERROR)?;
-            self.live.remove(&id);
+        self.retire_closed(&stale)
+    }
+    fn retire_closed(&mut self, ids: &[Uuid]) -> Result<()> {
+        for &id in ids {
+            self.remove_live(id)?;
         }
         Ok(())
     }
     fn delete(&mut self, i: usize) -> Result<()> {
         let (p, d) = self.copies.get(i).ok_or(ERROR)?;
         let f = radverk::storage::lock_replacement(p, ERROR)?;
-        let current: Draft = serde_json::from_reader(&f).map_err(|_| ERROR)?;
+        let current: Draft = serde_json::from_reader(BufReader::new(&f)).map_err(|_| ERROR)?;
         if current.time != d.time || current.sql != d.sql {
             return Err(ERROR.into());
         }
@@ -204,31 +243,121 @@ impl Store {
         Ok(())
     }
 }
+
+// Keep the normal recovery job in charge of file locks, saves and shutdown
+// while the terminal feeds it complete drafts in small, interruptible steps.
+struct Copies {
+    tabs: VecDeque<PendingCopy>,
+    writer: std::sync::mpsc::Sender<(Uuid, Draft, FileCopy)>,
+}
+
+struct PendingCopy {
+    tab: Uuid,
+    profile: String,
+    retried: bool,
+    partial: Option<FileCopy>,
+}
+
+impl Copies {
+    fn step(&mut self, app: &App) {
+        let Some(mut pending) = self.tabs.pop_front() else {
+            return;
+        };
+        let Some(i) = app.tabs.iter().position(|t| t.id == pending.tab) else {
+            return;
+        };
+        let t = &app.tabs[i];
+        if app.sources[t.target].profile.id != pending.profile
+            || !t.editor.dirty()
+            || app.keeping(t)
+        {
+            return;
+        }
+        let mut copy = pending
+            .partial
+            .take()
+            .unwrap_or_else(|| FileCopy::new(&t.editor));
+        if !copy.matches(&t.editor) {
+            // Never mix revisions. Give other tabs a turn, then retry once
+            // so continuous typing cannot hold up an explicit save.
+            if !pending.retried {
+                pending.retried = true;
+                self.tabs.push_back(pending);
+            }
+        } else if copy.read_chunk(&t.editor) {
+            let draft = app.recovery_draft(i, String::new());
+            if self.writer.send((t.id, draft, copy)).is_err() {
+                self.tabs.clear();
+            }
+        } else {
+            pending.partial = Some(copy);
+            self.tabs.push_front(pending);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Recovery {
     pub store: Store,
     pub job: Option<Job<(Store, Result<()>)>>,
+    pub(crate) preferences: Option<Job<Store>>,
     due: Option<Instant>,
-    pub kept: BTreeMap<Uuid, (Uuid, u64)>,
+    copy_due: bool,
+    preparing: Option<Copies>,
+    kept: BTreeMap<Uuid, kept::Kept>,
     pub message: String,
     failed: bool,
     pub interrupted: Vec<String>,
-    pending_review: bool,
+    pub(crate) pending_review: bool,
 }
 impl Recovery {
     pub fn timeout(&self, now: Instant) -> Duration {
+        // Poll for input between slices, even when no redraw is due.
+        if self.preparing.is_some() {
+            return Duration::ZERO;
+        }
+        // While a writer owns the store, the normal busy tick polls its result.
+        if self.job.is_some() {
+            return Duration::MAX;
+        }
         self.due
             .map_or(Duration::MAX, |due| due.saturating_duration_since(now))
     }
     pub fn finish(&mut self) -> Result<()> {
         self.store.cleanup(&BTreeSet::new())
     }
+    // Keep the save pending until its automatic copy has been removed. This
+    // closes the gap between a successful save notice and a terminal hangup.
+    pub(crate) fn retire_saved(&mut self, id: Uuid, doc: files::Document) -> Job<files::Document> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update(move |store| {
+            let result = store.remove_live(id);
+            // A cleanup error must not turn a successful disk write into a failed save.
+            let _ = tx.send(Ok(doc));
+            result
+        });
+        rx
+    }
+    pub(crate) fn has_live(&self, id: Uuid) -> bool {
+        self.store.live.contains_key(&id)
+    }
+    // Undo can restore the saved text without leaving any jobs to wake the
+    // terminal. Give recovery_tick a chance to retire the obsolete snapshot.
+    pub(crate) fn needs_cleanup(&self, tab: &crate::app::Tab) -> bool {
+        !self.failed && self.has_live(tab.id) && !tab.editor.dirty()
+    }
+    pub(crate) fn resume_copies_after_cancel(&mut self) {
+        // The close worker can already have removed the tab's live copy.
+        // Re-evaluate the open tabs as soon as it returns the store.
+        self.due = Some(Instant::now());
+    }
     fn update(&mut self, run: impl FnOnce(&mut Store) -> Result<()> + Send + 'static) {
         if self.job.is_some() {
             return;
         }
         let mut store = std::mem::take(&mut self.store);
-        self.due = None;
+        // Never apply an older read after an explicit preference change.
+        self.preferences = None;
         self.job = Some(start(move || {
             let r = run(&mut store);
             Ok((store, r))
@@ -257,6 +386,7 @@ impl From<Cmd> for Action {
 pub struct Panel {
     pub interrupted: Vec<String>,
     pub index: usize,
+    pub show_path: bool,
     pub missing: Vec<Uuid>,
     pub disk: Option<files::Document>,
     pub read: Option<Job<files::Document>>,
@@ -272,13 +402,11 @@ impl App {
         match Profiles::path().and_then(|p| Store::load(p.with_file_name("recovery"), ids)) {
             Ok(s) => {
                 self.recovery.store = s;
-                if !self.recovery.store.enabled.is_empty() {
-                    self.recovery.due = Some(Instant::now() + INTERVAL)
-                }
+                self.recovery.due = Some(Instant::now() + INTERVAL);
             }
             Err(e) => self.notice = e.into(),
         }
-        self.recovery.pending_review =
+        self.recovery.pending_review |=
             !self.recovery.interrupted.is_empty() || !self.recovery.store.copies.is_empty();
         self.offer_recovery();
     }
@@ -292,7 +420,7 @@ impl App {
             self.review_recovery();
         }
     }
-    fn recovery_draft(&self, i: usize) -> Draft {
+    fn recovery_draft(&self, i: usize, sql: String) -> Draft {
         let t = &self.tabs[i];
         let p = &self.sources[t.target].profile;
         Draft {
@@ -300,7 +428,7 @@ impl App {
             database: t.query.database.as_ref().unwrap_or(&p.database).clone(),
             file: t.document_path().map(Path::to_owned),
             time: chrono::Local::now().to_rfc3339(),
-            sql: t.editor.file_text(),
+            sql,
             position: t.editor.position(),
         }
     }
@@ -308,16 +436,30 @@ impl App {
         if self.recovery.job.is_some() || !self.live() || !self.tabs[i].editor.dirty() {
             return;
         }
-        let d = self.recovery_draft(i);
+        let d = self.recovery_draft(i, self.tabs[i].editor.file_text());
         let t = &self.tabs[i];
         let id = t.id;
-        self.recovery
-            .kept
-            .insert(id, (t.editor.document_id, t.editor.revision));
-        self.recovery.update(move |s| s.write(id, d, true))
+        let copy = Uuid::new_v4();
+        self.recovery.kept.insert(
+            id,
+            kept::Kept {
+                document: t.editor.document_id,
+                revision: t.editor.revision,
+                copy,
+            },
+        );
+        self.recovery.update(move |s| s.write(id, d, Some(copy)))
+    }
+    fn refresh_recovery_choices(&mut self) {
+        let root = self.recovery.store.root.clone();
+        if !root.as_os_str().is_empty() && self.recovery.preferences.is_none() {
+            let ids = self.sources.iter().map(|s| s.profile.id.clone()).collect();
+            self.recovery.preferences = Some(start(move || Store::preferences(root, ids)));
+        }
     }
     pub fn recovery_tick(&mut self, now: Instant) {
         if let Some(res) = poll(&mut self.recovery.job) {
+            self.recovery.preparing = None;
             let status = res.and_then(|(store, r)| {
                 self.recovery.store = store;
                 r
@@ -335,18 +477,67 @@ impl App {
                 self.closing.waiting = false;
                 self.closing.message = self.recovery.message.clone();
             }
-            if !self.recovery.store.enabled.is_empty() {
-                self.recovery.due = Some(now + INTERVAL)
+            if !self.recovery.store.root.as_os_str().is_empty() {
+                self.recovery.due.get_or_insert(now + INTERVAL);
             }
         }
-        if !self.recovery.failed
-            && !self.recovery.store.live.is_empty()
-            && !self.recovery.timeout(now).is_zero()
-        {
+        if self.recovery.job.is_some() {
+            if let Some(mut copies) = self.recovery.preparing.take() {
+                let start = Instant::now();
+                while !copies.tabs.is_empty() {
+                    copies.step(self);
+                    if start.elapsed() >= Duration::from_millis(2) {
+                        break;
+                    }
+                }
+                if !copies.tabs.is_empty() {
+                    self.recovery.preparing = Some(copies);
+                }
+            }
+            return;
+        }
+        // The close plan commits after polling tab jobs. A copy due in this
+        // same tick must not recreate a draft the close just retired.
+        if self.closing.preparing() && matches!(self.dialog, Some(Dialog::Discard(_))) {
+            if self.recovery.copy_due {
+                self.recovery.due = Some(now);
+            }
+            return;
+        }
+        if self.recovery.timeout(now).is_zero() {
+            self.recovery.copy_due = true;
+            self.recovery.due = Some(now + INTERVAL);
+        }
+        if let Some(preferences) = poll(&mut self.recovery.preferences) {
+            match preferences {
+                Ok(settings) => {
+                    self.recovery.store.enabled = settings.enabled;
+                    self.recovery.store.decided = settings.decided;
+                }
+                Err(e) => {
+                    self.notice = e.into();
+                    self.recovery.copy_due = false;
+                    return;
+                }
+            }
+        } else if self.recovery.copy_due {
+            self.refresh_recovery_choices();
+            return;
+        }
+        let due = std::mem::take(&mut self.recovery.copy_due);
+        if !self.recovery.failed && !self.recovery.store.live.is_empty() && !due {
             let retain: BTreeSet<_> = self
                 .tabs
                 .iter()
-                .filter(|t| self.recovery.store.live.contains_key(&t.id) && t.editor.dirty())
+                .filter(|t| {
+                    self.recovery.store.live.contains_key(&t.id)
+                        && self
+                            .recovery
+                            .store
+                            .enabled
+                            .contains(&self.place_key(t.target))
+                        && t.editor.dirty()
+                })
                 .map(|t| t.id)
                 .collect();
             if retain.len() < self.recovery.store.live.len() {
@@ -354,31 +545,42 @@ impl App {
                 return;
             }
         }
-        if !self.recovery.timeout(now).is_zero() {
+        if !due {
             return;
         }
-        let mut items = vec![];
-        for (i, t) in self.tabs.iter().enumerate() {
-            if self
-                .recovery
-                .store
-                .enabled
-                .contains(&self.place_key(t.target))
+        let mut tabs = VecDeque::new();
+        for t in &self.tabs {
+            let profile = self.place_key(t.target);
+            if self.recovery.store.enabled.contains(&profile)
                 && t.editor.dirty()
-                && self.recovery.kept.get(&t.id) != Some(&(t.editor.document_id, t.editor.revision))
+                && !self.keeping(t)
             {
-                items.push((t.id, self.recovery_draft(i)))
+                tabs.push_back(PendingCopy {
+                    tab: t.id,
+                    profile,
+                    retried: false,
+                    partial: None,
+                });
             }
         }
+        if tabs.is_empty() && self.recovery.store.live.is_empty() {
+            return;
+        }
+        let retain = tabs.iter().map(|t| t.tab).collect();
+        let (writer, drafts) = std::sync::mpsc::channel();
+        self.recovery.preparing = Some(Copies { tabs, writer });
         self.recovery.update(move |s| {
-            s.cleanup(&items.iter().map(|x| x.0).collect())?;
-            for (id, d) in items {
-                s.write(id, d, false)?
+            s.cleanup(&retain)?;
+            for (id, mut draft, copy) in drafts {
+                draft.sql = copy.finish();
+                s.write(id, draft, None)?
             }
             Ok(())
         })
     }
+
     pub fn review_recovery(&mut self) {
+        self.refresh_recovery_choices();
         let missing = self
             .tabs
             .iter()
@@ -389,6 +591,7 @@ impl App {
         self.dialog = Some(Dialog::Recovery(Box::new(Panel {
             interrupted: std::mem::take(&mut self.recovery.interrupted),
             index: 0,
+            show_path: false,
             missing,
             disk: None,
             read: None,
@@ -415,6 +618,7 @@ impl App {
         let i = p.index;
         match c {
             Move(_) | Select(_) => {
+                p.show_path = false;
                 p.index = match c {
                     Move(d) => i.saturating_add_signed(d),
                     Select(j) => j,
@@ -497,3 +701,6 @@ impl App {
         self.dialog = Some(Dialog::Recovery(p))
     }
 }
+
+#[cfg(test)]
+mod tests;

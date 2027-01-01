@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from linux_attestation import verify_provenance
-from linux_targets import TARGETS
+from linux_targets import TARGETS, installer_template
 
 REPO = "jnordlund/radverk"
 INSTALLERS = {t.arch: t.installer for t in TARGETS}
@@ -52,7 +52,7 @@ def render(channel, candidate):
         pattern += r"(?:-linux\.[1-9][0-9]*)?"
     if not re.fullmatch(pattern, tag):
         raise ValueError(f"Invalid release tag for /{channel}")
-    template = Path(__file__).with_name("install-latest.sh.in").read_text()
+    template = installer_template("install-latest.sh.in")
     for arch, name in INSTALLERS.items():
         asset = assets.get(name, {})
         digest = asset.get("digest") or ""
@@ -62,7 +62,7 @@ def render(channel, candidate):
         url = "" if legacy else f"https://github.com/{REPO}/releases/download/{tag}/{name}"
         template = template.replace(f"@INSTALLER_{arch}@", url)
         template = template.replace(f"@SHA256_{arch}@", digest.removeprefix("sha256:"))
-    return template.replace("@TAG@", tag)
+    return template.replace("@TAG@", tag).replace("@CHANNEL@", channel)
 
 
 def verify_installers(candidate):

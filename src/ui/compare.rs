@@ -6,7 +6,8 @@ impl Modal for kind::Compare {
     type Screen = (bool, bool, bool);
     const SCREEN: ScreenKey<Self> = |p, _| (p.choosing, p.report.is_some(), p.detail.is_some());
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
-    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
+    const JOBS: Jobs<Self::State> =
+        Jobs::AfterTabs(|p| p.busy() || p.filtering(), App::poll_comparison);
     const KEY: Key<Self> = |p, k, _| p.key(k);
     const PASTE: Paste<Self> = |p, text| {
         if let Some(s) = &mut p.editing
@@ -72,7 +73,7 @@ impl Canvas<'_, '_> {
                 y + 5,
                 width,
                 &format!(
-                    "{} · {term}▏   Enter Apply · Esc Cancel",
+                    "{} · {term}▏   Enter Apply · Ctrl+U Clear · Esc Cancel",
                     if p.exporting {
                         "New .csv/.json/.xlsx"
                     } else {
@@ -194,13 +195,25 @@ impl Canvas<'_, '_> {
                 self.put(x, line + i as u16, width, text, ink(color));
             }
         } else if count == 0 {
-            self.put(
-                x,
-                line + 1,
-                width,
-                "No differences in the compared rows.",
-                ink(MINT),
-            );
+            let (message, color) = match (p.search.is_empty(), p.status) {
+                (true, 0) => ("No differences in the compared rows.", MINT),
+                (true, _) => (
+                    "No rows with this status. Press F2 to change the filter.",
+                    GOLD,
+                ),
+                (false, 0) => ("No matching differences.", GOLD),
+                (false, _) => ("No matching rows with this status.", GOLD),
+            };
+            self.put(x, line + 1, width, message, ink(color));
+            if !p.search.is_empty() && p.editing.is_none() && !p.busy() {
+                self.button(
+                    x,
+                    line + 3,
+                    " Ctrl+U Clear search ",
+                    ink(CYAN),
+                    CompareCommand(C::ClearSearch),
+                );
+            }
         } else {
             let start = (index + 1).saturating_sub(PAGE);
             for i in start..(start + PAGE).min(count) {

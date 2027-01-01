@@ -5,7 +5,7 @@ use std::{borrow::Cow, fmt::Write};
 // Keep frame cost bounded even for multi-megabyte cells. The inspector,
 // clipboard and exports still use the original value.
 fn cell_label<'a>(value: &'a Value, width: u16, scratch: &'a mut String) -> Cow<'a, str> {
-    if let Value::Text(text) = value
+    if let Some(text) = value.stored_text()
         && !text.is_empty()
         && text != "NULL"
     {

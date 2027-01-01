@@ -94,6 +94,7 @@ impl View {
                     .map(|&i| match &self.rows[0][i] {
                         Value::Null => "NULL".into(),
                         Value::Bit(v) => u8::from(*v).to_string(),
+                        Value::Binary(bytes) => bytes.literal().to_owned(),
                         v if v.is_numeric() => v.raw(),
                         v => format!("N'{}'", v.raw().replace('\'', "''")),
                     })
@@ -214,6 +215,8 @@ impl View {
                 match &row[col] {
                     Value::Null => out.write_all(b"NULL")?,
                     Value::Number(n) => write!(out, "{n}")?,
+                    Value::Binary(bytes) if csv => quoted(out, bytes.literal())?,
+                    Value::Binary(bytes) => out.write_all(bytes.literal().as_bytes())?,
                     Value::Text(s) if csv => quoted(out, &inert(s))?,
                     Value::Text(s) if s == "NULL" || s.contains(['\t', '\r', '\n', '"']) => {
                         quoted(out, s)?
@@ -248,6 +251,7 @@ impl View {
                 match &row[col] {
                     Value::Null => out.write_all(b"null")?,
                     Value::Number(n) => write!(out, "{n}")?,
+                    Value::Binary(bytes) => serde_json::to_writer(&mut *out, bytes.literal())?,
                     Value::Text(s) => serde_json::to_writer(&mut *out, s)?,
                     v => serde_json::to_writer(&mut *out, &v.raw())?,
                 }
@@ -338,10 +342,23 @@ fn stamp(path: &Path) -> Result<Option<Stamp>> {
     }))
 }
 
-enum Format {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Format {
     Csv,
     Json,
     Excel,
+}
+
+impl Format {
+    /// Resolve the file type for the dialog and writer without accessing the filesystem.
+    pub fn from_path(path: &Path) -> Option<Self> {
+        match path.extension().and_then(|s| s.to_str()) {
+            Some(ext) if ext.eq_ignore_ascii_case("csv") => Some(Self::Csv),
+            Some(ext) if ext.eq_ignore_ascii_case("json") => Some(Self::Json),
+            Some(ext) if ext.eq_ignore_ascii_case("xlsx") => Some(Self::Excel),
+            _ => None,
+        }
+    }
 }
 
 pub struct Destination {
@@ -353,12 +370,7 @@ pub struct Destination {
 impl Destination {
     pub fn check(path: PathBuf) -> Result<Self> {
         let path = crate::expand_home(path)?;
-        let format = match path.extension().and_then(|s| s.to_str()) {
-            Some(ext) if ext.eq_ignore_ascii_case("csv") => Format::Csv,
-            Some(ext) if ext.eq_ignore_ascii_case("json") => Format::Json,
-            Some(ext) if ext.eq_ignore_ascii_case("xlsx") => Format::Excel,
-            _ => return Err("Use a .csv, .json or .xlsx file name.".into()),
-        };
+        let format = Format::from_path(&path).ok_or("Use a .csv, .json or .xlsx file name.")?;
         let before = stamp(&path)?;
         Ok(Self {
             path,
@@ -435,6 +447,44 @@ mod tests {
         for name in ["~name.csv", "reports/~/hej.json", "./~/hej.csv"] {
             assert_eq!(crate::expand_home(name.into()).unwrap(), Path::new(name));
         }
+    }
+
+    #[test]
+    fn insert_template_preserves_binary_cells_and_quotes_hex_looking_text() {
+        use crate::db::{LIMIT, value};
+        use mssql_rs::{ColumnValues as Cell, Row};
+        let row = Row::from_tds(
+            &[],
+            vec![Cell::Bytes(vec![0, 255, 16]), Cell::Bytes(vec![])],
+        );
+        assert_eq!(value(&row, 0, 7), Err(LIMIT));
+        assert_eq!(value(&row, 1, 1), Err(LIMIT));
+        let grid = Grid::new(
+            ["Payload", "Empty", "Missing", "Note"]
+                .map(|name| Column::new(name, "sql_variant", 12))
+                .into(),
+            vec![vec![
+                value(&row, 0, 8).unwrap(),
+                value(&row, 1, 2).unwrap(),
+                Value::Null,
+                Value::Text("0x00FF10".into()),
+            ]],
+        );
+        let view = View::current_row(&grid).unwrap();
+        assert_eq!(
+            view.row_text(RowFormat::Insert).unwrap(),
+            "INSERT INTO [target_table] ([Payload], [Empty], [Missing], [Note]) VALUES (0x00FF10, 0x, NULL, N'0x00FF10');"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&view.row_text(RowFormat::Json).unwrap())
+                .unwrap(),
+            serde_json::json!([{"Payload":"0x00FF10","Empty":"0x","Missing":null,"Note":"0x00FF10"}])
+        );
+        assert!(
+            view.row_text(RowFormat::Csv)
+                .unwrap()
+                .ends_with("\"0x00FF10\",\"0x\",NULL,\"0x00FF10\"\r\n")
+        );
     }
 
     #[test]

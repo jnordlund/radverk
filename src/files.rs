@@ -142,6 +142,11 @@ impl Conflict {
     }
 }
 impl App {
+    pub(crate) fn review_conflict(&mut self, path: PathBuf) {
+        self.dialog_scroll = 0;
+        self.dialog = Some(Dialog::Conflict(Box::new(Conflict::new(self, path))));
+    }
+
     pub fn conflict_action(&mut self, a: crate::app::Action) {
         use crate::app::Action::*;
         let Some(Dialog::Conflict(p)) = self.dialog.as_ref() else {

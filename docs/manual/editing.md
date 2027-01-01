@@ -12,6 +12,7 @@ Type a table alias followed by a dot, or press `Ctrl+Space` to open suggestions.
 - Column details use cached types, length, nullability, key flags and available SQL Server column descriptions. Function details show signatures. For supported built-in functions the argument hint follows the cursor as you type.
 - Type a space after `JOIN` to see declared relationships. Check the full **ON** predicate, including all parts of a composite key. Options marked **via** insert two joins through an intermediate table. Check the join types before running the query.
 - After `FROM` or `JOIN`, look for tables, views and sources defined in the script. In expressions, look for columns, declared variables and functions. Refresh the connection to update the cached schema. Requesting suggestions never runs your SQL.
+- After `USE Sales`, suggestions use the cached schema for `Sales` on the tab’s profile, including across `GO`. If you see **Schema unavailable**, open that database in **Objects** on the same profile to load its schema, then return to the query and press `Ctrl+Space`. Match the database name exactly. Suggestions never switch the tab’s target or open a connection.
 
 With the list closed, open **Editor tools** (`F2`) and choose **Auto suggestions** to cycle between immediate, 150 ms, 350 ms and off for this tab. Manual completion remains available.
 

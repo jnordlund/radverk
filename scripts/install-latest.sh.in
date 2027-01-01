@@ -1,4 +1,14 @@
 #!/bin/sh
+@TRANSACTION@
+
+# Compare numeric versions with each preview ordered below its stable release.
+version_key() {
+    case "$1" in
+        *-linux.*) printf '%s.0.%s\n' "${1%-linux.*}" "${1##*.}" ;;
+        *) printf '%s.1\n' "$1" ;;
+    esac
+}
+
 # Parse the complete download before running any commands.
 {
     set -eu
@@ -14,13 +24,37 @@
             ;;
         *) echo 'Radverk requires x86-64 or ARM64 Linux.' >&2; exit 1 ;;
     esac
-    case "${HOME-}" in
-        /*) ;;
-        *) echo 'Set HOME to your home directory.' >&2; exit 1 ;;
-    esac
-    tmp=$(mktemp -d)
-    trap 'rm -rf -- "$tmp"' EXIT
-    trap 'exit 1' HUP INT TERM
+    with_tools=1
+    replace=0
+    downgrade=0
+    for option in "$@"; do
+        case "$option" in
+            --minimal) with_tools=0 ;;
+            --with-tools) with_tools=1 ;;
+            --replace) replace=1 ;;
+            --allow-downgrade) downgrade=1 ;;
+            *) fail 'Usage: sh @CHANNEL@ [--minimal] [--replace] [--allow-downgrade]' ;;
+        esac
+    done
+    begin_install
+
+    # Only auto-update an unmodified installation. Preview 1 predates the receipt.
+    tag='@TAG@'
+    version="radverk ${tag#v}"
+    if [ -f "$dest" ]; then
+        current=$(sha256sum < "$dest")
+        previous='38f22a265e0ef03de28933661e2f214bd90faf5fc3b130299184af9f7ff5a83a'
+        if [ -f "$receipt" ]; then previous=$(cat "$receipt"); fi
+        if [ "${current%% *}" = "$previous" ]; then
+            replace=1
+            if [ '@CHANNEL@' = preview ] && [ "$downgrade" = 0 ]; then
+                existing=$("$dest" --version) || fail 'Cannot verify the installed version. Preview cancelled.'
+                { version_key "${existing#radverk }"; version_key "${tag#v}"; } | sort -VC ||
+                    fail "$version is older than $existing. Back up your settings before using --allow-downgrade."
+            fi
+        fi
+    fi
+
     echo 'Downloading Radverk @TAG@ ...'
     curl -fsSL --proto '=https' --retry 2 -o "$tmp/installer" "$installer"
     (cd "$tmp" && printf '%s  installer\n' "$expected" | sha256sum -c --status) || {
@@ -28,22 +62,14 @@
         exit 1
     }
 
-    # Older standalone installers ignore this setting and remain usable.
-    tools=1
-    if [ "${1-}" = --minimal ]; then tools=0; shift; fi
-
-    # Only auto-update an unmodified installation. Preview 1 predates the receipt.
-    dest="$HOME/.local/bin/radverk"
-    receipt="$HOME/.local/share/radverk/installed.sha256"
-    if [ "$#" -eq 0 ] && [ -f "$dest" ] && [ ! -L "$dest" ]; then
-        current=$(sha256sum < "$dest")
-        previous='38f22a265e0ef03de28933661e2f214bd90faf5fc3b130299184af9f7ff5a83a'
-        if [ -f "$receipt" ]; then previous=$(cat "$receipt"); fi
-        if [ "${current%% *}" = "$previous" ]; then set -- --replace; fi
+    # Published installers may predate locking and receipts. Let them populate
+    # a temporary home. Only the outer transaction touches the live files.
+    mkdir "$tmp/.local"
+    if [ "$with_tools" = 1 ]; then
+        ln -s "$stage" "$tmp/.local/libexec"
+        echo 'Preparing SQL tools ...'
     fi
-    RADVERK_INSTALL_TOOLS=$tools sh "$tmp/installer" "$@"
-    mkdir -p "${receipt%/*}"
-    installed=$(sha256sum < "$dest")
-    printf '%s\n' "${installed%% *}" > "$tmp/receipt"
-    mv -fT "$tmp/receipt" "$receipt"
+    HOME="$tmp" RADVERK_INSTALL_TOOLS=$with_tools sh "$tmp/installer" > /dev/null
+    mv "$tmp/.local/bin/radverk" "$tmp/radverk"
+    commit_install
 }

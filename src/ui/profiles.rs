@@ -185,11 +185,20 @@ impl Canvas<'_, '_> {
             ink(CYAN),
             ProfileCommand(C::Menu(p.selected)),
         );
-        if profile.environment == Environment::Prod {
-            self.put(
+        if p.search.is_none() {
+            self.button(
                 x + 27,
                 bottom - 1,
-                width - 27,
+                " r Recover ",
+                ink(CYAN),
+                ProfileCommand(C::Recover),
+            );
+        }
+        if profile.environment == Environment::Prod {
+            self.put(
+                x + 40,
+                bottom - 1,
+                width - 40,
                 "PRODUCTION · Verify the target",
                 ink(RED).bold(),
             );
@@ -825,7 +834,7 @@ impl Canvas<'_, '_> {
             } else {
                 "TLS required · Passwords are stored in macOS Keychain."
             };
-            if f.connection() && !p.busy() && !p.show_details {
+            if f.connection() && !p.busy() {
                 if f.advanced {
                     self.button(
                         x + width - 30,
@@ -884,7 +893,10 @@ impl Canvas<'_, '_> {
             }
             if !p.busy() {
                 self.button(x, bottom, " Esc Back ", ink(CYAN), Dismiss);
-                if f.connection() && (f.field == PIN || !f.fields[PIN].is_empty()) {
+                if f.connection()
+                    && (f.field == PIN || !f.fields[PIN].is_empty())
+                    && (!p.certificate_failure() || p.show_details)
+                {
                     self.button(
                         x + 29,
                         bottom,
@@ -1088,10 +1100,11 @@ impl Canvas<'_, '_> {
             }
         }
         if let Some(failure) = &p.failure {
-            let line = if p.form.is_some() { bottom } else { bottom - 1 };
-            let offset = if p.creating() { 14 } else { 31 };
+            // The form hints, advanced controls and retry action occupy
+            // separate rows. Reserve one line for the failed test and F2.
+            let line = bottom - 1;
             self.button(
-                x + offset,
+                x + width - 12,
                 line,
                 if p.show_details {
                     " F2 Hide "
@@ -1101,32 +1114,30 @@ impl Canvas<'_, '_> {
                 ink(CYAN),
                 ProfileCommand(C::Details),
             );
-            if !p.show_details {
+            if p.show_details {
                 self.put(
                     x,
-                    bottom - 4,
-                    width,
+                    line,
+                    width - 13,
+                    &format!("Stage  {}    Code  {}", failure.stage, failure.code),
+                    ink(CYAN),
+                );
+            } else {
+                self.put(
+                    x,
+                    line,
+                    width - 13,
                     &format!("Test failed · Stage  {}", failure.stage),
                     ink(GOLD),
                 );
             }
             if p.certificate_failure() && !p.show_details {
                 self.button(
-                    x + width - 29,
-                    bottom - 4,
+                    x + width - 41,
+                    line,
                     " Ctrl+K Manage certificate ",
                     ink(CYAN),
                     ProfileCommand(C::InspectPin),
-                );
-            }
-            if p.show_details {
-                self.put(x, bottom - 4, width, &" ".repeat(width as usize), ink(FG));
-                self.put(
-                    x,
-                    bottom - 4,
-                    width,
-                    &format!("Stage  {}    Code  {}", failure.stage, failure.code),
-                    ink(CYAN),
                 );
             }
         }
@@ -1137,7 +1148,7 @@ impl Canvas<'_, '_> {
         {
             self.put(
                 x,
-                bottom - 4,
+                bottom - 1,
                 width,
                 &format!("Connection test · {stage}"),
                 ink(CYAN),

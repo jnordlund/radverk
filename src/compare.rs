@@ -9,7 +9,7 @@ use crate::{
     grid::Grid,
     workspace::{Job, poll, start},
 };
-use crossterm::event::{KeyCode::*, KeyEvent};
+use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
 use data::{Pair, Report};
 use radverk::db::execution::Mode;
 use std::{collections::HashSet, sync::Arc};
@@ -25,6 +25,7 @@ pub enum Command {
     Back,
     Option(u8),
     Search,
+    ClearSearch,
 }
 
 impl ResultTab {
@@ -58,6 +59,7 @@ impl ResultTab {
 pub struct Source {
     tab: usize,
     set: usize,
+    filtering: bool,
     pub label: String,
     pub scope: String,
     pub partial: bool,
@@ -84,11 +86,23 @@ impl Source {
         let mut source = Self {
             tab,
             set,
+            filtering: false,
             label,
             scope: String::new(),
             partial: false,
         };
-        let g = source.grid(&app.tabs);
+        source.update_scope(&app.tabs);
+        source
+    }
+
+    fn update_scope(&mut self, tabs: &[ResultTab]) {
+        let t = &tabs[self.tab];
+        let g = self.grid(tabs);
+        self.filtering = g.pending_filter().is_some();
+        if self.filtering {
+            self.scope = "Filtering… Wait for the local filter, then try again.".into();
+            return;
+        }
         let mut scope = format!(
             "{}/{} rows · {}/{} columns",
             g.visible.len(),
@@ -111,9 +125,8 @@ impl Source {
         if t.query.transaction {
             scope.push_str(" · Open TX");
         }
-        source.partial = partial;
-        source.scope = scope;
-        source
+        self.partial = partial;
+        self.scope = scope;
     }
 
     fn grid<'a>(&self, tabs: &'a [ResultTab]) -> &'a Grid {
@@ -173,6 +186,9 @@ impl Panel {
             return Err("Select a finished result grid first.");
         }
         let a = Source::new(app, app.current, t.query.current);
+        if a.filtering {
+            return Err("Wait for the local filter or cancel it");
+        }
         let mut targets = vec![];
         for (tab, other) in app
             .tabs
@@ -235,7 +251,21 @@ impl Panel {
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
-    pub fn tick(&mut self) {
+    pub fn filtering(&self) -> bool {
+        self.targets.iter().any(|source| source.filtering)
+    }
+    fn tick(&mut self, tabs: &mut [ResultTab]) {
+        // Keep B's position in the picker. Only the current set of each tab
+        // gets polled by the normal tab tick, so also poll parked result sets.
+        for source in self.targets.iter_mut().filter(|s| s.filtering) {
+            let tab = &mut tabs[source.tab];
+            if source.set != tab.query.current {
+                tab.query.sets[source.set].poll_filter();
+            }
+            if source.grid(tabs).pending_filter().is_none() {
+                source.update_scope(tabs);
+            }
+        }
         let done = poll(&mut self.job);
         if done.is_some() {
             self.exporting = false
@@ -261,6 +291,14 @@ impl Panel {
 
     pub fn key(&mut self, k: KeyEvent) -> Option<Action> {
         use Command::*;
+        if k.code == Char('u') && k.modifiers == KeyModifiers::CONTROL {
+            if let Some(input) = &mut self.editing {
+                input.clear();
+                return None;
+            }
+            return (self.report.is_some() && self.detail.is_none() && !self.search.is_empty())
+                .then_some(CompareCommand(ClearSearch));
+        }
         if let Some(s) = &mut self.editing {
             match k.code {
                 Esc => {
@@ -411,6 +449,12 @@ impl Panel {
         }
         self.message = "";
         self.duplicate = None;
+        if self.choosing
+            && self.targets[self.target].filtering
+            && matches!(action, Confirm | CompareCommand(Option(2)))
+        {
+            return false;
+        }
         if matches!(action, Confirm | CompareCommand(Search))
             && self.editing.is_some()
             && self.exporting
@@ -496,6 +540,10 @@ impl Panel {
                     self.editing = Some(self.search.clone())
                 }
             }
+            CompareCommand(ClearSearch) if self.report.is_some() && self.detail.is_none() => {
+                self.search.clear();
+                self.refilter();
+            }
             Confirm if self.editing.is_some() => {
                 self.search = self.editing.take().unwrap();
                 self.refilter()
@@ -542,6 +590,12 @@ impl Panel {
 }
 
 impl App {
+    pub fn poll_comparison(&mut self) {
+        if let Some(Dialog::Compare(panel)) = &mut self.dialog {
+            panel.tick(&mut self.tabs);
+        }
+    }
+
     pub fn open_comparison(&mut self) {
         match Panel::open(self) {
             Ok(panel) => {
@@ -643,7 +697,7 @@ impl App {
             self.current = index;
             self.tab_cursor = index;
             self.dialog = None;
-            self.focus(Pane::Results);
+            self.act(Results);
             return;
         }
         if let Some(Dialog::Compare(p)) = &mut self.dialog

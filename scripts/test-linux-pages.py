@@ -150,6 +150,40 @@ class PagesTests(unittest.TestCase):
                     build_site(releases, self.site, verify=True)
                 self.assertEqual((self.site / "preview").read_bytes(), previous)
 
+    def test_documented_commands_wait_for_the_first_download(self):
+        manual = Path(__file__).resolve().parents[1] / "docs/manual"
+        stable = (manual / "getting-started.md").read_text().split("## Linux\n", 1)[1]
+        options = (manual / "installation.md").read_text()
+        # Instructions for adding options must match the new invocation too.
+        self.assertNotIn("| sh -s --", options)
+        (self.root / "sh").symlink_to("/bin/sh")
+        curl = self.root / "curl"
+        curl.write_text("""#!/bin/sh
+[ "$2" = "$URL" ] || exit 99
+if [ "$STATUS" != 6 ]; then
+    echo 'echo "$@" > "$DOWNLOADS/ran"'
+    echo 'exit "$INSTALL_STATUS"'
+fi
+exit "$STATUS"
+""")
+        curl.chmod(0o755)
+        marker = self.root / "ran"
+        for text, channel, flags in ((stable, "install", ""), (options, "install", "--minimal"),
+                                     (options, "preview", "")):
+            url = f"https://radverk.dev/{channel}"
+            command, = (line for line in text.splitlines() if url in line)
+            for download, install in ((6, 0), (18, 0), (0, 0), (0, 17)):
+                with self.subTest(command=command, download=download, install=install):
+                    env = dict(self.env, PATH=str(self.root), URL=url, STATUS=str(download),
+                               INSTALL_STATUS=str(install))
+                    result = subprocess.run(["sh", "-c", command], env=env, capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode, download or install, result.stderr)
+                    if download:
+                        self.assertFalse(marker.exists())
+                    else:
+                        self.assertEqual(marker.read_text(), flags + "\n")
+                        marker.unlink()
+
     def test_install_update_and_failed_download(self):
         for arch, name in (("x86_64", "radverk-linux.sh"), ("aarch64", "radverk-linux-aarch64.sh")):
             with self.subTest(arch=arch):
@@ -170,20 +204,36 @@ cp "$DOWNLOADS/${dir##*/}" "$2"
         curl.chmod(0o755)
         env = dict(self.env, HOME=str(home), PLATFORM=f"Linux {arch}", INSTALLER=name)
 
-        def install(channel, success=True, minimal=False):
+        receipt = home / ".local/share/radverk/installed.sha256"
+        tools = home / ".local/libexec/radverk"
+
+        def install(channel, *options, success=True):
             script = (self.site / channel).read_text()
-            command = ["sh", "-s", "--", "--minimal"] if minimal else ["sh"]
+            command = ["sh", "-s", "--", *options]
             result = subprocess.run(command, input=script, text=True, capture_output=True, env=env, timeout=5)
             self.assertEqual(result.returncode == 0, success, result.stderr)
+            self.assertEqual(result.stdout.count("Installed "), int(success))
+            self.assertEqual(list(home.rglob(".radverk.*")), [])
+            if success:
+                self.assertEqual(receipt.read_text().strip(), sha256(dest.read_bytes()).hexdigest())
+            return result
 
+        # A legacy release script writes directly to HOME and announces success
+        # without writing its own receipt. Keep all of that inside staging.
         installer = b"""set -eu
 dest="$HOME/.local/bin/radverk"
 mkdir -p "$HOME/.local/bin"
 [ ! -f "$dest" ] || [ "${1-}" = --replace ] || exit 1
-echo first > "$dest"
-echo "$RADVERK_INSTALL_TOOLS" > "$HOME/tools"
+printf '#!/bin/sh\\necho radverk 1.0.0-linux.1\\n' > "$dest"
+chmod +x "$dest"
+if [ "$RADVERK_INSTALL_TOOLS" = 1 ]; then
+    tools="$HOME/.local/libexec/radverk"
+    mkdir -p "$tools"
+    echo 1.0.0-linux.1 > "$tools/.radverk-managed"
+fi
+echo 'Installed in temporary home'
 """
-        updated = installer.replace(b"first", b"second")
+        updated = installer.replace(b"1.0.0-linux.1", b"1.0.0")
         other = b"exit 0"
 
         def assets(data):
@@ -194,22 +244,49 @@ echo "$RADVERK_INSTALL_TOOLS" > "$HOME/tools"
         (root / preview["tag_name"]).write_bytes(installer)
         build_site([preview], self.site)
         install("preview")
-        self.assertEqual(dest.read_text(), "first\n")
-        self.assertEqual((home / "tools").read_text(), "1\n")
+        original = dest.read_bytes()
+        marker = tools / ".radverk-managed"
+        self.assertEqual(marker.read_text(), "1.0.0-linux.1\n")
 
         build_site([stable, preview], self.site)
         download = root / stable["tag_name"]
         download.write_bytes(other)
         install("install", success=False)
-        self.assertEqual(dest.read_text(), "first\n")
+        self.assertEqual(dest.read_bytes(), original)
         download.write_bytes(updated)
-        install("install", minimal=True)
-        self.assertEqual((home / "tools").read_text(), "0\n")
-        self.assertEqual(dest.read_text(), "second\n")
+        install("install", "--minimal")
+        self.assertEqual(marker.read_text(), "1.0.0-linux.1\n")
+        self.assertNotEqual(dest.read_bytes(), original)
+        install("install")
+        self.assertEqual(marker.read_text(), "1.0.0\n")
+        stable_files = (dest.read_bytes(), receipt.read_bytes(), marker.read_bytes())
+        for options in [(), ("--minimal",), ("--replace",)]:
+            result = install("preview", *options, success=False)
+            self.assertIn("--allow-downgrade", result.stderr)
+            self.assertEqual((dest.read_bytes(), receipt.read_bytes(), marker.read_bytes()), stable_files)
+        install("preview", "--allow-downgrade")
+        self.assertEqual(dest.read_bytes(), original)
+        self.assertEqual(marker.read_text(), "1.0.0-linux.1\n")
         install("preview")
-        self.assertEqual(dest.read_text(), "first\n")
+        newer = installer.replace(b"1.0.0-linux.1", b"1.0.0-linux.10")
+        candidate = release("v1.0.0-linux.10", "2026-03-01", *assets(newer), preview=True)
+        (root / candidate["tag_name"]).write_bytes(newer)
+        build_site([candidate], self.site)
+        install("preview")
+        self.assertEqual(marker.read_text(), "1.0.0-linux.10\n")
+        build_site([stable, preview], self.site)
+        install("preview", success=False)
+        # A legacy script may ignore RADVERK_INSTALL_TOOLS. Never remove the
+        # current tools and executable when the requested replacement is absent.
+        legacy = updated.replace(b'if [ "$RADVERK_INSTALL_TOOLS" = 1 ]', b'if false')
+        download.write_bytes(legacy)
+        build_site([release("v1.0.0", "2026-02-01", *assets(legacy))], self.site)
+        old = (dest.read_bytes(), receipt.read_bytes(), marker.read_bytes())
+        self.assertIn("minimal", install("install", success=False).stderr)
+        self.assertEqual((dest.read_bytes(), receipt.read_bytes(), marker.read_bytes()), old)
+        install("install", "--minimal")
         dest.write_text("custom")
-        install("install", success=False)
+        install("install", "--minimal", success=False)
         self.assertEqual(dest.read_text(), "custom")
 
 

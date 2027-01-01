@@ -2,7 +2,9 @@ mod keyboard;
 mod mouse;
 
 use crate::app::{Action::*, App};
-use crossterm::event::{Event, KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods};
+use crossterm::event::{
+    Event, KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers as Mods, MouseEventKind,
+};
 
 impl App {
     pub fn input(&mut self, event: Event) {
@@ -11,6 +13,12 @@ impl App {
             || matches!(event, Event::Paste(_) | Event::Mouse(_) | Event::Resize(..))
         {
             self.agents.cancel_edit();
+            // A late export error must not take over a new interaction.
+            if !matches!(event, Event::Resize(..))
+                && !matches!(event, Event::Mouse(m) if matches!(m.kind, MouseEventKind::Up(_) | MouseEventKind::Moved))
+            {
+                self.leave_export();
+            }
         }
         match event {
             Event::FocusLost => {

@@ -19,10 +19,10 @@ Homebrew includes the SQL formatting and BACPAC/DACPAC tools and downloads their
 On x86-64 or ARM64 Linux with glibc 2.34 or newer, run
 
 ```sh
-curl -fsSL https://radverk.dev/install | sh
+sh -c 'script=$(curl -fsSL https://radverk.dev/install) && sh -c "$script"'
 ```
 
-The [Linux installer](installation.md#compatibility-and-requirements) detects your processor and installs stable Radverk in `~/.local/bin` without `sudo`. It preserves profiles when switching from preview. For bundled SQL tools, install tar, ICU, OpenSSL and either unzip or Python 3.
+The command runs the installer only after curl finishes successfully. The [Linux installer](installation.md#compatibility-and-requirements) detects your processor and installs stable Radverk in `~/.local/bin` without `sudo`. It preserves profiles when switching from preview. For bundled SQL tools, install tar, ICU, OpenSSL and either unzip or Python 3.
 
 ## Start the demo
 

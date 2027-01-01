@@ -1,5 +1,6 @@
 """Test draft creation and retries without writing to GitHub."""
 from hashlib import sha256
+from html import unescape
 import json
 from pathlib import Path
 import subprocess
@@ -180,7 +181,7 @@ class DraftTests(unittest.TestCase):
         self.package()
         self.run_draft()
         self.assertTrue(self.release["prerelease"])
-        self.assertIn("/preview | sh", self.created[0])
+        self.check_install_command("preview")
         self.assertEqual(len(self.uploads), 10)
         self.run_draft()
         self.assertEqual(len(self.uploads), 10)
@@ -196,12 +197,24 @@ class DraftTests(unittest.TestCase):
         self.package()
         self.run_draft()
         self.assertFalse(self.release["prerelease"])
-        self.assertIn("/install | sh", self.created[0])
+        self.check_install_command("install")
         self.release["assets"] = [dict(name="macos.tar.gz")]
         self.run_draft()
         self.assertEqual(len(self.created), 1)
         self.assertEqual(self.release["assets"][0]["name"], "macos.tar.gz")
         self.assertCountEqual(self.uploads[10:], [path.name for path in self.folder.iterdir()])
+
+    def check_install_command(self, channel):
+        command = self.created[0].split("```sh\n", 1)[1].split("\n```", 1)[0]
+        self.assertIn(f"https://radverk.dev/{channel}", command)
+        root = Path(__file__).resolve().parents[1]
+        if channel == "preview":
+            self.assertIn(command, (root / "docs/manual/installation.md").read_text())
+        else:
+            self.assertIn(command, (root / "docs/manual/getting-started.md").read_text())
+            self.assertIn(command + " &&\n  ~/.local/bin/radverk", (root / "README.md").read_text())
+            site = unescape((root / "website/index.html").read_text().replace("<wbr>", ""))
+            self.assertIn(f"<code>{command}</code>", site)
 
     def test_refuse_published_wrong_channel_or_conflicting_assets(self):
         self.package()

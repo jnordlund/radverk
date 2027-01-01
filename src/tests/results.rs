@@ -162,6 +162,19 @@ fn batch_visibility_moves_the_cursor_only_when_its_column_disappears() {
 }
 
 #[test]
+fn rejected_column_changes_preserve_undo() {
+    let mut app = App::new();
+    app.focus(Pane::Results);
+    for code in [Char('v'), Home, Char('o'), Char(' ')] {
+        key(&mut app, code);
+    }
+    assert_eq!(app.tab().grid.order(), [0]);
+    assert!(paint(&mut app, 80, 24).contains("Keep at least one column visible"));
+    key(&mut app, Char('u'));
+    assert_eq!(app.tab().grid.order(), [0, 1, 2, 3]);
+}
+
+#[test]
 fn showing_a_hidden_filter_hit_updates_the_warning_and_undo_restores_it() {
     let mut app = App::new();
     app.focus(Pane::Results);
@@ -1277,6 +1290,133 @@ fn latest_large_filter_wins_while_navigation_and_streaming_continue() {
 }
 
 #[test]
+fn sorting_a_pending_filter_exports_only_the_sorted_matches() {
+    use crate::grid::Value::{Number, Text};
+    let mut app = App::new();
+    app.focus(Pane::Results);
+    app.active().grid = super::compare::grid(
+        &["Group", "Id", "Note"],
+        vec![
+            vec![Number(2), Number(1), Text("hit".into())],
+            vec![Number(1), Number(2), Text("hit".into())],
+            vec![Number(1), Number(3), Text("a".repeat(300000))],
+        ],
+    );
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("hit".into()));
+    key(&mut app, Enter);
+    // No tick between requests, even if a worker has already finished.
+    key(&mut app, Char('s'));
+    assert!(app.export_error().is_some());
+    key(&mut app, Right);
+    key(&mut app, Char('S'));
+    key(&mut app, Char('S'));
+    assert!(app.export_error().is_some());
+    assert_eq!(app.tab().grid.visible, [0, 1, 2]);
+    app.active()
+        .grid
+        .append(vec![vec![Number(1), Number(4), Text("hit".into())]]);
+    settle(&mut app);
+    let grid = &app.tab().grid;
+    assert_eq!(grid.filter, "hit");
+    assert_eq!(grid.visible, [3, 1, 0]);
+    assert_eq!(grid.visible[grid.row], 0);
+    assert!(app.export_error().is_none());
+    assert!(app.export_scope().contains("3 of 4 rows"));
+    assert!(app.export_scope().contains("filtered rows"));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("matches.json");
+    app.save_export(radverk::export::Destination::check(path.clone()).unwrap());
+    settle(&mut app);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap(),
+        serde_json::json!([
+            {"Group": 1, "Id": 4, "Note": "hit"},
+            {"Group": 1, "Id": 2, "Note": "hit"},
+            {"Group": 2, "Id": 1, "Note": "hit"},
+        ])
+    );
+}
+
+#[test]
+fn column_changes_preserve_pending_filter_sort_and_export() {
+    use crate::grid::Value::{Number, Text};
+    for (keys, columns) in [
+        ("o", &[0][..]),
+        (" ", &[1]),
+        ("or", &[0, 1]),
+        ("ou", &[0, 1]),
+        ("r", &[0, 1]),
+    ] {
+        let mut app = App::new();
+        app.focus(Pane::Results);
+        app.active().grid = super::compare::grid(
+            &["Id", "Note"],
+            vec![
+                vec![Number(2), Text("hit".into())],
+                vec![Number(1), Text("hit".into())],
+                vec![Number(3), Text("x".repeat(300000))],
+            ],
+        );
+        key(&mut app, Char('/'));
+        app.input(Event::Paste(":2 = hit".into()));
+        key(&mut app, Enter);
+        key(&mut app, Char('s'));
+        key(&mut app, Char('v'));
+        for ch in keys.chars() {
+            key(&mut app, Char(ch));
+            // Until the first tick the new view cannot be committed, even if
+            // a worker finished before the column command.
+            assert!(app.export_error().is_some(), "{keys:?} after {ch:?}");
+        }
+        key(&mut app, Esc);
+        settle(&mut app);
+        let g = &app.tab().grid;
+        assert_eq!(g.filter, ":2 = hit");
+        assert_eq!(g.visible, [1, 0]);
+        assert_eq!(g.order(), columns, "{keys:?}");
+        assert_eq!(g.hidden_match, !columns.contains(&1), "{keys:?}");
+        assert!(app.export_error().is_none());
+        assert!(app.export_scope().contains("2 of 3 rows"));
+        if columns == [0] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("ids.json");
+            app.save_export(radverk::export::Destination::check(path.clone()).unwrap());
+            settle(&mut app);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap(),
+                serde_json::json!([{"Id": 1}, {"Id": 2}])
+            );
+        }
+    }
+}
+
+#[test]
+fn cancelling_after_a_column_change_keeps_the_committed_hidden_match() {
+    use crate::grid::Value::{Number, Text};
+    let mut g = super::compare::grid(
+        &["Id", "Note"],
+        vec![
+            vec![Number(1), Text("x".repeat(300000))],
+            vec![Number(2), Text("short".into())],
+        ],
+    );
+    g.filter = "short".into();
+    g.refresh();
+    for hide in [true, false] {
+        let mut order = g.local_order();
+        order.text = ":1 = 1".into();
+        g.request_filter(order);
+        g.set_columns_hidden(&[1], hide).unwrap();
+        assert_eq!(g.pending_filter().unwrap().text, ":1 = 1");
+        g.cancel_filter();
+        assert_eq!(g.filter, "short");
+        assert_eq!(g.visible, [1]);
+        assert_eq!(g.hidden_match, hide);
+    }
+}
+
+#[test]
 fn cancelling_a_pending_filter_keeps_the_committed_view() {
     use crate::grid::Value::{Number, Text};
     let mut app = App::new();
@@ -1294,6 +1434,7 @@ fn cancelling_a_pending_filter_keeps_the_committed_view() {
         key(&mut app, Char('/'));
         app.input(Event::Paste("er".into()));
         key(&mut app, Enter);
+        key(&mut app, Char('s'));
         assert!(app.busy());
         if mouse {
             paint(&mut app, 120, 34);
@@ -1303,6 +1444,7 @@ fn cancelling_a_pending_filter_keeps_the_committed_view() {
         }
         app.tick();
         assert!(!app.busy());
+        assert_eq!(app.tab().grid.sort, None);
         assert_eq!(app.tab().grid.filter, "short");
         assert_eq!(app.tab().grid.visible, [1]);
     }

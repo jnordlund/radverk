@@ -11,6 +11,7 @@ impl App {
         self.bacpac.as_ref().is_some_and(|f| f.running())
             || self.dialog.as_ref().is_some_and(Dialog::busy)
             || self.recovery.job.is_some()
+            || self.recovery.preferences.is_some()
             || self.completion.is_some()
             || self
                 .tabs
@@ -20,10 +21,9 @@ impl App {
             || self.project.busy()
             || self.databases.as_ref().is_some_and(|dbs| dbs.job.is_some())
             || self.sources.iter().any(|source| source.job.is_some())
-            || self
-                .tabs
-                .iter()
-                .any(|t| t.busy() || t.grid.pending_filter().is_some())
+            || self.tabs.iter().any(|t| {
+                t.busy() || t.grid.pending_filter().is_some() || self.recovery.needs_cleanup(t)
+            })
             || self.opening.is_some()
             || self.connections.saving_stars.is_some()
             || self.clipboard.is_some()
@@ -112,6 +112,7 @@ impl App {
 
     fn tick_tabs(&mut self) {
         let mut conflict = None;
+        let mut save_finished = false;
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let running = tab.query_running();
             let first_page =
@@ -182,37 +183,80 @@ impl App {
                     panel.refresh_outcomes(&self.history);
                 }
             }
-            if let Some(message) = tab.poll_save() {
-                if let Some(path) = tab.saving_path.take() {
-                    if tab.save_error.is_none() {
-                        if let Some(d) = &tab.file {
-                            self.places.remember(
-                                self.sources
-                                    .get(tab.target)
-                                    .map_or_else(|| "demo".into(), |s| s.profile.id.clone()),
-                                &d.path,
-                            )
+            if let Some(message) = tab.poll_save(&mut self.recovery) {
+                save_finished = true;
+                if let Some(error) = tab.save_error {
+                    if crate::files::conflict(error) {
+                        if i == self.current && self.dialog.is_none() {
+                            conflict = tab.saving_path.take();
                         }
-                    } else if i == self.current
-                        && self.dialog.is_none()
-                        && tab.save_error.is_some_and(crate::files::conflict)
+                    } else if let Some(doc) = &tab.file
+                        && tab.saving_path.as_ref() != Some(&doc.path)
                     {
-                        conflict = Some(path)
-                    } else if matches!(self.dialog, Some(Dialog::Discard(_))) {
+                        // Ctrl+S would write the original, not retry this Save As.
+                        tab.saving_path = None;
+                    }
+                    if matches!(self.dialog, Some(Dialog::Discard(_))) {
                         self.closing.waiting = false;
                         self.closing.message =
                             format!("Save failed · {} · Esc to review with Ctrl+S", tab.name);
+                    }
+                } else {
+                    tab.saving_path = None;
+                    if let Some(d) = &tab.file {
+                        self.places.remember(
+                            self.sources
+                                .get(tab.target)
+                                .map_or_else(|| "demo".into(), |s| s.profile.id.clone()),
+                            &d.path,
+                        )
                     }
                 }
                 self.notice = message;
             }
         }
-        if let Some(path) = conflict {
-            self.dialog_scroll = 0;
-            self.dialog = Some(Dialog::Conflict(Box::new(crate::files::Conflict::new(
-                self, path,
-            ))));
+        if save_finished {
+            self.report_unsaved_tabs();
         }
+        if let Some(path) = conflict {
+            self.review_conflict(path);
+        }
+    }
+
+    // Save All can finish in any order, even while the next path is being entered.
+    fn report_unsaved_tabs(&mut self) {
+        let mut pending = Vec::new();
+        let mut failure = None;
+        for (i, tab) in self.tabs.iter().enumerate() {
+            if let Some(error) = tab.save_error
+                && tab.saving_path.is_some()
+            {
+                if !crate::files::conflict(error) {
+                    if !tab.editor.dirty() {
+                        continue;
+                    }
+                    failure.get_or_insert(error);
+                }
+                pending.push((i + 1).to_string());
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let tabs = if pending.len() == 1 { "tab" } else { "tabs" };
+        let status = if let Some(error) = failure {
+            if pending.len() == 1 {
+                self.notice = error.into();
+            }
+            "Save failed"
+        } else {
+            "Save conflict"
+        };
+        self.notice = format!(
+            "{status} · Ctrl+S on {tabs} {} · {}",
+            pending.join(", "),
+            self.notice
+        );
     }
 
     fn poll_opening(&mut self) {
@@ -226,6 +270,7 @@ impl App {
         let OpenedFile {
             jump,
             target,
+            started,
             doc,
             placeholder,
         } = match result {
@@ -269,17 +314,7 @@ impl App {
         }
         self.drag = None;
         self.last_click = None;
-        self.current = self
-            .tabs
-            .iter()
-            .position(|tab| {
-                tab.target == target && tab.file.as_ref().is_some_and(|f| f.path == doc.path)
-            })
-            .unwrap_or_else(|| {
-                self.tabs.push(self.file_tab(target, doc));
-                self.tabs.len() - 1
-            });
-        self.tab_cursor = self.current;
+        self.activate_file(target, doc, started);
         self.focus(Pane::Editor);
         if let Some(jump) = jump {
             self.active()
@@ -287,6 +322,44 @@ impl App {
                 .jump_to_location(jump.line, jump.column);
             self.act(Action::Editor);
         }
+    }
+
+    pub(crate) fn activate_file(
+        &mut self,
+        target: usize,
+        doc: crate::files::Document,
+        started: std::time::Instant,
+    ) {
+        self.current = if let Some(i) = self.tabs.iter().position(|tab| {
+            tab.target == target
+                && tab.document_path() == Some(&doc.path)
+                && (tab.file.is_some()
+                    || (tab.editor.revision == 0 && !tab.editor.dirty() && tab.saving.is_none()))
+        }) {
+            let tab = &mut self.tabs[i];
+            if tab.missing_file.is_some() {
+                tab.finish_restore(Ok(doc));
+            } else if tab
+                .file
+                .as_ref()
+                .is_some_and(|f| f.original != doc.original)
+            {
+                // A write may have finished while the read was waiting for a dialog.
+                if tab.saving.is_some() || tab.saved_at.is_some_and(|saved| saved >= started) {
+                    self.notice = "Save overlapped open. Reopen to refresh.".into();
+                } else if tab.editor.dirty() {
+                    self.notice = "Disk changed · Edits kept · Ctrl+S to review".into();
+                } else {
+                    tab.reload(doc, tab.editor.position());
+                    self.notice = "Reloaded from disk".into();
+                }
+            }
+            i
+        } else {
+            self.tabs.push(self.file_tab(target, doc));
+            self.tabs.len() - 1
+        };
+        self.tab_cursor = self.current;
     }
 
     // Restores run on a slower timer so a stalled filesystem does not force redraws.

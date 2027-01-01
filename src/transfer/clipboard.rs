@@ -1,5 +1,7 @@
 //! Send a selection to the desktop clipboard without passing its contents as arguments.
 use radverk::{export::View, storage::Result};
+#[cfg(target_os = "linux")]
+use std::{ffi::OsString, path::PathBuf};
 use std::{
     io::{self, BufWriter, Write},
     process::{Child, Command, Stdio},
@@ -28,12 +30,55 @@ fn spawn(program: &str, args: &[&str]) -> io::Result<Child> {
         .spawn()
 }
 
+// Check the socket before launching a helper. Once a helper has received any
+// part of the selection, never send it to a second display.
+#[cfg(target_os = "linux")]
+fn stale_wayland(path: PathBuf) -> bool {
+    // This runs in the clipboard worker. A full listen queue must not block quit.
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    let probe = runtime.block_on(async {
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            tokio::net::UnixStream::connect(path),
+        )
+        .await
+    });
+    // Stay on Wayland for ambiguous failures, including permission errors.
+    match probe {
+        Ok(Err(e)) => matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        ),
+        _ => false,
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn linux_helper<T>(
-    wayland: bool,
-    x11: bool,
+    env: impl Fn(&str) -> Option<OsString>,
     mut launch: impl FnMut(&str, &[&str]) -> io::Result<T>,
 ) -> Result<T> {
+    let value = |name| env(name).filter(|s| !s.is_empty());
+    let x11 = value("DISPLAY").is_some();
+    // An inherited connection takes precedence over the socket name.
+    let wayland = value("WAYLAND_SOCKET").is_some()
+        || value("WAYLAND_DISPLAY").is_some_and(|display| {
+            let path = PathBuf::from(display);
+            if !x11 {
+                true
+            } else if path.is_absolute() {
+                !stale_wayland(path)
+            } else {
+                value("XDG_RUNTIME_DIR")
+                    .map(PathBuf::from)
+                    .is_some_and(|dir| dir.is_absolute() && !stale_wayland(dir.join(path)))
+            }
+        });
     let helpers = [
         (
             wayland,
@@ -69,10 +114,7 @@ fn linux_helper<T>(
 impl Clipboard {
     pub(super) fn copy(self) -> Result<()> {
         #[cfg(target_os = "linux")]
-        let child = {
-            let present = |name| std::env::var_os(name).is_some_and(|s| !s.is_empty());
-            linux_helper(present("WAYLAND_DISPLAY"), present("DISPLAY"), spawn)?
-        };
+        let child = linux_helper(|name| std::env::var_os(name), spawn)?;
         #[cfg(not(target_os = "linux"))]
         let child = spawn("pbcopy", &[]).map_err(|_| FAILED)?;
 
@@ -117,9 +159,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn skips_missing_and_abandoned_wayland_sockets_before_copying() {
+        let dir = tempfile::tempdir().unwrap();
+        let display = std::path::Path::new("wayland-7");
+        let path = dir.path().join(display);
+        let select = |name: &std::path::Path, socket: bool| {
+            linux_helper(
+                |key| match key {
+                    "WAYLAND_DISPLAY" => Some(name.into()),
+                    "XDG_RUNTIME_DIR" => Some(dir.path().into()),
+                    "WAYLAND_SOCKET" if socket => Some("3".into()),
+                    "DISPLAY" => Some(":42".into()),
+                    _ => None,
+                },
+                |program, _| Ok(program.to_owned()),
+            )
+            .unwrap()
+        };
+        assert_eq!(select(display, false), "xclip");
+        assert_eq!(select(display, true), "wl-copy");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        assert_eq!(select(display, false), "wl-copy");
+        assert_eq!(select(&path, false), "wl-copy");
+        drop(listener);
+        assert!(path.exists());
+        assert_eq!(select(&path, false), "xclip");
+    }
+
+    #[test]
     fn chooses_an_installed_helper_for_an_available_display() {
         let select = |wayland, x11, installed: &[&str]| {
-            linux_helper(wayland, x11, |program, args| {
+            let env = |key: &str| match key {
+                "WAYLAND_SOCKET" if wayland => Some("3".into()),
+                "DISPLAY" if x11 => Some(":42".into()),
+                _ => None,
+            };
+            linux_helper(env, |program, args| {
                 if installed.contains(&program) {
                     Ok(format!("{program} {}", args.join(" ")))
                 } else {
@@ -157,10 +232,13 @@ mod tests {
 
     #[test]
     fn launch_errors_do_not_redirect_the_selection_to_another_display() {
-        let result = linux_helper(true, true, |program, _| {
-            assert_eq!(program, "wl-copy");
-            Err::<(), _>(io::ErrorKind::PermissionDenied.into())
-        });
+        let result = linux_helper(
+            |_| Some("3".into()),
+            |program, _| {
+                assert_eq!(program, "wl-copy");
+                Err::<(), _>(io::ErrorKind::PermissionDenied.into())
+            },
+        );
         assert_eq!(result, Err(FAILED.into()));
     }
 

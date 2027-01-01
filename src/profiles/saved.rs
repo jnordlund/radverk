@@ -5,6 +5,7 @@ use crate::restore::{PreviewTab, Workspace};
 pub const MENU: &[(Command, &str)] = &[
     (C::Open, "Enter   Open"),
     (C::Tabs, "F2      Preview saved tabs"),
+    (C::Recover, "r       Recover local SQL without connecting"),
     (C::Star, "F3      Toggle favorite"),
     (C::NewQuery, "n       Open and start a new query"),
     (C::Browse, "d       Open and browse databases"),
@@ -38,6 +39,7 @@ impl Overlay {
                 F(2) => C::Tabs,
                 F(3) => C::Star,
                 Char('n') => C::NewQuery,
+                Char('r') => C::Recover,
                 Char('d') => C::Browse,
                 Char('e') => C::Edit,
                 Char('t') => C::Test,

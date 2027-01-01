@@ -25,7 +25,7 @@
 
 ## Filter loaded rows
 
-`/` filters only rows already in memory. While **Filtering…** is visible, you can navigate the previous view. Press `/` to revise the pending search and `Enter` to replace it, or press `Esc` in Results to cancel it. Wait for the new view or cancel before exporting.
+`/` filters only rows already in memory. While **Filtering…** is visible, you can navigate the previous view. Sorting during the search applies the filter and sort keys together. Hiding, showing or resetting columns keeps the pending filter. Press `/` to revise the pending search and `Enter` to replace it, or press `Esc` in Results to cancel the pending filter and sort. Wait for the new view or cancel before exporting.
 
 **Offline demo** · **Try it yourself** — Start with active.sql. Filter for Stockholm and check for 17 of 100 rows.
 
@@ -79,7 +79,7 @@ Open **Columns** with `v`.
 | Find columns | `/` for name or type, `F2` for all, hidden or pinned. |
 | Group changes | Mark with `m`. Use `p` to pin, `Space` on a mark to toggle visibility or `o` to show only marked columns. |
 | Fit widths | `w` for 5–60 cells, `t` for header, `a` for content, `F3` for all. |
-| Undo or reset | `u` undoes the last change. `r` restores widths, order and visibility. Pins stay. |
+| Undo or reset | `u` undoes the last successful change, even after a rejected attempt to hide the last visible column. `r` restores widths, order and visibility. Pins stay. |
 | Save or load | `s` and `l` manage named layouts in memory for this result and matching preview pages. |
 
 **Reselect ranges after hiding or showing columns.** The active cell stays if visible, otherwise focus moves right or, if necessary, left.
@@ -97,6 +97,8 @@ Press `Enter` to open or close **Row detail**. Click a field or use arrows. Scro
 | Copy a selection | `y` copies original values as tab-separated text. `=` sums selected numbers. |
 | Copy a field | Right-click or use `M`. `N` copies the name, `Y` the original value and `B` both. |
 | Copy a row | `J` for a JSON array, `C` for CSV with headers or `I` for an INSERT template. All visible columns count, including empty ones. Check the placeholder table, column names and types before running a template. |
+
+In an INSERT template, binary values appear as hexadecimal literals such as `0x00FF10`. Text that looks like the same value stays quoted as `N'0x00FF10'`. Empty binary data is `0x` and SQL NULL is `NULL`.
 
 Radverk joins SQL Server’s `FOR JSON` or `FOR XML` chunks into one cell per result. Incoming chunks count toward row and byte limits. **Partial** means the copied document may be incomplete.
 
@@ -156,7 +158,7 @@ In **Objects**, press `v` on a table or view. In eligible live table previews, `
 
 **Before export**, check **Partial**, filters and visible columns. Only loaded rows in current order and the current preview page are included. The usual limit is 10,000 rows per result. **F11 runs the SQL again** after review for up to 100,000 rows. Both runs have a 64 MiB limit each.
 
-Press `x`, then `Enter` for a dated CSV in your home folder or enter a path. Estimates sample up to 16 rows and 128 columns.
+Press `x` in Results. Check the row and column counts and any **Partial** warning. Press `F2` or click **Use selection** to export just the selected cells. Press `Enter` to accept the **Suggested path** for a dated CSV in your home folder, or type or paste a different path. `Ctrl+U` restores the suggestion. For long paths, use `↑` and `↓` or the mouse wheel to inspect the full name. The extension sets the format, marked with **›**. An unsupported extension keeps the path open for correction. The size estimate samples up to 16 rows and 128 columns before formatting.
 
 | Extension | Options |
 | --- | --- |
@@ -168,8 +170,9 @@ JSON exports and rows copied with `J` use a unique key for each column. The firs
 
 CSV prefixes text and headers starting with `=`, `+`, `-`, `@`, a tab or carriage return with `'` for spreadsheet safety. Numbers stay unchanged. Choose JSON or Excel for exact text.
 
-- `F7` selects one of three local profiles. `F8` saves CSV and JSON options only. `F9` loads them.
-- Use an existing writable folder. Pasting control characters leaves the path unchanged. `Ctrl+U` clears it.
+- **Preset** saves CSV and JSON options. `F7` cycles through three local slots, `F8` saves to the displayed slot and `F9` loads it.
+- Use an existing writable folder. A rejected paste leaves the path unchanged. Edit it or press `Ctrl+U` before exporting.
+- If Radverk cannot write the file, **Export result** reopens with the path, format settings and scope. Correct the path, check the dimensions and press `Enter` to retry. If you started another action during export, Radverk shows the error without interrupting you. Press `x` to reopen export and `F2` for **Selection only**.
 - **Existing file** — `y` replaces it, `Enter` keeps it. If the destination changes or another session is writing, review the conflict or choose another path.
 - **Cancel** or `Esc` requests cancellation between rows or before publication. Completed exports remain on disk.
 
@@ -177,13 +180,13 @@ CSV prefixes text and headers starting with `=`, `+`, `-`, `@`, a tab or carriag
 
 Press `x` then `F2` for **Selection only**. Check dimensions, row range, filter and **Partial**. Export includes visible selected cells and headers. CSV formula protection still applies. `F2` again restores whole-view export.
 
-Press `d` for **Compare Data**. Both sides need result sets (zero rows is valid). Check each source, including **Mixed** or unconfirmed contexts. Only filtered rows and visible columns on loaded pages count. Partial results may hide differences. Export fetches nothing extra.
+Wait for **Filtering…** to finish on the current result, then press `d` for **Compare Data**. Both sides need result sets (zero rows is valid). If B shows **Filtering…**, wait for its row count before pressing `Enter` or swapping sides with `F2`. You can also choose another result. Check each source, including **Mixed** or unconfirmed contexts. Only filtered rows and visible columns on loaded pages count. Partial results may hide differences. Export fetches nothing extra.
 
 1. Choose B or swap sides with `F2` first. Mark keys with `Space`. Names match automatically. Use `F2` to map each visible B column exactly once. Hide extras before starting.
 2. `F3` ignores case, `F4` trims whitespace and `F5` tolerates absolute differences up to 0.001 for like numeric types. Keys stay exact. `F8` saves one local preset. `F9` requires matching names, types and positions.
-3. Press `Enter`. Duplicate keys stop comparison. Jump to A or B with `a` or `b` to inspect the row or add another key.
-4. `F2` cycles differences, changed, only A, only B and identical rows. Search with `/` then `Enter`. Clear the term to reset. Counts cover the full comparison. Numeric change is B minus A. Percentages use the absolute baseline, with **n/a** for zero.
-5. Press `x` for a **new** CSV, JSON or XLSX file of matching rows (16 MiB detail limit). **Status** and **Keys and differences** come first. Scope fields record row and column counts and limits. **Report view** records status, search activity and matches without search or filter values. Exclude the lone **Scope** record when no rows match.
+3. Press `Enter`. Duplicate keys stop comparison. Add another key or press `a` or `b` to select the source row in the Results grid, even if that tab was showing Messages.
+4. `F2` cycles differences, changed, only A, only B and identical rows. Search with `/` then `Enter`. Counts cover the full comparison even when no rows match your search. Press `Ctrl+U` in the report to clear the search and keep the selected status. Numeric change is B minus A. Percentages use the absolute baseline, with **n/a** for zero.
+5. Press `x` for a **new** CSV, JSON or XLSX file of matching rows (16 MiB detail limit). While editing a path or search, `Ctrl+U` clears the field. **Status** and **Keys and differences** come first. Scope fields record row and column counts and limits. **Report view** records status, search activity and matches without search or filter values. Exclude the lone **Scope** record when no rows match.
 
 ### Review several fields on one row
 

@@ -18,8 +18,8 @@ radverk
 **Linux** · x86-64 or ARM64, glibc 2.34+
 
 ```sh
-curl -fsSL https://radverk.dev/install | sh
-~/.local/bin/radverk
+sh -c 'script=$(curl -fsSL https://radverk.dev/install) && sh -c "$script"' &&
+  ~/.local/bin/radverk
 ```
 
 On first launch, press `d` to explore sample data or `c` to [connect to SQL Server](https://radverk.dev/docs/connections/).

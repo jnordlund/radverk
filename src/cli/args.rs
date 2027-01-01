@@ -30,6 +30,10 @@ pub(super) struct LaunchArgs {
     /// Open a saved profile, even if its name looks like a file or command
     #[arg(long, value_name = "NAME")]
     pub profile: Option<String>,
+    /// Open local workspace recovery for a saved profile without connecting
+    #[arg(long, conflicts_with_all = ["file", "database"])]
+    #[cfg_attr(target_os = "linux", arg(conflicts_with = "session_only"))]
+    pub recover: bool,
     /// Open a SQL file or project without running or building it
     #[arg(long)]
     pub file: Option<PathBuf>,

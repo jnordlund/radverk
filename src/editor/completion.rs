@@ -485,6 +485,12 @@ impl Editor {
         self.complete(false);
     }
 
+    fn tab_catalog(&self) -> &Catalog {
+        self.catalog
+            .as_deref()
+            .unwrap_or_else(|| crate::demo::completion_catalog())
+    }
+
     pub(super) fn complete(&mut self, automatic: bool) {
         self.pending_completion = None;
         self.details_scroll = 0;
@@ -516,11 +522,14 @@ impl Editor {
         if automatic && !ctx.table && ctx.qualifiers.is_empty() {
             return;
         }
-        let catalog = self
-            .catalog
-            .as_deref()
-            .unwrap_or_else(|| crate::demo::completion_catalog());
-        self.choices = suggestions(&ctx, catalog, text[ctx.replace.end..].starts_with('('));
+        // Only the workspace can resolve a USE against other loaded databases.
+        if ctx.database.is_none() || self.catalog.is_none() {
+            self.choices = suggestions(
+                &ctx,
+                self.tab_catalog(),
+                text[ctx.replace.end..].starts_with('('),
+            );
+        }
         self.replacement = ctx.replace.clone();
         self.completion_rev = self.revision;
         if ctx.join && ctx.prefix.is_empty() {
@@ -820,6 +829,32 @@ impl Request {
 }
 
 impl crate::app::App {
+    // Keep the local pass and late ScriptDom refinements in the same scope.
+    fn scoped_suggestions(&mut self, ctx: &Context, paren: bool) -> Vec<Suggestion> {
+        let tab = self.tab();
+        let (Some(database), Some(source)) = (&ctx.database, self.sources.get(tab.target)) else {
+            return suggestions(ctx, tab.editor.tab_catalog(), paren);
+        };
+        // USE must never load a schema, change targets or borrow a different profile.
+        let catalog = self.sources.iter().find(|s| {
+            !s.retired
+                && s.profile.id == source.profile.id
+                && s.profile.database == *database
+                && !s.catalog.objects.is_empty()
+        });
+        let (choices, hint) = if let Some(s) = catalog {
+            (suggestions(ctx, &s.catalog, paren), None)
+        } else {
+            let name = database.replace(char::is_control, "�");
+            (
+                suggestions(ctx, &Catalog::default(), paren),
+                Some(format!("Schema unavailable · USE {name}")),
+            )
+        };
+        self.active().editor.hint = hint;
+        choices
+    }
+
     pub fn request_completions(&mut self) {
         self.completion = None;
         let e = &mut self.active().editor;
@@ -834,6 +869,10 @@ impl crate::app::App {
         };
         self.completion = None;
         let Plan { mut text, ctx } = *plan;
+        let paren = text[ctx.replace.end..].starts_with('(');
+        if ctx.database.is_some() && self.live() {
+            self.active().editor.choices = self.scoped_suggestions(&ctx, paren);
+        }
         let snippets = if manual
             && !ctx.table
             && ctx.qualifiers.is_empty()
@@ -855,7 +894,6 @@ impl crate::app::App {
             && text.len() <= 1024 * 1024
             && text.contains(['(', '@', '#'])
         {
-            let paren = text[ctx.replace.end..].starts_with('(');
             let start = text[..ctx.replace.start].chars().count();
             text.replace_range(ctx.replace.clone(), "__radverk_cursor__");
             // Coalesce typing before sharing the worker with F7/F8 and diagnostics.
@@ -924,13 +962,8 @@ impl crate::app::App {
             if let Ok(Output::Completion { completion }) = result
                 && a.ctx.names != completion
             {
-                let e = &t.editor;
                 a.ctx.names = completion;
-                let catalog = e
-                    .catalog
-                    .as_deref()
-                    .unwrap_or_else(|| crate::demo::completion_catalog());
-                let mut refined = suggestions(&a.ctx, catalog, a.paren);
+                let mut refined = self.scoped_suggestions(&a.ctx, a.paren);
                 let e = &mut self.active().editor;
                 let selected = e.choices.get(e.choice).map(|s| s.text.clone());
                 refined.extend(e.choices.drain(..).filter(|s| s.template));
@@ -961,6 +994,31 @@ mod tests {
         app::{Action, App},
         editor::{Names, context::Source},
     };
+
+    #[test]
+    fn late_analysis_cannot_reintroduce_the_starting_catalog_after_use() {
+        let mut app = crate::tests::query_fixture("DEV");
+        app.sources[0].install(crate::demo::completion_catalog().clone());
+        app.act(Action::New);
+        let e = &mut app.active().editor;
+        e.insert("USE missing;\nSELECT u. FROM dbo.Users u WHERE (1=1)");
+        e.click(9, 1, false);
+        app.request_completions();
+        let analysis = app.completion.as_mut().unwrap().analysis.as_mut().unwrap();
+        let (send, receive) = tokio::sync::oneshot::channel();
+        analysis.job = AnalysisJob::Running(receive);
+        // Force a new set of bindings when the helper returns.
+        let completion = std::mem::take(&mut analysis.ctx.names);
+        assert_eq!(completion.sources[0].table, "Users");
+        send.send(Ok(Output::Completion { completion })).unwrap();
+        app.poll_completions();
+        assert!(app.completion.is_none());
+        assert!(app.tab().editor.choices.is_empty());
+        assert_eq!(
+            app.tab().editor.hint.as_deref(),
+            Some("Schema unavailable · USE missing")
+        );
+    }
 
     #[test]
     fn delayed_analysis_requires_the_same_document_caret_and_database() {

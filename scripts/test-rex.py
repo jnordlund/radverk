@@ -368,8 +368,14 @@ def check_editor(t, directory, read_board):
         raise RuntimeError("Clipboard differs from the selected SQL")
     t.send("\x1b")
     t.expect("Run selection F5", absent=("INSERT",))
-    t.send("2d")
-    t.expect("Databases", "● radverk_alt", "× radverk_hidden")
+    # Submit before the database list has necessarily arrived. A miss must
+    # keep Enter in the search dialog instead of opening the first row.
+    t.send("2d/radverk_missing\r")
+    t.expect("Find database", "radverk_missing", "No matching database")
+    t.send("\r")
+    t.expect("Find database", "No matching database")
+    t.send("\x1b")
+    t.expect("Databases", "● radverk_alt", "× radverk_hidden", absent=("Find database",))
     with timed("switch to radverk_test"):
         # At 80x24 the database tools leave only five rows before filtering.
         t.send("/radverk_test\r")

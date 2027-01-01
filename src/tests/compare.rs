@@ -35,6 +35,100 @@ fn compare(app: &mut App) -> String {
     paint(app, 80, 24)
 }
 
+fn filtering_result() -> Grid {
+    let mut g = grid(&["Id"], (1..=8192).map(|id| vec![Number(id)]).collect());
+    g.request_filter(crate::grid::LocalOrder {
+        text: ":1 = 8192".into(),
+        keys: vec![],
+    });
+    // Only the UI tick can publish the worker's result.
+    assert!(g.pending_filter().is_some());
+    g
+}
+
+#[test]
+fn comparison_waits_for_a_before_capturing_rows_and_scope() {
+    let mut app = pair(filtering_result(), grid(&["Id"], vec![vec![Number(1)]]));
+    key(&mut app, Char('d'));
+    assert!(app.dialog.is_none() && app.notice.contains("Wait for the local filter"));
+    settle(&mut app);
+    let screen = compare(&mut app);
+    assert!(screen.contains("1/8192 rows · 1/1 columns · Filtered"));
+    assert!(screen.contains("Only A 1   Only B 1   Same 0"), "{screen}");
+}
+
+#[test]
+fn comparison_updates_b_when_another_tab_finishes_filtering() {
+    let mut app = query_fixture("DEV");
+    let a = app.active();
+    a.preview = true;
+    a.status = "Table preview";
+    a.grid = grid(&["Id"], vec![vec![Number(1)]]);
+    let mut b = app.blank(0, "Other", "");
+    b.status = "Partial";
+    b.query.sets.push(Grid::default());
+    b.grid = filtering_result();
+    app.tabs.push(b);
+    app.focus(Pane::Results);
+    key(&mut app, Char('d'));
+    for _ in 0..2 {
+        paint(&mut app, 80, 24);
+        click(&mut app, Confirm);
+    }
+    assert!(paint(&mut app, 80, 24).contains("Choose result B"));
+    settle(&mut app);
+    key(&mut app, Enter);
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("1/8192 rows · 1/1 columns · Partial batch · Filtered"));
+    assert!(screen.contains("Only A 1   Only B 1   Same 0"), "{screen}");
+}
+
+#[test]
+fn comparison_keeps_pending_b_in_place_and_updates_it_before_swapping() {
+    let ready = || grid(&["Id"], vec![vec![Number(1)]]);
+    let mut app = pair(filtering_result(), ready());
+    app.active().change_result(1);
+    app.active().query.sets.push(ready());
+    key(&mut app, Char('d'));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Filtering…") && !screen.contains("8192/8192"));
+    click(&mut app, CompareCommand(C::Option(2)));
+    key(&mut app, Enter);
+    let Some(Dialog::Compare(panel)) = &app.dialog else {
+        panic!()
+    };
+    assert!(panel.choosing && panel.a.label.contains("Result 2"));
+    assert_eq!(panel.target, 0);
+    assert!(panel.targets[0].label.contains("Result 1"));
+    // Another ready result is still available while B is filtering.
+    for k in [Down, Enter] {
+        key(&mut app, k);
+    }
+    assert!(paint(&mut app, 80, 24).contains("Enter Compare"));
+    for k in [Esc, Up, F(2), Enter] {
+        key(&mut app, k);
+    }
+    assert!(paint(&mut app, 80, 24).contains("Choose result B"));
+    settle(&mut app);
+    for k in [F(2), Enter, Enter] {
+        key(&mut app, k);
+    }
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Only A 1   Only B 1   Same 0"), "{screen}");
+    let dir = tempfile::tempdir().unwrap();
+    let file = export_comparison(
+        &mut app,
+        &dir.path().join("filtered.json"),
+        "Export includes",
+    );
+    let rows: serde_json::Value = serde_json::from_str(&file).unwrap();
+    assert_eq!(rows[0]["Scope A"], "1/8192 rows · 1/1 columns · Filtered");
+    assert_eq!(rows[0]["Scope B"], "1/1 rows · 1/1 columns");
+}
+
 #[test]
 fn align_by_name_and_key_preserving_both_results_and_sql() {
     let mut a = grid(
@@ -191,6 +285,38 @@ fn preview_and_filtered_partial_results_use_only_visible_loaded_rows() {
 }
 
 #[test]
+fn original_row_reveals_a_preview_left_on_messages() {
+    for (w, h) in [(80, 24), (120, 34)] {
+        let mut app = query_fixture("DEV");
+        let a = app.active();
+        a.preview = true;
+        a.status = "Table preview";
+        a.grid = grid(&["Id"], vec![vec![Number(1)]]);
+        let mut b = app.blank(0, "Other", "");
+        b.preview = true;
+        b.status = "Table preview";
+        b.grid = grid(&["Id"], vec![vec![Number(1)], vec![Number(2)]]);
+        b.grid.messages = true;
+        app.tabs.push(b);
+        app.focus(Pane::Results);
+        assert!(compare(&mut app).contains("Only B 1"));
+        assert!(app.tabs[1].grid.messages);
+        if w == 80 {
+            key(&mut app, Char('b'));
+        } else {
+            paint(&mut app, w, h);
+            click(&mut app, CompareCommand(C::Original(true)));
+        }
+        assert!(app.dialog.is_none());
+        assert_eq!(app.current, 1);
+        assert!(!app.tab().grid.messages);
+        assert_eq!(app.tab().grid.row, 1);
+        paint(&mut app, w, h);
+        find(&app, Cell(1, 0));
+    }
+}
+
+#[test]
 fn invalid_schemas_null_duplicate_and_mixed_key_types_are_explicit() {
     for (b, message) in [
         (grid(&["Id", "Id"], vec![]), "unique, non-empty"),
@@ -295,6 +421,88 @@ fn ambiguous_composite_key_links_to_its_original_result() {
 }
 
 #[test]
+fn binary_and_hex_text_are_distinct_but_both_searchable() {
+    use radverk::grid::{Binary, Value};
+    let columns = ["Id", "Payload"];
+    let bytes = |data: &[u8]| Value::Binary(Binary::from_bytes(data));
+    let mut a = grid(
+        &columns,
+        vec![
+            vec![Number(1), bytes(&[0, 255, 16])],
+            vec![Number(2), bytes(&[0])],
+            vec![Number(3), Text("0x00FF10".into())],
+        ],
+    );
+    a.sort_by(1);
+    assert_eq!(a.visible, [1, 0, 2]);
+    a.filter = "ff10".into();
+    a.refresh();
+    assert_eq!(a.visible, [0, 2]);
+    let b = grid(&columns, vec![vec![Number(1), Text("0x00FF10".into())]]);
+    let mut app = pair(a, b);
+    let screen = compare(&mut app);
+    assert!(screen.contains("Changed 1") && screen.contains(r#"0x00FF10 → "0x00FF10""#));
+}
+
+#[test]
+fn empty_search_and_status_filters_do_not_claim_identical_inputs() {
+    let mut app = pair(
+        grid(&["Id"], vec![vec![Number(1)]]),
+        grid(&["Id"], vec![vec![Number(1)], vec![Number(2)]]),
+    );
+    assert!(compare(&mut app).contains("Id=2"));
+    for (w, h) in [(80, 24), (120, 34)] {
+        key(&mut app, Char('/'));
+        app.input(Event::Paste("absent".into()));
+        key(&mut app, Enter);
+        settle(&mut app);
+        let screen = paint(&mut app, w, h);
+        assert!(screen.contains("Only B 1") && screen.contains("Same 1"));
+        assert!(screen.contains("No matching differences") && !screen.contains("No differences"));
+        assert!(screen.contains("Ctrl+U Clear search"));
+        if w == 80 {
+            ctrl(&mut app, 'u');
+        } else {
+            click(&mut app, CompareCommand(C::ClearSearch));
+        }
+        settle(&mut app);
+        assert!(paint(&mut app, w, h).contains("Id=2"));
+    }
+    key(&mut app, F(2));
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("F2 Changed") && screen.contains("No rows with this status"));
+    assert!(!screen.contains("No differences"));
+}
+
+#[test]
+fn clear_comparison_input_preserves_applied_search_and_export_scope() {
+    let mut app = pair(
+        grid(&["Id"], vec![vec![Number(1)]]),
+        grid(&["Id"], vec![vec![Number(2)]]),
+    );
+    compare(&mut app);
+    key(&mut app, Char('/'));
+    app.input(Event::Paste("absent".into()));
+    ctrl(&mut app, 'u');
+    app.input(Event::Paste("2".into()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("matches.json");
+    key(&mut app, Char('x'));
+    app.input(Event::Paste("report.json".into()));
+    ctrl(&mut app, 'u');
+    assert!(paint(&mut app, 80, 24).contains("New .csv/.json/.xlsx · ▏"));
+    app.input(Event::Paste(path.display().to_string()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(data.as_array().unwrap().len(), 1);
+    assert_eq!(data[0]["Status"], "Only B");
+}
+
+#[test]
 fn explicit_mapping_filters_and_report_export_preserve_originals() {
     let mut app = pair(
         grid(
@@ -328,12 +536,8 @@ fn explicit_mapping_filters_and_report_export_preserve_originals() {
     app.input(Event::Paste("no matches".into()));
     key(&mut app, Enter);
     settle(&mut app);
-    assert!(paint(&mut app, 80, 24).contains("No differences"));
-    key(&mut app, Char('/'));
-    for _ in 0..10 {
-        key(&mut app, Backspace)
-    }
-    key(&mut app, Enter);
+    assert!(paint(&mut app, 80, 24).contains("No matching rows"));
+    ctrl(&mut app, 'u');
     settle(&mut app);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("compared.json");

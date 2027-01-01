@@ -281,11 +281,15 @@ fn render(v: &Value, other: Option<&Value>, compact: bool) -> String {
 }
 
 fn brief(v: &Value) -> String {
-    if let Value::Text(t) = v
+    if let Some(t) = v.stored_text()
         && t.len() > 48
     {
         let start = &t[..t.floor_char_boundary(48)];
-        return format!("{start:?}…");
+        return if matches!(v, Value::Binary(_)) {
+            format!("{start}…")
+        } else {
+            format!("{start:?}…")
+        };
     }
     value(v)
 }

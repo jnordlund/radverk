@@ -81,6 +81,8 @@ See [session passwords and SSH](passwords.md#save-a-linux-password-or-connect-ov
 
 Install `wl-clipboard` on Wayland or `xclip` or `xsel` on X11. Press `y` in **Results** to copy a cell or selection. In **Query**, select SQL and press `Ctrl+C`. Paste with your terminal's paste shortcut. Without a display or clipboard helper, press `x` in **Results** to export a file.
 
+When both displays are configured, Radverk prefers Wayland. If the Wayland socket is missing or refuses connections, Radverk uses X11. Once a clipboard helper starts, Radverk never retries the copy on another display.
+
 ## Entra MFA sign-in fails
 
 In **Connections**, press `F2` to [check identity](authentication.md#manage-a-saved-sign-in), then `t` to test database access. To edit, press `p`, select the profile, press `e` and review [Entra settings](authentication.md#entra-mfa). Retry with `Ctrl+T`. For integrated authentication check the [Kerberos ticket](authentication.md#check-the-local-ticket).

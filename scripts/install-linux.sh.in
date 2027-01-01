@@ -2,10 +2,7 @@
 # Standalone installer. The checked release archive is embedded below.
 set -eu
 
-fail() {
-    printf '%s\n' "$1" >&2
-    exit 1
-}
+@TRANSACTION@
 
 download() {
     curl -fsSL --proto '=https' --retry 2 -o "$tmp/$1" "$2" ||
@@ -73,41 +70,17 @@ LAUNCHER
     touch "$new/.radverk-managed"
 }
 
-cleanup() {
-    rm -rf -- "$tmp"
-    if [ -n "$stage" ]; then
-        if [ "$swapping" = 1 ]; then
-            if [ ! -e "$new" ]; then
-                mv -T "$tools" "$new"
-            fi
-            if [ -d "$stage/previous" ]; then mv -T "$stage/previous" "$tools"; fi
-        fi
-        rm -rf -- "$stage"
-    fi
-}
-
 # Parse the entire block before touching HOME, even when piped into sh.
 {
     with_tools=${RADVERK_INSTALL_TOOLS:-0}
     if [ "${1-}" = --with-tools ]; then with_tools=1; shift; fi
     case "$#:${1-}" in
-        0:|1:--replace) ;;
+        0:) replace=0 ;;
+        1:--replace) replace=1 ;;
         *) fail 'Usage: sh @INSTALLER@ [--with-tools] [--replace]' ;;
     esac
     [ "$(uname -sm)" = "Linux @ARCH@" ] || fail 'This build requires Linux @ARCH@.'
-    case "${HOME-}" in
-        /*) ;;
-        *) fail 'Set HOME to your home directory.' ;;
-    esac
-
-    bin="$HOME/.local/bin"
-    dest="$bin/radverk"
-    mkdir -p "$bin"
-    tmp=$(mktemp -d "$bin/.radverk.XXXXXXXX")
-    stage=
-    swapping=0
-    trap cleanup EXIT
-    trap 'exit 1' HUP INT TERM
+    begin_install
 
     base64 -d > "$tmp/archive.tar.gz" <<'RADVERK_ARCHIVE'
 @PAYLOAD@
@@ -123,40 +96,9 @@ RADVERK_ARCHIVE
     version=$("$tmp/radverk" --version) || fail 'Radverk could not start. Check that you have glibc 2.34 or newer.'
     [ "$version" = 'radverk @VERSION@' ] || fail 'Unexpected Radverk version.'
 
-    if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest" ]; }; then
-        fail "Cannot replace $dest. Check the existing path."
-    elif [ "${1-}" != --replace ] && [ -f "$dest" ]; then
-        [ -x "$dest" ] && [ "$(sha256sum < "$dest")" = "$(sha256sum < "$tmp/radverk")" ] ||
-            fail "Found an existing $dest. Run with --replace to update it."
-    fi
-
     if [ "$with_tools" = 1 ]; then
-        tools="$HOME/.local/libexec/radverk"
-        if [ -L "$tools" ] || { [ -e "$tools" ] && [ ! -f "$tools/.radverk-managed" ]; }; then
-            fail "Cannot replace unmanaged tools in $tools."
-        fi
-        mkdir -p "${tools%/*}"
-        stage=$(mktemp -d "${tools%/*}/.radverk.XXXXXXXX")
-        new="$stage/new"
         mkdir "$new"
         prepare_tools
-        # Stage on the destination filesystem. Restore the old pair on a failed commit.
-        swapping=1
-        if [ -d "$tools" ]; then mv -T "$tools" "$stage/previous"; fi
-        mv -T "$new" "$tools"
     fi
-
-    if [ "${1-}" = --replace ]; then
-        mv -fT "$tmp/radverk" "$dest"
-    elif [ ! -f "$dest" ]; then
-        ln -T "$tmp/radverk" "$dest"
-    fi
-    swapping=0
-
-    printf 'Installed %s in %s\n' "$version" "$bin"
-    if [ "$(command -v radverk || true)" = "$dest" ]; then
-        echo 'Run radverk to start the demo.'
-    else
-        echo 'Run ~/.local/bin/radverk to start the demo.'
-    fi
+    commit_install
 }

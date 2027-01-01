@@ -19,6 +19,8 @@ The macOS replay runs the ignored Rust tests in separate processes with temporar
 
 ## Update a walkthrough
 
+The welcome screen shows the version from `Cargo.toml`. When you change it, replay the walkthrough on macOS and refresh `setup-welcome` with `node scripts/manual/render.cjs setup-welcome`. Review the image and update the manifest as described below.
+
 1. Update the Rust scenario and the corresponding steps in the manual. Run the replay. A changed step should fail the comparison with `frames.tsv`.
 2. Inspect the new terminal text. Regenerate affected images on macOS with Menlo, for example `node scripts/manual/render.cjs column-3`. With no arguments this rewrites all existing walkthrough images. Matching website images are copied automatically.
 3. Review each image, key and caption together. Check that the image contains only synthetic data. For changes to the Store example, rebuild the download with `python3 scripts/manual/store.py`.

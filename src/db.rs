@@ -460,15 +460,10 @@ pub(crate) fn value(row: &mssql_rs::Row, i: usize, remaining: usize) -> Result<V
             Text(text)
         }
         Cell::Bytes(bytes) => {
-            if bytes.len() > remaining / 2 {
+            if remaining < 2 || bytes.len() > (remaining - 2) / 2 {
                 return Err(LIMIT);
             }
-            use std::fmt::Write;
-            let mut s = String::from("0x");
-            for b in bytes {
-                write!(s, "{b:02X}").unwrap();
-            }
-            Text(s)
+            Value::Binary(crate::grid::Binary::from_bytes(bytes))
         }
     })
 }
@@ -519,10 +514,7 @@ async fn read_grid(mut stream: mssql_rs::compat::QueryStream<'_>, obj: &Object) 
                 let mut values = vec![];
                 for i in 0..row.len() {
                     let v = value(&row, i, remaining)?;
-                    let bytes = match &v {
-                        Value::Text(s) => s.len(),
-                        _ => 8,
-                    };
+                    let bytes = v.stored_text().map_or(8, str::len);
                     remaining = remaining.checked_sub(bytes).ok_or(LIMIT)?;
                     values.push(v);
                 }

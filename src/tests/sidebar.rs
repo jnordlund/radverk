@@ -60,6 +60,49 @@ fn choose(a: &mut App, cmd: C) {
         .unwrap();
     a.act(PickCommand(i));
 }
+#[cfg(target_os = "linux")]
+#[test]
+fn session_password_retry_is_visible_and_uses_the_selected_connection() {
+    let mut a = fixture();
+    a.prompt_passwords = true;
+    a.act(SelectTarget(1));
+    for (width, height) in [(80, 24), (120, 34)] {
+        let screen = paint(&mut a, width, height);
+        assert!(screen.contains("u Session password"), "{screen}");
+        click(&mut a, SessionPassword);
+        assert!(matches!(a.dialog, Some(Dialog::Password(ref p)) if p.target == 1));
+        key(&mut a, Esc);
+        key(&mut a, Char('M'));
+        let screen = paint(&mut a, width, height);
+        assert!(
+            screen.contains("Re-enter session password") && screen.contains("Change password"),
+            "{screen}"
+        );
+        let Some(Dialog::Palette(menu)) = &a.dialog else {
+            panic!()
+        };
+        let i = menu
+            .entries
+            .iter()
+            .position(|e| e.action == SessionPassword)
+            .unwrap();
+        click(&mut a, PickCommand(i));
+        assert!(matches!(a.dialog, Some(Dialog::Password(ref p)) if p.target == 1));
+        key(&mut a, Esc);
+        key(&mut a, Char('u'));
+        assert!(matches!(a.dialog, Some(Dialog::Password(ref p)) if p.target == 1));
+        key(&mut a, Esc);
+        assert_eq!((a.target, a.tab().target), (1, 0));
+    }
+    a.sources[1].profile.kerberos = true;
+    assert!(!paint(&mut a, 80, 24).contains("Session password"));
+    key(&mut a, Char('M'));
+    let Some(Dialog::Palette(menu)) = &a.dialog else {
+        panic!()
+    };
+    assert!(!menu.entries.iter().any(|e| e.action == SessionPassword));
+}
+
 #[test]
 fn profile_actions_are_shared_without_moving_the_run_target() {
     let mut a = fixture();

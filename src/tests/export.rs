@@ -166,12 +166,104 @@ fn overwrite_needs_explicit_consent_and_unchanged_destination() {
     settle(&mut app);
     assert!(app.notice.contains("changed"));
     assert_eq!(fs::read_to_string(&path).unwrap(), "changed elsewhere");
-    export(&mut app);
+    // Retry must re-check the destination and request fresh consent.
+    assert!(matches!(app.dialog, Some(Dialog::Export(_))));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("Replace existing file?"));
     click(&mut app, Confirm);
     settle(&mut app);
     let data: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(data.as_array().unwrap().len(), app.tab().grid.visible.len());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn retry_export_keeps_selection_path_and_format_after_check_and_write_errors() {
+    use radverk::grid::Value::Number;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("folder.json");
+    std::fs::create_dir(&folder).unwrap();
+    for (path, error) in [
+        (folder, "Choose a regular file"),
+        (
+            dir.path().join("missing/rows.json"),
+            "File or directory not found",
+        ),
+    ] {
+        let mut app = App::new();
+        let mut grid = super::compare::grid(
+            &["ID", "Other"],
+            vec![vec![Number(1), Number(2)], vec![Number(3), Number(4)]],
+        );
+        grid.select(1, 0, false);
+        app.active().grid = grid;
+        app.act(Export);
+        key(&mut app, F(2));
+        key(&mut app, F(6));
+        app.input(Event::Paste(path.display().to_string()));
+        key(&mut app, Enter);
+        settle(&mut app);
+        let page = paint(&mut app, 80, 24);
+        for expected in [error, "Selection only · 1 row × 1 column", "F6 Compact"] {
+            assert!(page.contains(expected), "{expected}: {page}");
+        }
+        // Correct just the suffix, leaving the typed parent directory in place.
+        for _ in path
+            .strip_prefix(dir.path())
+            .unwrap()
+            .to_string_lossy()
+            .chars()
+        {
+            key(&mut app, Backspace);
+        }
+        let corrected = dir.path().join("corrected.json");
+        app.input(Event::Paste("corrected.json".into()));
+        assert!(!paint(&mut app, 80, 24).contains(error));
+        key(&mut app, Enter);
+        settle(&mut app);
+        assert!(app.dialog.is_none());
+        assert_eq!(
+            std::fs::read_to_string(&corrected).unwrap(),
+            r#"[{"ID":3}]"#
+        );
+        std::fs::remove_file(corrected).unwrap();
+    }
+}
+
+#[test]
+fn late_export_errors_do_not_take_over_a_different_interaction() {
+    let dir = tempfile::tempdir().unwrap();
+    for case in ["input", "dialog", "result", "resize"] {
+        let mut app = App::new();
+        app.focus(Pane::Results);
+        app.act(Export);
+        app.input(Event::Paste(
+            dir.path().join("missing/rows.json").display().to_string(),
+        ));
+        key(&mut app, Enter);
+        // Poll only the destination check so the error arrives after the change.
+        let start = Instant::now();
+        while app.exporting.is_none() {
+            app.poll_destination();
+            std::thread::yield_now();
+            assert!(start.elapsed() < Duration::from_secs(3));
+        }
+        match case {
+            "input" => key(&mut app, Down),
+            "dialog" => app.act(Help),
+            "result" => app.active().query.current += 1,
+            "resize" => app.input(Event::Resize(120, 34)),
+            _ => unreachable!(),
+        }
+        settle(&mut app);
+        assert!(app.notice.contains("File or directory not found"));
+        match case {
+            "dialog" => assert!(matches!(app.dialog, Some(Dialog::Help(_)))),
+            "resize" => assert!(matches!(app.dialog, Some(Dialog::Export(_)))),
+            _ => assert!(app.dialog.is_none()),
+        }
+    }
 }
 
 #[test]
@@ -354,5 +446,100 @@ fn cancel_export_from_footer_or_keyboard_preserves_existing_file() {
             paint(&mut app, width, height);
             assert!(!app.formats.running);
         }
+    }
+}
+
+#[test]
+fn export_controls_stay_with_their_values_and_match_the_keyboard() {
+    with_temporary_config(|_| {
+        let mut app = App::new();
+        app.active().grid.partial = true;
+        app.act(Export);
+        let page = paint(&mut app, 80, 24);
+        assert!(page.contains("Suggested path · Type to replace"));
+        assert!(page.contains(&app.formats.suggestion) && page.contains("› CSV"));
+        assert!(!page.contains(&format!("{}▏", app.formats.suggestion)));
+        // The modal owns all pointer targets, including the scope and presets.
+        let frame = page.chars().collect::<Vec<_>>();
+        let row = frame
+            .chunks(80)
+            .position(|line| line.iter().collect::<String>().contains("Export result"))
+            .unwrap();
+        for action in (3..=9)
+            .map(ExportOption)
+            .chain([ToggleExportScope, Confirm, Dismiss])
+        {
+            let rect = find(&app, action);
+            assert!(rect.y as usize >= row && rect.y < 22 && rect.x > 2 && rect.right() < 78);
+        }
+        click_choice(&mut app, 80, 24, "F2 Use selection", 'U');
+        let page = paint(&mut app, 80, 24);
+        assert!(page.contains("Selection only · 1 row × 1 column"));
+        assert!(page.contains("Partial · Only loaded rows are available"));
+        key(&mut app, F(2));
+        click_choice(&mut app, 80, 24, "F3 Separator Comma", '3');
+        click_choice(&mut app, 80, 24, "F4 Header On", 'H');
+        click_choice(&mut app, 80, 24, "F5 UTF-8 BOM Off", 'B');
+        click_choice(&mut app, 80, 24, "F6 Indented", 'I');
+        click_choice(&mut app, 80, 24, "F7 Slot 1", '7');
+        let page = paint(&mut app, 80, 24);
+        for value in [
+            "F3 Separator Semicolon",
+            "F4 Header Off",
+            "F5 UTF-8 BOM On",
+            "F6 Compact",
+            "F7 Slot 2 · empty",
+        ] {
+            assert!(page.contains(value), "{value}: {page}");
+        }
+        click_choice(&mut app, 80, 24, "F8 Save", '8');
+        settle(&mut app);
+        key(&mut app, F(5));
+        click_choice(&mut app, 80, 24, "F9 Load", '9');
+        assert!(app.formats.options.bom);
+        assert!(paint(&mut app, 80, 24).contains("F7 Slot 2 · saved"));
+    });
+}
+
+#[test]
+fn export_path_and_extension_feedback_stay_visible_while_editing() {
+    for (w, h) in [(80, 24), (120, 34)] {
+        let mut app = App::new();
+        app.act(Export);
+        app.input(Event::Paste("reports/clients".into()));
+        let page = paint(&mut app, w, h);
+        assert!(page.contains("reports/clients▏") && page.contains("End the path with"));
+        assert!(!app.hits.iter().any(|(_, a)| *a == Confirm));
+        key(&mut app, Enter);
+        app.act(Confirm);
+        assert!(matches!(app.dialog, Some(Dialog::Export(_))));
+        app.input(Event::Paste(".JSON".into()));
+        let page = paint(&mut app, w, h);
+        assert!(page.contains("reports/clients.JSON▏") && page.contains("› JSON"));
+        assert!(page.contains("Enter  Export"));
+        ctrl(&mut app, 'u');
+        assert!(paint(&mut app, w, h).contains("Suggested path"));
+        let path = format!("~/archive/{}clients.xlsx", "年度/".repeat(44));
+        app.input(Event::Paste(path));
+        let page = paint(&mut app, w, h);
+        assert!(page.contains("clients.xlsx▏") && page.contains("› Excel"));
+        assert!(page.contains("↑ ↓ Scroll") && !page.contains("~/archive/"));
+        key(&mut app, Home);
+        assert!(paint(&mut app, w, h).contains("~/archive/"));
+        key(&mut app, End);
+        assert!(paint(&mut app, w, h).contains("clients.xlsx▏"));
+        key(&mut app, Esc);
+        assert!(app.dialog.is_none());
+    }
+}
+
+#[test]
+fn export_path_keeps_the_extension_visible_when_the_terminal_narrows() {
+    let mut app = App::new();
+    app.act(Export);
+    app.input(Event::Paste(format!("{}orders.csv", "a".repeat(145))));
+    for (width, height) in [(120, 34), (80, 24), (120, 34)] {
+        app.input(Event::Resize(width, height));
+        assert!(paint(&mut app, width, height).contains("orders.csv▏"));
     }
 }

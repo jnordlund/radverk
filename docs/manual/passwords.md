@@ -12,7 +12,9 @@ Saving a password leaves [agent access](agent-permissions.md) off by default. [R
 
 ## Save a Linux password or connect over SSH
 
-Linux prompts for a password when opening or testing a connection. With session storage, `radverk profile import` saves the connection settings and discards any supplied password. The interactive **Import** form requires the password in the string. It keeps it in memory for testing and, with **Session only**, for use until exit. Press `1`, select a profile and press `u` to supply a password for the current process.
+Linux prompts for a password when opening or testing a connection. With session storage, `radverk profile import` saves the connection settings and discards any supplied password. The interactive **Import** form requires the password in the string. It keeps it in memory for testing and, with **Session only**, for use until exit.
+
+To retry a failed login, press `1`, select the SQL profile and click **Session password** or press `u`. You can also choose **Re-enter session password** from the panel menu. Enter the password and press `Enter` to refresh Objects. The password stays in memory until exit. This leaves both the keyring and the SQL Server password unchanged.
 
 - **Save a password** in an unlocked Secret Service keyring such as GNOME Keyring. Use `radverk profile edit lab --secret-service` or choose **Secret Service** under **Password storage** in the profile editor.
 - **Bypass the keyring once** with `radverk lab --session-only` or `radverk profile test lab --session-only`. This works over SSH and leaves the saved password intact.

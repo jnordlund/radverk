@@ -113,7 +113,7 @@ pub(crate) fn legacy_launch(args: &[String]) -> bool {
                     || s.starts_with("--profile=")
             }) && (matches!(
                 rest[0].as_str(),
-                "-d" | "--local-history" | "--session-only" | "--file"
+                "-d" | "--local-history" | "--session-only" | "--file" | "--recover"
             ) || crate::cli::is_document(&rest[0]))))
 }
 

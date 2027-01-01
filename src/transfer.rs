@@ -24,6 +24,16 @@ pub struct Formats {
     pub progress: Progress,
     pub running: bool,
     pub suggestion: String,
+    retry: Option<ExportRetry>,
+}
+
+// Keep the typed path (including a leading ~) through the destination check
+// and the asynchronous write. A later result must not inherit the retry.
+struct ExportRetry {
+    path: String,
+    tab: uuid::Uuid,
+    start: std::time::Instant,
+    result: usize,
 }
 impl Default for Formats {
     fn default() -> Self {
@@ -34,6 +44,7 @@ impl Default for Formats {
             progress: Progress::default(),
             running: false,
             suggestion: String::new(),
+            retry: None,
         }
     }
 }
@@ -70,14 +81,7 @@ impl App {
             _ => {}
         }
     }
-    pub fn export_options(&self) -> String {
-        let f = &self.formats;
-        let o = f.options;
-        let sep = match o.separator {
-            Separator::Comma => "comma",
-            Separator::Semicolon => "semicolon",
-            Separator::Tab => "tab",
-        };
+    pub fn export_estimate_kib(&self) -> u64 {
         let g = &self.tab().grid;
         let (cols, count, first) = if self.export_selection && !g.visible.is_empty() {
             let (rows, cols) = g.selection();
@@ -89,32 +93,15 @@ impl App {
         let mut bytes = 0;
         for &r in g.visible.iter().skip(first).take(count.min(16)) {
             for &i in cols.iter().take(128) {
-                bytes += match &g.rows[r][i] {
-                    radverk::grid::Value::Text(s) => s.len() + 3,
-                    v => v.raw().len() + 1,
-                };
+                let value = &g.rows[r][i];
+                bytes += value
+                    .stored_text()
+                    .map_or_else(|| value.raw().len() + 1, |s| s.len() + 3);
             }
         }
         let estimate = bytes as u64 * count as u64 * cols.len() as u64
             / (count.clamp(1, 16) * cols.len().clamp(1, 128)) as u64;
-        format!(
-            "Estimated data ~{} KiB (sample, before format overhead)\nCSV · {sep} · {} · UTF-8{}    JSON · {}\nProfile {} · {}  {}",
-            estimate.div_ceil(1024),
-            if o.omit_headers {
-                "no header"
-            } else {
-                "header"
-            },
-            if o.bom { " BOM" } else { "" },
-            if o.compact { "compact" } else { "indented" },
-            f.slot + 1,
-            if f.presets.data[f.slot].is_some() {
-                "used"
-            } else {
-                "empty"
-            },
-            f.presets.status
-        )
+        estimate.div_ceil(1024)
     }
 }
 
@@ -211,10 +198,11 @@ impl App {
     }
 
     pub fn begin_export(&mut self) {
-        self.export_selection = false;
         if let Some(error) = self.export_error() {
             self.notice = error.into();
         } else {
+            self.export_selection = false;
+            self.formats.retry = None;
             let name: String = self
                 .tab_label(self.current)
                 .chars()
@@ -233,9 +221,36 @@ impl App {
         } else {
             path
         };
+        let tab = self.tab();
+        self.formats.retry = Some(ExportRetry {
+            path: path.clone(),
+            tab: tab.id,
+            start: tab.start,
+            result: tab.query.current,
+        });
         self.dialog = Some(Dialog::Checking(Some(start(move || {
             Destination::check(path.into())
         }))));
+    }
+
+    pub(crate) fn leave_export(&mut self) {
+        if self.formats.running {
+            self.formats.retry = None;
+        }
+    }
+
+    fn export_failed(&mut self, error: radverk::storage::Error) {
+        self.notice = error.into();
+        if let Some(retry) = self.formats.retry.take()
+            && self.dialog.is_none()
+            && !self.editing
+            && self.tab().id == retry.tab
+            && self.tab().start == retry.start
+            && self.tab().query.current == retry.result
+            && self.export_error().is_none()
+        {
+            self.dialog = Some(Dialog::retry_export(retry.path, self.notice.clone()));
+        }
     }
 
     pub fn save_export(&mut self, dest: Destination) {
@@ -270,7 +285,7 @@ impl App {
             match result {
                 Ok(dest) if dest.exists() => self.dialog = Some(Dialog::Overwrite(dest)),
                 Ok(dest) => self.save_export(dest),
-                Err(e) => self.notice = e.into(),
+                Err(e) => self.export_failed(e),
             }
         }
     }
@@ -291,7 +306,13 @@ impl App {
         }
         if let Some(result) = poll(&mut self.exporting) {
             self.formats.running = false;
-            self.notice = result.unwrap_or_else(String::from);
+            match result {
+                Err(e) if self.formats.progress.rows() != usize::MAX => self.export_failed(e),
+                other => {
+                    self.formats.retry = None;
+                    self.notice = other.unwrap_or_else(String::from);
+                }
+            }
         }
         if let Some(result) = poll(&mut self.clipboard) {
             self.notice = result.map_or_else(String::from, |_| "Copied".into())

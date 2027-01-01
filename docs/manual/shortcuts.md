@@ -78,6 +78,7 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>c</kbd> | Return to connection setup in navigation mode | Demo |
 | <kbd>l</kbd> / <kbd>F1</kbd> | Local Docker servers / help | Welcome or saved profile picker |
 | <kbd>/</kbd> / <kbd>Esc</kbd> | Start / leave profile search | Saved profile picker |
+| <kbd>r</kbd> | Recover local files and drafts without connecting | Saved profile picker or its menu |
 | <kbd>F8</kbd> | Import into a new profile or duplicate an existing profile | Profile form |
 | <kbd>Ctrl+S</kbd> | Parse a manually typed string. Pasted strings parse automatically | Import |
 | <kbd>Esc</kbd> | Cancel the connection test and keep the draft | Testing |
@@ -332,6 +333,7 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>r</kbd> | Columns · Reset widths, order, visibility | All |
 | <kbd>=</kbd> | Sum selected numeric values | All |
 | <kbd>d</kbd> | Compare data across results | All |
+| <kbd>Ctrl+U</kbd> | Compare Data · Clear search or export path | All |
 | <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> | Validate and move between editable columns | Edit cell |
 | <kbd>Ctrl+Z</kbd> / <kbd>F4</kbd> | Restore field / take related key from a selected preview row | Edit cell |
 | <kbd>a</kbd> / <kbd>b</kbd> | Go to the original row on either side | Compare Data |
@@ -404,6 +406,8 @@ Press `Esc` then `0`–`5` to navigate. Some terminals combine these as `Alt` pl
 | <kbd>t</kbd> / <kbd>k</kbd> | Recovery · Toggle copies / keep off | Live |
 | <kbd>Enter</kbd> / <kbd>Esc</kbd> | Recovery warning · Review / dismiss | Live |
 | <kbd>o</kbd> / <kbd>b</kbd> | Recovery · Open draft / both versions | Live |
+| <kbd>Enter</kbd> | Recovery · Toggle source path / SQL | Live |
+| <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | Scroll a long source path | Recovery |
 | <kbd>s</kbd> / <kbd>a</kbd> / <kbd>d</kbd> / <kbd>c</kbd> | [Close review](files.md#review-a-close-or-exit) · Save, save all, toggle discard or finish | All |
 | <kbd>k</kbd> / <kbd>F12</kbd> | Close review · Keep local draft or review transaction | Live |
 | <kbd>w</kbd> / <kbd>F6</kbd> / <kbd>Esc</kbd> | Close review · Toggle waiting, cancel query or return | All |
@@ -511,7 +515,7 @@ These keys apply inside the named view. See [Work with results](results.md) for 
 
 | View | Keys |
 | --- | --- |
-| Export | `F3`–`F6` change format options. `F7` selects a profile, `F8` saves and `F9` loads. |
+| Export | `F2` changes the scope. `Ctrl+U` restores the suggested path. `↑ ↓` scroll a long path and `Home` / `End` jump to either end. `F3`–`F6` change format options. `F7` selects a preset slot, `F8` saves and `F9` loads. |
 | Compare Data | `F2` swaps sides, maps columns or filters the report depending on the step. `F3`–`F5` change comparison rules, `F8` saves and `F9` loads. In the report, `/` searches and `x` exports. |
 | Row detail | `G` finds a field, `P` pins and `Z` expands. `N`, `Y` and `B` copy name, value or both. `J`, `C` and `I` copy a row as JSON, CSV or an INSERT template. |
 | Columns | `F4` remembers the layout and `F5` forgets it. |
