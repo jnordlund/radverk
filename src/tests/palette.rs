@@ -300,6 +300,82 @@ fn workspace_links_use_loaded_metadata_and_never_request_credentials() {
 }
 
 #[test]
+fn context_menus_start_with_panel_actions_and_leave_other_commands_in_the_palette() {
+    let mut app = App::new();
+    for (pane, action) in [
+        (Pane::Connections, Profiles),
+        (Pane::Objects, Table(app.table)),
+        (Pane::Queries, Sidebar(crate::sidebar::Command::TabInfo)),
+        (Pane::Editor, Editor),
+        (Pane::Results, Detail),
+    ] {
+        app.focus(pane);
+        key(&mut app, Char('M'));
+        let menu = panel(&app);
+        assert!(menu.context);
+        assert_eq!(menu.entries[menu.matches[0]].action, action);
+        assert_eq!(has(&app, Run), pane == Pane::Editor);
+        assert!(!has(&app, Settings) && !has(&app, JobsPanel));
+        let count = menu.entries.len();
+        ctrl(&mut app, 'p');
+        assert!(!panel(&app).context && panel(&app).entries.len() > count);
+        assert!(has(&app, Settings) && has(&app, JobsPanel) && has(&app, Run));
+        key(&mut app, Esc);
+    }
+}
+
+#[test]
+fn all_commands_keeps_the_search_and_never_uses_an_old_menu_click() {
+    for (width, height) in [(80, 24), (120, 34)] {
+        let mut app = App::new();
+        app.focus(Pane::Objects);
+        key(&mut app, Down);
+        key(&mut app, Char('M'));
+        app.input(Event::Paste(">settings".into()));
+        let screen = paint(&mut app, width, height);
+        assert!(screen.contains("Selected   DEV · dev-sql / Demo / dbo.Accounts"));
+        assert!(screen.contains("No matching panel actions"));
+        assert!(screen.contains("Ctrl+P All commands"));
+        let expand = find(&app, Palette);
+        assert!(expand.width >= 19 && expand.right() <= width);
+        click(&mut app, Palette);
+        assert!(app.hits.is_empty());
+        assert!(!panel(&app).context);
+        assert_eq!(panel(&app).query, ">settings");
+        assert!(paint(&mut app, width, height).contains("Command palette"));
+        mouse(&mut app, Mouse::Down(L), expand.x + 2, expand.y);
+        assert_eq!(panel(&app).matches.len(), 1);
+        key(&mut app, Enter);
+        assert!(matches!(app.dialog, Some(Dialog::Settings(_))));
+    }
+}
+
+#[test]
+fn widening_a_right_click_search_keeps_the_active_target_and_escape_restores_editing() {
+    let mut app = query_fixture("PROD");
+    app.sources.push(query_fixture("DEV").sources.remove(0));
+    app.active().editor.insert("SELECT 1;");
+    paint(&mut app, 120, 34);
+    let row = find(&app, SelectTarget(1));
+    mouse(
+        &mut app,
+        Mouse::Down(crossterm::event::MouseButton::Right),
+        row.x,
+        row.y,
+    );
+    app.input(Event::Paste(">F5".into()));
+    assert!(panel(&app).matches.is_empty() && !has(&app, Run));
+    ctrl(&mut app, 'p');
+    let page = paint(&mut app, 80, 24);
+    assert!(page.contains("Active tab   PROD") && page.contains("Selected   DEV"));
+    assert!(page.contains("May change data"));
+    key(&mut app, Esc);
+    assert!(app.editing && app.focus == Pane::Editor);
+    assert_eq!((app.target, app.tab().target), (1, 0));
+    assert!(app.tab().query.session.is_none());
+}
+
+#[test]
 fn context_menu_preselects_without_switching_and_rechecks_permissions() {
     use crossterm::event::MouseButton::Right as Secondary;
     let mut a = query_fixture("PROD");
@@ -875,4 +951,45 @@ fn switching_object_lists_does_not_turn_demo_or_read_keys_into_database_commands
     key(&mut app, Char('c'));
     assert!(app.dialog.is_none());
     assert_eq!(app.tab().editor.text(), "co");
+}
+
+#[test]
+fn demo_connection_context_uses_the_row_under_the_pointer() {
+    let mut app = App::new();
+    let prod = demo::target(Environment::Prod);
+    paint(&mut app, 120, 34);
+    let r = find(&app, Target(prod));
+    mouse(
+        &mut app,
+        Mouse::Down(crossterm::event::MouseButton::Right),
+        r.x,
+        r.y,
+    );
+    assert!(paint(&mut app, 80, 24).contains("Selected   PROD"));
+    assert_ne!(app.tab().target, prod);
+    app.input(Event::Paste("New query tab".into()));
+    key(&mut app, Enter);
+    assert_eq!(app.tab().target, prod);
+    assert!(app.history.is_empty());
+}
+
+#[test]
+fn all_commands_keeps_quick_query_target_visible_while_browsing_tabs() {
+    let (mut app, _dir) = super::library::fixture();
+    super::library::seed(&mut app, "Sessions.sql", "SELECT 26;");
+    super::library::bind(&mut app, "Sessions", '1');
+    app.act(New);
+    app.focus(Pane::Queries);
+    key(&mut app, Up);
+    assert_ne!(app.current, app.tab_cursor);
+    key(&mut app, Char('M'));
+    app.input(Event::Paste(">Sessions.sql".into()));
+    ctrl(&mut app, 'p');
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("Run on   PROD · fixture / radverk_test"),
+        "{screen}"
+    );
+    key(&mut app, Esc);
+    assert!(app.tab().query.session.is_none());
 }

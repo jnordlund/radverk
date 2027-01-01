@@ -35,6 +35,7 @@ impl App {
                 }
                 match hit.map(|(_, a)| a) {
                     Some(SelectTarget(i)) => self.select_target(i),
+                    Some(Target(i)) if !self.live() => self.select_target(i),
                     Some(ToggleGroup(Some(i))) => {
                         if let Some(crate::connections::Row::Group(path)) =
                             self.connection_rows().0.get(i)

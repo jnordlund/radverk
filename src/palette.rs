@@ -78,6 +78,38 @@ pub struct Entry {
 }
 
 impl Entry {
+    fn in_context(&self, pane: Pane) -> bool {
+        match pane {
+            Pane::Connections => {
+                self.category == Connections || matches!(self.action, New | Refresh)
+            }
+            Pane::Objects => self.category == Objects || self.action == New,
+            // A browsed tab may differ from the active tab. Only offer actions
+            // that follow the browsed tab, or change the panel layout.
+            Pane::Queries => matches!(
+                self.action,
+                Switch(_) | Sidebar(_) | Maximize | Layout | ToggleSidebar | Help
+            ),
+            Pane::Editor => {
+                self.category == Sql
+                    || matches!(
+                        self.action,
+                        Save | SaveAs | History | Library | TargetDetails
+                    )
+            }
+            Pane::Results => {
+                matches!(self.category, Grid | Rows)
+                    || matches!(
+                        self.action,
+                        EditorCommand(commands::Command::Error(_))
+                            | LiveStats
+                            | Cancel
+                            | TargetDetails
+                    )
+            }
+        }
+    }
+
     pub fn consequence(&self, live: bool) -> (&'static str, bool) {
         match self.action {
             Run | RunStatement | ProfileQuery | RunLarge | QuickQuery(_) if live => (
@@ -227,21 +259,17 @@ impl Panel {
                 }
             }
         } else if context {
-            entries.retain(|e| {
-                !matches!(
-                    e.action,
-                    Focus(_) | QuickQuery(_) | Quit | Close | ResetLayout
-                )
+            entries.retain(|e| e.in_context(app.focus));
+            // Put actions on the selection ahead of setup and layout. Never
+            // move an execution or write command to the top of the menu.
+            entries.sort_by_key(|e| match (app.focus, e.action) {
+                (Pane::Objects, Table(_)) | (Pane::Results, Detail) | (Pane::Editor, Editor) => 0,
+                (Pane::Objects, Preview(_)) | (Pane::Results, Copy) | (Pane::Editor, Copy) => 1,
+                (Pane::Objects, Sidebar(Side::Details | Side::CopyName | Side::NewSelect))
+                | (Pane::Results, Filter | FilterValue("=") | Sort(_) | Export | Columns | Pin)
+                | (Pane::Editor, EditorCommand(commands::Command::Find) | Undo | Redo) => 2,
+                _ => 3,
             });
-            // An action on a browsed tab must never execute the active tab instead.
-            if app.focus == Pane::Queries {
-                entries.retain(|e| {
-                    matches!(
-                        e.action,
-                        Switch(_) | Sidebar(_) | Maximize | Layout | ToggleSidebar | Help
-                    )
-                });
-            }
         } else {
             entries.sort_by_key(|e| {
                 // Never promote SQL or destructive commands to the default choice.
@@ -322,8 +350,8 @@ impl Panel {
         self.selected = 0;
     }
 
-    pub fn screen(&self) -> (u64, usize) {
-        (self.search.generation, self.selected)
+    pub fn screen(&self) -> (bool, u64, usize) {
+        (self.context, self.search.generation, self.selected)
     }
     pub fn paste(&mut self, text: &str) {
         let remaining = 128usize.saturating_sub(self.query.chars().count());
@@ -356,6 +384,13 @@ impl Panel {
                 self.filter();
             }
             Char('u') if k.modifiers == Mods::CONTROL => return Some(Clear),
+            Char('p')
+                if self.context
+                    && k.modifiers == Mods::CONTROL
+                    && k.kind == KeyEventKind::Press =>
+            {
+                return Some(Palette);
+            }
             Char(c) if (k.modifiers - Mods::SHIFT).is_empty() && !c.is_control() => {
                 self.paste(&c.to_string())
             }
@@ -384,6 +419,15 @@ impl App {
             return;
         };
         match action {
+            Palette if panel.context => {
+                let opener = panel.opener;
+                let query = std::mem::take(&mut panel.query);
+                let mut all = Panel::open(self, false, opener);
+                if !query.is_empty() {
+                    all.paste(&query);
+                }
+                self.dialog = Some(Dialog::Palette(Box::new(all)));
+            }
             Dismiss => {
                 if let Some((pane, editing)) = panel.opener {
                     self.focus = pane;

@@ -536,7 +536,9 @@ Press `Ctrl+P` or click **Commands**. With an empty search, look for actions for
 | `!prod` | Connections and listed databases |
 | `~customer` | Saved query filenames in the local SQL library |
 
-Try `@accounts` in the demo. Select **dbo.Accounts**, press `Enter`, then right-click or use `M` for actions. Choose with `↑ ↓` and `Enter` or click. `Esc` closes the menu.
+Right-click a row or press `M` in navigation mode for actions in the current panel. Type to filter them. Choose with `↑ ↓` and `Enter` or click a row. To search the workspace with the same text, press `Ctrl+P` or click **All commands**. Check **Active tab** before running SQL, especially if **Selected** shows a different connection. `Esc` closes the menu.
+
+Try `@accounts` in the demo. Select **dbo.Accounts**, press `Enter`, then press `M` and type `preview`. Press `Enter` to open the sample rows. In **Results**, press `M`, type `settings` and press `Ctrl+P` to find **Settings** without retyping the search.
 
 Search uses local metadata and filenames. Selecting a tab switches queries. Saved queries open in the library. **Run** and **Quick Query** can change data. Check the warning and target before `Enter`.
 
