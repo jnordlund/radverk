@@ -126,20 +126,15 @@ def terminal(binary, root, *, workspace=True, file=None, block_hangup=False):
 
 def check(binary, root, how, workspace, port, *, fail_save=False):
     path = root / "exit.sql"
-    path.write_text("SELECT 81234 AS token;")
+    path.write_text("SELECT TOP (100) *\nFROM [dbo].[Queue]\nORDER BY [Id] ASC;")
     if workspace:
         profile(root, port)
     with terminal(binary, root, workspace=workspace, file=path,
                   block_hangup=how == "close-before-sighup") as term:
-        term.expect("81234")
+        term.expect("exit.sql", "[dbo].[Queue]")
         if not workspace:
-            term.output.clear()
             term.send("\x1b[15~")
-            deadline = time.monotonic() + 5
-            while b"Simulated" not in term.output:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("simulated execution")
-                term.drain()
+            term.expect("Simulated", "100 rows", "Import 1")
             if fail_save:
                 # The history lock cannot be opened as a file during shutdown.
                 (root / "history/demo.lock").mkdir(parents=True)
