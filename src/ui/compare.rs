@@ -6,7 +6,8 @@ impl Modal for kind::Compare {
     type Screen = (bool, bool, bool);
     const SCREEN: ScreenKey<Self> = |p, _| (p.choosing, p.report.is_some(), p.detail.is_some());
     const APPROVAL: ApprovalHook<Self> = |_| Approval::None;
-    const JOBS: Jobs<Self::State> = Jobs::Local(|p| p.busy(), |p| p.tick());
+    const JOBS: Jobs<Self::State> =
+        Jobs::AfterTabs(|p| p.busy() || p.filtering(), App::poll_comparison);
     const KEY: Key<Self> = |p, k, _| p.key(k);
     const PASTE: Paste<Self> = |p, text| {
         if let Some(s) = &mut p.editing

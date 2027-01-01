@@ -454,16 +454,25 @@ impl Grid {
                 .find(|&&c| !hidden[c])
                 .unwrap();
         }
-        self.cancel_filter();
-        // Refresh the filter once against the final set, even for reveal-only changes.
         for (col, hide) in self.cols.iter_mut().zip(hidden) {
             col.hidden = hide;
         }
-        if !self.filter.is_empty() {
-            self.refresh();
-        }
+        self.refresh_visibility();
         self.layout_changed();
         Ok(())
+    }
+    fn refresh_visibility(&mut self) {
+        // A search snapshots column visibility. Update the committed warning
+        // for Esc, then restart the requested view against the new columns.
+        let pending = self.pending_filter().cloned();
+        if !self.cols.iter().any(|c| c.hidden) {
+            self.hidden_match = false;
+        } else if !self.filter.is_empty() {
+            self.refresh();
+        }
+        if let Some(order) = pending {
+            self.request_filter(order);
+        }
     }
     pub fn move_column(&mut self, col: usize, right: bool) -> crate::storage::Result<()> {
         let i = self.order.iter().position(|&c| c == col).unwrap();
@@ -484,12 +493,14 @@ impl Grid {
         Ok(())
     }
     pub fn reset_columns(&mut self) {
-        self.cancel_filter();
-        self.hidden_match = false;
         self.order = (0..self.cols.len()).collect();
+        let reveal = self.cols.iter().any(|c| c.hidden);
         for c in &mut self.cols {
             c.hidden = false;
             c.manual = false;
+        }
+        if reveal {
+            self.refresh_visibility();
         }
         self.layout_changed();
     }

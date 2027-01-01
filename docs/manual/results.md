@@ -25,7 +25,7 @@
 
 ## Filter loaded rows
 
-`/` filters only rows already in memory. While **Filtering…** is visible, you can navigate the previous view. Sorting during the search applies the filter and sort keys together. Press `/` to revise the pending search and `Enter` to replace it, or press `Esc` in Results to cancel all pending changes to the view. Wait for the new view or cancel before exporting.
+`/` filters only rows already in memory. While **Filtering…** is visible, you can navigate the previous view. Sorting during the search applies the filter and sort keys together. Hiding, showing or resetting columns keeps the pending filter. Press `/` to revise the pending search and `Enter` to replace it, or press `Esc` in Results to cancel the pending filter and sort. Wait for the new view or cancel before exporting.
 
 **Offline demo** · **Try it yourself** — Start with active.sql. Filter for Stockholm and check for 17 of 100 rows.
 
@@ -179,7 +179,7 @@ CSV prefixes text and headers starting with `=`, `+`, `-`, `@`, a tab or carriag
 
 Press `x` then `F2` for **Selection only**. Check dimensions, row range, filter and **Partial**. Export includes visible selected cells and headers. CSV formula protection still applies. `F2` again restores whole-view export.
 
-Press `d` for **Compare Data**. Both sides need result sets (zero rows is valid). Check each source, including **Mixed** or unconfirmed contexts. Only filtered rows and visible columns on loaded pages count. Partial results may hide differences. Export fetches nothing extra.
+Wait for **Filtering…** to finish on the current result, then press `d` for **Compare Data**. Both sides need result sets (zero rows is valid). If B shows **Filtering…**, wait for its row count before pressing `Enter` or swapping sides with `F2`. You can also choose another result. Check each source, including **Mixed** or unconfirmed contexts. Only filtered rows and visible columns on loaded pages count. Partial results may hide differences. Export fetches nothing extra.
 
 1. Choose B or swap sides with `F2` first. Mark keys with `Space`. Names match automatically. Use `F2` to map each visible B column exactly once. Hide extras before starting.
 2. `F3` ignores case, `F4` trims whitespace and `F5` tolerates absolute differences up to 0.001 for like numeric types. Keys stay exact. `F8` saves one local preset. `F9` requires matching names, types and positions.

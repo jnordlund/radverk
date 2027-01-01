@@ -35,6 +35,100 @@ fn compare(app: &mut App) -> String {
     paint(app, 80, 24)
 }
 
+fn filtering_result() -> Grid {
+    let mut g = grid(&["Id"], (1..=8192).map(|id| vec![Number(id)]).collect());
+    g.request_filter(crate::grid::LocalOrder {
+        text: ":1 = 8192".into(),
+        keys: vec![],
+    });
+    // Only the UI tick can publish the worker's result.
+    assert!(g.pending_filter().is_some());
+    g
+}
+
+#[test]
+fn comparison_waits_for_a_before_capturing_rows_and_scope() {
+    let mut app = pair(filtering_result(), grid(&["Id"], vec![vec![Number(1)]]));
+    key(&mut app, Char('d'));
+    assert!(app.dialog.is_none() && app.notice.contains("Wait for the local filter"));
+    settle(&mut app);
+    let screen = compare(&mut app);
+    assert!(screen.contains("1/8192 rows · 1/1 columns · Filtered"));
+    assert!(screen.contains("Only A 1   Only B 1   Same 0"), "{screen}");
+}
+
+#[test]
+fn comparison_updates_b_when_another_tab_finishes_filtering() {
+    let mut app = query_fixture("DEV");
+    let a = app.active();
+    a.preview = true;
+    a.status = "Table preview";
+    a.grid = grid(&["Id"], vec![vec![Number(1)]]);
+    let mut b = app.blank(0, "Other", "");
+    b.status = "Partial";
+    b.query.sets.push(Grid::default());
+    b.grid = filtering_result();
+    app.tabs.push(b);
+    app.focus(Pane::Results);
+    key(&mut app, Char('d'));
+    for _ in 0..2 {
+        paint(&mut app, 80, 24);
+        click(&mut app, Confirm);
+    }
+    assert!(paint(&mut app, 80, 24).contains("Choose result B"));
+    settle(&mut app);
+    key(&mut app, Enter);
+    key(&mut app, Enter);
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("1/8192 rows · 1/1 columns · Partial batch · Filtered"));
+    assert!(screen.contains("Only A 1   Only B 1   Same 0"), "{screen}");
+}
+
+#[test]
+fn comparison_keeps_pending_b_in_place_and_updates_it_before_swapping() {
+    let ready = || grid(&["Id"], vec![vec![Number(1)]]);
+    let mut app = pair(filtering_result(), ready());
+    app.active().change_result(1);
+    app.active().query.sets.push(ready());
+    key(&mut app, Char('d'));
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Filtering…") && !screen.contains("8192/8192"));
+    click(&mut app, CompareCommand(C::Option(2)));
+    key(&mut app, Enter);
+    let Some(Dialog::Compare(panel)) = &app.dialog else {
+        panic!()
+    };
+    assert!(panel.choosing && panel.a.label.contains("Result 2"));
+    assert_eq!(panel.target, 0);
+    assert!(panel.targets[0].label.contains("Result 1"));
+    // Another ready result is still available while B is filtering.
+    for k in [Down, Enter] {
+        key(&mut app, k);
+    }
+    assert!(paint(&mut app, 80, 24).contains("Enter Compare"));
+    for k in [Esc, Up, F(2), Enter] {
+        key(&mut app, k);
+    }
+    assert!(paint(&mut app, 80, 24).contains("Choose result B"));
+    settle(&mut app);
+    for k in [F(2), Enter, Enter] {
+        key(&mut app, k);
+    }
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Only A 1   Only B 1   Same 0"), "{screen}");
+    let dir = tempfile::tempdir().unwrap();
+    let file = export_comparison(
+        &mut app,
+        &dir.path().join("filtered.json"),
+        "Export includes",
+    );
+    let rows: serde_json::Value = serde_json::from_str(&file).unwrap();
+    assert_eq!(rows[0]["Scope A"], "1/8192 rows · 1/1 columns · Filtered");
+    assert_eq!(rows[0]["Scope B"], "1/1 rows · 1/1 columns");
+}
+
 #[test]
 fn align_by_name_and_key_preserving_both_results_and_sql() {
     let mut a = grid(

@@ -33,7 +33,7 @@ To browse, type part of a name, then click a row or use `↑` and `↓`. Press `
 
 Use `Ctrl+S` to save and `Ctrl+G` for **Save as**. Press `F9` to start with the suggested filename. Radverk adds `.sql` when you omit the extension. `Ctrl+Shift+S` saves edited files and asks for a path for each unnamed tab in turn. Press `Esc` to skip the remaining prompts. If your terminal sends the same key for both save shortcuts, use **Save all edited files** in `Ctrl+P`.
 
-If a filename is already in use when **Save all** moves to the next tab, the footer lists the tabs with conflicts. Switch to each listed tab and press `Ctrl+S` to review the file without retyping the path.
+If **Save all** saves some files but others fail, the footer lists the tab numbers that need attention. Switch to each listed tab and press `Ctrl+S`. For an unnamed tab, correct the suggested path or press `Ctrl+U` to replace it. For an existing file, fix the cause of the error before retrying. If the destination already exists or changed on disk, review the conflict before replacing it.
 
 If you save again while a write is in progress, Radverk keeps the latest version you asked to save. Later edits stay unsaved. A failed write stops the queued save. Resolve the error or conflict before saving again. You can open **Save as** during a write. If the write is still in progress when you submit the path, press `Enter` again after it finishes.
 

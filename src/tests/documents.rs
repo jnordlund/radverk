@@ -564,6 +564,116 @@ fn save_all_prompts_in_order_and_escape_cancels_the_remaining_paths() {
 }
 
 #[test]
+fn save_all_keeps_failed_path_for_correction_after_a_later_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let failed = folder.join("missing/first.sql");
+    let other = folder.join("second.sql");
+    let mut app = query_fixture("DEV");
+    app.active().editor.insert("SELECT 1;");
+    app.act(New);
+    app.active().editor.insert("SELECT 2;");
+    app.act(SaveAll);
+    for path in [&failed, &other] {
+        app.input(Event::Paste(path.display().to_string()));
+        key(&mut app, Enter);
+        settle(&mut app);
+    }
+    assert_eq!(fs::read_to_string(other).unwrap(), "SELECT 2;");
+    assert!(app.tabs[0].editor.dirty() && app.tabs[0].file.is_none());
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("Save failed · Ctrl+S on tab 1"), "{screen}");
+    assert!(app.notice.contains("not found"), "{}", app.notice);
+
+    app.act(Switch(0));
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert!(
+        matches!(&app.dialog, Some(Dialog::Path((true, p))) if p.value == failed.to_str().unwrap())
+    );
+    ctrl(&mut app, 'u');
+    let retry = folder.join("first.sql");
+    app.input(Event::Paste(retry.display().to_string()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(retry).unwrap(), "SELECT 1;");
+    assert!(
+        app.tabs
+            .iter()
+            .all(|t| !t.editor.dirty() && t.save_error.is_none())
+    );
+    assert_eq!(app.notice, "Saved first.sql");
+}
+
+#[test]
+fn failed_save_as_on_a_named_tab_does_not_redirect_save_or_suggest_it_as_a_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("original.sql");
+    let copy = dir.path().join("missing/copy.sql");
+    let mut app = editing_file(&original);
+    app.act(SaveAs);
+    app.input(Event::Paste(copy.display().to_string()));
+    key(&mut app, Enter);
+    settle(&mut app);
+    assert!(app.notice.contains("not found") && !app.notice.contains("Ctrl+S"));
+    assert!(app.tab().editor.dirty());
+    assert_eq!(
+        fs::read_to_string(&original).unwrap(),
+        "\u{feff}SELECT 0;\r\n"
+    );
+
+    fs::create_dir(copy.parent().unwrap()).unwrap();
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(original).unwrap(), "\u{feff}SELECT 1;");
+    assert!(!copy.exists() && !app.tab().editor.dirty());
+}
+
+#[test]
+fn save_all_reports_named_write_errors_and_conflicts_until_each_is_resolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let mut app = query_fixture("DEV");
+    app.tabs.clear();
+    for name in ["first.sql", "second.sql", "third.sql"] {
+        let path = folder.join(name);
+        fs::write(&path, "SELECT 1;").unwrap();
+        let mut tab = app.file_tab(0, crate::files::load(path).unwrap());
+        tab.editor.insert("-- edit\n");
+        app.tabs.push(tab);
+    }
+    let first = folder.join("first.sql");
+    let second = folder.join("second.sql");
+    fs::write(&first, [0xff]).unwrap();
+    fs::write(&second, "external").unwrap();
+    app.act(Switch(2));
+    app.act(SaveAll);
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(
+        screen.contains("Save failed · Ctrl+S on tabs 1, 2"),
+        "{screen}"
+    );
+    assert_eq!(fs::read(&first).unwrap(), [0xff]);
+    assert_eq!(
+        fs::read_to_string(folder.join("third.sql")).unwrap(),
+        "-- edit\nSELECT 1;"
+    );
+
+    fs::write(&first, "SELECT 1;").unwrap();
+    app.act(Switch(0));
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert_eq!(fs::read_to_string(first).unwrap(), "-- edit\nSELECT 1;");
+    assert!(app.notice.starts_with("Save conflict · Ctrl+S on tab 2"));
+    app.act(Switch(1));
+    ctrl(&mut app, 's');
+    settle(&mut app);
+    assert!(matches!(&app.dialog, Some(Dialog::Conflict(c)) if c.path == second));
+    assert_eq!(fs::read_to_string(second).unwrap(), "external");
+}
+
+#[test]
 fn save_all_keeps_earlier_conflicts_available_after_a_successful_save() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().canonicalize().unwrap();

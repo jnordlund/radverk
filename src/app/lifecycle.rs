@@ -186,55 +186,78 @@ impl App {
             }
             if let Some(message) = tab.poll_save(&mut self.recovery) {
                 save_finished = true;
-                if let Some(path) = tab.saving_path.take() {
-                    if tab.save_error.is_none() {
-                        if let Some(d) = &tab.file {
-                            self.places.remember(
-                                self.sources
-                                    .get(tab.target)
-                                    .map_or_else(|| "demo".into(), |s| s.profile.id.clone()),
-                                &d.path,
-                            )
+                if let Some(error) = tab.save_error {
+                    if crate::files::conflict(error) {
+                        if i == self.current && self.dialog.is_none() {
+                            conflict = tab.saving_path.take();
                         }
-                    } else {
-                        if tab.save_error.is_some_and(crate::files::conflict) {
-                            if i == self.current && self.dialog.is_none() {
-                                conflict = Some(path);
-                            } else {
-                                tab.saving_path = Some(path);
-                            }
-                        }
-                        if matches!(self.dialog, Some(Dialog::Discard(_))) {
-                            self.closing.waiting = false;
-                            self.closing.message =
-                                format!("Save failed · {} · Esc to review with Ctrl+S", tab.name);
-                        }
+                    } else if let Some(doc) = &tab.file
+                        && tab.saving_path.as_ref() != Some(&doc.path)
+                    {
+                        // Ctrl+S would write the original, not retry this Save As.
+                        tab.saving_path = None;
+                    }
+                    if matches!(self.dialog, Some(Dialog::Discard(_))) {
+                        self.closing.waiting = false;
+                        self.closing.message =
+                            format!("Save failed · {} · Esc to review with Ctrl+S", tab.name);
+                    }
+                } else {
+                    tab.saving_path = None;
+                    if let Some(d) = &tab.file {
+                        self.places.remember(
+                            self.sources
+                                .get(tab.target)
+                                .map_or_else(|| "demo".into(), |s| s.profile.id.clone()),
+                            &d.path,
+                        )
                     }
                 }
                 self.notice = message;
             }
         }
         if save_finished {
-            // A later successful write must not hide another tab's pending review.
-            let pending = self
-                .tabs
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.save_error.is_some() && t.saving_path.is_some())
-                .map(|(i, _)| (i + 1).to_string())
-                .collect::<Vec<_>>();
-            if !pending.is_empty() {
-                let tabs = if pending.len() == 1 { "tab" } else { "tabs" };
-                self.notice = format!(
-                    "Save conflict · Ctrl+S on {tabs} {} · {}",
-                    pending.join(", "),
-                    self.notice
-                );
-            }
+            self.report_unsaved_tabs();
         }
         if let Some(path) = conflict {
             self.review_conflict(path);
         }
+    }
+
+    // Save All can finish in any order, even while the next path is being entered.
+    fn report_unsaved_tabs(&mut self) {
+        let mut pending = Vec::new();
+        let mut failure = None;
+        for (i, tab) in self.tabs.iter().enumerate() {
+            if let Some(error) = tab.save_error
+                && tab.saving_path.is_some()
+            {
+                if !crate::files::conflict(error) {
+                    if !tab.editor.dirty() {
+                        continue;
+                    }
+                    failure.get_or_insert(error);
+                }
+                pending.push((i + 1).to_string());
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let tabs = if pending.len() == 1 { "tab" } else { "tabs" };
+        let status = if let Some(error) = failure {
+            if pending.len() == 1 {
+                self.notice = error.into();
+            }
+            "Save failed"
+        } else {
+            "Save conflict"
+        };
+        self.notice = format!(
+            "{status} · Ctrl+S on {tabs} {} · {}",
+            pending.join(", "),
+            self.notice
+        );
     }
 
     fn poll_opening(&mut self) {

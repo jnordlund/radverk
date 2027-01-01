@@ -1,8 +1,8 @@
 # Radverk 0.9.6-rc1
 
 - **Workspace recovery** · Press `r` on a saved profile or run `radverk --recover --profile lab` to review local drafts without signing in. Auto-copy settings sync across windows. You can keep working while Radverk copies large scripts.
-- **SQL files** · Reopening a file loads disk changes unless you have unsaved edits. **Save all** lists unresolved filename conflicts. Press `Ctrl+S` in each affected tab to review the destination.
-- **Export** · Correct an unsupported extension without losing your path, selection or format settings. Sorting now preserves a pending filter, and export waits for the updated view.
+- **SQL files** · Reopening a file loads disk changes unless you have unsaved edits. **Save all** lists tabs with write errors or filename conflicts. Press `Ctrl+S` in each affected tab to retry or review the destination.
+- **Export** · Correct an unsupported extension without losing your path, selection or format settings. Sorting and changing visible columns preserve a pending filter. Export and **Compare Data** require the filter to finish before using the results.
 - **JSON results** · Exporting results or copying a row with `J` now gives every column a unique key, even when unnamed columns and duplicate aliases appear together. Thanks to @forsakenhug for independently reproducing [#246](https://github.com/jnordlund/radverk/issues/246) on Windows and sharing a regression check.
 - **Data integrity** · `FOR JSON` and untyped `FOR XML` preserve Unicode characters split across rows. Copied INSERT templates use hexadecimal literals for binary values and keep similar-looking text quoted.
 - **Results** · **Compare Data** opens the source row even from Messages. In **Columns**, rejected changes preserve undo history.

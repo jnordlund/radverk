@@ -662,6 +662,13 @@ impl App {
         if p.folder == Path::new(".") {
             p.folder = std::env::current_dir().unwrap_or(p.folder)
         }
+        if save
+            && self.tab().file.is_none()
+            && self.tab().save_error.is_some_and(|e| !super::conflict(e))
+            && let Some(path) = self.tab().saving_path.as_deref().and_then(Path::to_str)
+        {
+            p.input.paste(path.to_owned());
+        }
         p.scan(self);
         self.dialog = Some(Dialog::Path((save, p)));
     }
