@@ -1,4 +1,4 @@
-# Radverk 0.9.6-rc1
+# Radverk 0.9.6-rc2
 
 - **Workspace recovery** · Press `r` on a saved profile or run `radverk --recover --profile lab` to review local drafts without signing in. Auto-copy settings sync across windows. You can keep working while Radverk copies large scripts.
 - **SQL files** · Reopening a file loads disk changes unless you have unsaved edits. **Save all** lists tabs with write errors or filename conflicts. Press `Ctrl+S` in each affected tab to retry or review the destination.
