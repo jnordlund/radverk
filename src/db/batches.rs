@@ -78,6 +78,8 @@ impl Lexer {
                 token(&line[start..line.len() - bytes.len()]);
             } else if !c.is_ascii_whitespace() {
                 token(match c {
+                    b'(' => "(",
+                    b')' => ")",
                     b';' => ";",
                     b'.' => ".",
                     b'$' | b'#' | b'@' | 128..=255 => "@",

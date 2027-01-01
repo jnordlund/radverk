@@ -315,6 +315,19 @@ fn saved_and_quick_queries_preserve_line_endings_inside_literals() {
 }
 
 #[test]
+fn quick_query_reviews_destructive_sql_on_dev() {
+    let (mut app, _dir) = fixture();
+    app.sources[0].profile.environment = Environment::Dev;
+    seed(&mut app, "Reset.sql", "TRUNCATE TABLE dbo.Queue;");
+    bind(&mut app, "Reset", '1');
+    quick(&mut app, '1');
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("DROP or TRUNCATE"));
+    key(&mut app, Esc);
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
+}
+
+#[test]
 fn quick_query_restart_palette_prod_cancel_and_removal() {
     let (mut app, dir) = fixture();
     seed(&mut app, "Sessions.sql", "SELECT 26 AS Sessions;");

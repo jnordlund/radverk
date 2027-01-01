@@ -336,7 +336,7 @@ def check_sql_literal(binary):
             t.send("\r")
             t.expect("literal.sql", "SELECT 10;", "SELECT 20;")
             t.send(F5)
-            t.expect("Read-only grid", "FirstName")
+            t.expect("Demo supports only sample queries", absent=("Read-only grid",))
             t.send("4\r")
             t.expect("INSERT")
             t.send("\x1b[B" + "\x1b[1;2B" * 2)
@@ -346,7 +346,7 @@ def check_sql_literal(binary):
                 t.expect("Copied")
                 assert (root / "copied.sql").read_bytes() == statement.encode()
             t.send(F5)
-            t.expect("Read-only grid", "FirstName")
+            t.expect("Demo supports only sample queries", absent=("Read-only grid",))
             t.send("\x1b")
             t.expect("SIMULATED", absent=("INSERT",))
             t.send("q")
@@ -586,14 +586,16 @@ def check(t, bundled=False):
     t.expect("Run selection F5", absent=("INSERT",))
     t.click("Run selection F5")
     t.click("Messages")
-    t.expect("Fixture data")
-    result = t.screen.split("Fixture data", 1)[1]
+    t.expect("Demo supports only sample queries", absent=("Fixture data",))
+    result = t.screen.split("Demo supports only sample queries", 1)[1]
     if "SELECT TOP (100)" not in result or "FROM dbo.Users" in result:
         raise RuntimeError("The executed selection changed after resizing")
     print("PASS  Editor selection, input below minimum size and Run selection", flush=True)
 
     t.click("Results")
-    t.expect("FirstName", "Sara")
+    t.expect("Demo supports only sample queries", absent=("Sara",))
+    t.send("2v")
+    t.expect("FirstName", "Sara", "Table preview")
     t.send("1")
     t.expect("Connections", "Anna", "Berg")
     x, y = t.position("Anna")

@@ -78,21 +78,55 @@ pub fn local_context(sql: &str) -> bool {
     complete && local
 }
 
-/// Conservative review hint only. The server still determines the affected rows.
-pub fn broad_write(sql: &str) -> bool {
-    let (mut pending, mut warning) = (false, false);
+#[derive(Default)]
+pub struct WriteWarnings {
+    pub unfiltered: bool,
+    pub destructive: bool,
+}
+
+/// Conservative review hints only. The server still determines the affected rows.
+pub fn write_warnings(sql: &str) -> WriteWarnings {
+    let mut warnings = WriteWarnings::default();
+    let mut depth = 0usize;
+    let mut pending = None;
+    let mut identifier_prefix = false;
     scan_sql(sql, |word| {
-        if word.eq_ignore_ascii_case("UPDATE") || word.eq_ignore_ascii_case("DELETE") {
-            warning |= pending;
-            pending = true;
-        } else if word.eq_ignore_ascii_case("WHERE") {
-            pending = false
-        } else if word == ";" || word.eq_ignore_ascii_case("GO") {
-            warning |= pending;
-            pending = false;
+        // The shared lexer splits variable names such as @where.
+        let prefixed = identifier_prefix;
+        identifier_prefix = word == "@";
+        if word == "(" {
+            depth += 1;
+        } else if word == ")" {
+            if pending == Some(depth) {
+                warnings.unfiltered = true;
+                pending = None;
+            }
+            depth = depth.saturating_sub(1);
+        } else if word.eq_ignore_ascii_case("DROP") || word.eq_ignore_ascii_case("TRUNCATE") {
+            warnings.destructive = true;
+        } else if word.eq_ignore_ascii_case("UPDATE") || word.eq_ignore_ascii_case("DELETE") {
+            warnings.unfiltered |= pending.replace(depth).is_some();
+        } else if pending == Some(depth) {
+            // A nested WHERE cannot limit the outer write. A subsequent
+            // SELECT can start a new statement even without a semicolon.
+            if !prefixed && word.eq_ignore_ascii_case("WHERE") {
+                pending = None;
+            } else if word == ";"
+                || word.eq_ignore_ascii_case("GO")
+                || word.eq_ignore_ascii_case("SELECT")
+            {
+                warnings.unfiltered = true;
+                pending = None;
+            }
         }
     });
-    warning || pending
+    warnings.unfiltered |= pending.is_some();
+    warnings
+}
+
+pub fn broad_write(sql: &str) -> bool {
+    let warnings = write_warnings(sql);
+    warnings.unfiltered || warnings.destructive
 }
 
 pub enum Event {

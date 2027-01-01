@@ -233,7 +233,16 @@ impl Canvas<'_, '_> {
             title,
             if review.inspector.masked {
                 "Masked · F7 reveals values for review before approval"
-            } else if review.broad && review.snapshot.mode != Mode::Estimate {
+            } else if review.warnings.destructive && review.snapshot.mode != Mode::Estimate {
+                match (review.mismatch, review.warnings.unfiltered) {
+                    (true, true) => {
+                        "Target differs · DROP/TRUNCATE and UPDATE/DELETE without WHERE"
+                    }
+                    (false, true) => "Check for DROP/TRUNCATE and UPDATE/DELETE without WHERE",
+                    (true, false) => "Target differs · DROP or TRUNCATE may remove objects or data",
+                    (false, false) => "DROP or TRUNCATE may remove objects or data",
+                }
+            } else if review.warnings.unfiltered && review.snapshot.mode != Mode::Estimate {
                 if review.mismatch {
                     "Target differs · Possible UPDATE or DELETE without WHERE"
                 } else {

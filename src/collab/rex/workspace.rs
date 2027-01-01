@@ -160,7 +160,11 @@ pub(super) fn read(app: &App, grant: &Grant, name: &str) -> Reply {
 fn results(app: &App) -> Reply {
     let tab = app.tab();
     let grid = &tab.grid;
-    if tab.query.stats.is_some() || tab.has_plan() || grid.cols.is_empty() {
+    if tab.status == crate::demo::UNSUPPORTED
+        || tab.query.stats.is_some()
+        || tab.has_plan()
+        || grid.cols.is_empty()
+    {
         return Err("unavailable");
     }
     let order = grid.order();

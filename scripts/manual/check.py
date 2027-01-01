@@ -134,6 +134,7 @@ def snapshots():
         'compare-5': ['Index Scan', 'Index Seek', '−25990'],
         'project-5': ['CREATE TABLE dbo.Products'],
         'tour-4': ['Johan'],
+        'query-5': ['Demo supports only sample queries', 'Unsupported SQL'],
         'help-3': ['x Export CSV, JSON or Excel', 'Ctrl+U Compare Data · Clear search or export path'],
         'routine-2': ['[decimal](12,2) OUTPUT'],
         'execute-4': ['@total decimal(12,2) OUTPUT NULL'],

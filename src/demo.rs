@@ -25,6 +25,26 @@ pub fn target(environment: Environment) -> usize {
 pub const TABLES: [&str; 4] = ["Users", "Accounts", "Queue", "Wide"];
 pub const LIMIT: usize = 10_000;
 pub const SAMPLE: &str = "SELECT TOP (100)\n    Id, FirstName, LastName, City\nFROM dbo.Users\nWHERE Active = 1\nORDER BY Id DESC;";
+pub const WIDE: &str = "SELECT * FROM dbo.Wide;";
+pub const UNSUPPORTED: &str = "Unsupported SQL";
+pub const SAMPLE_HINT: &str =
+    "Demo supports only sample queries. Press Esc, then 2 and v to preview a table.";
+
+pub fn matches(sql: &str, example: &str) -> bool {
+    // All built-in queries have one statement and no string literals.
+    let sql = sql.trim();
+    let mut words = sql.strip_suffix(';').unwrap_or(sql).split_whitespace();
+    example
+        .trim_end_matches(';')
+        .split_whitespace()
+        .all(|word| {
+            words
+                .next()
+                .is_some_and(|input| input.eq_ignore_ascii_case(word))
+        })
+        && words.next().is_none()
+}
+
 pub fn preview(table: usize) -> String {
     format!(
         "SELECT TOP (100) *\nFROM [dbo].[{}]\nORDER BY [Id] ASC;",

@@ -106,7 +106,9 @@ impl Canvas<'_, '_> {
         } else {
             t.ms
         };
-        let status = if t.status == "Simulated" {
+        let status = if t.status == demo::UNSUPPORTED {
+            "No result".into()
+        } else if t.status == "Simulated" {
             if r.width > 65 {
                 format!("{label} · {count} rows · {}", query_time(ms))
             } else {
@@ -160,6 +162,15 @@ impl Canvas<'_, '_> {
         };
         let sx = r.right() - 4 - status.width() as u16;
         self.put(sx, r.y, r.width - 28, &format!(" {status} "), ink(GOLD));
+        if t.status == demo::UNSUPPORTED && !g.messages {
+            self.f.render_widget(
+                Paragraph::new(demo::SAMPLE_HINT)
+                    .style(ink(GOLD))
+                    .wrap(Wrap { trim: true }),
+                area,
+            );
+            return;
+        }
         if t.status == crate::query::WAITING_FOR_KEYCHAIN {
             let source = &app.sources[t.target];
             let hint = if source.job.is_some() {
@@ -273,6 +284,8 @@ impl Canvas<'_, '_> {
                 );
                 view = t.query.message_display(header, &t.last_sql);
                 std::mem::take(&mut view.text)
+            } else if t.status == demo::UNSUPPORTED {
+                format!("{}\n\n{}", demo::SAMPLE_HINT, t.last_sql)
             } else if let Some(name) = source {
                 format!(
                     "{name} · {} · {}\n{} {} · {}\n{}\n{}",

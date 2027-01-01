@@ -69,7 +69,7 @@ impl TargetLine {
             let mut line = Self::new(origin.profile(), database);
             line.text = format!("{label} {}", line.text);
             line
-        } else if !app.live() && !t.last_sql.is_empty() {
+        } else if !app.live() && !t.last_sql.is_empty() && t.status != crate::demo::UNSUPPORTED {
             let mut line = Self::active(app);
             line.text = format!("From {} · Simulated", line.text);
             line

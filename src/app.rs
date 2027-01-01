@@ -127,7 +127,7 @@ impl App {
             tabs: vec![
                 active,
                 Tab::new("queue.sql", target, &demo::preview(2), 2, 0),
-                Tab::new("wide.sql", target, "SELECT * FROM dbo.Wide;", 3, 0),
+                Tab::new("wide.sql", target, demo::WIDE, 3, 0),
             ],
             current: 0,
             target,
