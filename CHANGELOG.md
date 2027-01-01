@@ -1,4 +1,4 @@
-# Radverk 0.9.6-rc2
+# Radverk 0.9.6-rc3
 
 - **Workspace recovery** · Press `r` on a saved profile or run `radverk --recover --profile lab` to review local drafts without signing in. Auto-copy settings sync across windows. You can keep working while Radverk copies large scripts.
 - **Closing SQL tabs** · If another window deletes a draft marked **Kept**, finishing your choices keeps the tab open so you can save it again. Discarding changes removes the automatic copy before the tab closes.
