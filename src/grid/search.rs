@@ -97,3 +97,6 @@ impl Grid {
         true
     }
 }
+
+#[cfg(test)]
+mod properties;

@@ -511,6 +511,9 @@ END CATCH"#,
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     fn load(text: &str, delim: char, header: bool) -> Checked<(Arc<Snapshot>, Draft)> {

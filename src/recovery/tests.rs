@@ -415,3 +415,128 @@ fn keep_during_a_running_job_stores_every_requested_tab() {
         assert_eq!(sql, ["SELECT 1;", "SELECT 2;"]);
     }
 }
+
+mod properties {
+    use super::*;
+    use proptest::{collection::vec, prelude::*, sample::select};
+
+    #[derive(Clone, Debug)]
+    enum Op {
+        Type(&'static str),
+        Undo,
+        Save,
+        Interval,
+        Keep,
+        KeepTwice,
+        External,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            4 => select(vec!["x", "\n", "å", "-- note\r\n"]).prop_map(Op::Type),
+            2 => Just(Op::Undo),
+            2 => Just(Op::Save),
+            3 => Just(Op::Interval),
+            1 => Just(Op::Keep),
+            1 => Just(Op::KeepTwice),
+            1 => Just(Op::External),
+        ]
+    }
+
+    fn sql(copies: &[(PathBuf, Draft)]) -> Vec<String> {
+        let mut sql: Vec<_> = copies.iter().map(|(_, draft)| draft.sql.clone()).collect();
+        sql.sort();
+        sql
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        /// #267, 4ebb1fe and 90d875a: whatever happens before a hangup, the file, the
+        /// editor and the drafts never lose text or resurrect saved text.
+        #[test]
+        fn saves_and_drafts_never_lose_or_resurrect_text(ops in vec(op(), 1..16)) {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("recovery");
+            let id = Uuid::new_v4().to_string();
+            let mut a = window(&root, &id);
+            toggle(&mut a);
+            let file = dir.path().join("report.sql");
+            let mut saved = "SELECT 1;".to_owned();
+            fs::write(&file, &saved).unwrap();
+            a.open(file.clone());
+            settle(&mut a);
+            let mut kept = vec![];
+            for (i, op) in ops.into_iter().enumerate() {
+                let disk = fs::read_to_string(&file).unwrap();
+                let text = a.tab().editor.file_text();
+                match op {
+                    Op::Type(text) => a.active().editor.insert(text),
+                    Op::Undo => a.act(Action::Undo),
+                    Op::Save => {
+                        a.act(Action::Save);
+                        settle(&mut a);
+                        let now = fs::read_to_string(&file).unwrap();
+                        if disk == saved {
+                            prop_assert_eq!(&now, &text);
+                            prop_assert!(!a.tab().editor.dirty() && a.dialog.is_none());
+                            saved = now;
+                        } else {
+                            prop_assert_eq!(now, disk, "A save replaced an external change");
+                        }
+                        prop_assert_eq!(a.tab().editor.file_text(), text);
+                        a.dialog = None;
+                    }
+                    Op::Keep => {
+                        if a.tab().editor.dirty() {
+                            kept.push(text);
+                        }
+                        a.keep_draft(a.current);
+                        settle(&mut a);
+                    }
+                    Op::KeepTwice => {
+                        // The second request arrives while the first is being written.
+                        for _ in 0..2 {
+                            a.active().editor.insert("k");
+                            // Typing can also restore the saved text after an undo.
+                            if a.tab().editor.dirty() {
+                                kept.push(a.tab().editor.file_text());
+                            }
+                            a.keep_draft(a.current);
+                        }
+                        settle(&mut a);
+                    }
+                    Op::External => {
+                        fs::write(&file, format!("SELECT {i}; -- elsewhere")).unwrap();
+                    }
+                    Op::Interval => {
+                        interval(&mut a);
+                        let live = a.recovery.store.live.get(&a.tab().id);
+                        prop_assert!(
+                            live.is_some() || !a.tab().editor.dirty() || kept.contains(&text),
+                            "Unsaved text has no copy"
+                        );
+                        if let Some((path, _)) = live {
+                            let draft: Draft =
+                                serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                            prop_assert_eq!(draft.sql, text);
+                        }
+                    }
+                }
+                settle(&mut a);
+                prop_assert_eq!(a.tab().editor.dirty(), a.tab().editor.file_text() != saved);
+                // A hangup can come before the next interval, so saved text
+                // must not wait for it to lose its automatic copy.
+                let live = a.recovery.store.live.contains_key(&a.tab().id);
+                prop_assert!(a.tab().editor.dirty() || !live, "Saved text kept its copy");
+            }
+            if let Some((path, _)) = a.recovery.store.live.get(&a.tab().id) {
+                let draft: Draft = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                kept.push(draft.sql);
+            }
+            drop(a);
+            kept.sort();
+            prop_assert_eq!(sql(&window(&root, &id).recovery.store.copies), kept);
+        }
+    }
+}

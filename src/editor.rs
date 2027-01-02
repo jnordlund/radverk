@@ -1189,6 +1189,9 @@ impl Editor {
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crossterm::event::KeyEvent;

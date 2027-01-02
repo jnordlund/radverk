@@ -861,3 +861,39 @@ fn scriptdom_completion_and_highlights_share_the_same_worker() {
     assert_eq!(app.tab().editor.text(), sql.replace('|', ""));
     assert!(app.history.is_empty() && app.tab().query.session.is_none());
 }
+
+mod properties {
+    use super::*;
+    use crate::editor::reserved::WORDS;
+    use proptest::{prelude::*, sample::select};
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        /// #173: an accepted name must refer to the column it was offered for.
+        #[test]
+        fn accepted_columns_read_back_as_the_same_name(
+            name in prop_oneof![
+                "\\PC{1,12}",
+                "[a-zA-Z_#@][a-zA-Z0-9_#@$]{0,8}",
+                "[0-9$][a-z0-9]{0,4}",
+                (select(WORDS), any::<bool>())
+                    .prop_map(|(word, lower)| if lower { word.to_lowercase() } else { word.into() }),
+            ],
+            qualified in any::<bool>(),
+        ) {
+            let sql = accepted_column(&name, qualified);
+            let sql = if qualified { sql.strip_prefix("i.").unwrap() } else { &sql };
+            if let Some(quoted) = sql.strip_prefix('[') {
+                let quoted = quoted.strip_suffix(']').unwrap();
+                prop_assert!(!quoted.replace("]]", "").contains(']'), "{}", sql);
+                prop_assert_eq!(quoted.replace("]]", "]"), name);
+            } else {
+                prop_assert_eq!(sql, &name);
+                prop_assert!(!WORDS.contains(&name.to_uppercase().as_str()), "{}", sql);
+                prop_assert!(name.starts_with(|c: char| c.is_alphabetic() || "_#".contains(c)), "{}", sql);
+                prop_assert!(name.chars().all(|c| c.is_alphanumeric() || "_#@$".contains(c)), "{}", sql);
+            }
+        }
+    }
+}

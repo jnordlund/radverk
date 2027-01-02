@@ -18,6 +18,8 @@ mod dialog;
 mod document;
 mod editor;
 mod files;
+#[cfg(test)]
+mod fragments;
 mod help;
 mod history;
 mod jobs;

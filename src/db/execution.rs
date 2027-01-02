@@ -1306,6 +1306,9 @@ fn document_chunk_cannot_commit_a_partial_character_or_exceed_the_budget() {
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod editor_guard_tests {
     use super::*;
     #[test]
