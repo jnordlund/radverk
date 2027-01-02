@@ -361,3 +361,57 @@ fn copies_yield_and_retry_edited_tabs_without_splicing_revisions() {
     sql.sort();
     assert_eq!(sql, [lines, replacement]);
 }
+
+#[test]
+fn keep_during_a_running_job_stores_every_requested_tab() {
+    use crate::closing::Cmd as Close;
+    #[derive(Clone, Copy, PartialEq)]
+    enum Before {
+        Keep,
+        Copy,
+        Failure,
+    }
+    for before in [Before::Keep, Before::Copy, Before::Failure] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("recovery");
+        let id = Uuid::new_v4().to_string();
+        let mut a = window(&root, &id);
+        toggle(&mut a);
+        a.active().editor.insert("SELECT 1;");
+        a.act(Action::New);
+        a.active().editor.insert("SELECT 2;");
+        a.begin_close(false, vec![0, 1]);
+        match before {
+            Before::Keep => {}
+            Before::Copy => {
+                a.recovery_tick(a.recovery.due.unwrap());
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while a.recovery.job.is_none() {
+                    assert!(Instant::now() < deadline);
+                    a.tick();
+                    std::thread::yield_now();
+                }
+            }
+            Before::Failure => a.recovery.update(|_| Err(ERROR.into())),
+        }
+        for tab in 0..2 {
+            a.act(Close::Select(tab));
+            a.act(Close::Keep);
+            a.act(Close::Keep);
+        }
+        assert!(a.tabs.iter().all(|t| a.keeping(t)));
+        a.act(Close::Finish);
+        assert_eq!(a.tabs.len(), 2);
+        settle(&mut a);
+        assert!(a.tabs.iter().all(|t| a.keeping(t)));
+        assert!(a.recovery.store.live.is_empty());
+        a.act(Close::Finish);
+        settle(&mut a);
+        assert!(a.dialog.is_none() && a.tabs.iter().all(|t| !t.editor.dirty()));
+        drop(a);
+        let copies = window(&root, &id).recovery.store.copies;
+        let mut sql: Vec<_> = copies.into_iter().map(|(_, draft)| draft.sql).collect();
+        sql.sort();
+        assert_eq!(sql, ["SELECT 1;", "SELECT 2;"]);
+    }
+}

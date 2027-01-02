@@ -305,6 +305,8 @@ pub struct Recovery {
     copy_due: bool,
     preparing: Option<Copies>,
     kept: BTreeMap<Uuid, kept::Kept>,
+    // Keep requests made while a job owns the store, in the order they came.
+    queued: VecDeque<(Uuid, Draft, Uuid)>,
     pub message: String,
     failed: bool,
     pub interrupted: Vec<String>,
@@ -350,6 +352,14 @@ impl Recovery {
         // The close worker can already have removed the tab's live copy.
         // Re-evaluate the open tabs as soon as it returns the store.
         self.due = Some(Instant::now());
+    }
+    /// Start the next requested draft, unless another job owns the store.
+    fn write_queued(&mut self) {
+        if self.job.is_none()
+            && let Some((id, draft, copy)) = self.queued.pop_front()
+        {
+            self.update(move |s| s.write(id, draft, Some(copy)));
+        }
     }
     fn update(&mut self, run: impl FnOnce(&mut Store) -> Result<()> + Send + 'static) {
         if self.job.is_some() {
@@ -433,11 +443,13 @@ impl App {
         }
     }
     pub fn keep_draft(&mut self, i: usize) {
-        if self.recovery.job.is_some() || !self.live() || !self.tabs[i].editor.dirty() {
+        let t = &self.tabs[i];
+        // A repeated request needs no second copy of text already being kept.
+        let waiting = self.recovery.job.is_some();
+        if !self.live() || !t.editor.dirty() || waiting && self.keeping(t) {
             return;
         }
-        let d = self.recovery_draft(i, self.tabs[i].editor.file_text());
-        let t = &self.tabs[i];
+        let d = self.recovery_draft(i, t.editor.file_text());
         let id = t.id;
         let copy = Uuid::new_v4();
         self.recovery.kept.insert(
@@ -448,7 +460,8 @@ impl App {
                 copy,
             },
         );
-        self.recovery.update(move |s| s.write(id, d, Some(copy)))
+        self.recovery.queued.push_back((id, d, copy));
+        self.recovery.write_queued();
     }
     fn refresh_recovery_choices(&mut self) {
         let root = self.recovery.store.root.clone();
@@ -468,7 +481,11 @@ impl App {
             self.recovery.message = match status {
                 Ok(()) => "Recovery updated.".into(),
                 Err(e) => {
-                    self.recovery.kept.clear();
+                    // Queued drafts are still to be written and report their own errors.
+                    let queued = &self.recovery.queued;
+                    self.recovery
+                        .kept
+                        .retain(|_, kept| queued.iter().any(|(_, _, copy)| *copy == kept.copy));
                     self.notice = e.into();
                     e.into()
                 }
@@ -480,6 +497,7 @@ impl App {
             if !self.recovery.store.root.as_os_str().is_empty() {
                 self.recovery.due.get_or_insert(now + INTERVAL);
             }
+            self.recovery.write_queued();
         }
         if self.recovery.job.is_some() {
             if let Some(mut copies) = self.recovery.preparing.take() {
