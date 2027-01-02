@@ -174,7 +174,8 @@ fn writes_without_a_predicate_get_review_even_on_dev() {
         assert!(!broad_write(sql), "{sql}");
     }
     for sql in [
-        "UPDATE t SET x = (SELECT MAX(x) FROM s WHERE y = 1)",
+        "UPDATE t SET x=(SELECT MAX(y) FROM s WHERE s.id=1)",
+        "DELETE t FROM t JOIN (SELECT id FROM s WHERE a=1) q ON 1=1",
         "DELETE t FROM t JOIN (SELECT id FROM s WHERE x = 1) s ON t.id = s.id",
         "UPDATE t SET x=1\nSELECT * FROM s WHERE y=2",
         "UPDATE t SET v='WHERE';",
@@ -197,6 +198,7 @@ fn destructive_statements_require_review_before_submission() {
     for env in ["LOCAL", "DEV", "STAGE", "PROD"] {
         for sql in [
             "DROP TABLE t",
+            "TRUNCATE TABLE t",
             "truncate table [dbo].[t]",
             "DELETE FROM t; DROP TABLE t",
         ] {

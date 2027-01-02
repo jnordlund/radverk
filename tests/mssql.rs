@@ -453,7 +453,7 @@ mod microsoft {
         let obj = |name: &str| objects.iter().find(|o| o.name == name).unwrap();
         for (name, reason) in [
             ("NoKey", "primary key"),
-            ("Triggered", "trigger"),
+            ("Intercepted", "trigger"),
             ("EmptyView", "Views"),
         ] {
             let (_, table) = load(&mut conn, obj(name)).await?;
@@ -538,6 +538,62 @@ mod microsoft {
         assert_eq!(saved[2], radverk::grid::Value::Null);
         let saved = table.plan(&saved, 1, Some(""))?.apply(&mut conn).await?;
         assert_eq!(saved[1].raw(), "");
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn edits_compare_precise_values_and_verify_after_triggers() -> Check {
+        use radverk::db::edit::load;
+        let mut conn = client().await?;
+        let objects = db::catalog(&mut conn).await?;
+        let obj = |name: &str| objects.iter().find(|o| o.name == name).unwrap();
+        let (grid, table) = load(&mut conn, obj("CommonTypes")).await?;
+        let table = table?;
+        let row = &grid.rows[0];
+        let changes = [
+            (1, Some("Malmö ")),
+            (2, Some("2026-03-04 05:06:07.1234568")),
+            (3, Some("9999999999999999999999999999999999.9999")),
+        ];
+        let fresh = table.plan_changes(row, &changes)?.apply(&mut conn).await?;
+        assert_eq!(fresh[1].raw(), "Malmö ");
+        assert_eq!(fresh[2].raw(), "2026-03-04 05:06:07.123456800");
+        assert_eq!(fresh[3].raw(), changes[2].1.unwrap());
+
+        let err = table
+            .plan(&fresh, 1, Some("東京"))?
+            .apply(&mut conn)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("without loss"), "{err}");
+        for change in [
+            "label='Malmö'",
+            "CreatedAt=DATEADD(nanosecond,100,CreatedAt)",
+            "amount=0.0001",
+        ] {
+            let grid = db::preview(&mut conn, obj("CommonTypes")).await?;
+            let stale = table.plan(&grid.rows[0], 4, None)?;
+            conn.simple_query(format!("UPDATE dbo.CommonTypes SET {change} WHERE id=1"))
+                .await?;
+            let err = stale.apply(&mut conn).await.unwrap_err();
+            assert!(err.to_string().contains("changed"), "{change}: {err}");
+        }
+
+        let (grid, table) = load(&mut conn, obj("Triggered")).await?;
+        let table = table?;
+        let plan = table.plan(&grid.rows[0], 1, Some("2"))?;
+        assert!(plan.review.contains("AFTER UPDATE"));
+        let row = plan.apply(&mut conn).await?;
+        assert_eq!((row[1].raw(), row[2].raw()), ("2".into(), "1".into()));
+        let err = table
+            .plan(&row, 1, Some("-7"))?
+            .apply(&mut conn)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Trigger changed"), "{err}");
+        let grid = db::preview(&mut conn, obj("Triggered")).await?;
+        assert_eq!(grid.rows[0], row);
         Ok(())
     }
 
@@ -1338,6 +1394,35 @@ FROM (VALUES
             "{r:?}"
         );
         assert!(!r.messages.contains("No rows retained"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires scripts/test-mssql.py"]
+    async fn single_select_stops_at_limit_and_keeps_the_same_session() {
+        let db = session();
+        let (_, setup) = collect(
+            db.submit("CREATE TABLE #tail(n int)".into(), 1, SECONDS)
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(setup.outcome, Outcome::Complete);
+        let sql = "SELECT value FROM GENERATE_SERIES(1, 1000000000) OPTION (MAXDOP 1)";
+        let (sets, report) = collect(db.submit(sql.into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+        assert!(report.partial && report.messages.contains("10,000 row limit"));
+        assert!(!report.messages.contains("may have committed"));
+        assert_eq!(sets[0].len(), 10_000);
+
+        // A missing semicolon must not cause the INSERT to be cancelled.
+        let sql = "SELECT value FROM GENERATE_SERIES(1, 10001) INSERT #tail VALUES (7)";
+        let (sets, report) = collect(db.submit(sql.into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+        assert!(report.partial);
+        assert_eq!(sets[0].len(), 10_000);
+        let (sets, report) =
+            collect(db.submit("SELECT n FROM #tail".into(), 1, SECONDS).unwrap()).await;
+        assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+        assert_eq!(sets[0], ["7"]);
     }
 
     #[tokio::test]

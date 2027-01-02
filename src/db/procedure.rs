@@ -164,110 +164,120 @@ impl Argument {
         if s.len() > MAX_INPUT || s.chars().any(char::is_control) {
             return Err("Use a single line of up to 4096 bytes.".into());
         }
-        let invalid = "Invalid value or outside the SQL type range.";
-        let value = match self.kind.as_str() {
-            "int" => s.parse::<i32>().map_err(|_| invalid)?.to_sql(),
-            "tinyint" => s.parse::<u8>().map_err(|_| invalid)?.to_sql(),
-            "smallint" => s.parse::<i16>().map_err(|_| invalid)?.to_sql(),
-            "bigint" => s.parse::<i64>().map_err(|_| invalid)?.to_sql(),
-            "bit" => match s {
-                "0" | "false" => false.to_sql(),
-                "1" | "true" => true.to_sql(),
-                _ => return Err("Use 0 or 1 for bit.".into()),
-            },
-            "uniqueidentifier" => s
-                .parse::<uuid::Uuid>()
-                .map_err(|_| "Enter a UUID.")?
-                .to_sql(),
-            "date" => date(s)?.to_sql(),
-            "time" => time(s, self.scale)?.to_sql(),
-            "datetime" | "datetime2" => {
-                let (day, clock) = s
-                    .split_once(['T', ' '])
-                    .ok_or("Use YYYY-MM-DD HH:MM:SS[.fraction].")?;
-                let day = date(day)?;
-                let legacy = self.kind == "datetime";
-                let clock = time(clock, if legacy { 3 } else { self.scale })?;
-                if legacy {
-                    if day < NaiveDate::from_ymd_opt(1753, 1, 1).unwrap() {
-                        return Err("Use a date from 1753-01-01 to 9999-12-31.".into());
-                    }
-                    if !matches!((clock.nanosecond() / 1_000_000) % 10, 0 | 3 | 7) {
-                        return Err("Use datetime milliseconds ending in 0, 3 or 7.".into());
-                    }
-                }
-                day.and_time(clock).to_sql()
-            }
-            "money" => {
-                let invalid = "Use a money amount in range with up to 4 decimal places.";
-                let (whole, fraction) = s.split_once('.').unwrap_or((s, ""));
-                let digits = whole.strip_prefix(['+', '-']).unwrap_or(whole);
-                if digits.is_empty()
-                    || fraction.len() > 4
-                    || !digits
-                        .bytes()
-                        .chain(fraction.bytes())
-                        .all(|b| b.is_ascii_digit())
-                {
-                    return Err(invalid.into());
-                }
-                // Parse the signed, scaled integer directly, including i64::MIN.
-                let scaled = format!("{whole}{fraction:0<4}")
-                    .parse::<i64>()
-                    .map_err(|_| invalid)?;
-                return Ok(SqlType::Money(Some(SqlMoney {
-                    msb_part: (scaled >> 32) as i32,
-                    lsb_part: scaled as i32,
-                })));
-            }
-            "float" | "real" => {
-                let invalid = "Use a finite number in range, e.g. -1.25e3.";
-                let zero = !s
-                    .split(['e', 'E'])
-                    .next()
-                    .unwrap()
-                    .bytes()
-                    .any(|b| matches!(b, b'1'..=b'9'));
-                if self.kind == "real" || self.precision <= 24 {
-                    s.parse::<f32>()
-                        .ok()
-                        .filter(|v| v.is_normal() || (*v == 0.0 && zero))
-                        .ok_or(invalid)?
-                        .to_sql()
-                } else {
-                    s.parse::<f64>()
-                        .ok()
-                        .filter(|v| v.is_normal() || (*v == 0.0 && zero))
-                        .ok_or(invalid)?
-                        .to_sql()
-                }
-            }
-            "numeric" | "decimal" => {
-                if !s
-                    .bytes()
-                    .all(|c| c.is_ascii_digit() || matches!(c, b'.' | b'-' | b'+'))
-                {
-                    return Err(invalid.into());
-                }
-                let dp = DecimalParts::from_string(s, self.precision, self.scale)
-                    .map_err(|_| "Check decimal precision and scale. Use a decimal point.")?;
-                return Ok(SqlType::Numeric(Some(dp)));
-            }
-            "nvarchar" | "nchar" | "varchar" | "char" => {
-                if !self.kind.starts_with('n') && !s.is_ascii() {
-                    return Err("Use Script as → EXEC for non-ASCII varchar or char.".into());
-                }
-                let length =
-                    s.encode_utf16().count() * if self.kind.starts_with('n') { 2 } else { 1 };
-                if self.bytes >= 0 && length > self.bytes as usize {
-                    return Err("Text exceeds the parameter length.".into());
-                }
-                s.to_sql()
-            }
-            _ => return Err(UNSUPPORTED.into()),
-        };
-        value.map_err(|_| invalid.into())
+        bind_value(&self.kind, self.bytes, self.precision, self.scale, s)
     }
+}
+
+// Grid writes and procedure calls use the same typed RPC values.
+pub(super) fn bind_value(
+    kind: &str,
+    bytes: i16,
+    precision: u8,
+    scale: u8,
+    s: &str,
+) -> Result<SqlType> {
+    let invalid = "Invalid value or outside the SQL type range.";
+    let value = match kind {
+        "int" => s.parse::<i32>().map_err(|_| invalid)?.to_sql(),
+        "tinyint" => s.parse::<u8>().map_err(|_| invalid)?.to_sql(),
+        "smallint" => s.parse::<i16>().map_err(|_| invalid)?.to_sql(),
+        "bigint" => s.parse::<i64>().map_err(|_| invalid)?.to_sql(),
+        "bit" => match s {
+            "0" | "false" => false.to_sql(),
+            "1" | "true" => true.to_sql(),
+            _ => return Err("Use 0 or 1 for bit.".into()),
+        },
+        "uniqueidentifier" => s
+            .parse::<uuid::Uuid>()
+            .map_err(|_| "Enter a UUID.")?
+            .to_sql(),
+        "date" => date(s)?.to_sql(),
+        "time" => time(s, scale)?.to_sql(),
+        "datetime" | "datetime2" => {
+            let (day, clock) = s
+                .split_once(['T', ' '])
+                .ok_or("Use YYYY-MM-DD HH:MM:SS[.fraction].")?;
+            let day = date(day)?;
+            let legacy = kind == "datetime";
+            let clock = time(clock, if legacy { 3 } else { scale })?;
+            if legacy {
+                if day < NaiveDate::from_ymd_opt(1753, 1, 1).unwrap() {
+                    return Err("Use a date from 1753-01-01 to 9999-12-31.".into());
+                }
+                if !matches!((clock.nanosecond() / 1_000_000) % 10, 0 | 3 | 7) {
+                    return Err("Use datetime milliseconds ending in 0, 3 or 7.".into());
+                }
+            }
+            day.and_time(clock).to_sql()
+        }
+        "money" => {
+            let invalid = "Use a money amount in range with up to 4 decimal places.";
+            let (whole, fraction) = s.split_once('.').unwrap_or((s, ""));
+            let digits = whole.strip_prefix(['+', '-']).unwrap_or(whole);
+            if digits.is_empty()
+                || fraction.len() > 4
+                || !digits
+                    .bytes()
+                    .chain(fraction.bytes())
+                    .all(|b| b.is_ascii_digit())
+            {
+                return Err(invalid.into());
+            }
+            // Parse the signed, scaled integer directly, including i64::MIN.
+            let scaled = format!("{whole}{fraction:0<4}")
+                .parse::<i64>()
+                .map_err(|_| invalid)?;
+            return Ok(SqlType::Money(Some(SqlMoney {
+                msb_part: (scaled >> 32) as i32,
+                lsb_part: scaled as i32,
+            })));
+        }
+        "float" | "real" => {
+            let invalid = "Use a finite number in range, e.g. -1.25e3.";
+            let zero = !s
+                .split(['e', 'E'])
+                .next()
+                .unwrap()
+                .bytes()
+                .any(|b| matches!(b, b'1'..=b'9'));
+            if kind == "real" || precision <= 24 {
+                s.parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_normal() || (*v == 0.0 && zero))
+                    .ok_or(invalid)?
+                    .to_sql()
+            } else {
+                s.parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_normal() || (*v == 0.0 && zero))
+                    .ok_or(invalid)?
+                    .to_sql()
+            }
+        }
+        "numeric" | "decimal" => {
+            if !s
+                .bytes()
+                .all(|c| c.is_ascii_digit() || matches!(c, b'.' | b'-' | b'+'))
+            {
+                return Err(invalid.into());
+            }
+            let dp = DecimalParts::from_string(s, precision, scale)
+                .map_err(|_| "Check decimal precision and scale. Use a decimal point.")?;
+            return Ok(SqlType::Numeric(Some(dp)));
+        }
+        "nvarchar" | "nchar" | "varchar" | "char" => {
+            if !kind.starts_with('n') && !s.is_ascii() {
+                return Err("Use Script as → EXEC for non-ASCII varchar or char.".into());
+            }
+            let length = s.encode_utf16().count() * if kind.starts_with('n') { 2 } else { 1 };
+            if bytes >= 0 && length > bytes as usize {
+                return Err("Text exceeds the parameter length.".into());
+            }
+            s.to_sql()
+        }
+        _ => return Err(UNSUPPORTED.into()),
+    };
+    value.map_err(|_| invalid.into())
 }
 
 fn date(s: &str) -> Result<NaiveDate> {
