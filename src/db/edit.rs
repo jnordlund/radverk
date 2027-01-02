@@ -326,8 +326,17 @@ impl Field {
         if !matches!(self.kind.as_str(), "varchar" | "char") {
             return Ok(param);
         }
-        let collation = self.collation.as_deref().ok_or(METADATA)?;
-        let encoded = format!("CONVERT(varchar(max),{param} COLLATE {})", quote(collation));
+        // COLLATE requires a bare collation name. Accept only one catalog
+        // token before interpolating it into the conversion expression.
+        let collation = self
+            .collation
+            .as_deref()
+            .filter(|name| {
+                name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+            .ok_or(METADATA)?;
+        let encoded = format!("CONVERT(varchar(max),{param} COLLATE {collation})");
         let decoded = format!("CONVERT(nvarchar(max),{encoded})");
         let matches = exact_text(&decoded, &param);
         let too_long = if self.bytes >= 0 {
@@ -987,6 +996,25 @@ mod tests {
     }
 
     #[test]
+    fn varchar_requires_a_single_catalog_collation_name() {
+        let mut table = fixture();
+        let field = &mut Arc::get_mut(&mut table).unwrap().fields[1];
+        field.kind = "varchar".into();
+        for name in [
+            None,
+            Some(""),
+            Some("1"),
+            Some("[Latin1_General_100_CI_AS]"),
+            Some("Latin1_General_100_CI_AS extra"),
+        ] {
+            field.collation = name.map(str::to_owned);
+            let mut checks = String::new();
+            assert!(field.assignment(1, &mut checks).is_err());
+            assert!(checks.is_empty());
+        }
+    }
+
+    #[test]
     fn varchar_conversions_and_trigger_checks_are_in_the_reviewed_plan() {
         let mut table = fixture();
         let t = Arc::get_mut(&mut table).unwrap();
@@ -1002,7 +1030,7 @@ mod tests {
             .plan_changes(&row, &[(1, Some("Malmö")), (2, None)])
             .unwrap();
         let sql = plan.template();
-        assert!(sql.contains("@P2 COLLATE [Latin1_General_100_CI_AS]"));
+        assert!(sql.contains("@P2 COLLATE Latin1_General_100_CI_AS)"));
         assert!(sql.contains("THROW 51043") && !sql.contains("Malmö"));
         assert!(sql.contains("OUTPUT 1 INTO @changed") && sql.contains("COUNT(*) FROM @changed"));
         assert!(sql.contains("DATALENGTH(CONVERT(nvarchar(max),[note]))"));
