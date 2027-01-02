@@ -334,7 +334,7 @@ fn review_binds_target_and_draft_without_replaying() {
     assert_eq!(app.agents.proposals[3].state, State::Expired);
     assert_eq!(app.agents.proposals[4].state, State::Expired);
     assert_eq!(app.agents.proposals[5].state, State::Running);
-    result.status = "Disconnected";
+    result.status = crate::app::Status::Disconnected;
     app.agents.finished(&result);
     assert_eq!(app.agents.proposals[5].state, State::Unknown);
     let peer = pair(&mut app, "helper");
@@ -349,7 +349,7 @@ fn review_binds_target_and_draft_without_replaying() {
     request(&mut app, &peer, submit("done"));
     app.agents.proposals[6].authorize(false).unwrap();
     app.agents.proposals[6].run = Some(result.id);
-    result.status = "Done";
+    result.status = crate::app::Status::Done;
     app.agents.finished(&result);
     assert_eq!(
         request(&mut app, &peer, submit("done"))["data"]["status"],

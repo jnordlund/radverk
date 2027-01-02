@@ -26,7 +26,6 @@ pub const TABLES: [&str; 4] = ["Users", "Accounts", "Queue", "Wide"];
 pub const LIMIT: usize = 10_000;
 pub const SAMPLE: &str = "SELECT TOP (100)\n    Id, FirstName, LastName, City\nFROM dbo.Users\nWHERE Active = 1\nORDER BY Id DESC;";
 pub const WIDE: &str = "SELECT * FROM dbo.Wide;";
-pub const UNSUPPORTED: &str = "Unsupported SQL";
 pub const SAMPLE_HINT: &str =
     "Demo supports only sample queries. Press Esc, then 2 and v to preview a table.";
 

@@ -420,6 +420,9 @@ fn database_change_keeps_sql_but_invalidates_the_old_tab_and_schema() {
     app.sources[0].login = |_| Err("Fixture only".into());
     app.active().editor.insert("SELECT 42");
     let sql = app.tab().editor.text();
+    let mut unknown = app.blank(0, "unknown", "");
+    lose_session(&mut unknown);
+    app.tabs.push(unknown);
     app.act(ListDatabases);
     settle(&mut app);
     app.databases
@@ -448,6 +451,9 @@ fn database_change_keeps_sql_but_invalidates_the_old_tab_and_schema() {
     settle(&mut app);
     assert!(app.tab().query.lost);
     assert_eq!(app.tab().editor.text(), sql);
+    use crate::query::TransactionState::{Closed, Unknown};
+    assert_eq!(app.tabs[0].transaction_state(), Closed);
+    assert_eq!(app.tabs[1].transaction_state(), Unknown);
     assert_eq!(app.sources[0].profile.database, "radverk_test");
     assert!(app.sources[0].status.contains("Database changed"));
 }

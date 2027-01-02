@@ -100,7 +100,7 @@ impl Canvas<'_, '_> {
         let page = &t.cell.page;
         let x = area.x + 1;
         let y = area.y;
-        let active = t.status == "Table preview";
+        let active = t.status == crate::app::Status::TablePreview;
         if page.pageable() {
             self.button(
                 x,
@@ -131,7 +131,7 @@ impl Canvas<'_, '_> {
                 if active {
                     "Top 100 · no unique key"
                 } else {
-                    t.status
+                    t.status.label()
                 },
                 ink(DIM),
             );

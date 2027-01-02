@@ -623,7 +623,12 @@ fn isolated_reserved_completions() {
     app.active().editor.insert(&sql);
     key(&mut app, F(5));
     settle_with_timeout(&mut app, Duration::from_secs(20));
-    assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+    assert_eq!(
+        app.tab().status,
+        Status::Done,
+        "{}",
+        app.tab().query.messages
+    );
     assert_eq!(app.tab().grid.rows[0].len(), WORDS.len() * 2);
     app.focus(Pane::Editor);
     key(&mut app, F(9));

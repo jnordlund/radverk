@@ -1,7 +1,7 @@
 //! Export and clipboard transfer.
 mod clipboard;
 use crate::{
-    app::{App, Dialog, Pane},
+    app::{App, Dialog, Pane, Status},
     workspace::{poll, start},
 };
 use clipboard::Clipboard;
@@ -135,7 +135,7 @@ impl App {
         };
         let status = if g.partial {
             " · Partial · Only loaded rows are available"
-        } else if t.status == "Partial" {
+        } else if t.status == Status::Partial {
             " · Other results partial or omitted"
         } else {
             ""
@@ -188,8 +188,8 @@ impl App {
         {
             Some("Wait for the query to finish or cancel it")
         } else if t.grid.messages
-            || (self.live() && t.query.sets.is_empty() && t.status != "Table preview")
-            || (!self.live() && (t.last_sql.is_empty() || t.status == crate::demo::UNSUPPORTED))
+            || (self.live() && t.query.sets.is_empty() && t.status != Status::TablePreview)
+            || (!self.live() && (t.last_sql.is_empty() || t.status == Status::Unsupported))
         {
             Some("Select a result grid to export")
         } else {

@@ -21,7 +21,7 @@ pub(super) fn pair(a: Grid, b: Grid) -> App {
     let mut app = query_fixture("PROD");
     let tab = app.active();
     tab.grid = a;
-    tab.status = "Done";
+    tab.status = Status::Done;
     tab.query.sets = vec![Grid::default(), b];
     app.focus(Pane::Results);
     app
@@ -62,10 +62,10 @@ fn comparison_updates_b_when_another_tab_finishes_filtering() {
     let mut app = query_fixture("DEV");
     let a = app.active();
     a.preview = true;
-    a.status = "Table preview";
+    a.status = Status::TablePreview;
     a.grid = grid(&["Id"], vec![vec![Number(1)]]);
     let mut b = app.blank(0, "Other", "");
-    b.status = "Partial";
+    b.status = Status::Partial;
     b.query.sets.push(Grid::default());
     b.grid = filtering_result();
     app.tabs.push(b);
@@ -247,14 +247,14 @@ fn preview_and_filtered_partial_results_use_only_visible_loaded_rows() {
     let t = app.active();
     t.query.origin = Some(Box::new(page));
     t.preview = true;
-    t.status = "Table preview";
+    t.status = Status::TablePreview;
     t.grid = grid(&["n"], vec![vec![Number(1)]]);
     let mut other = app.blank(1, "query", "SELECT 1");
     other.grid = grid(&["n"], vec![vec![Number(2)], vec![Number(1)]]);
     other.grid.filter = "1".into();
     other.grid.refresh();
     other.grid.messages = true;
-    other.status = "Partial";
+    other.status = Status::Partial;
     other.query.sets.push(Grid::default());
     let mut origin = radverk::db::execution::Origin::new(&app.sources[1].profile, "query");
     origin.sets.push("query".into());
@@ -276,10 +276,10 @@ fn preview_and_filtered_partial_results_use_only_visible_loaded_rows() {
     }
     assert!(app.tabs[1].grid.messages);
     key(&mut app, Char('q'));
-    app.tabs[1].status = "Failed";
+    app.tabs[1].status = Status::Failed;
     key(&mut app, Char('d'));
     assert!(app.dialog.is_none() && app.notice.contains("second result"));
-    app.active().status = "Reload required";
+    app.active().status = Status::ReloadRequired;
     key(&mut app, Char('d'));
     assert!(app.dialog.is_none() && app.notice.contains("finished result"));
 }
@@ -290,11 +290,11 @@ fn original_row_reveals_a_preview_left_on_messages() {
         let mut app = query_fixture("DEV");
         let a = app.active();
         a.preview = true;
-        a.status = "Table preview";
+        a.status = Status::TablePreview;
         a.grid = grid(&["Id"], vec![vec![Number(1)]]);
         let mut b = app.blank(0, "Other", "");
         b.preview = true;
-        b.status = "Table preview";
+        b.status = Status::TablePreview;
         b.grid = grid(&["Id"], vec![vec![Number(1)], vec![Number(2)]]);
         b.grid.messages = true;
         app.tabs.push(b);
@@ -628,7 +628,12 @@ fn isolated_result_context() {
         app.active().editor.insert(&sql);
         app.run_editor(radverk::db::execution::Mode::Run);
         settle_with_timeout(app, Duration::from_secs(20));
-        assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+        assert_eq!(
+            app.tab().status,
+            Status::Done,
+            "{}",
+            app.tab().query.messages
+        );
     };
     app.active().file = Some(crate::files::Document {
         path: "context.sql".into(),
@@ -664,7 +669,12 @@ fn isolated_result_context() {
     paint(&mut app, 100, 28);
     click(&mut app, Confirm);
     settle_with_timeout(&mut app, Duration::from_secs(20));
-    assert_eq!(app.tab().status, "Profiled", "{}", app.tab().query.messages);
+    assert_eq!(
+        app.tab().status,
+        Status::Profiled,
+        "{}",
+        app.tab().query.messages
+    );
     assert!(app.tab().has_plan(), "{}", app.tab().query.messages);
     app.act(PlanTree);
     settle(&mut app);
@@ -685,10 +695,10 @@ fn message_only_batch_cannot_supply_either_side_but_an_empty_select_can() {
     let mut app = query_fixture("DEV");
     let a = app.active();
     a.grid = grid(&["Result"], vec![vec![Number(1)]]);
-    a.status = "Done";
+    a.status = Status::Done;
     a.query.sets = vec![Grid::default()];
     let mut b = app.blank(0, "PrintOnly", "PRINT 'hello'");
-    b.status = "Done";
+    b.status = Status::Done;
     b.grid = Grid::new(vec![Column::new("Result", "", 16)], vec![]);
     b.grid.messages = true;
     b.query.outcome = Some(radverk::db::execution::Outcome::Complete);
@@ -716,7 +726,12 @@ fn isolated_comparison_inputs() {
         app.active().editor.insert(sql);
         app.run_editor(radverk::db::execution::Mode::Run);
         settle_with_timeout(app, Duration::from_secs(20));
-        assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+        assert_eq!(
+            app.tab().status,
+            Status::Done,
+            "{}",
+            app.tab().query.messages
+        );
     };
     run(&mut app, "SELECT 1 AS [Result];");
     app.act(New);
@@ -828,7 +843,7 @@ fn comparison_export_follows_swapped_pages_and_filters_without_leaking_labels() 
     let a = app.active();
     a.preview = true;
     a.cell.page.offset = 100;
-    a.status = "Table preview";
+    a.status = Status::TablePreview;
     a.grid = grid(
         &["Id", "Note"],
         vec![vec![Number(1), Text("hidden-value".into())]],
@@ -838,7 +853,7 @@ fn comparison_export_follows_swapped_pages_and_filters_without_leaking_labels() 
     b.grid = grid(&["Id"], vec![vec![Number(1)], vec![Number(2)]]);
     b.grid.filter = "1".into();
     b.grid.refresh();
-    b.status = "Partial";
+    b.status = Status::Partial;
     b.query.sets.push(Grid::default());
     app.tabs.push(b);
     app.focus(Pane::Results);

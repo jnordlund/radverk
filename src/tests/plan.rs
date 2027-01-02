@@ -104,7 +104,7 @@ fn fixture() -> App {
         ]),
     ];
     tab.grid = Grid::new(vec![Column::new("Id", "int", 10)], vec![vec![I(1)]]);
-    tab.status = "Profiled";
+    tab.status = Status::Profiled;
     app.focus(Pane::Results);
     app
 }

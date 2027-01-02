@@ -1,3 +1,4 @@
+use super::Status;
 use crate::{
     demo,
     editor::Editor,
@@ -26,7 +27,7 @@ pub struct Tab {
     pub target: usize,
     pub editor: Editor,
     pub grid: Grid,
-    pub status: &'static str,
+    pub status: Status,
     pub last_sql: String,
     pub preview: bool,
     pub job: Option<Receiver<Vec<Row>>>,
@@ -130,7 +131,11 @@ impl Tab {
             target,
             editor,
             grid,
-            status: if count == 0 { "Ready" } else { "Simulated" },
+            status: if count == 0 {
+                Status::Ready
+            } else {
+                Status::Simulated
+            },
             last_sql: if count == 0 {
                 String::new()
             } else {
@@ -163,7 +168,7 @@ impl Tab {
             && !self.grid.cols.is_empty()
             && (!self.grid.rows.is_empty()
                 || !self.query.sets.is_empty()
-                || self.status == "Table preview")
+                || self.status == Status::TablePreview)
     }
     pub(crate) fn finish_restore(&mut self, result: radverk::storage::Result<Document>) {
         let Some(path) = self.missing_file.as_ref() else {
@@ -248,20 +253,20 @@ impl Tab {
         let sql = &self.last_sql;
         if demo::matches(sql, demo::SAMPLE) {
             self.grid = demo::sample_grid();
-            self.status = "Simulated";
+            self.status = Status::Simulated;
         } else if demo::matches(sql, demo::WIDE) {
             self.grid = Grid::new(demo::schema(3), vec![]);
-            self.status = "Streaming";
+            self.status = Status::Streaming;
             self.job = Some(demo::stream(3));
         } else if let Some(table) =
             (0..demo::TABLES.len()).find(|&i| demo::matches(sql, &demo::preview(i)))
         {
             self.grid = Grid::new(demo::schema(table), demo::rows(table, 0..100));
-            self.status = "Simulated";
+            self.status = Status::Simulated;
         } else {
             // Grid navigation needs a current column even without a result.
             self.grid = Grid::new(vec![crate::grid::Column::new("Result", "", 16)], vec![]);
-            self.status = demo::UNSUPPORTED;
+            self.status = Status::Unsupported;
         }
         self.ms = self.start.elapsed().as_millis();
     }
@@ -330,7 +335,7 @@ impl Tab {
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.job = None;
                     self.grid.partial = true;
-                    self.status = "Partial"
+                    self.status = Status::Partial
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }

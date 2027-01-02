@@ -1,5 +1,5 @@
 use crate::{
-    app::{Action, App, Dialog, Pane, Tab},
+    app::{Action, App, Dialog, Pane, Status, Tab},
     dialog::input,
     rows::Command,
     workspace::{Job, poll, start},
@@ -56,7 +56,7 @@ impl Tab {
                     Applied::Cell(id, row) => {
                         self.grid.replace_preview_row(id, row);
                         if self.cell.page.filters.is_empty() && self.cell.page.sorts.is_empty() {
-                            self.status = "Table preview";
+                            self.status = Status::TablePreview;
                             self.cell.last_update = Some(Ok("Updated and reloaded one row."));
                             return Some(self.cell.message());
                         }
@@ -74,7 +74,7 @@ impl Tab {
                 return None;
             }
             Err(e) => {
-                self.status = "Reload required";
+                self.status = Status::ReloadRequired;
                 self.cell.last_update = Some(Err(e));
                 self.grid.messages = true;
             }
@@ -418,7 +418,7 @@ impl App {
         let tab = self.active();
         tab.start = std::time::Instant::now();
         tab.ms = 0;
-        tab.status = "Updating…";
+        tab.status = Status::Updating;
         tab.cell.last_update = None;
         tab.cell.pending = Some(start(move || {
             plan.save(&draft.profile, login)

@@ -3,7 +3,7 @@ mod data;
 use crate::{
     app::{
         Action::{self, *},
-        App, Dialog, Pane, Tab as ResultTab,
+        App, Dialog, Pane, Status, Tab as ResultTab,
     },
     document::Document,
     grid::Grid,
@@ -51,7 +51,7 @@ impl ResultTab {
             && self.query.run.is_none()
             && matches!(
                 self.status,
-                "Done" | "Partial" | "Table preview" | "Simulated"
+                Status::Done | Status::Partial | Status::TablePreview | Status::Simulated
             )
     }
 }
@@ -110,7 +110,7 @@ impl Source {
             g.order().len(),
             g.cols.len()
         );
-        let partial = g.partial || t.status == "Partial";
+        let partial = g.partial || t.status == Status::Partial;
         if g.partial {
             scope.push_str(" · Partial");
         } else if partial {

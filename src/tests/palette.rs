@@ -493,8 +493,11 @@ fn jobs_keep_attention_rows_and_only_copy_the_local_report() {
     let mut app = App::new();
     let focus = app.focus;
     app.active().save_error = Some("private-save-diagnostic".into());
-    app.inbox
-        .finished(app.tab().id, "sensitive SQL literal", 123);
+    app.inbox.finished(
+        app.tab().id,
+        Status::ReadFailed("sensitive SQL literal"),
+        123,
+    );
     app.act(JobsPanel);
     paint(&mut app, 80, 24);
     click(&mut app, JobCommand(C::Read));
@@ -718,8 +721,8 @@ fn job_filters_and_read_marks_follow_notices_even_as_tabs_change() {
     use crate::jobs::Filter::*;
     let mut a = query_fixture("DEV");
     let id = a.tab().id;
-    a.inbox.finished(id, "Failed", 1);
-    a.inbox.finished(id, "Done", 2);
+    a.inbox.finished(id, Status::Failed, 1);
+    a.inbox.finished(id, Status::Done, 2);
     a.act(New);
     let current = a.tab().id;
     assert_ne!(id, current);
@@ -733,7 +736,7 @@ fn job_filters_and_read_marks_follow_notices_even_as_tabs_change() {
     click(&mut a, JobFilter(Unread));
     paint(&mut a, 80, 24);
     key(&mut a, Down);
-    a.inbox.finished(current, "Done", 3);
+    a.inbox.finished(current, Status::Done, 3);
     key(&mut a, Char('m'));
     assert_eq!(a.job_counts(), [0, 1, 2]);
     assert!(
@@ -799,11 +802,12 @@ fn isolated_job_cancel_only_selected_query() {
     key(&mut a, Esc);
     settle_with_timeout(&mut a, Duration::from_secs(20));
     assert_eq!(
-        a.tabs[first].status, "Cancelled",
+        a.tabs[first].status,
+        Status::Cancelled,
         "{}",
         a.tabs[first].query.messages
     );
-    assert_eq!(a.tabs[second].status, "Done");
+    assert_eq!(a.tabs[second].status, Status::Done);
     assert_eq!(a.tabs[second].grid.rows[0][0].raw(), "222");
 }
 

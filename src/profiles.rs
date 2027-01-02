@@ -7,7 +7,7 @@ pub use save::SaveProblem;
 use crate::{
     app::{
         Action::{self, *},
-        App, Dialog,
+        App, Dialog, Status,
     },
     cli::{Launch, NextLaunch},
     connections::{self, Edit as GroupEdit},
@@ -2382,7 +2382,7 @@ impl App {
                     t.cell = Default::default();
                     t.preview = false;
                     t.sync_catalog(s);
-                    t.status = "Profile changed";
+                    t.status = Status::ProfileChanged;
                 }
             }
         }

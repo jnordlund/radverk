@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::Status;
 
 impl Canvas<'_, '_> {
     pub(super) fn results(&mut self, app: &mut App) {
@@ -106,19 +107,19 @@ impl Canvas<'_, '_> {
         } else {
             t.ms
         };
-        let status = if t.status == demo::UNSUPPORTED {
+        let status = if t.status == Status::Unsupported {
             "No result".into()
-        } else if t.status == "Simulated" {
+        } else if t.status == Status::Simulated {
             if r.width > 65 {
                 format!("{label} · {count} rows · {}", query_time(ms))
             } else {
                 format!("{label} · {count}")
             }
         } else if live && t.query.has_output() {
-            let status = if t.status == "Partial" && !g.partial && !g.messages {
+            let status = if t.status == Status::Partial && !g.partial && !g.messages {
                 "Other results partial"
             } else {
-                t.status
+                t.status.label()
             };
             let partial = if g.partial && status != "Partial" {
                 " · Partial"
@@ -132,7 +133,7 @@ impl Canvas<'_, '_> {
         } else {
             format!("{} · {count}", t.status)
         };
-        let reserved = if t.query.can_monitor() && t.status != "Cancelling" {
+        let reserved = if t.query.can_monitor() && t.status != Status::Cancelling {
             self.button(
                 r.x + 26,
                 r.y,
@@ -162,7 +163,7 @@ impl Canvas<'_, '_> {
         };
         let sx = r.right() - 4 - status.width() as u16;
         self.put(sx, r.y, r.width - 28, &format!(" {status} "), ink(GOLD));
-        if t.status == demo::UNSUPPORTED && !g.messages {
+        if t.status == Status::Unsupported && !g.messages {
             self.f.render_widget(
                 Paragraph::new(demo::SAMPLE_HINT)
                     .style(ink(GOLD))
@@ -171,7 +172,7 @@ impl Canvas<'_, '_> {
             );
             return;
         }
-        if t.status == crate::query::WAITING_FOR_KEYCHAIN {
+        if t.status == Status::WaitingForCredentials {
             let source = &app.sources[t.target];
             let hint = if source.job.is_some() {
                 "F6 cancels only this run.\nObjects may still connect."
@@ -284,7 +285,7 @@ impl Canvas<'_, '_> {
                 );
                 view = t.query.message_display(header, &t.last_sql);
                 std::mem::take(&mut view.text)
-            } else if t.status == demo::UNSUPPORTED {
+            } else if t.status == Status::Unsupported {
                 format!("{}\n\n{}", demo::SAMPLE_HINT, t.last_sql)
             } else if let Some(name) = source {
                 format!(

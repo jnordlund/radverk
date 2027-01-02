@@ -36,7 +36,7 @@ fn isolated_diagnostics() {
     settle_with_timeout(&mut app, Duration::from_secs(15));
     assert_eq!(
         app.tab().status,
-        "Estimated plan",
+        Status::EstimatedPlan,
         "{}",
         app.tab().query.messages
     );
@@ -56,7 +56,12 @@ fn isolated_diagnostics() {
     assert!(screen.contains("Writes can commit") && screen.contains("DEV"));
     click(&mut app, Confirm);
     settle_with_timeout(&mut app, Duration::from_secs(15));
-    assert_eq!(app.tab().status, "Profiled", "{}", app.tab().query.messages);
+    assert_eq!(
+        app.tab().status,
+        Status::Profiled,
+        "{}",
+        app.tab().query.messages
+    );
     assert!(
         app.tab().query.messages.contains("Actual plan"),
         "{}",
@@ -117,7 +122,12 @@ fn isolated_message_levels() {
     ));
     key(&mut app, F(5));
     settle_with_timeout(&mut app, Duration::from_secs(15));
-    assert_eq!(app.tab().status, "Failed", "{}", app.tab().query.messages);
+    assert_eq!(
+        app.tab().status,
+        Status::Failed,
+        "{}",
+        app.tab().query.messages
+    );
     assert!(app.tab().grid.messages);
     assert_eq!(app.tab().query.error_line(), Some(3));
     app.focus(Pane::Results);
@@ -151,7 +161,7 @@ fn isolated_message_levels() {
     app.active().editor.insert("SELECT 17 AS value;");
     key(&mut app, F(5));
     settle(&mut app);
-    assert_eq!(app.tab().status, "Done");
+    assert_eq!(app.tab().status, Status::Done);
     assert!(!app.tab().grid.messages && app.tab().query.review.position().is_none());
     assert_eq!(app.tab().query.review.label(), "All");
 }
@@ -173,14 +183,19 @@ fn isolated_bom_file() {
     let (_dir, mut app) = marked_file("SELECT 42 AS v;\r\n");
     key(&mut app, F(5));
     settle_with_timeout(&mut app, Duration::from_secs(15));
-    assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+    assert_eq!(
+        app.tab().status,
+        Status::Done,
+        "{}",
+        app.tab().query.messages
+    );
     assert_eq!(app.tab().grid.rows[0][0].raw(), "42");
     app.focus(Pane::Editor);
     key(&mut app, F(9));
     settle_with_timeout(&mut app, Duration::from_secs(15));
     assert_eq!(
         app.tab().status,
-        "Estimated plan",
+        Status::EstimatedPlan,
         "{}",
         app.tab().query.messages
     );
@@ -199,7 +214,7 @@ fn isolated_bom_statement() {
     settle_with_timeout(&mut app, Duration::from_secs(20));
     assert_eq!(
         app.tab().status,
-        "Done",
+        Status::Done,
         "{} {}",
         app.notice,
         app.tab().query.messages

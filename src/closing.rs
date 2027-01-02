@@ -1,5 +1,5 @@
 //! Closing is a plan over tab IDs and document revisions, never a list of positions.
-use crate::app::{Action, App, Dialog, Pane, Tab};
+use crate::app::{Action, App, Dialog, Pane, Status, Tab};
 use std::collections::BTreeSet;
 use std::{fs::File, sync::mpsc::Receiver};
 use uuid::Uuid;
@@ -236,7 +236,7 @@ impl App {
             Cancel if t.query_running() => {
                 if let Some(run) = &t.query.run {
                     run.cancel();
-                    self.tabs[i].status = "Cancelling"
+                    self.tabs[i].status = Status::Cancelling
                 } else {
                     self.stop_demo(i);
                     // Dropping the last demo job can leave no further tick to finish the plan.

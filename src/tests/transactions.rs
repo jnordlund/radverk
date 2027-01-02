@@ -120,6 +120,26 @@ fn transaction_approval_rejects_changed_tab_session_database_and_state() {
 }
 
 #[test]
+fn an_unknown_outcome_survives_a_profile_change() {
+    use crate::query::TransactionState::{Closed, Unknown};
+    let mut app = query_fixture("DEV");
+    lose_session(app.active());
+    let other = app.blank(0, "other", "SELECT 1;");
+    app.tabs.push(other);
+    assert_eq!(app.tab().transaction_state(), Unknown);
+    let old = app.sources[0].profile.clone();
+    let mut next = old.clone();
+    next.id = uuid::Uuid::new_v4().to_string();
+    app.update_sources(Some(&old), Some(&next));
+    assert_eq!(app.tabs[0].transaction_state(), Unknown);
+    // A session that had nothing in flight is only closed.
+    assert_eq!(app.tabs[1].transaction_state(), Closed);
+    assert!(paint(&mut app, 80, 24).contains("F12 TX · Unknown"));
+    key(&mut app, F(12));
+    assert!(paint(&mut app, 80, 24).contains("Outcome unknown. Verify changes separately."));
+}
+
+#[test]
 fn failed_begin_never_retries_or_reports_an_open_transaction() {
     let mut app = query_fixture("DEV");
     app.sources[0].login = |_| Err("Synthetic login failure".into());
@@ -264,7 +284,7 @@ fn isolated_lost_commit() {
     a.active().editor.insert("SELECT 123;");
     key(&mut a, F(5));
     settle_with_timeout(&mut a, Duration::from_secs(10));
-    assert_eq!(a.tab().status, "Done");
+    assert_eq!(a.tab().status, Status::Done);
     a.act(ReviewTransaction(Commit));
     assert!(paint(&mut a, 80, 24).contains("y  Commit"));
     drop_reply.store(true, Ordering::SeqCst);

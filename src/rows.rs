@@ -1,6 +1,6 @@
 //! Hold the exact destination and preview until the user approves a write.
 use crate::{
-    app::{Action, App, Dialog, Pane},
+    app::{Action, App, Dialog, Pane, Status},
     cell::Applied,
     dialog::input,
     query::ReviewBody,
@@ -511,9 +511,9 @@ impl App {
         tab.start = Instant::now();
         tab.ms = 0;
         tab.status = match change {
-            Change::Insert { .. } => "Inserting…",
-            Change::Delete(..) => "Deleting…",
-            Change::Import(_) => "Importing CSV…",
+            Change::Insert { .. } => Status::Inserting,
+            Change::Delete(..) => Status::Deleting,
+            Change::Import(_) => Status::Importing,
         };
         tab.cell.last_update = None;
         tab.cell.pending = Some(start(move || match change {

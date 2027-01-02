@@ -1,6 +1,6 @@
 //! Reports are built from an allowlist, never from SQL, profile data or raw errors.
 use crate::{
-    app::{Action, App, Dialog},
+    app::{Action, App, Dialog, Status},
     workspace::{Job, poll, start},
 };
 use crossterm::event::{KeyCode::*, KeyEvent};
@@ -104,13 +104,17 @@ impl Inbox {
     pub fn unread(&self) -> usize {
         self.notices.iter().filter(|n| n.unread).count()
     }
-    pub fn finished(&mut self, tab: Uuid, status: &str, ms: u128) {
+    pub fn finished(&mut self, tab: Uuid, status: Status, ms: u128) {
         self.notices.push_front(Notice {
             id: Uuid::new_v4(),
             unread: true,
             attention: matches!(
                 status,
-                "Failed" | "Disconnected" | "Timed out" | "Partial" | "Cancelled · Partial"
+                Status::Failed
+                    | Status::Disconnected
+                    | Status::TimedOut
+                    | Status::Partial
+                    | Status::CancelledPartial
             ),
             tab,
             text: format!("{status} · {ms} ms"),
@@ -396,7 +400,7 @@ impl App {
                 )
             }
             if t.query_running() {
-                let cancelling = t.status == "Cancelling";
+                let cancelling = t.status == Status::Cancelling;
                 visit(
                     Source::Run(t.id, t.start),
                     Running,
@@ -408,7 +412,7 @@ impl App {
                         if cancelling {
                             "cancel requested"
                         } else {
-                            t.status
+                            t.status.label()
                         },
                         t.start.elapsed().as_secs()
                     ),
@@ -505,7 +509,10 @@ impl App {
         match source {
             Source::Run(id, start) => {
                 let Some(i) = self.tabs.iter().position(|t| {
-                    t.id == id && t.start == start && t.query_running() && t.status != "Cancelling"
+                    t.id == id
+                        && t.start == start
+                        && t.query_running()
+                        && t.status != Status::Cancelling
                 }) else {
                     return false;
                 };
