@@ -18,7 +18,7 @@ mod share;
 pub mod wire;
 
 use crate::{
-    app::{App, Tab},
+    app::{App, Status, Tab},
     workspace::Source,
 };
 use chrono::Local;
@@ -567,8 +567,8 @@ impl Hub {
             .find(|p| p.run == Some(tab.id) && p.state == State::Running)
         {
             p.finish(match tab.status {
-                "Done" | "Partial" if !tab.query.transaction => State::Completed,
-                "Failed" => State::Failed,
+                Status::Done | Status::Partial if !tab.query.transaction => State::Completed,
+                Status::Failed => State::Failed,
                 _ => State::Unknown,
             });
         }

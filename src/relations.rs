@@ -1,6 +1,6 @@
 //! Follow a foreign key from the selected preview row, in either direction.
 use crate::{
-    app::{Action, App, Dialog, Pane, Tab},
+    app::{Action, App, Dialog, Pane, Status, Tab},
     browse::Purpose,
     workspace::Catalog,
 };
@@ -103,7 +103,7 @@ fn source_index(tab: &Tab, catalog: &Catalog) -> Result<usize> {
         .filter(|obj| obj.kind == Kind::Table)
         .ok_or("Open a table from Objects to follow relations.")?;
     if !tab.preview
-        || tab.status != "Table preview"
+        || tab.status != Status::TablePreview
         || tab.read.is_some()
         || tab.cell.pending.is_some()
         || tab.query.lost

@@ -51,7 +51,7 @@ mod workspace;
 use super::{
     app::{
         Action::{self, *},
-        App, Dialog, Pane,
+        App, Dialog, Pane, Status,
     },
     demo, ui,
 };
@@ -197,6 +197,23 @@ impl crate::workspace::Source {
             .unwrap();
         self.reveal(index).unwrap()
     }
+}
+
+/// End the session while a transaction is open, before the server confirms.
+fn lose_session(tab: &mut crate::app::Tab) {
+    use radverk::db::execution::{Event as Sql, Outcome, Report};
+    tab.query.transaction = true;
+    tab.apply_event(Sql::Finished(Report {
+        diagnostics: vec![],
+        origin: None,
+        login_failed: false,
+        errors: vec![],
+        outcome: Outcome::Disconnected,
+        database: "radverk_test".into(),
+        transaction: false,
+        partial: false,
+        messages: "Session lost · Outcome unknown.".into(),
+    }));
 }
 
 pub(crate) fn isolated_sources() -> App {

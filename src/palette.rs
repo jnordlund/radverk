@@ -6,7 +6,7 @@ use crate::sidebar::Command as Side;
 use crate::{
     app::{
         Action::{self, *},
-        App, Dialog, Pane,
+        App, Dialog, Pane, Status,
     },
     editor::commands,
     help::Category::{
@@ -923,7 +923,7 @@ impl Commands {
             if app.export_error().is_none() {
                 self.add(Grid, "x", "Export CSV, JSON or Excel", Export);
             }
-            if !g.rows.is_empty() || !q.sets.is_empty() || t.status == "Table preview" {
+            if !g.rows.is_empty() || !q.sets.is_empty() || t.status == Status::TablePreview {
                 self.add(
                     Grid,
                     "p",
@@ -982,7 +982,7 @@ impl Commands {
         }
         if t.preview && t.cell.object.is_some() && idle {
             self.add(Grid, "r", "Reload preview page", Reload);
-            if t.status == "Table preview" && !q.lost && q.session.is_none() {
+            if t.status == Status::TablePreview && !q.lost && q.session.is_none() {
                 if !g.messages {
                     self.add(Grid, "f", "Filter on server", ServerFilter);
                     self.add(Grid, "o", "Sort on server", ServerSort);
@@ -1109,7 +1109,7 @@ impl Commands {
             self.add(Files, "Ctrl+Shift+S", "Save all edited files", SaveAll);
             self.add(Files, "", "Save SQL as a new file", SaveAs);
         }
-        if t.query.can_monitor() && t.status != "Cancelling" {
+        if t.query.can_monitor() && t.status != Status::Cancelling {
             self.add(
                 Sql,
                 if app.focus == Pane::Results { "u" } else { "" },

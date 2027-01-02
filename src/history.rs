@@ -124,7 +124,7 @@ impl Entry {
 pub fn finish(entries: &mut VecDeque<Entry>, tab: &Tab) {
     if let Some(entry) = entries.iter_mut().find(|e| e.running == Some(tab.id)) {
         entry.elapsed_ms = Some(tab.ms as u64);
-        entry.outcome = tab.status.into();
+        entry.outcome = tab.status.label().into();
         entry.running = None;
     }
 }
@@ -152,7 +152,12 @@ impl App {
                 .or_else(|| p.map(|p| p.database.clone())),
             started_ms: Utc::now().timestamp_millis(),
             elapsed_ms: (!running).then_some(tab.ms as u64),
-            outcome: if running { "Running" } else { tab.status }.into(),
+            outcome: if running {
+                "Running"
+            } else {
+                tab.status.label()
+            }
+            .into(),
             running: running.then_some(tab.id),
             restored: false,
             agent_edited: tab.agent_revision == Some(tab.editor.revision),

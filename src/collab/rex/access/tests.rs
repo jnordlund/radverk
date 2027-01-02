@@ -583,7 +583,7 @@ fn file_edits_are_individually_undoable_without_saving_or_submitting() {
         assert!(app.history.is_empty() && app.tab().last_sql.is_empty());
         assert!(app.tab().query.session.is_none() && app.tab().query.run.is_none());
         assert!(app.tab().job.is_none() && app.tab().saving.is_none());
-        assert_eq!(app.tab().status, "Ready");
+        assert_eq!(app.tab().status, crate::app::Status::Ready);
     };
     let first = "SELECT City FROM Places WHERE Id = 42;";
     let blank = agent.call(&mut app, "current_sql");

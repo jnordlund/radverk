@@ -97,7 +97,7 @@ fn query_copies_use_regular_files_and_never_overwrite_or_execute() {
     settle(&mut app);
     assert_eq!(app.tab().editor.text(), "SELECT 3;");
     assert!(app.tab().file.is_some() && app.history.is_empty());
-    assert_eq!(app.tab().status, "Ready");
+    assert_eq!(app.tab().status, Status::Ready);
     app.active().editor.insert("-- draft\n");
     library(&mut app);
     key(&mut app, Enter);
@@ -179,7 +179,7 @@ fn snippet_round_trip_preserves_selection_undo_and_active_database() {
     settle(&mut app);
     assert_eq!(app.tab().name, "value75.sql");
     assert!(app.tab().file.is_some());
-    assert_eq!(app.tab().status, "Ready");
+    assert_eq!(app.tab().status, Status::Ready);
 }
 
 #[test]
@@ -532,7 +532,7 @@ fn isolated_quick_query() {
     }
     key(&mut app, F(6));
     settle_with_timeout(&mut app, Duration::from_secs(8));
-    assert_eq!(app.tab().status, "Cancelled");
+    assert_eq!(app.tab().status, Status::Cancelled);
     let history_len = app.history.len();
     app.select_target(1);
     quick(&mut app, '3');

@@ -368,7 +368,7 @@ fn lost_session_preserves_last_target_and_blocks_replay_before_prod_confirmation
         app.act(Run);
         assert!(app.dialog.is_none() && app.tab().query.run.is_none());
         assert!(app.notice.contains("new tab"));
-        assert_eq!(app.tab().status, "Disconnected");
+        assert_eq!(app.tab().status, Status::Disconnected);
     }
     assert!(app.history.is_empty());
     app.act(New);

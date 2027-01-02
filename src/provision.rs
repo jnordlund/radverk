@@ -1,7 +1,7 @@
 mod activity;
 mod input;
 use crate::{
-    app::{Action, App, Dialog, Pane},
+    app::{Action, App, Dialog, Pane, Status},
     workspace::{Databases, Job, Source, poll, start},
 };
 pub(crate) use activity::Activity;
@@ -691,7 +691,7 @@ impl App {
                             tab.cell.object = None;
                             tab.cell.table =
                                 Some(Err("Database changed. Open a new preview.".into()));
-                            tab.status = "Database changed";
+                            tab.status = Status::DatabaseChanged;
                         }
                     }
                 }

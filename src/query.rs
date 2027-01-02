@@ -1,7 +1,7 @@
 //! Live editor execution. Preview jobs and demo jobs never use this path.
 pub mod messages;
 use crate::{
-    app::{App, Dialog, Pane, Tab},
+    app::{App, Dialog, Pane, Status, Tab},
     document::{Document, Format},
     grid::{Column, Grid},
     workspace::{Job, Source, poll, start},
@@ -281,7 +281,7 @@ impl App {
             && !q.lost
             && !q.transaction
             && q.outcome == Some(Outcome::Complete)
-            && t.status == "Done"
+            && t.status == Status::Done
             && t.submitted_sql().is_some()
             && self.sources.get(t.target).is_some_and(|s| {
                 !s.retired
@@ -698,7 +698,7 @@ impl App {
                 tab.last_sql = approval.sql;
                 tab.start = Instant::now();
                 tab.ms = 0;
-                tab.status = "Running";
+                tab.status = Status::Running;
                 tab.preview = false;
                 tab.cell = Default::default();
                 tab.grid = Grid::new(vec![Column::new("Result", "", 16)], vec![]);
@@ -790,7 +790,10 @@ impl Tab {
 
     pub fn transaction_state(&self) -> TransactionState {
         use TransactionState::*;
-        if self.query.lost && self.status != "Disconnected" {
+        // The status changes with the profile and database. Only the session
+        // knows whether it ended before the server confirmed the last request.
+        let unconfirmed = self.query.outcome == Some(Outcome::Disconnected);
+        if self.query.lost && !unconfirmed {
             Closed
         } else if self.query.lost || (self.query.transaction && self.query.session.is_none()) {
             Unknown
@@ -905,7 +908,7 @@ impl Tab {
             range: start..self.query.messages.len(),
             warning: false,
         }];
-        self.status = "Disconnected";
+        self.status = Status::Disconnected;
         self.grid.messages = true;
         if !self.query.sets.is_empty() {
             self.receiving_grid().partial = true;
@@ -965,19 +968,19 @@ impl Tab {
                 }
                 self.status = match r.outcome {
                     Outcome::Complete if let Some(action) = control => match action {
-                        Transaction::Begin => "Transaction started",
-                        Transaction::Commit => "Committed",
-                        Transaction::Rollback => "Rolled back",
+                        Transaction::Begin => Status::TransactionStarted,
+                        Transaction::Commit => Status::Committed,
+                        Transaction::Rollback => Status::RolledBack,
                     },
-                    Outcome::Complete if r.partial => "Partial",
+                    Outcome::Complete if r.partial => Status::Partial,
                     Outcome::Complete => match self.query.mode {
-                        Mode::Run => "Done",
-                        Mode::Estimate => "Estimated plan",
-                        Mode::Profile => "Profiled",
+                        Mode::Run => Status::Done,
+                        Mode::Estimate => Status::EstimatedPlan,
+                        Mode::Profile => Status::Profiled,
                     },
-                    Outcome::Failed => "Failed",
-                    Outcome::Cancelled => "Cancelled",
-                    Outcome::TimedOut => "Timed out",
+                    Outcome::Failed => Status::Failed,
+                    Outcome::Cancelled => Status::Cancelled,
+                    Outcome::TimedOut => Status::TimedOut,
                     Outcome::Disconnected => unreachable!(),
                 };
                 self.query.credential_failed =
@@ -990,7 +993,7 @@ impl Tab {
                     self.query.tx_since = r.transaction.then(Instant::now);
                 }
                 if r.transaction {
-                    self.record_submission(self.status, &r.messages, control);
+                    self.record_submission(self.status.label(), &r.messages, control);
                 }
                 if !complete && !r.login_failed && self.query.mode != Mode::Estimate {
                     r.messages.push_str("\nResults may be incomplete. Earlier writes may have taken effect. Check F12 before retrying.\n");
@@ -1012,11 +1015,11 @@ impl Tab {
         let Some(run) = &mut self.query.run else {
             return false;
         };
-        if matches!(self.status, "Running" | WAITING_FOR_KEYCHAIN) {
+        if matches!(self.status, Status::Running | Status::WaitingForCredentials) {
             self.status = if run.waiting_for_keychain() {
-                WAITING_FOR_KEYCHAIN
+                Status::WaitingForCredentials
             } else {
-                "Running"
+                Status::Running
             };
         }
         let mut refresh = false;

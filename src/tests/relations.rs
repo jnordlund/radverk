@@ -36,7 +36,7 @@ fn self_reference_prioritizes_the_selected_column_and_retries_only_the_related_r
     let tab = app.active();
     tab.cell.object = Some(obj);
     tab.preview = true;
-    tab.status = "Table preview";
+    tab.status = Status::TablePreview;
     tab.grid = Grid::new(
         vec![
             Column::new("id", "int PK", 12),

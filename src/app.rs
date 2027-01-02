@@ -2,11 +2,13 @@ mod action;
 mod dispatch;
 mod lifecycle;
 mod pane;
+mod status;
 mod tab;
 
 pub use crate::dialog::Dialog;
 pub use action::Action;
 pub use pane::Pane;
+pub use status::Status;
 pub use tab::Tab;
 
 use crate::{
@@ -302,7 +304,7 @@ impl App {
             tab.editor.catalog = Some(s.catalog.clone());
             if s.retired {
                 tab.query.lost = true;
-                tab.status = "Profile changed";
+                tab.status = Status::ProfileChanged;
             }
             tab.grid = Grid::new(vec![crate::grid::Column::new("Preview", "", 16)], vec![]);
         }
@@ -378,7 +380,7 @@ impl App {
         let tab = &mut self.tabs[index];
         if tab.job.take().is_some() {
             tab.grid.partial = true;
-            tab.status = "Cancelled · Partial";
+            tab.status = Status::CancelledPartial;
             tab.ms = tab.start.elapsed().as_millis();
             crate::history::finish(&mut self.history, tab);
         }

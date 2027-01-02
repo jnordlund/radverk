@@ -95,7 +95,7 @@ impl Canvas<'_, '_> {
     fn export_form(&mut self, app: &App, p: &mut ExportForm, r: Rect) {
         let w = (r.width - 4).min(88);
         let width = w - 4;
-        let warning = app.tab().grid.partial || app.tab().status == "Partial";
+        let warning = app.tab().grid.partial || app.tab().status == crate::app::Status::Partial;
         let scope = app.export_scope();
         let lines = scope
             .lines()

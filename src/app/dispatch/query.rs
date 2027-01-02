@@ -1,4 +1,4 @@
-use crate::app::{App, Dialog, Pane};
+use crate::app::{App, Dialog, Pane, Status};
 use radverk::storage::Environment;
 
 impl App {
@@ -37,7 +37,7 @@ impl App {
         let tab = &mut self.tabs[self.current];
         tab.execute(sql);
         // Streaming results restore their layout in tick_tabs when the job finishes.
-        if tab.status == crate::demo::UNSUPPORTED {
+        if tab.status == Status::Unsupported {
             if self.maximized && self.focus != Pane::Results {
                 self.notice = crate::demo::SAMPLE_HINT.into();
             }
@@ -48,7 +48,7 @@ impl App {
     }
 
     pub(super) fn toggle_stats(&mut self) {
-        if self.tab().query.can_monitor() && self.tab().status != "Cancelling" {
+        if self.tab().query.can_monitor() && self.tab().status != Status::Cancelling {
             self.focus(Pane::Results);
             let tab = &mut self.tabs[self.current];
             let source = &self.sources[tab.target];
@@ -73,7 +73,7 @@ impl App {
         t.query.stats = None;
         if let Some(run) = &t.query.run {
             run.cancel();
-            t.status = "Cancelling"
+            t.status = Status::Cancelling
         } else if t.job.is_some() {
             self.stop_demo(i);
             let t = &self.tabs[i];

@@ -796,7 +796,7 @@ fn previous_sql_review_preserves_edits_and_rechecks_target_and_outcome() {
     t.query.mode = Mode::Run;
     t.query.outcome = Some(Outcome::Complete);
     t.query.plain_run = true;
-    t.status = "Done";
+    t.status = Status::Done;
     t.query.submitted_scope = "Selection";
     t.query.database = Some(p.database);
     t.last_sql = "SELECT N'å';".into();
@@ -1081,7 +1081,7 @@ fn remembered_layout_reopens_only_for_the_recorded_profile_and_set() {
             t.query.database = Some("Final".into());
             t.query.sets = vec![Default::default(), grid()];
             t.grid = grid();
-            t.status = "Done";
+            t.status = Status::Done;
             app.result_layouts.load();
             crate::columns::recall(&mut app.tabs[0], &app.sources, &app.result_layouts.data);
             app
@@ -1129,7 +1129,12 @@ fn isolated_reviewed_rerun() {
     assert!(app.active().editor.select_statement(0..sql.len()));
     app.act(Run);
     settle_with_timeout(&mut app, Duration::from_secs(15));
-    assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+    assert_eq!(
+        app.tab().status,
+        Status::Done,
+        "{}",
+        app.tab().query.messages
+    );
     assert!(app.tab().query.origin.as_ref().unwrap().retained_bytes > 0);
     app.active().editor = crate::editor::Editor::new("SELECT 89;");
     let original = app.current;
@@ -1156,7 +1161,7 @@ fn isolated_document_results() {
         app.act(Run);
         settle_with_timeout(&mut app, Duration::from_secs(15));
         let tab = app.tab();
-        assert_eq!(tab.status, "Done", "{}", tab.query.messages);
+        assert_eq!(tab.status, Status::Done, "{}", tab.query.messages);
         assert_eq!(tab.query.sets.len(), 2);
         assert_eq!(
             tab.grid.rows.len(),
@@ -1209,10 +1214,10 @@ fn isolated_query_bursts_and_full_queue_cancel() {
         let tab = app.tab();
         if let Some(end) = finished {
             assert_eq!(tab.ms, end.saturating_duration_since(tab.start).as_millis());
-            assert_eq!(tab.status, "Done", "{}", tab.query.messages);
+            assert_eq!(tab.status, Status::Done, "{}", tab.query.messages);
             assert_eq!(tab.query.sets.len(), 120);
         } else {
-            assert_eq!(tab.status, "Cancelled", "{}", tab.query.messages);
+            assert_eq!(tab.status, Status::Cancelled, "{}", tab.query.messages);
         }
     };
     run("SELECT 1;".repeat(120), false);
@@ -1236,7 +1241,7 @@ fn isolated_sql_server_2025() {
     app.act(Run);
     settle_with_timeout(&mut app, Duration::from_secs(15));
     let tab = app.tab();
-    assert_eq!(tab.status, "Done", "{}", tab.query.messages);
+    assert_eq!(tab.status, Status::Done, "{}", tab.query.messages);
     assert_eq!(tab.query.sets.len(), 2);
     assert_eq!(tab.grid.rows[0][0].raw(), "17");
     let row = &tab.query.sets[1].rows[0];

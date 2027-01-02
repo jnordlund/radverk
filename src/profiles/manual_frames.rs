@@ -102,7 +102,7 @@ fn manual_frames_setup() {
     tab.sqlcmd = false;
     tab.preview = true;
     tab.last_sql = sql.into();
-    tab.status = "Table preview";
+    tab.status = crate::app::Status::TablePreview;
     tab.ms = 8;
     app.tabs[0] = tab;
     app.focus(crate::app::Pane::Results);

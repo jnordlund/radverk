@@ -6,7 +6,7 @@ use std::fs;
 fn submit(app: &mut App, sql: &str) {
     let tab = app.active();
     tab.last_sql = sql.into();
-    tab.status = "Done";
+    tab.status = Status::Done;
     tab.ms = 76;
     app.remember();
 }

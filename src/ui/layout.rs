@@ -134,7 +134,13 @@ impl Canvas<'_, '_> {
                     ink(CYAN),
                     Focus(Pane::Results),
                 );
-                self.put(r.x + 51, r.y, r.width - 68, app.tab().status, ink(DIM));
+                self.put(
+                    r.x + 51,
+                    r.y,
+                    r.width - 68,
+                    app.tab().status.label(),
+                    ink(DIM),
+                );
                 self.job_counters(app, r.right() - 16, r.y, true);
             }
         }

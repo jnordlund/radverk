@@ -6,7 +6,7 @@ fn preview_fixture() -> App {
     app.sources[0].login = |_| Err("Unexpected read".into());
     let tab = app.active();
     tab.preview = true;
-    tab.status = "Table preview";
+    tab.status = Status::TablePreview;
     tab.cell.object = Some(Object {
         schema: "dbo".into(),
         name: "Items".into(),
@@ -99,7 +99,7 @@ fn preview_rules_scroll_and_cancel_without_changing_the_page() {
     let mut app = query_fixture("PROD");
     let tab = app.active();
     tab.preview = true;
-    tab.status = "Table preview";
+    tab.status = Status::TablePreview;
     let column = tab.grid.cols[0].name.clone();
     tab.cell.object = Some(Object {
         schema: "dbo".into(),
@@ -166,7 +166,7 @@ fn isolated_paging() {
         let i = app.sources[1].fixture_row(name);
         app.act(Preview(i));
         settle(app);
-        assert_eq!(app.tab().status, "Table preview");
+        assert_eq!(app.tab().status, Status::TablePreview);
     };
     open(&mut app, "odd]name");
     assert_eq!(app.tab().grid.rows[99][0].raw(), "100");

@@ -76,11 +76,11 @@ fn isolated_live() {
     assert_eq!(session, wait_for(&mut app, |s| !s.operators.is_empty()));
     key(&mut app, F(6));
     assert!(app.tab().query.stats.is_none());
-    assert_eq!(app.tabs[0].status, "Running");
+    assert_eq!(app.tabs[0].status, Status::Running);
     app.act(Switch(0));
     key(&mut app, F(6));
     settle_with_timeout(&mut app, Duration::from_secs(15));
-    assert!(app.tabs.iter().all(|t| t.status == "Cancelled"));
+    assert!(app.tabs.iter().all(|t| t.status == Status::Cancelled));
 
     // The same connection is reused. Closing and reopening must not repeat the insert.
     launch(
@@ -96,7 +96,7 @@ fn isolated_live() {
     app.act(LiveStats);
     settle_with_timeout(&mut app, Duration::from_secs(12));
     assert!(app.tab().query.stats.is_none());
-    assert_eq!(app.tab().status, "Done");
+    assert_eq!(app.tab().status, Status::Done);
     assert_eq!(app.tab().grid.rows[0][0].raw(), "1");
 
     let mut denied = isolated_sources();

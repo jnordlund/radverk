@@ -319,7 +319,7 @@ fn check_late_keychain_login(stop: StopLogin) {
     let started = Instant::now();
     key(&mut app, F(5));
     let deadline = Instant::now() + Duration::from_secs(2);
-    while app.tab().status != crate::query::WAITING_FOR_KEYCHAIN {
+    while app.tab().status != Status::WaitingForCredentials {
         app.tick();
         assert!(Instant::now() < deadline, "{}", app.tab().status);
         std::thread::sleep(Duration::from_millis(5));
@@ -339,12 +339,12 @@ fn check_late_keychain_login(stop: StopLogin) {
         StopLogin::F6 => {
             key(&mut app, F(6));
             settle_with_timeout(&mut app, Duration::from_secs(1));
-            Some("Cancelled")
+            Some(Status::Cancelled)
         }
         StopLogin::Deadline => {
             settle_with_timeout(&mut app, Duration::from_secs(62));
             assert!(started.elapsed() >= Duration::from_secs(60));
-            Some("Timed out")
+            Some(Status::TimedOut)
         }
         StopLogin::DropTab => {
             // Normal close asks for F6 first. Keep only the worker's reply
@@ -424,7 +424,7 @@ fn cancelling_a_query_keeps_its_pending_schema_visible_until_it_finishes() {
     app.active().editor.insert("SELECT 42;");
     key(&mut app, F(5));
     let deadline = Instant::now() + Duration::from_secs(3);
-    while app.tab().status != crate::query::WAITING_FOR_KEYCHAIN
+    while app.tab().status != Status::WaitingForCredentials
         || app.sources[0].credential_wait().is_none()
     {
         app.tick();
@@ -450,7 +450,7 @@ fn cancelling_a_query_keeps_its_pending_schema_visible_until_it_finishes() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(app.tab().status, "Cancelled");
+    assert_eq!(app.tab().status, Status::Cancelled);
     assert!(app.tab().query.messages.contains("No SQL sent"));
     assert!(app.sources[0].credential_wait().is_some());
     for (w, h) in [(80, 24), (100, 30), (140, 40)] {
@@ -463,7 +463,7 @@ fn cancelling_a_query_keeps_its_pending_schema_visible_until_it_finishes() {
     drop(prompt);
     settle(&mut app);
     assert!(!paint(&mut app, 80, 24).contains("Objects pending"));
-    assert_eq!(app.tab().status, "Cancelled");
+    assert_eq!(app.tab().status, Status::Cancelled);
     assert_eq!(app.tab().editor.text(), "SELECT 42;");
 }
 
@@ -544,7 +544,7 @@ fn keychain_timeout_leaves_the_sql_unsent_and_requires_a_new_session() {
     app.active().editor.insert("SELECT 42;");
     key(&mut app, F(5));
     settle(&mut app);
-    assert_eq!(app.tab().status, "Timed out");
+    assert_eq!(app.tab().status, Status::TimedOut);
     assert!(app.tab().query.messages.contains("Keychain timed out."));
     assert!(app.tab().query.messages.contains("No SQL sent"));
     key(&mut app, F(5));
@@ -834,7 +834,12 @@ fn isolated_ticket_change_with_open_session() {
         app.act(Focus(Pane::Editor));
         key(app, F(5));
         settle_with_timeout(app, Duration::from_secs(30));
-        assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+        assert_eq!(
+            app.tab().status,
+            Status::Done,
+            "{}",
+            app.tab().query.messages
+        );
         let row = &app.tab().grid.rows[0];
         assert_eq!(row[1].raw(), "radverk_probe");
         assert_eq!(row[2].raw(), "SQL");

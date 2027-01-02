@@ -105,7 +105,12 @@ fn isolated_result_origin() {
         tab.editor.insert(sql);
         app.run_editor(Mode::Run);
         crate::tests::settle_with_timeout(app, std::time::Duration::from_secs(20));
-        assert_eq!(app.tab().status, "Done", "{}", app.tab().query.messages);
+        assert_eq!(
+            app.tab().status,
+            crate::app::Status::Done,
+            "{}",
+            app.tab().query.messages
+        );
     };
     run(&mut app, "USE radverk_alt;");
     assert_eq!(app.tab().query.database.as_deref(), Some("radverk_alt"));
@@ -196,7 +201,7 @@ fn isolated_result_origin() {
     assert_eq!(read(&app, &g, "results"), Err("unavailable"));
     app.tab().query.run.as_ref().unwrap().cancel();
     crate::tests::settle_with_timeout(&mut app, std::time::Duration::from_secs(15));
-    assert_eq!(app.tab().status, "Cancelled");
+    assert_eq!(app.tab().status, crate::app::Status::Cancelled);
     assert_eq!(read(&app, &g, "results"), Err("unavailable"));
 
     let mut tab = app.blank(0, "Preview", "");

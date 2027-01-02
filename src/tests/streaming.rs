@@ -19,7 +19,7 @@ fn stream_limit_and_cancel_are_isolated_by_tab() {
     }
     assert!(!a.busy());
     assert_eq!(a.tabs[2].grid.rows.len(), demo::LIMIT);
-    assert_eq!(a.tabs[2].status, "Partial");
+    assert_eq!(a.tabs[2].status, Status::Partial);
     assert_eq!(a.current, 0);
 }
 

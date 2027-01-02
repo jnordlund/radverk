@@ -1,6 +1,6 @@
 //! Navigation is scoped to one preview tab, independent of the selected connection.
 use crate::{
-    app::{Action, App, Dialog, Pane, Tab},
+    app::{Action, App, Dialog, Pane, Status, Tab},
     dialog::input,
     editor::Editor,
     workspace::{Job, Source, poll, start},
@@ -203,7 +203,7 @@ impl Tab {
         let profile = source.profile.clone();
         let login = source.login;
         self.start = Instant::now();
-        self.status = "Reading…";
+        self.status = Status::Reading;
         self.cell.read_error = None;
         self.read = Some(Pending {
             document: self.editor.document_id,
@@ -222,7 +222,7 @@ impl Tab {
         let (mut document, mut revision) = (pending.document, pending.revision);
         self.read = None;
         self.ms = self.start.elapsed().as_millis();
-        self.status = "Table preview";
+        self.status = Status::TablePreview;
         let (
             Loaded {
                 preview: (mut grid, table),
@@ -236,7 +236,7 @@ impl Tab {
                 self.grid.messages = true;
                 self.cell.read_error = Some(error.message());
                 if purpose != Purpose::Navigate {
-                    self.status = error.message();
+                    self.status = Status::ReadFailed(error.message());
                     self.cell.table = Some(Err("Reload preview before editing.".into()));
                     if matches!(purpose, Purpose::AfterWrite(_)) {
                         self.cell.last_update = Some(Err("Committed. Reload failed.".into()));
@@ -330,7 +330,7 @@ impl App {
             self.notice = "Open a table or view from Objects.".into();
             return;
         }
-        if tab.status != "Table preview" || tab.cell.pending.is_some() || tab.read.is_some() {
+        if tab.status != Status::TablePreview || tab.cell.pending.is_some() || tab.read.is_some() {
             self.notice = "Wait or reload the preview first.".into();
             return;
         }
