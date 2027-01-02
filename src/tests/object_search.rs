@@ -222,10 +222,14 @@ fn large_catalog_coalesces_edits_and_drops_cancelled_results() {
 }
 
 fn database_picker(loading: bool) -> App {
+    database_list(&["radverk_test", "radverk_alt"], loading)
+}
+
+fn database_list(names: &[&str], loading: bool) -> App {
     let mut a = fixture();
-    let entries = ["radverk_test", "radverk_alt"]
-        .into_iter()
-        .map(|name| radverk::db::Database {
+    let entries = names
+        .iter()
+        .map(|&name| radverk::db::Database {
             name: name.into(),
             accessible: true,
             change_key: None,
@@ -339,4 +343,39 @@ fn database_search_reports_a_failed_load_without_selecting_anything() {
 #[ignore = "Rex replay with synthetic metadata and no connection"]
 fn interactive() {
     crate::run_ui(fixture()).unwrap();
+}
+
+mod properties {
+    use super::*;
+    use proptest::{
+        prelude::*,
+        sample::{select, subsequence},
+    };
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        /// #280: a fast user gets the same database as one who waits for the list.
+        #[test]
+        fn submitting_a_database_search_early_selects_what_it_selects_later(
+            names in subsequence(vec!["master", "lab", "lab_alt", "Report", "report_alt"], 1..=5)
+                .prop_shuffle(),
+            query in select(vec!["lab", "LAB_ALT", "alt", "report", "master", "zz"]),
+        ) {
+            let [early, late] = [true, false].map(|loading| {
+                let mut a = database_list(&names, loading);
+                a.input(Event::Paste(query.into()));
+                key(&mut a, Enter);
+                settle(&mut a);
+                let missed = paint(&mut a, 80, 24).contains("No matching database");
+                (a.table, a.dialog.is_some(), missed)
+            });
+            prop_assert_eq!(early, late);
+            let found = names.iter().any(|n| n.to_lowercase().contains(&query.to_lowercase()));
+            prop_assert_eq!(early.2, !found);
+            if found {
+                prop_assert!(names[early.0].to_lowercase().contains(&query.to_lowercase()));
+            }
+        }
+    }
 }

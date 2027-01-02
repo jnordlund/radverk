@@ -431,6 +431,9 @@ impl Destination {
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::grid::Column;

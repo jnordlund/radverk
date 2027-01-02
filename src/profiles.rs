@@ -2403,6 +2403,9 @@ impl App {
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod setup_tests {
     use super::*;
     use crate::tests::{key, paint, settle};

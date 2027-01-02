@@ -8,6 +8,7 @@ pub(crate) enum State {
     Quoted(char),
 }
 
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub(crate) enum Region {
     Code,
     Comment,

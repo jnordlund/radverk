@@ -4,6 +4,9 @@ pub mod diagnostics;
 pub mod elapsed;
 pub mod entra;
 pub mod export;
+#[cfg(test)]
+#[expect(dead_code, reason = "Only the editor tests compare regions")]
+mod fragments;
 pub mod grid;
 pub mod helper;
 pub mod storage;

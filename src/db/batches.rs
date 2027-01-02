@@ -111,6 +111,35 @@ pub(super) fn split(sql: &str, first_line: usize) -> Vec<(usize, &str)> {
 }
 
 #[cfg(test)]
+mod properties {
+    use super::*;
+    use crate::fragments::hidden;
+    use proptest::{collection::vec, prelude::*, sample::select};
+
+    fn batch() -> impl Strategy<Value = String> {
+        let hidden = hidden(Just("\nGO\n".to_owned())).prop_map(|f| f.sql);
+        let code = select(vec!["SELECT 1;", "GOTO done", "SELECT [go]", "1 AS go"]);
+        vec(prop_oneof![hidden, code.prop_map(String::from)], 1..6)
+            .prop_map(|lines| format!("{}\n", lines.join("\n")))
+    }
+
+    proptest! {
+        #[test]
+        fn only_a_separator_outside_sql_tokens_splits_a_script(
+            batches in vec((batch(), select(vec!["GO", "go", "  Go\t", "GO -- next", "GO\r"])), 1..5),
+        ) {
+            let (mut sql, mut expected, mut line) = (String::new(), Vec::new(), 1);
+            for (text, separator) in &batches {
+                expected.push((line, text.as_str()));
+                sql += &format!("{text}{separator}\n");
+                line = 1 + sql.matches('\n').count();
+            }
+            prop_assert_eq!(split(&sql, 1), expected);
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
