@@ -40,7 +40,7 @@ pub(crate) const WAITING_FOR_KEYCHAIN: &str = if cfg!(target_os = "macos") {
 pub struct Review {
     pub quick: Option<crate::library::quick::Proof>,
     pub mismatch: bool,
-    pub broad: bool,
+    pub warnings: radverk::db::execution::WriteWarnings,
     verified: bool,
     pub rerun: bool,
     pub inspector: crate::script_review::Inspector,
@@ -64,14 +64,14 @@ pub struct ReviewBody {
 impl Review {
     fn new(snapshot: Approval) -> Self {
         let body = ReviewBody::new(&snapshot.target, &snapshot.sql);
-        let broad = radverk::db::execution::broad_write(&snapshot.sql);
+        let warnings = radverk::db::execution::write_warnings(&snapshot.sql);
         Self {
             snapshot,
             body,
             script: None,
             quick: None,
             mismatch: false,
-            broad,
+            warnings,
             verified: false,
             rerun: false,
             inspector: Default::default(),
@@ -96,7 +96,7 @@ impl Review {
         Ok(Self {
             snapshot,
             body,
-            broad: radverk::db::execution::broad_write(&script.sql),
+            warnings: radverk::db::execution::write_warnings(&script.sql),
             script: Some(script),
             inspector,
             quick: None,

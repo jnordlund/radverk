@@ -234,11 +234,6 @@ impl Tab {
             self.editor.catalog.is_none(),
             "Live tabs cannot execute simulated SQL"
         );
-        let lower = sql.to_lowercase().replace(['[', ']'], "");
-        let table = demo::TABLES
-            .iter()
-            .position(|t| lower.contains(&format!("dbo.{}", t.to_lowercase())))
-            .unwrap_or(0);
         self.start = Instant::now();
         self.preview = false;
         self.last_sql = sql;
@@ -247,18 +242,26 @@ impl Tab {
         } else {
             "Script"
         };
+        self.query.scroll = 0;
         self.query.document = Some(self.editor.document_id);
         self.query.revision = self.editor.revision;
-        self.grid = Grid::new(demo::schema(table), vec![]);
-        if self.last_sql.trim() == demo::SAMPLE {
+        let sql = &self.last_sql;
+        if demo::matches(sql, demo::SAMPLE) {
             self.grid = demo::sample_grid();
             self.status = "Simulated";
-        } else if table == 3 {
+        } else if demo::matches(sql, demo::WIDE) {
+            self.grid = Grid::new(demo::schema(3), vec![]);
             self.status = "Streaming";
-            self.job = Some(demo::stream(table));
-        } else {
-            self.grid.append(demo::rows(table, 0..100));
+            self.job = Some(demo::stream(3));
+        } else if let Some(table) =
+            (0..demo::TABLES.len()).find(|&i| demo::matches(sql, &demo::preview(i)))
+        {
+            self.grid = Grid::new(demo::schema(table), demo::rows(table, 0..100));
             self.status = "Simulated";
+        } else {
+            // Grid navigation needs a current column even without a result.
+            self.grid = Grid::new(vec![crate::grid::Column::new("Result", "", 16)], vec![]);
+            self.status = demo::UNSUPPORTED;
         }
         self.ms = self.start.elapsed().as_millis();
     }

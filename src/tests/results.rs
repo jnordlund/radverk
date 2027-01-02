@@ -899,7 +899,7 @@ fn demo_file_recalls_matching_columns_on_rerun_and_restart_until_forgotten() {
             key(&mut app, F(5));
             app
         };
-        let sql = "SELECT * FROM dbo.People;";
+        let sql = &demo::preview(0);
         let mut app = open("people.sql", sql);
         let grid = &mut app.active().grid;
         grid.select(0, 2, false);
@@ -918,7 +918,7 @@ fn demo_file_recalls_matching_columns_on_rerun_and_restart_until_forgotten() {
         drop(app);
 
         assert!(!open("other.sql", sql).tab().grid.cols[2].hidden);
-        let changed = open("people.sql", "SELECT * FROM dbo.Accounts;");
+        let changed = open("people.sql", &demo::preview(1));
         assert_eq!(changed.tab().grid.order(), [0, 1, 2, 3]);
         let mut app = open("people.sql", sql);
         assert!(app.tab().grid.layout_snapshot() == layout);

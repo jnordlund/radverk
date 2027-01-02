@@ -167,7 +167,20 @@ fn writes_without_a_predicate_get_review_even_on_dev() {
         "SELECT 'DELETE'; -- UPDATE\nDELETE FROM t WHERE id=2;"
     ));
     for sql in [
+        "UPDATE t SET x = (SELECT MAX(x) FROM s WHERE y = 1) WHERE id = 2",
+        "DELETE FROM t WHERE id IN (SELECT id FROM s WHERE x = 1)",
+        "SELECT 'DROP', [TRUNCATE], \"DELETE\" /* UPDATE */",
+    ] {
+        assert!(!broad_write(sql), "{sql}");
+    }
+    for sql in [
+        "UPDATE t SET x = (SELECT MAX(x) FROM s WHERE y = 1)",
+        "DELETE t FROM t JOIN (SELECT id FROM s WHERE x = 1) s ON t.id = s.id",
+        "UPDATE t SET x=1\nSELECT * FROM s WHERE y=2",
         "UPDATE t SET v='WHERE';",
+        "UPDATE t SET v=@where",
+        "DELETE FROM t WHERE id=2; UPDATE t SET x=(SELECT 1 WHERE 1=1)",
+        "UPDATE t SET x=(SELECT '(' /* ) */ WHERE 1=1)",
         "DELETE FROM t /* WHERE */\nGO\nSELECT 2 WHERE 1=1",
     ] {
         let mut a = query_fixture("DEV");
@@ -176,6 +189,29 @@ fn writes_without_a_predicate_get_review_even_on_dev() {
         assert!(paint(&mut a, 80, 24).contains("without WHERE"));
         key(&mut a, Esc);
         assert!(a.tab().query.session.is_none());
+    }
+}
+
+#[test]
+fn destructive_statements_require_review_before_submission() {
+    for env in ["LOCAL", "DEV", "STAGE", "PROD"] {
+        for sql in [
+            "DROP TABLE t",
+            "truncate table [dbo].[t]",
+            "DELETE FROM t; DROP TABLE t",
+        ] {
+            let mut app = query_fixture(env);
+            app.active().editor.insert(sql);
+            key(&mut app, F(5));
+            let screen = paint(&mut app, 80, 24);
+            assert!(
+                screen.contains("DROP") && screen.contains("TRUNCATE"),
+                "{screen}"
+            );
+            assert_eq!(screen.contains("without WHERE"), sql.starts_with("DELETE"));
+            key(&mut app, Esc);
+            assert!(app.tab().query.session.is_none() && app.history.is_empty());
+        }
     }
 }
 

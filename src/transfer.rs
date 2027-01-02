@@ -189,7 +189,7 @@ impl App {
             Some("Wait for the query to finish or cancel it")
         } else if t.grid.messages
             || (self.live() && t.query.sets.is_empty() && t.status != "Table preview")
-            || (!self.live() && t.last_sql.is_empty())
+            || (!self.live() && (t.last_sql.is_empty() || t.status == crate::demo::UNSUPPORTED))
         {
             Some("Select a result grid to export")
         } else {

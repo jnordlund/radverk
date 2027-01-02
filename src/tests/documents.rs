@@ -242,7 +242,8 @@ fn cancelling_demo_respects_stop_waiting_and_unresolved_choices() {
         let mut app = App::new();
         app.act(Switch(2));
         if !stop_waiting {
-            app.active().editor.insert("-- draft\n");
+            // Keep the streaming example intact while making the tab dirty.
+            app.active().editor.insert("\n");
         }
         app.act(Run);
         app.act(Quit);

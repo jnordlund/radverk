@@ -15,7 +15,7 @@ Formatting and current statement detection need the [SQL helper](advanced-instal
 
 ## Try editing in the demo
 
-**Offline demo** · **Try it yourself** — Replace the SQL in active.sql. After F5, check that SQL Changed disappears. The rows are simulated.
+**Offline demo** · **Try it yourself** — Replace the SQL in active.sql and press F5. Results clears the previous rows and explains which queries the demo supports.
 
 <div class="walkthrough">
 <ol>
@@ -24,7 +24,7 @@ Formatting and current statement detection need the [SQL helper](advanced-instal
   <li><a href="assets/query-2.webp"><kbd>Enter</kbd> Start editing</a></li>
   <li><a href="assets/query-3.webp"><kbd>Ctrl+A</kbd> Select the sample SQL</a></li>
   <li><a href="assets/query-4.webp"><kbd>Type</kbd> Type SELECT 42 AS Answer; and look for SQL Changed above the grid</a></li>
-  <li><a href="assets/query-5.webp"><kbd>F5</kbd> Run the simulation and check that SQL Changed clears</a></li>
+  <li><a href="assets/query-5.webp"><kbd>F5</kbd> Check that Results says the demo supports only sample queries</a></li>
 </ol>
 </div>
 
@@ -34,7 +34,7 @@ A `*` on a query tab means its text or line endings differ from the saved versio
 
 In color terminals, highlighting follows nested `/* ... */` comments and multiline strings even when the opening delimiter has scrolled out of view. Names such as `[Order]` and `"Select"` use the normal text color.
 
-In demo mode, Results always contains sample rows. On a live connection, `SELECT 42 AS Answer;` returns one row with the value `42`.
+The demo uses fixed data. Press `Esc`, then `2` and `v` to open a table preview. Press `F5` to simulate the same 100-row query again. The separate `wide.sql` example streams up to 10,000 rows. To run your own SQL, [connect to a test database](connections.md). There, `SELECT 42 AS Answer;` returns one row with the value `42`.
 
 ## Run your first query
 
@@ -47,7 +47,7 @@ Before pressing `F5`, check the line below **Query**.
 - **Script** means the entire script will run. **Ln** and **Col** show the cursor position.
 - **Selection** means only the highlighted text will run. The line numbers highlight the selected rows, even when you scroll sideways. For example, `Selection 2:1–4:1` starts at line 2, column 1 and stops just before the first character on line 4. Click **Run selection F5** or press `F5`. Narrow panels may show **Sel F5**.
 
-A possible `UPDATE` or `DELETE` without `WHERE` brings up a review even outside PROD. This is a keyword check. It can miss complex statements or flag harmless ones. Verify the affected rows yourself.
+Radverk asks you to review `DROP`, `TRUNCATE` and a possible `UPDATE` or `DELETE` without an outer `WHERE` in every environment. A `WHERE` inside a subquery only filters that subquery. Press `Esc` to cancel before submission. This keyword check can miss complex statements or flag harmless ones. Verify the target and affected rows yourself.
 
 During execution, **Cancel F6** replaces Run. The line below **Query** shows the submitted scope and elapsed time for this tab. The final time stops when the query worker finishes receiving and processing the response. The grid can finish displaying queued rows a little later. Changing the selection leaves the running query alone. **Changed** means the editor has a different revision. Open **Messages** to check the submitted SQL. The running line shows the connection phase, batch number and incoming result set as space permits. Batch messages include elapsed time, the result count and bytes retained under the result budget. Set `RADVERK_NOTIFY_SECONDS` to a positive number before launch for an in-app notice when a run takes at least that many seconds. Notifications are off by default.
 

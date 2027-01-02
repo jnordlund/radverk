@@ -9,6 +9,7 @@ from pty_terminal import session
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGINAL = b"-- original"
+USERS_PREVIEW = b"SELECT TOP (100) *\nFROM [dbo].[Users]\nORDER BY [Id] ASC;"
 ESC = b"\x1b"
 F5 = ESC + b"[15~"
 F6 = ESC + b"[17~"
@@ -104,18 +105,19 @@ def cases():
         yield "Escape to Results", chunks, draft + ORIGINAL
     # A standalone Escape immediately before another ESC-prefixed event.
     # Split on either side of the second ESC as well as sending both at once.
-    wide = b"SELECT * FROM dbo.Wide; "
-    for name, sql, start, event in [
+    wide = b"SELECT * FROM dbo.Wide;"
+    for name, prefix, event, expected in [
         # If the paste opens as plain input, these can discard or save a draft.
         # Only the trailing 5 outside the paste should navigate to Results.
-        ("Escape before paste", draft, b"", paste(b"qty") + b"5"),
-        ("Escape before paste", draft, b"", paste(b"quantity") + b"5"),
-        ("Escape before F5", draft, b"", F5),
-        ("Escape before F6", wide, F5, F6),
+        ("Escape before paste", paste(draft), paste(b"qty") + b"5", draft + ORIGINAL),
+        ("Escape before paste", paste(draft), paste(b"quantity") + b"5", draft + ORIGINAL),
+        # Replace the entire file so the demo receives an unmodified sample.
+        ("Escape before F5", b"\x01" + paste(USERS_PREVIEW), F5, USERS_PREVIEW),
+        ("Escape before F6", b"\x01" + paste(wide) + F5, F6, wide),
     ]:
-        prefix = paste(sql) + start + ESC
+        prefix += ESC
         for chunks in ([prefix + event], [prefix, event], [prefix + ESC, event[1:]]):
-            yield name, chunks, sql + ORIGINAL
+            yield name, chunks, expected
     for boundary in (1009, 2031, 3053):
         for size in range(boundary - 1, boundary + 2):
             data = b"a" * size
@@ -135,11 +137,11 @@ def cases():
 
 def check_wheel(binary, root):
     path = root / "wheel.sql"
-    path.write_text("SELECT * FROM dbo.People;")
+    path.write_bytes(USERS_PREVIEW)
     args = ["--cwd", root, "--env", f"HOME={root}", "--env", f"RADVERK_CONFIG_DIR={root}/config",
             "--", binary, "--file", path]
     with session(args, wait_for_cleanup=False) as (terminal, _):
-        expect(terminal, "dbo.People")
+        expect(terminal, "[dbo].[Users]")
         terminal.send("\x1b[15~")
         expect(terminal, "100 rows")
         terminal.send("5z")
@@ -172,7 +174,7 @@ def check_wheel(binary, root):
 
 def check_selection(binary, root, no_color):
     path = root / "selection.sql"
-    path.write_text("SELECT * FROM dbo.People;")
+    path.write_bytes(USERS_PREVIEW)
     args = ["--cwd", root, "--env", f"HOME={root}", "--env", f"RADVERK_CONFIG_DIR={root}/config",
             "--env", f"NO_COLOR={no_color}", "--", binary, "--file", path]
     with session(args, wait_for_cleanup=False) as (terminal, _):
@@ -188,7 +190,7 @@ def check_selection(binary, root, no_color):
                 if not no_color and name == active and cell.bg == "default":
                     raise AssertionError("Missing active cell background with color enabled")
 
-        expect(terminal, "dbo.People")
+        expect(terminal, "[dbo].[Users]")
         terminal.send("\x1b[15~")
         expect(terminal, "100 rows")
         terminal.send("5z\x1b[C\x1b[1;2C\x1b[1;2B")

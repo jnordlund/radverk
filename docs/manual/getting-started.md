@@ -28,7 +28,7 @@ The command runs the installer only after curl finishes successfully. The [Linux
 
 Run `radverk` (Linux fallback `~/.local/bin/radverk`). Press `d` on the welcome screen to start the demo. Follow the [guided tour](index.md) or press `2`, `v`, `↓` and `Enter` to inspect Johan Berg, **Id 2**, in **dbo.Users**. Press `Enter` again to return.
 
-The demo returns fixed rows. Connection tests and profile changes are real. To connect, finish tasks, save edits, disconnect agents and press `c` in navigation mode. To quit, leave dialogs and editing with `Esc`, then press `q`.
+The demo simulates only the built-in queries in `active.sql`, `queue.sql`, `wide.sql` and table previews opened with `v` in **Objects**. [Try editing a query](editor.md#try-editing-in-the-demo) to see what happens with other SQL. Connection tests and profile changes are real. To connect, finish tasks, save edits, disconnect agents and press `c` in navigation mode. To quit, leave dialogs and editing with `Esc`, then press `q`.
 
 On the welcome screen, press `c` to connect, `i` to import a connection string, `l` to manage local SQL Server containers in Docker or `F1` for help.
 

@@ -37,7 +37,11 @@ impl App {
         let tab = &mut self.tabs[self.current];
         tab.execute(sql);
         // Streaming results restore their layout in tick_tabs when the job finishes.
-        if !tab.query_running() && !self.result_layouts.data.is_empty() {
+        if tab.status == crate::demo::UNSUPPORTED {
+            if self.maximized && self.focus != Pane::Results {
+                self.notice = crate::demo::SAMPLE_HINT.into();
+            }
+        } else if !tab.query_running() && !self.result_layouts.data.is_empty() {
             crate::columns::recall(tab, &self.sources, &self.result_layouts.data);
         }
         self.remember();

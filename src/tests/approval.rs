@@ -376,3 +376,37 @@ fn lost_session_preserves_last_target_and_blocks_replay_before_prod_confirmation
     key(&mut app, F(5));
     assert!(matches!(app.dialog, Some(Dialog::Approve(_))));
 }
+
+#[test]
+fn demo_rejects_custom_sql_without_showing_unrelated_rows() {
+    for sql in [
+        "SELECT 1 AS x",
+        "SELECT 1 -- dbo.Users",
+        "SELECT 'dbo.Wide'",
+        "SELECT * FROM dbo.Wide WHERE Id = 1",
+        "SELECT * FROM dbo.Wide; SELECT 1",
+        "SELECT TOP (1) * FROM [dbo].[Accounts]",
+    ] {
+        let mut app = App::new();
+        app.active().editor = crate::editor::Editor::new(sql);
+        key(&mut app, F(5));
+        assert!(app.tab().grid.rows.is_empty(), "{sql}");
+        assert!(!app.tab().query_running() && app.export_error().is_some());
+        app.notice.clear();
+        assert!(paint(&mut app, 80, 24).contains("Demo supports only sample queries"));
+        assert_eq!(app.history[0].outcome, "Unsupported SQL");
+        assert_eq!(app.tab().editor.text(), sql);
+    }
+}
+
+#[test]
+fn demo_reruns_only_the_builtin_preview_for_each_table() {
+    for table in 0..demo::TABLES.len() {
+        let mut app = App::new();
+        app.execute_demo(demo::preview(table));
+        assert!(!app.tab().query_running());
+        assert_eq!(app.tab().grid.rows.len(), 100);
+        assert_eq!(app.tab().grid.cols[1].name, demo::schema(table)[1].name);
+        assert_eq!(app.tab().grid.cols.len(), demo::schema(table).len());
+    }
+}

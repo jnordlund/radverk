@@ -594,6 +594,8 @@ def test(binary, root, stack):
         assert masked["masked"] and masked["text"] == "SELECT ? FROM dbo.Wide"
         assert again("history")["text"] == ""
         # Intentionally start and cancel only the in-memory demo stream.
+        tui.send("\x01SELECT * FROM dbo.Wide;")
+        screen("SELECT * FROM dbo.Wide;")
         tui.send("\x1b[15~\x1b[17~")
         screen("Cancelled")
         assert again("results")["partial"] is True

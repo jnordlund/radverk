@@ -12,6 +12,15 @@ fn grant(app: &App) -> Grant {
 }
 
 #[test]
+fn unsupported_demo_sql_does_not_share_the_previous_grid() {
+    let mut app = App::new();
+    let grant = grant(&app);
+    assert!(read(&app, &grant, "results").is_ok());
+    app.execute_demo("SELECT 1 AS x".into());
+    assert_eq!(read(&app, &grant, "results"), Err("unavailable"));
+}
+
+#[test]
 fn masked_sql_preserves_digits_in_column_names_but_hides_literal_values() {
     let mut app = App::new();
     let mut g = grant(&app);

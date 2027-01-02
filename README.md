@@ -34,4 +34,4 @@ Pair a Radverk pane with a local Codex or Claude Code process through Rex Server
 
 On Linux, choose **New Codex** to use the built-in `radverk_rex` MCP server while keeping the shell sandbox enabled. Choose what the agent may read or edit for each target. Editor changes stay unsaved and never run automatically. Review shared results carefully because grid cells are unmasked. The TUI, CLI and MCP work without Rex on macOS and Linux.
 
-[Releases](https://github.com/jnordlund/radverk/releases) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Third-party licenses](licenses)
+[Releases](https://github.com/jnordlund/radverk/releases) · [Changelog](CHANGELOG.md) · [Report a security issue](SECURITY.md) · [MIT license](LICENSE) · [Third-party licenses](licenses)

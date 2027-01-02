@@ -80,6 +80,24 @@ fn failed_preflight_and_cancelled_review_never_submit_even_the_first_batch() {
 }
 
 #[test]
+fn review_uses_the_expanded_sql_for_write_warnings() {
+    let mut app = query_fixture("DEV");
+    app.act(ToggleSqlcmd);
+    app.active()
+        .editor
+        .insert(":setvar op DROP\n$(op) TABLE dbo.Queue;");
+    key(&mut app, F(5));
+    settle(&mut app);
+    assert!(paint(&mut app, 80, 24).contains("F7 Reveal"));
+    key(&mut app, F(7));
+    settle(&mut app);
+    let screen = paint(&mut app, 80, 24);
+    assert!(screen.contains("DROP or TRUNCATE"), "{screen}");
+    key(&mut app, Esc);
+    assert!(app.history.is_empty() && app.tab().query.session.is_none());
+}
+
+#[test]
 fn frozen_expansion_is_reviewed_on_dev_and_stale_approvals_are_refused() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("seed file.sql");
