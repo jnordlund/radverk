@@ -220,7 +220,7 @@ def check_return_to_dev(t):
 
 
 def check_guards(t):
-    for table, reason in [("NoKey", "No primary key"), ("Triggered", "UPDATE trigger"),
+    for table, reason in [("NoKey", "No primary key"), ("Intercepted", "UPDATE trigger"),
                           ("ReadOnlyTest", "No UPDATE permission")]:
         t.preview(table)
         t.send((RIGHT if table == "ReadOnlyTest" else "") + "e")

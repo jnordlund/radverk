@@ -10,6 +10,7 @@ use crate::{
     storage::{Profile, Result},
 };
 use mssql_rs::{Client, ToSql};
+use mssql_tds::datatypes::sqltypes::SqlType;
 use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
 
@@ -19,6 +20,14 @@ const CONFLICT: &str = "Row changed or deleted. Press r to reload.";
 const UNKNOWN: &str = "Outcome unknown. Check the table before retrying.";
 const RELOAD: &str = "Committed. Reload failed. Press r to read again.";
 const LIMIT: Duration = Duration::from_secs(20);
+
+// Only allow triggers when every UPDATE trigger can be accounted for as
+// AFTER. An INSTEAD OF trigger can report a match without doing the write.
+const AFTER_ONLY: &str = r#"OBJECTPROPERTY(o.object_id,'TableUpdateTriggerCount') > 0
+ AND OBJECTPROPERTY(o.object_id,'TableUpdateTriggerCount')=(
+ SELECT COUNT(*) FROM sys.triggers tr JOIN sys.trigger_events ev ON ev.object_id=tr.object_id
+ WHERE tr.parent_class=1 AND tr.parent_id=o.object_id AND tr.is_instead_of_trigger=0
+ AND ev.type_desc=N'UPDATE')"#;
 
 // An invisible column may be part of the key or needed for concurrency checks.
 // Reject such tables, masked data and encrypted columns rather than guessing.
@@ -32,7 +41,8 @@ SELECT o.object_id, CONVERT(nvarchar(23), o.modify_date, 121),
     ON k.object_id=i.object_id AND k.index_id=i.index_id
     WHERE i.object_id=o.object_id AND i.is_primary_key=1 AND k.key_ordinal>0
       AND k.column_id=c.column_id) THEN 1 ELSE 0 END AS bit),
- OBJECTPROPERTY(o.object_id,'TableHasUpdateTrigger'),
+ CASE WHEN OBJECTPROPERTY(o.object_id,'TableHasUpdateTrigger')=0 THEN 0
+      WHEN {after_only} THEN 1 ELSE 2 END,
  CAST(HAS_PERMS_BY_NAME(@P1,'OBJECT','UPDATE',QUOTENAME(c.name),'COLUMN') AS int),
  CAST(CASE WHEN c.is_hidden=1 OR c.is_masked=1 OR c.encryption_type IS NOT NULL
     OR c.is_filestream=1 THEN 1 ELSE 0 END AS bit),
@@ -40,7 +50,7 @@ SELECT o.object_id, CONVERT(nvarchar(23), o.modify_date, 121),
  HAS_PERMS_BY_NAME(@P1,'OBJECT','INSERT'), HAS_PERMS_BY_NAME(@P1,'OBJECT','DELETE'),
  OBJECTPROPERTY(o.object_id,'TableHasInsertTrigger'),
  OBJECTPROPERTY(o.object_id,'TableHasDeleteTrigger'),
- OBJECTPROPERTY(o.object_id,'TableHasForeignRef'), c.precision, c.scale
+ OBJECTPROPERTY(o.object_id,'TableHasForeignRef'), c.precision, c.scale, c.collation_name
 FROM sys.tables o JOIN sys.columns c ON c.object_id=o.object_id
 JOIN sys.types ty ON ty.user_type_id=c.user_type_id
 WHERE o.object_id=OBJECT_ID(@P1,'U') AND o.is_memory_optimized=0
@@ -51,6 +61,7 @@ struct Field {
     name: String,
     kind: String,
     bytes: i16,
+    collation: Option<String>,
     precision: u8,
     scale: u8,
     nullable: bool,
@@ -70,6 +81,7 @@ pub struct Table {
     modified: String,
     fields: Vec<Field>,
     version: Option<usize>,
+    after_update: bool,
     insert: Result<()>,
     delete: Result<()>,
 }
@@ -128,14 +140,16 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
     }
     let name = format!("{}.{}", quote(&obj.schema), quote(&obj.name));
     let rows = db
-        .query(COLUMNS, &[&name])
+        .query(COLUMNS.replace("{after_only}", AFTER_ONLY), &[&name])
         .await
         .map_err(|_| METADATA)?
         .into_first_result();
     let first = rows.first().ok_or(METADATA)?;
-    if first.get::<i32, _>(9).ok_or(METADATA)? != 0 {
-        return Err("Table has an UPDATE trigger.".into());
-    }
+    let after_update = match first.get::<i32, _>(9).ok_or(METADATA)? {
+        0 => false,
+        1 => true,
+        _ => return Err("INSTEAD OF or unverifiable UPDATE trigger.".into()),
+    };
     let mut table = Table {
         object: obj.clone(),
         name,
@@ -144,6 +158,7 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
         modified: first.get::<&str, _>(1).ok_or(METADATA)?.into(),
         fields: vec![],
         version: None,
+        after_update,
         insert: if first.get::<i32, _>(13) != Some(1) {
             Err("No INSERT permission.".into())
         } else if first.get::<i32, _>(15) != Some(0) {
@@ -169,6 +184,7 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
             name: row.get::<&str, _>(2).ok_or(METADATA)?.into(),
             kind: row.get::<&str, _>(3).ok_or(METADATA)?.into(),
             bytes: row.get(4).ok_or(METADATA)?,
+            collation: row.get::<&str, _>(20).map(str::to_owned),
             precision: row.get(18).ok_or(METADATA)?,
             scale: row.get(19).ok_or(METADATA)?,
             nullable: row.get(5).ok_or(METADATA)?,
@@ -193,53 +209,71 @@ async fn inspect(db: &mut Client, obj: &Object) -> Result<Table> {
         if field.key && (!field.supported() || field.computed) {
             return Err("Unsupported primary key.".into());
         }
-        if table.version.is_none() && !field.computed && !field.csv_supported() {
-            return Err("Cannot compare full row safely. No rowversion.".into());
-        }
     }
+    table.require_comparable()?;
     Ok(table)
 }
 
 type Param = Box<dyn ToSql>;
 
-impl Field {
-    fn csv_supported(&self) -> bool {
-        self.supported() || matches!(self.kind.as_str(), "date" | "decimal" | "numeric")
+struct Typed(SqlType);
+
+impl ToSql for Typed {
+    fn to_sql(&self) -> mssql_rs::Result<SqlType> {
+        Ok(self.0.clone())
     }
-    fn supported(&self) -> bool {
+}
+
+impl Field {
+    // OPENJSON has its own conversion path. Only advertise types it validates.
+    fn csv_supported(&self) -> bool {
         matches!(
             self.kind.as_str(),
-            "tinyint" | "smallint" | "int" | "bigint" | "bit" | "uniqueidentifier" | "nvarchar"
+            "tinyint"
+                | "smallint"
+                | "int"
+                | "bigint"
+                | "bit"
+                | "uniqueidentifier"
+                | "nvarchar"
+                | "date"
+                | "decimal"
+                | "numeric"
         )
     }
+
+    fn supported(&self) -> bool {
+        self.csv_supported()
+            || matches!(
+                self.kind.as_str(),
+                "varchar"
+                    | "char"
+                    | "nchar"
+                    | "datetime"
+                    | "datetime2"
+                    | "time"
+                    | "money"
+                    | "real"
+                    | "float"
+            )
+    }
+
     fn bind(&self, text: Option<&str>) -> Result<Param> {
         if text.is_none() && !self.nullable {
             return Err("This column does not allow NULL.".into());
         }
-        macro_rules! parsed {
-            ($ty:ty) => {
-                Box::new(
-                    text.map(str::parse::<$ty>)
-                        .transpose()
-                        .map_err(|_| "Invalid value or outside column range.")?,
-                )
-            };
-        }
         Ok(match self.kind.as_str() {
-            "tinyint" => parsed!(u8),
-            "smallint" => parsed!(i16),
-            "int" => parsed!(i32),
-            "bigint" => parsed!(i64),
-            "uniqueidentifier" => parsed!(uuid::Uuid),
-            "bit" => Box::new(match text {
-                None => None,
-                Some("true" | "1") => Some(true),
-                Some("false" | "0") => Some(false),
-                _ => return Err("Use 0, 1, true or false.".into()),
-            }),
-            "nvarchar" => {
+            "nvarchar" | "nchar" | "varchar" | "char" => {
+                let unicode = self.kind.starts_with('n');
                 if self.bytes >= 0
-                    && text.is_some_and(|s| s.encode_utf16().count() > self.bytes as usize / 2)
+                    && text.is_some_and(|s| {
+                        let len = if unicode {
+                            s.encode_utf16().count() * 2
+                        } else {
+                            s.chars().count()
+                        };
+                        len > self.bytes as usize
+                    })
                 {
                     return Err("Text exceeds the column length.".into());
                 }
@@ -256,9 +290,78 @@ impl Field {
                     .collect::<std::result::Result<Vec<_>, _>>()?;
                 Box::new(bytes)
             }
+            kind if self.supported() => {
+                let Some(mut text) = text else {
+                    return Ok(Box::new(None::<String>));
+                };
+                // Chrono prints fractions in groups of three digits, even for
+                // time(1) and datetime2(7). Remove only insignificant zeros.
+                if matches!(kind, "datetime2" | "time")
+                    && let Some((clock, fraction)) = text.split_once('.')
+                    && !fraction.is_empty()
+                    && fraction.bytes().all(|b| b.is_ascii_digit())
+                {
+                    text = if fraction.bytes().all(|b| b == b'0') {
+                        clock
+                    } else {
+                        text.trim_end_matches('0')
+                    };
+                }
+                Box::new(Typed(super::procedure::bind_value(
+                    kind,
+                    self.bytes,
+                    self.precision,
+                    self.scale,
+                    text,
+                )?))
+            }
             _ => return Err("Unsupported column type.".into()),
         })
     }
+
+    // Validate the actual SQL Server code page and byte length before an
+    // INSERT or UPDATE. A Unicode parameter can otherwise become '?' silently.
+    fn assignment(&self, p: usize, checks: &mut String) -> Result<String> {
+        let param = format!("@P{p}");
+        if !matches!(self.kind.as_str(), "varchar" | "char") {
+            return Ok(param);
+        }
+        // COLLATE requires a bare collation name. Accept only one catalog
+        // token before interpolating it into the conversion expression.
+        let collation = self
+            .collation
+            .as_deref()
+            .filter(|name| {
+                name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+            .ok_or(METADATA)?;
+        let encoded = format!("CONVERT(varchar(max),{param} COLLATE {collation})");
+        let decoded = format!("CONVERT(nvarchar(max),{encoded})");
+        let matches = exact_text(&decoded, &param);
+        let too_long = if self.bytes >= 0 {
+            format!(" OR DATALENGTH({encoded})>{}", self.bytes)
+        } else {
+            String::new()
+        };
+        checks.push_str(&format!(
+            "IF NOT {matches}{too_long} THROW 51043, 'Text conversion', 1;\n"
+        ));
+        Ok(encoded)
+    }
+
+    fn comparison(&self, param: &str) -> String {
+        let name = quote(&self.name);
+        match self.kind.as_str() {
+            "nvarchar" | "nchar" => exact_text(&name, param),
+            "varchar" | "char" => exact_text(&format!("CONVERT(nvarchar(max),{name})"), param),
+            // SQL Server promotes datetime to datetime2 with extra fractional
+            // digits. Convert the parameter back to the original tick instead.
+            "datetime" => format!("{name}=CONVERT(datetime,{param})"),
+            _ => format!("{name}={param}"),
+        }
+    }
+
     fn condition(&self, value: &Value, params: &mut Vec<Param>) -> Result<String> {
         let name = quote(&self.name);
         if *value == Value::Null {
@@ -271,15 +374,14 @@ impl Field {
             return Ok(format!("{name} IS NULL"));
         }
         params.push(self.bind(Some(&value.raw()))?);
-        let p = params.len();
-        Ok(if self.kind == "nvarchar" {
-            format!(
-                "(DATALENGTH({name})=DATALENGTH(@P{p}) AND CONVERT(varbinary(max),{name})=CONVERT(varbinary(max),@P{p}))"
-            )
-        } else {
-            format!("{name}=@P{p}")
-        })
+        Ok(self.comparison(&format!("@P{}", params.len())))
     }
+}
+
+fn exact_text(lhs: &str, rhs: &str) -> String {
+    format!(
+        "(DATALENGTH({lhs})=DATALENGTH({rhs}) AND CONVERT(varbinary(max),{lhs})=CONVERT(varbinary(max),{rhs}))"
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -291,8 +393,9 @@ enum Operation {
 }
 
 impl Operation {
-    fn guard(self) -> &'static str {
+    fn guard(self, table: &Table) -> &'static str {
         match self {
+            Self::Update if table.after_update => AFTER_ONLY,
             Self::Update => "OBJECTPROPERTY(object_id,'TableHasUpdateTrigger')=0",
             Self::Insert | Self::Import(_) => "OBJECTPROPERTY(object_id,'TableHasInsertTrigger')=0",
             Self::Delete => {
@@ -335,8 +438,6 @@ impl Table {
     pub fn bit(&self, index: usize) -> bool {
         self.fields.get(index).is_some_and(|f| f.kind == "bit")
     }
-    // CSV appends need no optimistic row comparison. Continue rejecting
-    // individual row mutations if a full row cannot be compared safely.
     fn require_comparable(&self) -> Result<()> {
         if self.version.is_none() && self.fields.iter().any(|f| !f.computed && !f.supported()) {
             return Err("Cannot compare full row safely. No rowversion.".into());
@@ -344,7 +445,6 @@ impl Table {
         Ok(())
     }
     pub fn column(&self, index: usize) -> Result<String> {
-        self.require_comparable()?;
         let f = self.fields.get(index).ok_or(STALE)?;
         if f.key {
             return Err("Primary key columns are read only.".into());
@@ -362,7 +462,6 @@ impl Table {
     }
 
     fn predicate(&self, row: &Row, replacements: Vec<Param>) -> Result<Predicate> {
-        self.require_comparable()?;
         if row.len() != self.fields.len() {
             return Err(STALE.into());
         }
@@ -406,7 +505,6 @@ impl Table {
         row: &Row,
         changes: &[(usize, Option<&str>)],
     ) -> Result<Plan> {
-        self.require_comparable()?;
         if row.len() != self.fields.len() {
             return Err(STALE.into());
         }
@@ -444,25 +542,60 @@ impl Table {
             conditions,
             guard,
         } = self.predicate(row, values)?;
-        let assignments = changes
-            .iter()
-            .enumerate()
-            .map(|(i, (column, _))| {
+        let mut checks = String::new();
+        let mut assignments = Vec::new();
+        let mut expected = vec![key.clone()];
+        for (i, &(column, value)) in changes.iter().enumerate() {
+            let field = &self.fields[column];
+            let p = key_count + i + 1;
+            let name = quote(&field.name);
+            let expression = field.assignment(p, &mut checks)?;
+            assignments.push(format!("{name}={expression}"));
+            if self.after_update {
+                expected.push(if value.is_none() {
+                    format!("{name} IS NULL")
+                } else {
+                    // Fixed-width columns are padded by SQL Server.
+                    let param = match field.kind.as_str() {
+                        "char" => format!(
+                            "CONVERT(nvarchar(max),CONVERT(char({}),{expression}))",
+                            field.bytes
+                        ),
+                        "nchar" => format!("CONVERT(nchar({}),@P{p})", field.bytes / 2),
+                        _ => format!("@P{p}"),
+                    };
+                    field.comparison(&param)
+                });
+            }
+        }
+        let assignments = assignments.join(", ");
+        let filter = conditions.join(" AND ");
+        let (notice, update) = if self.after_update {
+            // OUTPUT INTO counts matched rows before AFTER triggers run.
+            // Verify the reviewed values again under the same lock before commit.
+            (
+                "AFTER UPDATE triggers may make additional changes.\n",
                 format!(
-                    "{}=@P{}",
-                    quote(&self.fields[*column].name),
-                    key_count + i + 1
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let update = format!(
-            "UPDATE {} SET {assignments}\nOUTPUT 1 AS changed\nWHERE {};",
-            self.name,
-            conditions.join(" AND ")
-        );
+                    "{checks}DECLARE @changed TABLE (changed int);\nUPDATE {} SET {assignments}\nOUTPUT 1 INTO @changed\nWHERE {filter};\n\
+                 IF (SELECT COUNT(*) FROM @changed)<>1 THROW 51042, 'Conflict', 1;\n\
+                 IF NOT EXISTS (SELECT 1 FROM {} WHERE {}) THROW 51044, 'Trigger changed row', 1;\n\
+                 SELECT changed FROM @changed;",
+                    self.name,
+                    self.name,
+                    expected.join(" AND ")
+                ),
+            )
+        } else {
+            (
+                "",
+                format!(
+                    "{checks}UPDATE {} SET {assignments}\nOUTPUT 1 AS changed\nWHERE {filter};",
+                    self.name
+                ),
+            )
+        };
         let review = format!(
-            "Key   {}\n{}\nCheck {guard}\n\n{update}",
+            "{notice}Key   {}\n{}\nCheck {guard}\n\n{update}",
             keys.join(", "),
             details.join("\n")
         );
@@ -567,7 +700,7 @@ BEGIN TRY
   BEGIN TRANSACTION;
   DECLARE @found bit;
   SELECT TOP (1) @found=1 FROM {} WITH (UPDLOCK,HOLDLOCK){predicate};
-  IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE object_id=OBJECT_ID(@P{},'U')
+  IF NOT EXISTS (SELECT 1 FROM sys.tables o WHERE object_id=OBJECT_ID(@P{},'U')
     AND object_id=@P{} AND CONVERT(nvarchar(23),modify_date,121)=@P{}
     AND {})
     THROW 51041, 'Table changed', 1;
@@ -585,7 +718,7 @@ END CATCH"#,
             n + 1,
             n + 2,
             n + 3,
-            self.operation.guard(),
+            self.operation.guard(t),
             self.statement
         );
         let result = timeout(LIMIT, db.query(sql, &params))
@@ -600,6 +733,8 @@ END CATCH"#,
                         "Unexpected row count. Import rolled back."
                     }
                     Some(51042) => CONFLICT,
+                    Some(51043) => "Text cannot be stored without loss. Change rolled back.",
+                    Some(51044) => "Trigger changed the edited row. Change rolled back.",
                     Some(208) if matches!(self.operation, Operation::Import(_)) => {
                         "Check the table and OPENJSON support (compatibility 130+)."
                     }
@@ -635,6 +770,7 @@ mod tests {
             name: name.into(),
             kind: kind.into(),
             bytes: 8,
+            collation: None,
             precision: 5,
             scale: 2,
             nullable: !key,
@@ -661,6 +797,7 @@ mod tests {
                 field("count", "tinyint", false),
             ],
             version: None,
+            after_update: false,
             insert: Ok(()),
             delete: Ok(()),
         })
@@ -675,7 +812,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("input.csv");
         std::fs::write(&path, "id;note;count\n1;001,20;12,50").unwrap();
-        assert!(table.column(1).is_err());
+        assert!(table.column(1).is_ok());
         assert!(table.prepare_csv(path.clone()).is_err());
         let check = || table.check_csv_format(path.clone(), None, &mut String::new(), true);
         let plan = check().unwrap();
@@ -813,6 +950,97 @@ mod tests {
             field.bind(value).unwrap();
         }
         assert!(field.bind(Some("2")).is_err());
+    }
+
+    #[test]
+    fn exact_originals_and_new_values_use_the_column_precision() {
+        let mut table = fixture();
+        let fields = &mut Arc::get_mut(&mut table).unwrap().fields;
+        fields[1].kind = "datetime2".into();
+        fields[1].scale = 7;
+        fields[2].kind = "decimal".into();
+        fields[2].precision = 38;
+        fields[2].scale = 4;
+        let row = vec![
+            Value::Number(1),
+            Value::Text("2026-03-04 05:06:07.123456700".into()),
+            Value::Decimal {
+                units: 10_i128.pow(38) - 1,
+                scale: 4,
+            },
+        ];
+        let plan = table.plan(&row, 2, Some("-0.0001")).unwrap();
+        assert!(plan.review.contains("Check original row"));
+        assert!(plan.template().contains("[note]=@P3 AND [count]=@P4"));
+        let SqlType::DateTime2(Some(dt)) = plan.params[2].to_sql().unwrap() else {
+            panic!()
+        };
+        assert_eq!(dt.time.time_nanoseconds % 10_000_000, 1_234_567);
+        let SqlType::Numeric(Some(n)) = plan.params[3].to_sql().unwrap() else {
+            panic!()
+        };
+        assert_eq!(n.magnitude(), 10_u128.pow(38) - 1);
+        assert!(table.plan(&row, 2, Some("1.23456")).is_err());
+        assert!(
+            table
+                .plan(&row, 2, Some("10000000000000000000000000000000000"))
+                .is_err()
+        );
+        assert!(
+            table
+                .plan(&row, 1, Some("2026-03-04 05:06:07.12345678"))
+                .is_err()
+        );
+        assert!(table.plan(&row, 1, Some("2026-02-29 05:06:07")).is_err());
+        assert!(table.plan(&row, 1, None).is_ok());
+    }
+
+    #[test]
+    fn varchar_requires_a_single_catalog_collation_name() {
+        let mut table = fixture();
+        let field = &mut Arc::get_mut(&mut table).unwrap().fields[1];
+        field.kind = "varchar".into();
+        for name in [
+            None,
+            Some(""),
+            Some("1"),
+            Some("[Latin1_General_100_CI_AS]"),
+            Some("Latin1_General_100_CI_AS extra"),
+        ] {
+            field.collation = name.map(str::to_owned);
+            let mut checks = String::new();
+            assert!(field.assignment(1, &mut checks).is_err());
+            assert!(checks.is_empty());
+        }
+    }
+
+    #[test]
+    fn varchar_conversions_and_trigger_checks_are_in_the_reviewed_plan() {
+        let mut table = fixture();
+        let t = Arc::get_mut(&mut table).unwrap();
+        t.after_update = true;
+        t.fields[1].kind = "varchar".into();
+        t.fields[1].collation = Some("Latin1_General_100_CI_AS".into());
+        let row = vec![
+            Value::Number(4),
+            Value::Text("old ".into()),
+            Value::Number(1),
+        ];
+        let plan = table
+            .plan_changes(&row, &[(1, Some("Malmö")), (2, None)])
+            .unwrap();
+        let sql = plan.template();
+        assert!(sql.contains("@P2 COLLATE Latin1_General_100_CI_AS)"));
+        assert!(sql.contains("THROW 51043") && !sql.contains("Malmö"));
+        assert!(sql.contains("OUTPUT 1 INTO @changed") && sql.contains("COUNT(*) FROM @changed"));
+        assert!(sql.contains("DATALENGTH(CONVERT(nvarchar(max),[note]))"));
+        assert!(sql.contains("[count] IS NULL") && sql.contains("THROW 51044"));
+        assert!(table.plan(&row, 1, Some("too long!")).is_err());
+        let mut inputs = table.input_columns().unwrap();
+        inputs[0].value = Input::Text("5".into());
+        inputs[1].value = Input::Text("Malmö".into());
+        let insert = table.insert_row(&inputs).unwrap();
+        assert!(insert.template().contains("THROW 51043"));
     }
 
     #[test]

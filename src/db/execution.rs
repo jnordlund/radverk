@@ -47,6 +47,81 @@ pub(crate) fn scan_sql(sql: &str, mut token: impl FnMut(&str)) -> bool {
     lexer.outside_token()
 }
 
+#[rustfmt::skip]
+pub(crate) const NON_READ_KEYWORDS: &[&str] = &[
+    "GO", "INTO", "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "DROP", "ALTER",
+    "GRANT", "DENY", "REVOKE", "EXEC", "EXECUTE", "SET", "SETUSER", "USE", "DBCC", "BACKUP",
+    "RESTORE", "KILL", "OPENQUERY", "OPENROWSET", "OPENDATASOURCE", "BULK", "WAITFOR", "BEGIN",
+    "COMMIT", "ROLLBACK", "DECLARE", "OPEN", "CLOSE", "SEND", "RECEIVE", "PRINT", "THROW",
+    "RAISERROR", "CHECKPOINT", "RECONFIGURE", "SHUTDOWN", "UPDLOCK", "XLOCK", "TABLOCKX",
+    "WRITETEXT", "UPDATETEXT", "READTEXT", "DISABLE", "ENABLE", "REVERT", "BREAK", "CONTINUE",
+    "WHILE", "IF", "GOTO", "RETURN", "MOVE", "DEALLOCATE", "AI_GENERATE_EMBEDDINGS",
+];
+
+// Abandoning a response can also stop later statements in the same batch.
+// Require one outer SELECT and reject possible statement starts even when
+// the author omitted semicolons. Uncertain scripts keep draining as before.
+fn single_select(sql: &str) -> bool {
+    let mut started = false;
+    let mut outer_select = false;
+    let mut ended = false;
+    let mut depth = 0usize;
+    let mut valid = !sql.contains('\0');
+    let complete = scan_sql(sql, |token| {
+        if !valid {
+            return;
+        }
+        let word = token.to_ascii_uppercase();
+        match word.as_str() {
+            ";" if depth == 0 => ended = started,
+            _ if ended => valid = false,
+            "WITH" if !started => started = true,
+            "SELECT" if depth == 0 => {
+                valid = !outer_select;
+                started = true;
+                outer_select = true;
+            }
+            _ if !started => valid = false,
+            "(" => depth += 1,
+            ")" if depth > 0 => depth -= 1,
+            ")" | ";" | "NEXT" | "SAVE" | "FETCH" | "DUMP" | "LOAD" => valid = false,
+            other => valid = !NON_READ_KEYWORDS.contains(&other),
+        }
+    });
+    complete && outer_select && valid && depth == 0
+}
+
+#[test]
+fn only_unambiguous_single_reads_can_stop_at_the_limit() {
+    for sql in [
+        "SELECT * FROM dbo.t",
+        ";WITH q AS (SELECT * FROM t) SELECT * FROM q;",
+        "; select [update], 'DELETE; ' FROM #t /* INSERT */; -- GO",
+        "SELECT x FROM (SELECT x FROM t WHERE y = 1) q ORDER BY x",
+    ] {
+        assert!(single_select(sql), "{sql}");
+    }
+    for sql in [
+        "SELECT * FROM t; UPDATE t SET x=1",
+        "SELECT * FROM t INSERT t VALUES (1)",
+        "SELECT * FROM t\nGO\nDELETE FROM t",
+        "SELECT 1 SELECT 2",
+        "SELECT 1; SELECT 2",
+        "SELECT * INTO #tmp FROM t",
+        "WITH q AS (SELECT * FROM t) DELETE FROM q",
+        "WITH q AS (SELECT * FROM t) SELECT * FROM q UPDATE t SET x=1",
+        "SELECT NEXT VALUE FOR s FROM t",
+        "SELECT * FROM t EXEC p",
+        "SELECT 1 COMMIT",
+        "SELECT 1 /*",
+        "SELECT ('x'",
+        "SELECT * FROM t WAITFOR DELAY '00:00:02'",
+        "UPDATE t SET x=1 OUTPUT inserted.x",
+    ] {
+        assert!(!single_select(sql), "{sql}");
+    }
+}
+
 // A three-part name can read another database without changing the session.
 // Be conservative for automatic sharing, including dynamic or remote SQL.
 // This is a context check, not a substitute for SQL Server permissions.
@@ -629,8 +704,18 @@ async fn execute(db: &mut TdsClient, request: &Request, report: &mut Report) {
     let mut handle = CancelHandle::new();
     handle.set_cancel_timeout_secs(CANCEL_SECS);
     let mut timed_out = false;
+    let parts = batches::split(&request.sql, request.first_line);
+    let read =
+        request.mode == Mode::Run && matches!(parts.as_slice(), [(_, sql)] if single_select(sql));
     let result = {
-        let run = script(db, request, &handle, report);
+        let run = script(
+            db,
+            request,
+            &handle,
+            report,
+            parts,
+            read && !db.has_active_transaction(),
+        );
         tokio::pin!(run);
         tokio::select! {
             result=&mut run=>Some(result),
@@ -654,7 +739,9 @@ async fn execute(db: &mut TdsClient, request: &Request, report: &mut Report) {
             } else {
                 Outcome::Cancelled
             };
-            report.diagnostic(true, "Earlier changes may have committed.");
+            if !read {
+                report.diagnostic(true, "Earlier changes may have committed.");
+            }
             report.diagnostic(
                 false,
                 if timed_out {
@@ -731,13 +818,15 @@ async fn script(
     req: &Request,
     handle: &CancelHandle,
     report: &mut Report,
+    parts: Vec<(usize, &str)>,
+    stop_at_limit: bool,
 ) -> std::result::Result<bool, Error> {
     let mut budget = Budget {
+        stop_at_limit,
         remaining: BYTE_LIMIT,
         results: 0,
     };
     req.progress.connecting.store(false, Ordering::Relaxed);
-    let parts = batches::split(&req.sql, req.first_line);
     req.progress.total.store(parts.len(), Ordering::Relaxed);
     if req.mode == Mode::Estimate && parts.len() != 1 {
         report.outcome = Outcome::Failed;
@@ -819,6 +908,7 @@ async fn script(
 }
 
 struct Budget {
+    stop_at_limit: bool,
     remaining: usize,
     results: usize,
 }
@@ -1127,6 +1217,7 @@ async fn rows(
             }
             Err(reason) => {
                 // A streamed result keeps every complete row before the one that did not fit.
+                let reached_limit = count > req.limit.rows() || reason == super::LIMIT;
                 let reason = if reason == super::LIMIT {
                     let retained = count - 1;
                     let unit = match (document, retained) {
@@ -1150,6 +1241,14 @@ async fn rows(
                 }
                 if !req.send(Event::Partial).await {
                     return Ok(false);
+                }
+                if reached_limit
+                    && budget.stop_at_limit
+                    && budget.results == 1
+                    && !db.has_active_transaction()
+                {
+                    db.abandon_query(CANCEL_SECS).await?;
+                    return Ok(true);
                 }
             }
         }

@@ -48,7 +48,7 @@ impl Table {
     }
 
     pub fn can_delete(&self) -> bool {
-        self.delete.is_ok() && self.require_comparable().is_ok()
+        self.delete.is_ok()
     }
 
     pub(super) fn writable_inputs(&self) -> impl Iterator<Item = &Field> {
@@ -89,7 +89,6 @@ impl Table {
     }
 
     pub fn input_columns(&self) -> Result<Vec<InputColumn>> {
-        self.require_comparable()?;
         self.insert?;
         let mut columns = vec![];
         for f in self.writable_inputs() {
@@ -114,11 +113,11 @@ impl Table {
         self: &Arc<Self>,
         values: &[InputColumn],
     ) -> std::result::Result<RowPlan, (usize, &'static str)> {
-        self.require_comparable().map_err(|e| (0, e.message()))?;
         self.insert.map_err(|e| (0, e.message()))?;
         let mut params = vec![];
         let mut columns = vec![];
         let mut placeholders = vec![];
+        let mut checks = String::new();
         let mut lines = vec![];
         let mut i = 0;
         for f in self.writable_inputs() {
@@ -150,7 +149,10 @@ impl Table {
             let shown = text.map_or("NULL".to_owned(), |s| format!("{s:?}"));
             lines.push(format!("{name} = {shown} ({param})"));
             columns.push(name);
-            placeholders.push(param);
+            placeholders.push(
+                f.assignment(params.len(), &mut checks)
+                    .map_err(|e| (index, e.message()))?,
+            );
         }
         if values.len() != i {
             return Err((0, STALE));
@@ -162,7 +164,7 @@ impl Table {
             )
         } else {
             format!(
-                "INSERT INTO {} ({})\nOUTPUT 1 AS changed\nVALUES ({});",
+                "{checks}INSERT INTO {} ({})\nOUTPUT 1 AS changed\nVALUES ({});",
                 self.name,
                 columns.join(", "),
                 placeholders.join(", ")

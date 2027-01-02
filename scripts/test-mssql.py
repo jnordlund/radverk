@@ -245,11 +245,29 @@ CREATE TABLE dbo.ReadOnlyTest (id int PRIMARY KEY, qty int);
 INSERT dbo.ReadOnlyTest VALUES (1,1);
 GRANT SELECT ON dbo.ReadOnlyTest TO radverk_probe;
 DENY UPDATE ON dbo.ReadOnlyTest TO radverk_probe;
-CREATE TABLE dbo.[Triggered] (id int PRIMARY KEY, qty int);
+CREATE TABLE dbo.CommonTypes (id int PRIMARY KEY, label varchar(20) COLLATE Latin1_General_100_CI_AS,
+    CreatedAt datetime2(7), amount decimal(38,4), booked date, clocktime time(2), legacy datetime);
+INSERT dbo.CommonTypes VALUES (1,'Text','2026-03-04T05:06:07.1234567',
+    1234567890123456789012345678901234.5600, '20260304', '14:15:16.12', '2026-03-04T05:06:07.003');
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.CommonTypes TO radverk_probe;
+CREATE TABLE dbo.Intercepted (id int PRIMARY KEY, qty int);
+INSERT dbo.Intercepted VALUES (1,1);
+GRANT SELECT, UPDATE ON dbo.Intercepted TO radverk_probe;
+GO
+CREATE TRIGGER dbo.SkipEdit ON dbo.Intercepted INSTEAD OF UPDATE AS BEGIN SET NOCOUNT ON; END;
+GO
+CREATE TABLE dbo.[Triggered] (id int PRIMARY KEY, qty int, audited int);
+INSERT dbo.[Triggered] VALUES (1,1,0);
 GRANT SELECT, UPDATE ON dbo.NoKey TO radverk_probe;
 GRANT SELECT, UPDATE ON dbo.[Triggered] TO radverk_probe;
 GO
-CREATE TRIGGER dbo.BlockEdit ON dbo.[Triggered] AFTER UPDATE AS BEGIN SET NOCOUNT ON; END;
+CREATE TRIGGER dbo.BlockEdit ON dbo.[Triggered] AFTER UPDATE AS
+BEGIN
+    SET NOCOUNT ON;
+    IF TRIGGER_NESTLEVEL()>1 RETURN;
+    UPDATE t SET audited=t.audited+1, qty=ABS(i.qty)
+    FROM dbo.[Triggered] t JOIN inserted i ON i.id=t.id;
+END;
 GO
 CREATE TABLE dbo.Restricted (id int NOT NULL);
 GRANT VIEW DEFINITION ON dbo.Restricted TO radverk_probe;

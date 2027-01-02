@@ -37,17 +37,6 @@ const DISCONNECTED: Error = Error::new("disconnected", "SQL connection failed or
 const AUTH: Error = Error::new("authentication", "SQL authentication failed.");
 const SERVER: Error = Error::new("server_error", "SQL request failed.");
 
-#[rustfmt::skip]
-const BLOCKED: &[&str] = &[
-    "GO", "INTO", "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "DROP", "ALTER",
-    "GRANT", "DENY", "REVOKE", "EXEC", "EXECUTE", "SET", "SETUSER", "USE", "DBCC", "BACKUP",
-    "RESTORE", "KILL", "OPENQUERY", "OPENROWSET", "OPENDATASOURCE", "BULK", "WAITFOR", "BEGIN",
-    "COMMIT", "ROLLBACK", "DECLARE", "OPEN", "CLOSE", "SEND", "RECEIVE", "PRINT", "THROW",
-    "RAISERROR", "CHECKPOINT", "RECONFIGURE", "SHUTDOWN", "UPDLOCK", "XLOCK", "TABLOCKX",
-    "WRITETEXT", "UPDATETEXT", "READTEXT", "DISABLE", "ENABLE", "REVERT", "BREAK", "CONTINUE",
-    "WHILE", "IF", "GOTO", "RETURN", "MOVE", "DEALLOCATE", "AI_GENERATE_EMBEDDINGS",
-];
-
 /// Conservative guard against mistakes. SQL permissions on the dedicated login
 /// must enforce read-only, object and database access even for valid SELECTs.
 fn validate(sql: &str) -> Result<()> {
@@ -64,7 +53,7 @@ fn validate(sql: &str) -> Result<()> {
         // T-SQL doesn't require semicolons. Check inside statements too.
         denied |= (start && !matches!(word.as_str(), "SELECT" | "WITH"))
             || (next && word == "VALUE")
-            || BLOCKED.contains(&word.as_str());
+            || execution::NON_READ_KEYWORDS.contains(&word.as_str());
         start = false;
         select |= word == "SELECT";
         next = word == "NEXT";

@@ -154,7 +154,26 @@ Select a live preview row and press `l`. Search by table or mapped column with `
 
 ## Review a change or export rows
 
-In **Objects**, press `v` on a table or view. In eligible live table previews, `e` edits a cell, `i` inserts and `Delete` proposes deletion. **Your own SQL results are read-only in the grid.** Appending CSV rows differs from [creating a table](database-tools.md#create-a-table-from-csv).
+In **Objects**, press `v` on a live table. Select one cell and press `e`. Use `Ctrl+U` to clear the value or `Ctrl+N` to toggle SQL NULL. Press `Enter` to review the key and changes, then `y` to update or `Esc` to cancel. Use `i` to insert or `Delete` to propose deletion. **Views and your own SQL results are read-only in the grid.**
+
+### Which cells can I edit?
+
+Use a complete preview of a table with a primary key and permission to update the selected column. The key must use supported types. Keys, computed columns, identity columns and other generated values are read-only. Hidden, masked, encrypted or FILESTREAM columns block editing. The editor accepts single-line values up to 8,192 bytes.
+
+| SQL Server type | Input |
+| --- | --- |
+| `tinyint`, `smallint`, `int`, `bigint`, `bit`, `uniqueidentifier` | An integer in range, `0` or `1` for a bit, or a UUID |
+| `char`, `varchar`, `nchar`, `nvarchar` | Text within the column length. Radverk checks the target encoding for `char` and `varchar` and rejects lossy conversions. |
+| `decimal`, `numeric`, `money`, `real`, `float` | Use a decimal point. Respect the precision and scale, for example `12.50` for `decimal(5,2)`. |
+| `date`, `time`, `datetime`, `datetime2` | Use `2026-03-04`, `14:15:16` or `2026-03-04 14:15:16.1234567` for `datetime2(7)`. Legacy `datetime` accepts milliseconds ending in 0, 3 or 7. |
+
+Radverk checks the original `rowversion` if available. Otherwise it compares every stored, noncomputed column with the preview. A table with `CreatedAt datetime2` works without `rowversion`. An unsupported type such as `xml` requires `rowversion` to edit other columns. If someone changed the row, reload with `r` and review it again.
+
+An **AFTER UPDATE** trigger can change other data. Radverk warns in the review, checks the key and edited values after the trigger runs and rolls back if they differ. **INSTEAD OF UPDATE** triggers and triggers Radverk cannot verify block editing. INSERT and DELETE triggers block their respective operations. A referencing foreign key also blocks deletion.
+
+### Export loaded rows
+
+Appending CSV rows differs from [creating a table](database-tools.md#create-a-table-from-csv).
 
 **Before export**, check **Partial**, filters and visible columns. Only loaded rows in current order and the current preview page are included. The usual limit is 10,000 rows per result. **F11 runs the SQL again** after review for up to 100,000 rows. Both runs have a 64 MiB limit each.
 
